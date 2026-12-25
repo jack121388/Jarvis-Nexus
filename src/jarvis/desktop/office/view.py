@@ -1,0 +1,606 @@
+"""Paint a single conversation's live office above the normal composer."""
+
+from html import escape
+from time import monotonic
+
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygonF, QTransform
+from PySide6.QtWidgets import QApplication, QSizePolicy, QWidget
+
+from ..i18n import bind, tr
+from ..design import motion_curve, motion_enabled, on_motion_disabled
+from ..services.channels import status_kind, status_text
+from ..shell.devices import DevicePopup
+from .bubbles import Bubbles, Speech
+from .camera import Camera
+from .engine import Engine
+from .hardware import PHONES, draw_devices, draw_phones
+from .model import snapshot
+from .room import Room
+from .scenes import valid_scene
+from .sprites import draw_desk, draw_person, head_offset
+
+
+_ACCENTS = ("#fb927d", "#82b8ff", "#d7a0ff", "#6cddba", "#ffca60", "#8ce4ef")
+_BOSS = "boss"
+
+
+def _font(painter, size):
+    font = painter.font()
+    font.setFamilies(["Microsoft YaHei UI", "PingFang SC"])
+    font.setPixelSize(round(size))
+    font.setWeight(QFont.Weight.Bold)
+    painter.setFont(font)
+    return QFontMetrics(font)
+
+
+def _plate(painter, box, fill, stroke, radius):
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(62, 35, 44, 55))
+    painter.drawRoundedRect(box.translated(0, 2), radius, radius)
+    painter.setPen(QPen(QColor(stroke), 1))
+    painter.setBrush(QColor(fill))
+    painter.drawRoundedRect(box, radius, radius)
+
+
+def _tags(painter, area, projection, people, selected, hits, obstacles=()):
+    scale = projection.m11()
+    size = 13
+    metrics = _font(painter, size)
+    height = metrics.height() + 5
+    dense = len(people) > 19
+    visitor = next((p.key for p in people if p.pose in ("walk", "talk")
+                    and area.contains(projection.map(QPointF(p.x, p.y)))), "")
+    occupied = list(obstacles)
+    # Reserve selected labels first. Unimportant badges become small dots
+    # before they can cover a neighbour or force the scene to scroll.
+    for person in sorted(people, key=lambda p: (p.key != _BOSS, p.key != selected, p.key != visitor)):
+        boss = person.key == _BOSS
+        focus = person.key == selected
+        full = boss or focus or person.key == visitor
+        if not full and len(people) > 25:
+            break
+        foot = projection.map(QPointF(round(person.x), round(person.y)))
+        if not area.contains(foot):
+            continue
+        cx = foot.x()
+        near = 6 if person.pose in ("walk", "talk") else 10
+        cy = foot.y() + near * person.scale * scale
+        y = min(area.bottom() - height - 2, cy)
+        tone = "#ffd575" if boss else _ACCENTS[(person.style - 1) % len(_ACCENTS)]
+        limit = min(area.width() - size * 3, 390 if full else 156 * person.scale)
+        label = metrics.elidedText(person.name, Qt.ElideRight, int(limit)) if full or not dense else ""
+        width = metrics.horizontalAdvance(label) + size * (3 if boss else 2.1)
+        x = max(area.left() + 1, min(cx - width / 2, area.right() - width - 1))
+        box = QRectF(round(x), round(y), width, height)
+        if not label or any(rect.intersects(box) for rect in occupied):
+            box = QRectF(cx - 5, y + 1, 10, 10)
+            if any(rect.intersects(box) for rect in occupied):
+                continue
+            label = ""
+        occupied.append(box.adjusted(-2, -1, 2, 1))
+        hits.append((painter.transform().mapRect(box), person.key))
+        _plate(painter, box, "#f1271e30" if focus else "#e8493130" if boss else "#e8332739",
+               tone if focus else "#45fff4e0", box.height() / 2)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(tone))
+        center = box.center().y()
+        left = box.left() + size * .65
+        if boss and label:
+            painter.drawPolygon(QPolygonF([QPointF(left + u * size, center + v * size)
+                                           for u, v in ((0, -.28), (.29, -.04), (.5, -.42),
+                                                        (.72, -.04), (1, -.28), (.86, .34), (.14, .34))]))
+        else:
+            dot = QPointF(left + size * .25, center) if label else box.center()
+            r = size * .25 if label else 2.5
+            painter.drawEllipse(dot, r, r)
+        if label:
+            painter.setPen(QColor("#fff0b0" if boss else "#fffdf6"))
+            painter.drawText(box.adjusted(size * (1.35 if boss else .8), 0, 0, 0), Qt.AlignCenter, label)
+
+
+class OfficeView(QWidget):
+    agentRequested = Signal(str, str)
+    conversationRequested = Signal()
+    channelRequested = Signal(str)
+
+    def __init__(self, session, feed, parent=None):
+        super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.TabFocus)
+        bind(self, 'accessibleName', "办公室")
+        self.s, self.feed = session, feed
+        self.state = self._room = None
+        self._scene_index = 0
+        self.engine = Engine()
+        self.camera = Camera()
+        self.bubbles = Bubbles()
+        self._label_scale = None
+        self.device_rects = {}
+        self.device_popup = DevicePopup(self, session)
+        self.phone_rects = {}
+        self._phones = {}
+        self._hits = []
+        self._receiving = False
+        self._pressed = None
+        self._hover = self._focus = ""
+        self._device_hover = self._device_focus = ""
+        self._phone_hover = self._phone_focus = ""
+        self._ready = self._live = False
+        self._origin = monotonic()
+        self._time = 0.
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._tick)
+        # Wheel movement runs on Qt's animation clock only during a gesture.
+        # It must never advance the staff or change their idle timer.
+        self._zoom = QVariantAnimation(self)
+        self._zoom.setStartValue(0.)
+        self._zoom.setEndValue(1.)
+        self._zoom.setDuration(150)
+        self._zoom.setEasingCurve(motion_curve("ease"))
+        self._zoom.valueChanged.connect(self._zoom_frame)
+        on_motion_disabled(self._finish_zoom)
+        on_motion_disabled(self.refresh)
+        feed.changed.connect(self.refresh)
+
+    def set_scene(self, index):
+        # Changing the room does not restart an arrival, report or camera move.
+        index = index if valid_scene(index) else 0
+        if index != self._scene_index:
+            self._scene_index = index
+            if self._room is not None:
+                self._room.set_scene(index)
+            self.update()
+
+    def _clear(self):
+        self.timer.stop()
+        self._zoom.stop()
+        self.device_popup.dismiss()
+        self.device_rects.clear()
+        self.phone_rects.clear()
+        self._phones.clear()
+        self.camera.reset()
+        self._hits.clear()
+        self._pressed = self.state = None
+        self._focus = self._hover = ""
+        self._device_hover = self._device_focus = ""
+        self._phone_hover = self._phone_focus = ""
+        self.unsetCursor()
+        self.setToolTip("")
+        self.setAccessibleDescription("")
+        self._ready = self._live = False
+        self.engine = Engine()
+        self.bubbles.clear()
+
+    def _animate(self):
+        return (self.isVisible() and self.isEnabled() and not self.size().isEmpty()
+                and not self.window().isMinimized() and self.isActiveWindow() and motion_enabled())
+
+    def set_receiving(self, receiving):
+        if self._receiving != receiving:
+            self._receiving = receiving
+            self.refresh()
+
+    def refresh(self):
+        if not self.isVisible() or not self.isEnabled():
+            if self.state is not None:
+                self._clear()
+            return
+        state = snapshot(self.s, self.feed, self._receiving)
+        if self.state and self.state.chat != state.chat:
+            self._clear()
+        elif self.state and self.state.devices != state.devices:
+            keys = {d.key for d in state.devices}
+            if keys != {d.key for d in self.state.devices}:
+                # Mouse events can precede the repaint of the new columns.
+                self.device_rects.clear()
+                self._cancel_input()
+                self._highlight("")
+                if self.device_popup.current not in keys:
+                    self.device_popup.dismiss()
+            if self._device_focus in keys:
+                self.setAccessibleDescription(self.device_popup.description(self._device_focus))
+            if self._device_hover in keys:
+                self.setToolTip(escape(self.device_popup.description(self._device_hover)))
+        self.device_popup.refresh()
+        phones = {key: (status_kind(self.s, key), status_text(self.s, key)) for key in PHONES}
+        if phones != self._phones:
+            self._phones = phones
+            if self._phone_focus:
+                self.setAccessibleDescription(self._description("", "", self._phone_focus))
+            if self._phone_hover:
+                self.setToolTip(escape(self._description("", "", self._phone_hover)))
+            self.update()
+        # An initial read or reconnect describes an existing group. Only
+        # animate arrivals after that group has been seated at least once.
+        connected = self.s.online and self.feed.available and not self.feed.error
+        animate = self._animate()
+        # A paused office still retains its queue. Settle it if motion is
+        # disabled while the window is inactive and the clock already stopped.
+        live = motion_enabled() and connected and self._ready
+        if state != self.state or self.timer.isActive() != animate or self._live != live:
+            self._time = monotonic() - self._origin
+            self._scene()
+            self.engine.sync(state, self._time, animate=live)
+            # An agent's name may arrive after its first activity.
+            if self._focus:
+                self.setAccessibleDescription(self._description(self._focus, "", ""))
+            if self._hover:
+                self.setToolTip(escape(self._description(self._hover, "", "")))
+            self._live = live
+            self.state = state
+            self.update()
+        self._ready = connected and (self._ready or self.feed.ready)
+        if animate:
+            interval = self._interval()
+            if not self.timer.isActive() or self.timer.interval() != interval:
+                self.timer.start(interval)
+        else:
+            self.timer.stop()
+            self._finish_zoom()
+
+    def _interval(self):
+        # Only travelling workers need a fast clock. Stationary sprites
+        # have eight frames per second, with a slower idle room behind.
+        if self.state.receiving or any(p.pose == "walk" for p in self.engine.people):
+            return 40
+        return 100 if len(self.engine.people) > 1 or self.state.busy else 160
+
+    def _tick(self):
+        if not self._animate():
+            self.refresh()
+            return
+        self._time = monotonic() - self._origin
+        self.engine.step(self._time)
+        interval = self._interval()
+        if self.timer.interval() != interval:
+            self.timer.setInterval(interval)
+        self.update()
+
+    def refresh_theme(self):
+        self.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh()
+
+    def hideEvent(self, event):
+        self._clear()
+        super().hideEvent(event)
+
+    def event(self, event):
+        if (event.type() == QEvent.NativeGesture and event.gestureType() == Qt.ZoomNativeGesture
+                and self.isEnabled() and self.state is not None):
+            # macOS sends pinch deltas as a fractional change in scale.
+            if self.camera.zoom_by(event.position(), 1. + event.value()):
+                self._zoom.stop()
+                self._moved()
+            event.accept()
+            return True
+        result = super().event(event)
+        if event.type() in (QEvent.WindowDeactivate, QEvent.UngrabMouse):
+            self._cancel_input()
+        if event.type() in (QEvent.EnabledChange, QEvent.WindowActivate, QEvent.WindowDeactivate):
+            self.refresh()
+        return result
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._cancel_input()
+        self._hits.clear()
+        self._label_scale = None
+        self.device_rects.clear()
+        self.phone_rects.clear()
+        self._highlight("")
+        self._scene()
+        if event.oldSize().isEmpty() != event.size().isEmpty():
+            self.refresh()
+
+    def _scene(self):
+        # The room extends behind the floating switch. Reserve only the
+        # overlap for occupants, leaving the rest of the floor full bleed.
+        viewport = QRectF(self.rect())
+        rail = getattr(self.window(), "view_rail", None)
+        inset = 0.
+        if rail and rail.isVisible():
+            origin = self.mapFromGlobal(rail.mapToGlobal(QPoint()))
+            overlap = QRectF(rail.rect().translated(origin)).adjusted(-4, -4, 4, 4).intersected(viewport)
+            inset = min(overlap.right(), max(0., viewport.width() - 80))
+        available = viewport.adjusted(inset, 0, 0, 0)
+        self.camera.frame(viewport, inset)
+        self.engine.fit(self.camera.room)
+        width, height, _ = self.camera.room
+        return available, self.camera.transform(), width, height
+
+    def paintEvent(self, event):
+        self._hits.clear()
+        self.device_rects.clear()
+        self.phone_rects.clear()
+        if not self.state:
+            self.bubbles.clear()
+            self.device_popup.dismiss()
+            return
+        if self._room is None:
+            self._room = Room()
+            self._room.set_scene(self._scene_index)
+        area, projection, width, height = self._scene()
+        t = self._time if self.timer.isActive() else 0.
+        with QPainter(self) as painter:
+            painter.save()
+            painter.setTransform(projection)
+            self._room.draw(painter, self.engine.zones, t, width, height)
+            painter.restore()
+            # The hardware belongs behind the staff. Its hit shapes and the
+            # status popover share the same projection as the moving camera.
+            selected = self.device_popup.current or self._device_hover or self._device_focus
+            top = draw_devices(painter, QRectF(self.rect()), projection, self.engine.zones, self.device_rects, selected, t)
+            draw_phones(painter, QRectF(self.rect()), projection, self.engine.desks[0], self._phones,
+                        self.phone_rects, self._phone_hover or self._phone_focus, width)
+            painter.save()
+            painter.setTransform(projection)
+            self._draw_staff(painter)
+            painter.restore()
+            painter.setRenderHint(QPainter.Antialiasing)
+            self.device_popup.sync(self.device_rects)
+            if self._hover and not any(p.key == self._hover for p in self.engine.people):
+                self._highlight("")
+            if ((self._focus and not any(p.key == self._focus for p in self.engine.people))
+                    or (self._device_focus and self._device_focus not in self.device_rects)
+                    or (self._phone_focus and self._phone_focus not in self.phone_rects)):
+                self._select(0)
+            popup = QRectF(self.device_popup.geometry()) if self.device_popup.isVisible() else None
+            # Shrink speech and badges with a small room. Above natural
+            # size they stay at normal UI size, even during a close-up.
+            self._label_scale = k = min(1., projection.m11())
+            painter.scale(k, k)
+            labels = QTransform.fromScale(1 / k, 1 / k)
+            projection = projection * labels
+            area = labels.mapRect(area)
+            area.setTop(top / k + 3)
+            phones = [labels.mapRect(box) for box in self.phone_rects.values()]
+            if popup is not None:
+                popup = labels.mapRect(popup)
+            items = self._speech(projection, area)
+            if area.height() >= 24:
+                _tags(painter, area, projection, self.engine.people, self._hover or self._focus, self._hits, phones)
+            self.bubbles.draw(painter, area, items, self._time, scale=projection.m11(), obstacle=popup,
+                              phones=phones, turn_id=self.state.turn)
+
+    def _draw_staff(self, painter):
+        t = self._time
+        # Sort by feet so a visitor walking down an aisle passes in front
+        # of the row behind them. The boss's desktop covers the lap.
+        layers = [(d.y, d, None) for d in self.engine.desks]
+        layers.extend((p.y + 1, None, p) for p in self.engine.people)
+        for _, desk, person in sorted(layers, key=lambda layer: layer[0]):
+            item = desk or person
+            x, y, scale = round(item.x), round(item.y), item.scale
+            base = painter, x, y, scale, item.direction, item.style
+            if desk:
+                draw_desk(*base, desk.occupied, desk.busy, t)
+                if not desk.occupied:
+                    continue
+                left = -63 if not desk.style else -18 if desk.direction > 0 else -89
+                box = QRectF(left, -48, 126 if not desk.style else 107, 57)
+            else:
+                draw_person(*base, person.pose, t)
+                if person.key == _BOSS:
+                    draw_desk(*base, True, person.pose == "work", t, front=True)
+                box = QRectF(-19, -58, 38, 61)
+            hit = QRectF(x + box.x() * scale, y + box.y() * scale, box.width() * scale, box.height() * scale)
+            visible = painter.transform().mapRect(hit).intersected(QRectF(self.rect()))
+            if not visible.isEmpty():
+                self._hits.append((visible, item.key))
+
+    def _speech(self, projection, area):
+        items = []
+        for p in self.engine.people:
+            dots = p.key == _BOSS and self.state.receiving
+            if p.key == _BOSS:
+                text, updated = "•••" if dots else p.text or self.state.boss, 0.
+            else:
+                text, updated = p.text, p.updated
+            if text:
+                dx, dy = head_offset(p.style, p.pose, self._time)
+                dx *= p.direction if p.direction in (-1, 1) else 0
+                head = projection.map(QPointF(round(p.x) + dx * p.scale, round(p.y) + dy * p.scale))
+                if area.contains(head):
+                    items.append(Speech(p.key, text, head, updated, p.pose in ("walk", "talk"),
+                                        dots, p.pose == "talk", p.reporting))
+        return items
+
+    def _device_at(self, point):
+        return next((key for key, box in self.device_rects.items() if box.contains(point)), "")
+
+    def _phone_at(self, point):
+        return next((key for key, box in self.phone_rects.items() if box.contains(point)), "")
+
+    def _hit(self, point):
+        if self.state is None or not self._label_scale or self._device_at(point) or self._phone_at(point):
+            return ""
+        return self.bubbles.hit(point / self._label_scale) or next(
+            (key for box, key in reversed(self._hits) if box.contains(point)), "")
+
+    def _open(self, key):
+        if not self.state or not any(p.key == key for p in self.engine.people):
+            return
+        if key == _BOSS:
+            self.conversationRequested.emit()
+        else:
+            self.agentRequested.emit(self.state.chat, key)
+
+    def _cancel_input(self):
+        self._pressed = None
+        if self.camera.dragging:
+            self.camera.end()
+            self.unsetCursor()
+
+    def _moved(self, *, keep_hits=False):
+        self.device_popup.dismiss()
+        if not keep_hits:
+            self._hits.clear()
+            self._label_scale = None
+            self.device_rects.clear()
+            self.phone_rects.clear()
+        self._pressed = None
+        self._highlight("")
+        self.update()
+
+    def _zoom_frame(self, progress):
+        if self.camera.advance_zoom(progress):
+            # Keep the hit map of the frame still on screen until paintEvent
+            # replaces it. A press can interrupt the animation at any time.
+            self.update()
+
+    def _finish_zoom(self):
+        self._zoom.stop()
+        self._zoom_frame(1.)
+
+    def mousePressEvent(self, event):
+        point = event.position()
+        self._zoom.stop()
+        self.camera.cancel_zoom()
+        if event.button() == Qt.RightButton:
+            self.device_popup.dismiss()
+            self._pressed = None
+            self._highlight("")
+            self.camera.begin(point)
+            self.setCursor(Qt.ClosedHandCursor)
+            event.accept()
+        elif event.button() == Qt.LeftButton and not self.camera.dragging:
+            self._pressed = self._device_at(point), self._phone_at(point), self._hit(point), point
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        point = event.position()
+        background = (event.button() == Qt.LeftButton and not self._device_at(point)
+                      and not self._phone_at(point) and not self._hit(point))
+        if event.button() == Qt.RightButton or background:
+            self._cancel_input()
+            self._zoom.stop()
+            self.camera.reset()
+            self._moved()
+            event.accept()
+        else:
+            super().mouseDoubleClickEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        point = event.position()
+        if event.button() == Qt.RightButton and self.camera.dragging:
+            if self.camera.drag(point):
+                self._moved()
+            self._cancel_input()
+            self._highlight_at(point)
+            event.accept()
+        elif event.button() == Qt.LeftButton and self._pressed:
+            device, phone, key, origin = self._pressed
+            self._pressed = None
+            event.accept()
+            if (origin - point).manhattanLength() > QApplication.startDragDistance():
+                return
+            if phone and phone == self._phone_at(point):
+                self.channelRequested.emit(phone)
+            elif device and device == self._device_at(point):
+                self.device_popup.toggle(device, self.device_rects[device])
+                self.update()
+            elif key:
+                # A visitor may have stepped out from under the pointer.
+                self._open(key)
+        else:
+            super().mouseReleaseEvent(event)
+
+    def wheelEvent(self, event):
+        angle, pixels = event.angleDelta().y(), event.pixelDelta().y()
+        event.accept()
+        if not (angle or pixels):
+            return
+        point = event.position()
+        force = event.modifiers() & (Qt.ControlModifier | Qt.MetaModifier)
+        if (not force and not self.camera.dragging and self._label_scale
+                and self.bubbles.wheel(point / self._label_scale, angle or pixels)):
+            self.update()
+            return
+        # Touchpads already deliver a smooth stream (including momentum).
+        # Likewise, keep a right-button drag directly attached to its pointer.
+        smooth = (not pixels and angle % 120 == 0 and event.phase() == Qt.NoScrollPhase
+                  and not self.camera.dragging and self._animate())
+        if self.camera.wheel(point, angle, pixels, smooth=smooth):
+            self._zoom.stop()
+            if smooth:
+                self._zoom.start()
+                # Give the first detent immediate feedback.
+                self._zoom.setCurrentTime(16)
+            self._moved(keep_hits=smooth)
+
+    def _description(self, key, device, phone):
+        if phone:
+            return tr("{}设置，{}", PHONES[phone], self._phones[phone][1])
+        if device:
+            return self.device_popup.description(device)
+        return next((p.name for p in self.engine.people if p.key == key), "")
+
+    def _highlight(self, key, device="", phone=""):
+        if (key, device, phone) != (self._hover, self._device_hover, self._phone_hover):
+            self._hover, self._device_hover, self._phone_hover = key, device, phone
+            self.setToolTip(escape(self._description(key, device, phone)))
+            if not self.camera.dragging:
+                self.setCursor(Qt.PointingHandCursor if key or device or phone else Qt.ArrowCursor)
+            self.update()
+
+    def _highlight_at(self, point):
+        self._highlight(self._hit(point), self._device_at(point), self._phone_at(point))
+
+    def mouseMoveEvent(self, event):
+        if self.camera.dragging and not event.buttons() & Qt.RightButton:
+            self._cancel_input()
+        if self.camera.dragging:
+            if self.camera.drag(event.position()):
+                self._moved()
+            event.accept()
+        else:
+            self._highlight_at(event.position())
+
+    def leaveEvent(self, event):
+        self._highlight("")
+        super().leaveEvent(event)
+
+    def _select(self, delta):
+        # Keep the original staff order, followed by the visible devices.
+        choices = [(p.key, "", "") for p in self.engine.people]
+        choices.extend(("", key, "") for key in self.device_rects)
+        choices.extend(("", "", key) for key in self.phone_rects)
+        current = self._focus, self._device_focus, self._phone_focus
+        index = choices.index(current) if current in choices else 0
+        target = choices[(index + delta) % len(choices)] if choices else ("", "", "")
+        self._focus, self._device_focus, self._phone_focus = target
+        self.setAccessibleDescription(self._description(*target))
+        self.update()
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self._select(0)
+
+    def focusOutEvent(self, event):
+        self._focus = self._device_focus = self._phone_focus = ""
+        self.setAccessibleDescription("")
+        self.update()
+        super().focusOutEvent(event)
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        if key in (Qt.Key_Right, Qt.Key_Left, Qt.Key_Down, Qt.Key_Up):
+            self.device_popup.dismiss()
+            self._highlight("")
+            self._select(1 if key in (Qt.Key_Right, Qt.Key_Down) else -1)
+        elif key in (Qt.Key_Space, Qt.Key_Enter, Qt.Key_Return) and self._device_focus in self.device_rects:
+            self.device_popup.toggle(self._device_focus, self.device_rects[self._device_focus])
+            self.update()
+        elif key in (Qt.Key_Space, Qt.Key_Enter, Qt.Key_Return) and self._phone_focus in self.phone_rects:
+            self.channelRequested.emit(self._phone_focus)
+        elif self._focus and key in (Qt.Key_Space, Qt.Key_Enter, Qt.Key_Return):
+            self._open(self._focus)
+        else:
+            super().keyPressEvent(event)

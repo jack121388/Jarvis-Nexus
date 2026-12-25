@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jarvis"
+version = "1.0.69"
+description = "Native desktop clients and a shared Codex server"
+requires-python = ">=3.9"
+license = "MIT"
+
+[project.optional-dependencies]
+desktop = ["PySide6-Essentials>=6.10.3,<7", "shiboken6>=6.10.3,<7", "segno==1.6.6"]
+dingtalk = ["websocket-client>=1.2.3,<2"]
+
+[project.gui-scripts]
+jarvis = "jarvis.desktop.app:main"
+
+[project.scripts]
+jarvis-server = "jarvis.server.api:main"
+jarvis-setup = "jarvis.server.setup:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["jarvis", "jarvis.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+"jarvis.desktop" = ["assets/*.ico", "assets/*.svg", "assets/*.png", "assets/languages.jsonl", "services/bootstrap.sh"]

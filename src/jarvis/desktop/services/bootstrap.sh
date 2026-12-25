@@ -1,0 +1,399 @@
+#!/bin/bash
+# Runs in the private upload directory of a single, verified SSH session.
+# stdin is one device registration. Only protocol events go back to the app.
+set -euo pipefail
+umask 077
+exec 3>&1 >/dev/null 2>&1
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+error=system
+result=
+pending=
+finish() {
+    local status=$?
+    if [[ -n $pending ]]; then rm -f -- "$pending"; fi
+    if [[ -n $result ]]; then
+        printf '%s\n' "$result" >&3
+    else
+        printf '{"ok":false,"code":"%s"}\n' "$error" >&3
+    fi
+    exit "$status"
+}
+trap finish EXIT
+trap 'exit 1' HUP INT TERM
+stage() { printf '{"stage":"%s"}\n' "$1" >&3; }
+fail() { error=$1; exit 1; }
+fetch() {
+    curl -qfsSL --proto '=https' --proto-redir '=https' --retry 2 \
+        --connect-timeout 10 --max-time 60 "$1" -o "$2"
+}
+packages() {
+    sudo -n env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l \
+        apt-get -o DPkg::Lock::Timeout=60 -o Acquire::Retries=2 "$@"
+}
+
+enroll() {
+    cd "$runtime"
+    stage enroll
+    error=setup
+    for attempt in 1 2 3 4; do
+        if reply=$(printf '%s\n' "$request" | /usr/bin/python3 -BEs -m jarvis.server.setup --enroll-stdin); then
+            break
+        fi
+        if [[ $attempt == 4 || $reply != *unverified* ]]; then
+            result=$reply
+            exit 1
+        fi
+        sleep 2
+    done
+}
+# Check the listener belongs to this service, not another process on the port.
+verify_listener() {
+    /usr/bin/python3 -IB -c '
+import json, pathlib, socket, sys, time
+server = json.load(sys.stdin)
+address = socket.inet_aton(server["ip"])[::-1].hex().upper() + ":%04X" % server["port"]
+proc = pathlib.Path("/proc", sys.argv[1])
+for _ in range(60):
+    sockets = set()
+    for fd in (proc / "fd").iterdir():
+        try:
+            sockets.add(fd.readlink().name)
+        except FileNotFoundError:
+            pass
+    for line in (proc / "net/tcp").read_text().splitlines()[1:]:
+        cols = line.split()
+        if cols[1] == address and cols[3] == "0A" and "socket:[" + cols[9] + "]" in sockets:
+            sys.exit(0)
+    time.sleep(.2)
+sys.exit(1)' "$1"
+}
+
+stage system
+source /etc/os-release
+[[ $EUID != 0 && $ID == ubuntu && $VERSION_CODENAME =~ ^[a-z]+$ && -d /run/systemd/system ]]
+dpkg --compare-versions "$VERSION_ID" ge 22.04
+[[ $HOME == /* && $HOME == "$(realpath "$HOME")" && -O $HOME ]]
+IFS= read -r -n 4097 request || fail invalid
+[[ $request == '{'*'}' && ${#request} -le 4096 ]] || fail invalid
+exec </dev/null
+archive=Jarvis-Server-Linux.tar.gz
+[[ ${1:-} =~ ^[a-f0-9]{64}$ && -f $archive && ! -L $archive ]] || fail package
+printf '%s  %s\n' "$1" "$archive" | sha256sum -c - || fail package
+
+# Only this wizard's user unit can be extended. Never take over an existing
+# service, change a custom unit, or start a second worker on its database.
+base=$HOME/.local/lib/jarvis-server
+runtime=$base/runtime
+unit=jarvis-server.service
+target=$HOME/.config/systemd/user/$unit
+config=$HOME/.config/jarvis/server.json
+data=$HOME/.local/share/jarvis
+export XDG_RUNTIME_DIR=/run/user/$UID
+for path in "$runtime" "$target" "$config" "$data"; do
+    [[ $(realpath -m "$path") == "$path" ]] || fail existing
+done
+cat >"$unit" <<'UNIT'
+[Unit]
+Description=Jarvis server
+
+[Service]
+Type=exec
+WorkingDirectory=%h/.local/lib/jarvis-server/runtime
+Environment="PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+ExecStart=/usr/bin/python3 -BEs -m jarvis.server --config %h/.config/jarvis/server.json --watch-enrollment
+UMask=0077
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+UNIT
+mkdir -p "$base"
+exec 8<"$base"
+flock -n 8 || fail busy
+error=service
+for name in "$unit" jarvis.service; do
+    loaded=$(systemctl show -p LoadState --value "$name")
+    [[ $loaded == not-found ]] || fail existing
+done
+loaded=$(systemctl --user show -p LoadState --value jarvis.service)
+[[ $loaded == not-found ]] || fail existing
+fragment=$(systemctl --user show -p FragmentPath --value "$unit")
+extras=$(systemctl --user show -p DropInPaths --value "$unit")
+[[ -z $extras && ( -z $fragment || $fragment == "$target" ) ]] || fail existing
+if [[ -e $target ]]; then
+    [[ -f $target && -O $target && -f $runtime/.release ]] || fail existing
+    cmp -s "$target" "$unit" || fail existing
+elif [[ -e $config || -e $data || -n $fragment ]]; then
+    fail existing
+fi
+legacy_tree() {
+    /usr/bin/python3 -IB - "$runtime" "$legacy_digest" <<'PY'
+from pathlib import Path
+import hashlib, os, stat, sys
+
+# Hash the complete extracted tree, including .release, in relative path order.
+root = Path(sys.argv[1])
+manifest = hashlib.sha256()
+for path in [root, *sorted(root.rglob("*"), key=lambda p: p.relative_to(root).as_posix())]:
+    info = path.lstat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise ValueError
+    if path == root:
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError
+        continue
+    manifest.update(path.relative_to(root).as_posix().encode("ascii") + b"\0")
+    if stat.S_ISDIR(info.st_mode):
+        manifest.update(b"D")
+    elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= 8_000_000:
+        manifest.update(b"F" + hashlib.sha256(path.read_bytes()).digest())
+    else:
+        raise ValueError
+if manifest.hexdigest() != sys.argv[2]:
+    raise ValueError
+PY
+}
+
+# An interrupted first install may have written its unit and first enrollment,
+# but must not have started using a workspace. Never resume a stopped deployment.
+unfinished() {
+    [[ ! -e $data && ! -L $data ]] || fail upgrade
+    [[ $(systemctl --user show -p MainPID --value "$unit") == 0 ]] || fail upgrade
+    case "$(systemctl --user show -p ActiveState --value "$unit")" in
+        inactive|failed) ;;
+        *) fail upgrade ;;
+    esac
+    if [[ -e $target || -L $target ]]; then
+        [[ -f $target && ! -L $target && -O $target ]] && cmp -s "$target" "$unit" || fail existing
+    fi
+    if [[ -e $config || -L $config ]]; then
+        [[ -f $target && -f $config && -O $config && ! -L $config ]] || fail existing
+        # Only the exact first registration written by this wizard is resumable.
+        printf '%s' "$request" | /usr/bin/python3 -IB -c '
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+info = path.stat()
+if info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > 8192:
+    raise ValueError
+raw = path.read_bytes()
+state = json.loads(raw)
+expected = dict(ip=state["ip"], port=8787, devices=[json.load(sys.stdin)])
+if raw != (json.dumps(expected, ensure_ascii=False, indent=2) + "\n").encode():
+    raise ValueError' "$config" || fail existing
+    fi
+}
+resume=0
+if [[ -e $runtime ]]; then
+    [[ -O $runtime && -f $runtime/.release && ! -L $runtime/.release ]] || fail existing
+    installed=$(<"$runtime/.release")
+    if [[ $installed != "$1" ]]; then
+        # Pair each supported wizard release with its exact unpacked tree.
+        case "$installed" in
+            b51922fe35cc3d50dd567e82a2c587ea0a20f1989190c483ba65fbf9fa3bbbe6)
+                legacy_digest=415e114300124d018b8e897987dbae30a906f8c316530204972fd66c258c5efd ;;
+            53030741e8d7aec5dc0ba50ccc770ac2408ff07cb863aedab3abf69219f4aac8)
+                legacy_digest=f01112a9b7cb251e4e18435c40befdf288ebd2eba01d5aa40c93044b8466b0be ;;
+            7fa422c2854b9d41dbbe621c2bb349e1bfa2d6c2b327e85d70751d4ebee92f79)
+                legacy_digest=810ac78cdd70c5ebc3fb007db487551eca21e8df7563adeaf158d7d343dc2bc5 ;;
+            d1a6cd1064d0017b0d1c09d44b96eca98a6459772d9b295a67a4f5ce0a1d15b8)
+                legacy_digest=567184a36331d67698cf511bf68cf07fec9b3e8da8e79065715919f5ab2244e4 ;;
+            630752f750af352a95a815cfdfe2474fdf93b49f10639ed35098fa0db8a7af8d)
+                legacy_digest=8b3d047f27bbcf01dbd2b4a868eb094ddf28ebae562a16f7504903211e7776a9 ;;
+            dee8db1ebd232216f0ab3def5321ff3931cd56aec1d1e960fa0ce769a34d8950)
+                legacy_digest=6fbfc3dcd821235c80f39f6e948fdff087fe837cbe57cbbb609692810e3d573c ;;
+            *) fail existing ;;
+        esac
+        error=existing
+        legacy_tree
+        if systemctl --user is-active --quiet "$unit"; then
+            [[ $fragment == "$target" && -f $target && -f $config && -O $config ]] || fail existing
+            error=upgrade
+            [[ $(systemctl --user show -p NeedDaemonReload --value "$unit") == no ]]
+            pid=$(systemctl --user show -p MainPID --value "$unit")
+            [[ $pid =~ ^[1-9][0-9]*$ && /proc/$pid/cwd -ef $runtime ]]
+            verify_listener "$pid" < "$config"
+            export PATH="$HOME/.local/bin:$PATH"
+            enroll
+            [[ $(systemctl --user show -p MainPID --value "$unit") == "$pid" ]] || fail service
+            result=$reply
+            exit 0
+        fi
+        unfinished
+        resume=1
+    fi
+fi
+linger=$(loginctl show-user "$UID" -p Linger --value)
+if [[ $linger != yes ]]; then sudo -n true || fail sudo; fi
+
+error=deps
+missing=()
+for tool in python3 git curl; do
+    command -v "$tool" || missing+=("$tool")
+done
+[[ -s /etc/ssl/certs/ca-certificates.crt ]] || missing+=(ca-certificates)
+if (( ${#missing[@]} )); then
+    sudo -n true || fail sudo
+    packages update
+    packages install -y --no-remove --no-install-recommends "${missing[@]}"
+fi
+
+# DingTalk is optional. Offline package mirrors must not block other channels.
+if ! /usr/bin/python3 -IB -c 'from websocket import ABNF, WebSocketTimeoutException, create_connection' && sudo -n true; then
+    limits=(-o DPkg::Lock::Timeout=10 -o Acquire::Retries=0 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10)
+    if ! apt-cache show python3-websocket && (( ! ${#missing[@]} )); then
+        packages "${limits[@]}" update || true
+    fi
+    packages "${limits[@]}" install -y --no-remove --no-install-recommends python3-websocket || true
+fi
+
+stage network
+error=network
+if ! command -v tailscale; then
+    sudo -n true || fail sudo
+    list=/etc/apt/sources.list.d/tailscale.list
+    if [[ ! -e $list && ! -e /etc/apt/sources.list.d/tailscale.sources ]]; then
+        # The key is scoped to this repository, never added to global APT trust.
+        repo=https://pkgs.tailscale.com/stable/ubuntu
+        key=/usr/share/keyrings/tailscale-archive-keyring.gpg
+        digest=3e03dacf222698c60b8e2f990b809ca1b3e104de127767864284e6c228f1fb39
+        if [[ ! -e $key ]]; then
+            fetch "$repo/$VERSION_CODENAME.noarmor.gpg" key.gpg
+            printf '%s  key.gpg\n' "$digest" | sha256sum -c -
+            sudo -n install -m 0644 -T key.gpg "$key"
+        fi
+        printf '%s  %s\n' "$digest" "$key" | sha256sum -c -
+        printf 'deb [signed-by=%s] %s %s main\n' "$key" "$repo" "$VERSION_CODENAME" >tailscale.list
+        sudo -n install -m 0644 -T tailscale.list "$list"
+    fi
+    packages update
+    packages install -y --no-remove --no-install-recommends tailscale
+    sudo -n systemctl enable --now tailscaled.service
+elif ! systemctl is-active --quiet tailscaled.service; then
+    sudo -n systemctl start tailscaled.service
+fi
+
+network_state() {
+    timeout 6 tailscale status --json | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["BackendState"])'
+}
+error=offline
+for attempt in 1 2 3 4; do
+    if state=$(network_state) && [[ $state != NoState && $state != Starting ]]; then break; fi
+    sleep 1
+done
+if [[ $state != Running ]]; then
+    [[ $state == NeedsLogin || $state == Stopped || $state == Starting || $state == NeedsMachineAuth ]]
+    waiting=login
+    if [[ $state == NeedsMachineAuth ]]; then waiting=approval; fi
+    stage "$waiting"
+    error=login
+    sudo -n true || fail sudo
+    # No logout, reset, route changes or credentials. Keep only a validated
+    # browser URL from the CLI stream, dropping the QR image and diagnostics.
+    auth='"AuthURL"[[:space:]]*:[[:space:]]*"(https://login\.tailscale\.com/a/[A-Za-z0-9_-]{8,128})"'
+    approval='"BackendState"[[:space:]]*:[[:space:]]*"NeedsMachineAuth"'
+    sudo -n tailscale up --json --timeout=4m | while true; do
+        if IFS= read -r -t 5 line; then
+            if [[ $line =~ $approval && $waiting != approval ]]; then
+                waiting=approval
+                stage "$waiting"
+            fi
+            if [[ $line =~ $auth ]]; then
+                printf '{"auth_url":"%s"}\n' "${BASH_REMATCH[1]}" >&3
+            fi
+        elif (( $? > 128 )); then
+            stage "$waiting"
+        else
+            break
+        fi
+    done
+    [[ $(network_state) == Running ]] || fail offline
+fi
+
+stage codex
+error=codex
+export PATH="$HOME/.local/bin:$PATH"
+if ! command -v codex; then
+    fetch https://chatgpt.com/codex/install.sh codex-install.sh
+    CODEX_NON_INTERACTIVE=1 CODEX_INSTALL_DIR="$HOME/.local/bin" timeout 300 sh codex-install.sh
+fi
+[[ $(timeout 10 codex --version) == 'codex-cli '* ]]
+
+stage server
+error=package
+# Server releases use only the standard library. Stage the exact checked
+# tree on the target filesystem, without fetching Python build dependencies.
+if [[ -e $runtime ]]; then error=existing; fi
+if (( resume )); then
+    legacy_tree
+    unfinished
+fi
+python3 -I - "$archive" "$runtime" "$1" "$resume" <<'PY'
+from pathlib import Path
+import re, sys, tarfile, tempfile
+archive, target, digest, *options = sys.argv[1:]
+target = Path(target)
+with tempfile.TemporaryDirectory(dir=Path(target).parent) as tmp, tarfile.open(archive, 'r:gz') as src:
+    for item in src:
+        if not item.isfile() or not re.fullmatch(r"Jarvis/(LICENSE|pyproject\.toml|jarvis/(?:\w+/)*\w+\.py)", item.name):
+            raise ValueError
+        out = Path(tmp, item.name)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with out.open("xb") as stream:
+            stream.write(src.extractfile(item).read())
+    tree = Path(tmp, "Jarvis")
+    if not (tree / "jarvis/server/setup.py").is_file():
+        raise ValueError
+    (tree / ".release").write_text(digest)
+    if options == ["1"]:
+        # Publish without a gap. Preserve the previous runtime separately.
+        import ctypes, os
+        staging = Path(tempfile.mkdtemp(prefix=".prior-", dir=target.parent))
+        ready = staging / "runtime"
+        tree.rename(ready)
+        swap = ctypes.CDLL(None, use_errno=True).renameat2
+        swap.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+        if swap(-100, os.fsencode(ready), -100, os.fsencode(target), 2):
+            ready.rename(tree)
+            staging.rmdir()
+            raise OSError("Cannot replace incomplete runtime")
+    elif target.exists():
+        # Bytecode is disabled, so every runtime file must match this release.
+        def files(root):
+            contents = {}
+            for path in root.rglob("*"):
+                if path.is_symlink() or path.stat().st_mode & 0o022:
+                    raise ValueError
+                if not path.is_dir():
+                    if not path.is_file() or path.stat().st_size > 8_000_000:
+                        raise ValueError
+                    contents[path.relative_to(root)] = path.read_bytes()
+            return contents
+        if files(target) != files(tree):
+            raise ValueError
+    else:
+        tree.rename(target)
+PY
+error=service
+if [[ ! -e $target ]]; then
+    mkdir -p "$(dirname "$target")"
+    pending=$(mktemp "$target.XXXXXXXX")
+    cat "$unit" >"$pending"
+    ln -T "$pending" "$target"
+fi
+cmp -s "$target" "$unit" || fail existing
+enroll
+
+stage service
+error=service
+if [[ $linger != yes ]]; then
+    sudo -n loginctl enable-linger "$UID" || fail sudo
+fi
+systemctl --user daemon-reload
+[[ $(systemctl --user show -p FragmentPath --value "$unit") == "$target" ]] || fail existing
+systemctl --user enable --now "$unit"
+pid=$(systemctl --user show -p MainPID --value "$unit")
+[[ $pid =~ ^[1-9][0-9]*$ ]]
+printf '%s' "$reply" | verify_listener "$pid"
+result=$reply

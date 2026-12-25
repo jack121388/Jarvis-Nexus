@@ -1,0 +1,650 @@
+"""Private API for Jarvis desktop clients."""
+import argparse
+from contextlib import ExitStack, contextmanager
+import gzip
+import hashlib
+import json
+import logging
+import os
+import re
+import socket
+import stat
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, quote, urlsplit
+
+from . import setup
+from .channels.enrollment import Enrollment
+from .codex.engine import Engine, EngineError
+from .identity import Gate, UnknownPeer
+from .codex.login import DeviceLogin
+from .conversations.store import ChangeConflict, CompactConflict, Store
+from .conversations.history_search import prepare_search, search_history, search_messages
+from .projects.workspace import review, suggest, read_artifact
+from .projects.catalog import inventory, search_files
+from .projects.editing import EditConflict, save_text
+from .git import gitops
+from .projects import project_archive
+from .git.gitlog import history
+from .values import clean, require, validate_request_id
+
+API_VERSION = 1
+BUILD = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:24]
+LIMIT = 24 * 1024 * 1024
+
+
+class _AccountUnavailable(RuntimeError):
+    """No authoritative account state is available for this profile."""
+
+
+def _profile_category(error):
+    # Never send exception text, raw RPC fields or provider identifiers to logs.
+    if isinstance(error, EngineError):
+        if error.kind in ("auth", "rate_limit", "startup", "protocol", "busy", "transport", "timeout"):
+            return error.kind
+        return "rpc"
+    if isinstance(error, TimeoutError):
+        return "timeout"
+    if isinstance(error, ConnectionError):
+        return "transport"
+    if isinstance(error, OSError):
+        return "io"
+    if isinstance(error, (ValueError, TypeError, KeyError, AttributeError)):
+        return "protocol"
+    return "unexpected"
+
+
+def _profile_log(stage, attempt, elapsed, category, action):
+    level = logging.ERROR if action == "unavailable" or category == "unexpected" else logging.WARNING
+    logging.log(level, "Codex profile stage=%s attempt=%d elapsed_ms=%d category=%s action=%s",
+                stage, attempt, int(elapsed * 1000), category, action)
+
+
+def _read_account(engine):
+    # Only this read-only operation is retried. In particular, never replay
+    # login, message submission, or a generic RPC after a lost response.
+    for attempt in (1, 2):
+        started = time.monotonic()
+        try:
+            account = engine.account()
+            if not isinstance(account, dict) or type(account.get("loggedIn")) is not bool:
+                raise ValueError
+        except Exception as error:
+            elapsed = time.monotonic() - started
+            category = _profile_category(error)
+            retry = attempt == 1 and elapsed < 5 and category in ("transport", "timeout", "busy")
+            _profile_log("account/read", attempt, elapsed, category, "retry" if retry else "unavailable")
+            if not retry:
+                raise _AccountUnavailable from None
+            time.sleep(0.2)
+        else:
+            if attempt == 2:
+                _profile_log("account/read", attempt, time.monotonic() - started, "ok", "recovered")
+            return account
+
+
+def _json_bytes(body):
+    return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def _unique_fields(items):
+    fields = dict(items)
+    require(len(fields) == len(items), "请求字段不能重复")
+    return fields
+
+
+def _scan_encoding(accept):
+    """Choose a content coding for token-free conversation scans."""
+    values = {}
+    for token in accept.lower().split(","):
+        name, *parameters = token.strip().split(";")
+        q = 1.
+        for param in parameters:
+            attribute, _, value = param.strip().partition("=")
+            if attribute.strip() == "q":
+                value = value.strip()
+                q = float(value) if re.fullmatch(r"(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)", value) else 0.
+        values[name.strip()] = q
+    compressed = values.get("gzip", values.get("*", 0))
+    plain = values.get("identity", 0 if values.get("*") == 0 else 1)
+    if compressed and (compressed >= plain or "identity" not in values):
+        return "gzip"
+    return "identity" if plain else None
+
+
+def _claim(root, lease):
+    """One Linux service per data directory, independent of the configured port."""
+    import fcntl
+
+    flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as dirs:
+        parent = os.open(root.anchor, flags)
+        dirs.callback(os.close, parent)
+        for part in root.parts[1:]:
+            try:
+                child = os.open(part, flags, dir_fd=parent)
+            except FileNotFoundError:
+                try:
+                    os.mkdir(part, 0o700, dir_fd=parent)
+                except FileExistsError:
+                    pass
+                child = os.open(part, flags, dir_fd=parent)
+            parent = child
+            dirs.callback(os.close, parent)
+
+        # Never unlink this file. All contenders must lock the same inode.
+        name = ".server.lock"
+        fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+                     0o600, dir_fd=parent)
+        lease.callback(os.close, fd)
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+            raise RuntimeError("请核对 Jarvis 服务锁文件的归属和权限。")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("此数据目录已有 Jarvis 服务运行，请勿重复启动。") from None
+        if (not os.path.samestat(os.fstat(parent), root.lstat())
+                or not os.path.samestat(info, os.stat(name, dir_fd=parent, follow_symlinks=False))):
+            raise RuntimeError("Jarvis 数据目录已变化，请核实后重试。")
+        for item in ("jarvis.db", "jarvis.db-wal", "jarvis.db-shm", "jarvis.db-journal"):
+            try:
+                entry = os.stat(item, dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1:
+                raise RuntimeError("Jarvis 数据库文件不能重定向。")
+
+
+class Server(ThreadingHTTPServer):
+    request_queue_size = 64
+
+    def __init__(self, config, root, *, dev=False, engine=None, watch_enrollment=None):
+        addr = config["ip"], config["port"]
+        self.gate = Gate(f"{addr[0]}:{addr[1]}", config.get("devices", []), dev=dev)
+        self.watch_enrollment = watch_enrollment
+        self.enrollment_lock = threading.Lock()
+        self.model_lock = threading.Lock()
+        self.limits_lock = threading.Lock()
+        self.limits_cache = None
+        self.workspace_slots = threading.BoundedSemaphore(4)
+        self.export_slot = threading.BoundedSemaphore(1)
+        self.profile_cache = None
+        self.engine = engine or Engine()
+        self._lease = ExitStack()
+        self._cleanup = ExitStack()
+        self._cleanup.callback(self._lease.close)
+        # A failed bind or listen must not run Store's interruption recovery.
+        super().__init__(addr, Handler)
+        try:
+            if sys.platform == "linux":
+                root = Path(root).absolute()
+                _claim(root, self._lease)
+            self.store = Store(root, self.engine)
+            self.channels = Enrollment(None, self.store.root)
+            prepare_search(self.store)
+            self.login = DeviceLogin(self.invalidate_profile, enabled=engine is None and not dev)
+            self._cleanup.callback(self.login.close)
+        except BaseException:
+            # No handlers have started. Release SQLite before the writer lease.
+            if hasattr(self, "store"):
+                self._cleanup.callback(self.store.db.close)
+            self.server_close()
+            raise
+
+    def server_close(self):
+        with self._cleanup:
+            super().server_close()
+
+    def connect_enrolled(self, gate, ip, headers):
+        """Only a new peer's initial GET may activate an explicit local enrollment."""
+        with self.enrollment_lock:
+            if self.gate is not gate:
+                return self.gate.authorize(ip, headers)
+            try:
+                original = setup.read_config(self.watch_enrollment)
+                config = json.loads(original, object_pairs_hook=_unique_fields)
+                candidate, peer = gate.with_enrollment(config, ip)
+                setup.confirm_enrollment(config["ip"], peer)
+                device = candidate.authorize(ip, headers)
+                if setup.read_config(self.watch_enrollment) != original:
+                    raise PermissionError
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+                raise PermissionError from None
+            self.gate = candidate
+            return device
+
+    def invalidate_profile(self):
+        with self.model_lock:
+            self.profile_cache = None
+        with self.limits_lock:
+            self.limits_cache = None
+
+    def profile(self):
+        with self.model_lock:
+            if self.profile_cache and self.profile_cache[0] > time.monotonic():
+                if self.profile_cache[1] is None:
+                    raise _AccountUnavailable
+                return self.profile_cache[1]
+            try:
+                account = _read_account(self.engine)
+            except _AccountUnavailable:
+                # Coalesce simultaneous failures without caching a false logout.
+                self.profile_cache = (time.monotonic() + 2, None)
+                raise
+            out = dict(account=account, models=[])
+            if account["loggedIn"]:
+                started = time.monotonic()
+                try:
+                    models = self.engine.models()
+                    if not isinstance(models, list):
+                        raise ValueError
+                    out["models"] = models
+                except Exception as error:
+                    _profile_log("model/list", 1, time.monotonic() - started, _profile_category(error), "degraded")
+                    out["modelsUnavailable"] = True
+            self.profile_cache = (time.monotonic() + (180 if out["models"] else 6), out)
+            return out
+
+    def limits(self):
+        # Keep the optional account lookup independent of chat and model selection.
+        with self.limits_lock:
+            if self.limits_cache and self.limits_cache[0] > time.monotonic():
+                return self.limits_cache[1]
+            try:
+                out = self.engine.rate_limits()
+            except (OSError, RuntimeError, TimeoutError, ValueError):
+                out = {"windows": []}
+            self.limits_cache = (time.monotonic() + (60 if out["windows"] else 8), out)
+            return out
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "Jarvis"
+    sys_version = ""
+    timeout = 30
+
+    def handle(self):
+        try:
+            super().handle()
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError):
+            self.close_connection = True
+
+    def log_message(self, *args):
+        pass
+
+    def send_error(self, code, message=None, explain=None):
+        # Keep malformed requests and unsupported verbs on the JSON protocol.
+        self.close_connection = True
+        self.respond({"error": "不支持的请求方法" if code == 501 else "请求格式错误"}, code=code)
+
+    def respond(self, body, content_type="application/json; charset=utf-8", code=200, file=None, version=None,
+                *, codec=None, build=False):
+        if not isinstance(body, bytes):
+            body = _json_bytes(body)
+        self._responding = True
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        if code != 304:
+            self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Jarvis-API", str(API_VERSION))
+        if codec:
+            self.send_header("Vary", "Accept-Encoding")
+            if codec == "gzip":
+                self.send_header("Content-Encoding", "gzip")
+        if build:
+            self.send_header("X-Jarvis-Build", BUILD)
+        self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        if file:
+            self.send_header("Content-Disposition", "attachment; filename*=UTF-8''"+quote(file))
+        if version:
+            self.send_header("ETag", '"'+version+'"')
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_GET(self):
+        self.route(False)
+
+    def scan_turns(self, cid, first, last):
+        # Only this token-free conversation page opts into dynamic compression.
+        # In particular /api/state also contains the device's write token.
+        codec = _scan_encoding(",".join(self.headers.get_all("Accept-Encoding", [])))
+        if not codec:
+            return self.respond({"error":"客户端不支持当前内容编码"}, code=406, codec="identity")
+        with self.server.workspace_slots:
+            body = _json_bytes(self.server.store.read_turns(cid, first, last, scan=True))
+            if codec == "gzip":
+                body = gzip.compress(body, compresslevel=1, mtime=0)
+        return self.respond(body, codec=codec)
+
+    def do_POST(self):
+        self.route(True)
+
+    @contextmanager
+    def _project_write(self, pid):
+        # Resolve and reserve atomically with project deletion. Never hold
+        # the store lock while waiting for a slot, saving a file or running Git.
+        store = self.server.store
+        with store.lock:
+            cwd = store.project_path(pid)
+            store.writing[pid] = store.writing.get(pid, 0) + 1
+        try:
+            with self.server.workspace_slots:
+                yield cwd
+            store.files_changed(pid)
+        finally:
+            with store.lock:
+                store.writing[pid] -= 1
+                if not store.writing[pid]:
+                    del store.writing[pid]
+
+    def _finish_rejected_post(self):
+        # Headers and body may arrive separately. Closing with unread data can
+        # reset the connection on Windows and discard the error we just sent.
+        lengths = self.headers.get_all("Content-Length", [])
+        if ("Transfer-Encoding" in self.headers or len(lengths) != 1
+                or not re.fullmatch(r"[0-9]{1,5}", lengths[0])):
+            return
+        remaining = int(lengths[0])
+        if not 0 < remaining <= 65536:
+            return
+        try:
+            self.wfile.flush()
+            self.connection.shutdown(socket.SHUT_WR)
+            deadline = time.monotonic() + 0.2
+            while remaining:
+                timeout = deadline - time.monotonic()
+                if timeout <= 0:
+                    break
+                self.connection.settimeout(timeout)
+                chunk = self.rfile.read1(remaining)
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass
+
+    def route(self, write):
+        unread = write
+        self._responding = False
+        device = None
+        try:
+            gate, store = self.server.gate, self.server.store
+            ip = self.client_address[0]
+            try:
+                device = gate.authorize(ip, self.headers, write=write)
+            except UnknownPeer:
+                if (write or self.path != "/api/connect" or not self.server.watch_enrollment
+                        or "Transfer-Encoding" in self.headers or self.headers.get_all("Content-Length", []) not in ([], ["0"])):
+                    raise
+                device = self.server.connect_enrolled(gate, ip, self.headers)
+            dest = urlsplit(self.path)
+            require(not dest.netloc and not dest.scheme and not self.headers.get("Transfer-Encoding"))
+            path = dest.path
+            q = parse_qs(dest.query, max_num_fields=5,
+                         keep_blank_values=path in ("/api/search", "/api/state", "/api/turns", "/api/outline",
+                                                    "/api/prompts", "/api/agents"))
+            if write:
+                lengths = self.headers.get_all("Content-Length", [])
+                require(len(lengths) == 1 and lengths[0].isdecimal() and
+                        0 < int(lengths[0]) <= LIMIT, "请求体过大或长度错误")
+                require(self.headers.get_content_type() == "application/json")
+                length = int(lengths[0])
+                if path == "/api/channels":
+                    require(self.path == path and length <= 1024)
+                body = self.rfile.read(length)
+                unread = False
+                require(len(body) == length, "请求体不完整，请重试")
+                if path == "/api/channels":
+                    req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
+                    return self.respond(self.server.channels.request(device, req))
+                if path == "/api/project/delete":
+                    require(self.path == path)
+                    req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
+                    require(isinstance(req, dict))
+                    return self.respond(store.delete_project(req, device))
+                req = json.loads(body.decode())
+                del body
+                require(isinstance(req, dict))
+                if path == "/api/login":
+                    require(not dest.query and not dest.fragment)
+                    return self.respond(self.server.login.request(device, req))
+                if path == "/api/personalization":
+                    require(self.path == path)
+                    return self.respond(store.save_personalization(req))
+                if path == "/api/agents/limit":
+                    require(self.path == path)
+                    return self.respond(store.save_agent_limit(req))
+                if path == "/api/export":
+                    pid = req.get("project")
+                    validate_request_id(pid)
+                    cwd = store.project_path(pid)
+                    with self.server.export_slot, self.server.workspace_slots:
+                        if req.get("action") == "preview":
+                            return self.respond(project_archive.preview(cwd))
+                        require(req.get("action") == "download", "未知导出操作")
+                        archive = project_archive.download(cwd, req.get("version"))
+                        return self.respond(archive, "application/zip", file=Path(cwd).name+".zip")
+                if path == "/api/projects":
+                    return self.respond({"id":store.project(req.get("name"))})
+                if path == "/api/project/pin":
+                    require(not dest.query and not dest.fragment)
+                    return self.respond({"ok":store.pin_project(req)})
+                if path == "/api/change":
+                    require(self.path == path)
+                    return self.respond(store.change(req, device))
+                if path == "/api/send":
+                    return self.respond({"id":store.send(req, device)})
+                if path == "/api/compact":
+                    require(not dest.query and not dest.fragment)
+                    return self.respond(store.compact(req, device))
+                if path == "/api/fork":
+                    return self.respond({"id":store.fork(req, device)})
+                if path == "/api/read":
+                    return self.respond({"ok":store.mark_activity(req)})
+                if path == "/api/git":
+                    pid = clean(req.get("project"), 32)
+                    require(pid and pid == req.get("project"))
+                    with self._project_write(pid) as cwd:
+                        result = gitops.apply(cwd, req)
+                    return self.respond(result)
+                if path == "/api/save":
+                    pid = clean(req.get("project"), 32)
+                    relative = req.get("path")
+                    require(isinstance(relative, str) and 0 < len(relative) <= 2048)
+                    require(isinstance(req.get("text"), str) and isinstance(req.get("version"), str))
+                    with self._project_write(pid) as cwd:
+                        saved = save_text(cwd,relative,req["version"],req["text"])
+                    return self.respond(saved)
+                if path == "/api/stop":
+                    store.stop(clean(req.get("id"), 32),clean(req.get("expectedTurn"),32) or None)
+                elif path == "/api/queue":
+                    updated = store.queued(req, device)
+                    if updated:
+                        return self.respond({"ok":True, "version":updated})
+                elif path == "/api/answer":
+                    store.answer(req, device)
+                elif path == "/api/chat":
+                    store.update(req)
+                else:
+                    return self.respond({"error":"未知操作"}, code=404)
+                return self.respond({"ok":True})
+            require(not self.headers.get('Content-Length') or self.headers['Content-Length']=="0")
+            if path == "/api/connect":
+                # Device enrollment can be checked before opening the user's workspace.
+                require(self.path == path)
+                return self.respond({"device": device, "api": API_VERSION})
+            if path == "/api/personalization":
+                require(self.path == path)
+                return self.respond(store.personalization())
+            if path == "/api/state":
+                options = {}
+                changes = self.headers.get_all("X-Jarvis-Changes", [])
+                if changes:
+                    require(changes == ["1"])
+                    options["changes"] = True
+                if "recent" in q or "focus" in q:
+                    require({"chat", "recent"} <= set(q) <= {"chat", "recent", "focus", "after"})
+                    require(all(len(v) == 1 for v in q.values()))
+                    require(re.fullmatch(r"[1-9][0-9]?", q["recent"][0]))
+                    options["recent"] = int(q["recent"][0])
+                    options["focus"] = q.get("focus", [None])[0]
+                data = store.snapshot(q.get("chat", [None])[0], after=q.get("after", [None])[0], **options)
+                return self.respond(dict(**data, token=gate.token(device), device=device, online=gate.online(),
+                                         channels=self.server.channels.status()), build=True)
+            if path == "/api/change-receipt":
+                receipt = re.fullmatch(r"/api/change-receipt\?id=([0-9a-f]{32})", self.path)
+                require(receipt is not None)
+                return self.respond(store.change_receipt(device, receipt[1]))
+            if path == "/api/prompts":
+                require(set(q) == {"chat", "last"} and all(len(v) == 1 for v in q.values()))
+                with self.server.workspace_slots:
+                    page = store.read_prompts(q["chat"][0], q["last"][0])
+                return self.respond(page)
+            if path in ("/api/turns", "/api/outline"):
+                scan = "scan" in q
+                if scan:
+                    require(path == "/api/turns" and q["scan"] == ["1"])
+                require(set(q) - {"scan"} == {"chat", "first", "last"} and all(len(v) == 1 for v in q.values()))
+                args = q["chat"][0], q["first"][0], q["last"][0]
+                if scan:
+                    return self.scan_turns(*args)
+                return self.respond(store.read_turns(*args, outline=path == "/api/outline"))
+            if path == "/api/watch":
+                rev = store.wait(int(q.get("rev", ["-1"])[0]))
+                return self.respond(dict(rev=rev, online=gate.online(), channels=self.server.channels.status()), build=True)
+            if path == "/api/agents":
+                require(not dest.fragment)
+                if q:
+                    require(set(q) == {"chat", "id"} and all(len(v) == 1 for v in q.values()))
+                    return self.respond(store.read_agents(q["chat"][0], q["id"][0]))
+                return self.respond(store.read_agents())
+            if path == "/api/receipt":
+                return self.respond({"id":store.receipt(device, q.get("id", [""])[0])})
+            if path == "/api/login":
+                require(not dest.query and not dest.fragment)
+                return self.respond(self.server.login.status(device))
+            if path == "/api/profile":
+                return self.respond(self.server.profile())
+            if path == "/api/limits":
+                return self.respond(self.server.limits())
+            if path == "/api/search":
+                with self.server.workspace_slots:
+                    if "view" in q or "cursor" in q or "project" in q:
+                        result = search_messages(store, q)
+                    else:
+                        result = {"matches": search_history(store, q.get("q", [""])[0],
+                                                            q.get("archived", ["0"])[0] == "1")}
+                return self.respond(result)
+            if path in ("/api/review", "/api/suggest", "/api/artifact", "/api/inventory", "/api/find",
+                        "/api/git", "/api/history"):
+                cwd = store.project_path(clean(q.get("project",[""])[0],32))
+                with self.server.workspace_slots:
+                    if path == "/api/git":
+                        return self.respond(gitops.describe(cwd))
+                    if path == "/api/history":
+                        return self.respond(history(cwd, q.get("commit", [""])[0]))
+                    if path == "/api/inventory":
+                        return self.respond(inventory(cwd))
+                    if path == "/api/find":
+                        return self.respond(search_files(cwd,q.get("q",[""])[0],q.get("case",["0"])[0]=="1"))
+                    if path == "/api/review":
+                        return self.respond(review(cwd))
+                    if path == "/api/suggest":
+                        return self.respond({"files":suggest(cwd,clean(q.get("q",[""])[0],180))})
+                    relative = q.get("path", [""])[0]
+                    require(0 < len(relative) <= 2048)
+                    content = read_artifact(cwd,relative)
+                version = hashlib.sha256(content).hexdigest()
+                if self.headers.get("If-None-Match") == '"'+version+'"':
+                    return self.respond(b"",code=304,version=version)
+                return self.respond(content,"application/octet-stream",file=Path(relative).name,version=version)
+            found = re.fullmatch(r"/api/(files|queued-files)/([a-f0-9]{32})/([0-7])", path)
+            if found:
+                chat = None
+                if found[1] == "queued-files":
+                    require(re.fullmatch(r"chat=[a-f0-9]{32}", dest.query))
+                    chat = q["chat"][0]
+                with self.server.workspace_slots:
+                    p, content, version = store.read_attachment(found[2], int(found[3]), queued_chat=chat)
+                if self.headers.get("If-None-Match") == '"'+version+'"':
+                    return self.respond(b"", code=304, version=version)
+                return self.respond(content, "application/octet-stream", file=p.name, version=version)
+            self.respond({"error":"找不到内容"},code=404)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
+        except TimeoutError:
+            self.close_connection = True
+            # A timed-out operation still owes the caller a response. Never
+            # start a second response after a timeout on the socket itself.
+            if not unread and not self._responding:
+                self.respond({"error":"服务暂不可用，请稍后重试"}, code=503)
+        except _AccountUnavailable:
+            self.close_connection = True
+            self.respond({"error":"暂时无法确认 Codex 登录状态，请稍后重新检查。"}, code=503)
+        except PermissionError:
+            self.close_connection = True
+            # Only the enrollment gate can revoke the desktop's session.
+            # A local file or service may be unavailable after that check.
+            if device is None:
+                self.respond({"error":"设备未授权或连接已更新，请重新连接"}, code=403)
+            else:
+                logging.error("Request failed: local permission denied")
+                self.respond({"error":"服务暂不可用，请稍后重试"}, code=503)
+        except (UnicodeError, json.JSONDecodeError, RecursionError):
+            self.close_connection = True
+            self.respond({"error":"无法解析请求"},code=400)
+        except (gitops.GitConflict, ChangeConflict, CompactConflict, project_archive.ArchiveConflict) as exc:
+            self.close_connection = True
+            self.respond({"error":str(exc)},code=409)
+        except EditConflict:
+            self.close_connection = True
+            self.respond({"error":"文件已由其他设备或任务修改，请对比最新版本后再保存"},code=409)
+        except ValueError as exc:
+            self.close_connection = True
+            self.respond({"error":str(exc)[:140]},code=400)
+        except Exception as exc:
+            self.close_connection = True
+            logging.error("Request failed: %s", type(exc).__name__)
+            self.respond({"error":"服务暂不可用，请稍后重试"},code=503)
+        finally:
+            if unread and self.close_connection:
+                self._finish_rejected_post()
+
+
+def main():
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--config", type=Path, required=True, help="已登记私网设备的服务器配置文件")
+    parser.add_argument("--root", type=Path, default=Path.home()/".local/share/jarvis")
+    parser.add_argument("--watch-enrollment", action="store_true", help="允许新登记的设备连接时自动生效")
+    args = parser.parse_args()
+    os.umask(0o077)
+    if args.watch_enrollment:
+        if sys.platform != "linux":
+            parser.error("自动加载设备登记仅适用于 Linux 服务器。")
+        config = setup.checked(json.loads(setup.read_config(args.config), object_pairs_hook=_unique_fields))
+    else:
+        config = json.loads(args.config.read_text(encoding="utf-8"))
+    with Server(config, args.root, watch_enrollment=args.config if args.watch_enrollment else None) as httpd:
+        # Daemon workers may still write after server_close. Leave the CLI's
+        # non-inheritable lock descriptor open until this process exits.
+        httpd._lease.pop_all()
+        if sys.platform == "linux":
+            from .channels.service import start
+            httpd.channels = httpd.store.channel_enrollment = Enrollment(args.config.parent.absolute(), httpd.store.root)
+            httpd._cleanup.callback(start(httpd.store, args.config.parent, args.root))
+            httpd._cleanup.callback(httpd.channels.close)
+        httpd.serve_forever()

@@ -1,0 +1,584 @@
+"""Project file tabs, path navigation and literal content search."""
+from __future__ import annotations
+
+import json
+import re
+from collections import defaultdict
+from dataclasses import dataclass
+
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QHBoxLayout, QLabel, QMenu, QMessageBox, QSizePolicy,
+    QStackedLayout, QTabBar, QTabWidget, QTreeWidget, QTreeWidgetItem,
+    QVBoxLayout, QWidget,
+)
+
+from ..i18n import bind, labeled, tr
+from ..design import icon, tool
+from . import SearchField
+from .editor import Editor, _raw
+
+
+_POSITION = re.compile(r":([1-9]\d{0,8})(?:[-–]([1-9]\d{0,8}))?$")
+_ROLE = Qt.ItemDataRole.UserRole
+
+
+@dataclass(frozen=True)
+class _SearchHit:
+    project: str
+    line: int
+    column: int
+    snippet: str
+
+    def active(self, w):
+        return w.s.pid == self.project
+
+    def locate(self, editor):
+        block = editor.code.document().findBlockByNumber(self.line - 1)
+        if not block.isValid():
+            return False
+        text = block.text()
+        # Recreate catalog._snippet at the original one-based code-point column.
+        if len(text) > 260:
+            lo = min(max(0, self.column - 1 - 48), len(text) - 258)
+            hi = lo + 258
+            text = ("…" if lo else "") + text[lo:hi] + ("…" if hi < len(text) else "")
+        if text != self.snippet:
+            return False
+        editor.code.select_lines(self.line)
+        editor.code.centerCursor()
+        return True
+
+
+def _rank(path, query):
+    key = path.casefold()
+    name = key.rsplit("/", 1)[-1]
+    return (key != query, name != query, not name.startswith(query),
+            query not in name, not key.startswith(query), key)
+
+
+class _ProjectFiles(QWidget):
+    """Keep tabs and outstanding reads bound to their original project."""
+
+    def __init__(self, w, pid):
+        super().__init__()
+        self.w, self.pid = w, pid
+        self._unscoped = w.s.project().get("unscoped") is True
+        self.revision = None
+        self.docs = {}
+        self._stale_tabs = set()
+        self._paths = None
+        self._limited = False
+        self._folders = {}
+        self._expanded = set()
+        self._inventory_id = self._search_id = 0
+        self._pending = self._ime = self._deferred = False
+        self._last_query = ["", ""]
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._find)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.tabs = QTabWidget()
+        self.tabs.setStyleSheet("QTabBar::tab { min-width: 82px; max-width: 180px; }")
+        self.tabs.setElideMode(Qt.TextElideMode.ElideMiddle)
+        self.tabs.setUsesScrollButtons(True)
+        self.tabs.tabCloseRequested.connect(self._close_tab)
+        self.tabs.currentChanged.connect(self._check_tab)
+        self.tabs.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        layout.addWidget(self.tabs)
+
+        home = QWidget()
+        self.tabs.addTab(home, icon("folder", 16), tr("文件树"))
+        self.home_button = tool("folder", tr("返回文件列表"), lambda: self.tabs.setCurrentIndex(0))
+        self.home_button.setFixedSize(22, 22)
+        self.home_button.setIconSize(QSize(16, 16))
+        self.tabs.setCornerWidget(self.home_button)
+        self.home_button.hide()
+        box = QVBoxLayout(home)
+        box.setContentsMargins(10, 8, 10, 8)
+        bar = QHBoxLayout()
+        bar.setSpacing(2)
+        self.query = SearchField()
+        self.query.setMinimumWidth(48)
+        self.query.installEventFilter(self)
+        self.query.textChanged.connect(self._filter)
+        self.query.returnPressed.connect(self._enter)
+        self.search = tool("search", tr("切换文件名与文件内容搜索"), None)
+        self.search.setCheckable(True)
+        self.search.toggled.connect(self._switch)
+        self.case = tool("code", tr("区分大小写"), None)
+        self.case.setText("Aa")
+        self.case.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.case.setCheckable(True)
+        self.case.toggled.connect(self._filter)
+        bar.addWidget(self.query, 1)
+        bar.addWidget(self.search)
+        bar.addWidget(self.case)
+        bar.addWidget(tool("refresh", tr("刷新文件") if self._unscoped else tr("刷新项目文件"), self.reload))
+        box.addLayout(bar)
+
+        self.tree = QTreeWidget()
+        self.tree.setAccessibleName(tr("文件") if self._unscoped else tr("项目文件"))
+        self.tree.setHeaderHidden(True)
+        self.tree.setProperty("wrapItemTips", True)
+        self.tree.setUniformRowHeights(True)
+        self.tree.setIndentation(14)
+        self.tree.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.tree.setExpandsOnDoubleClick(False)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._menu)
+        self.tree.itemClicked.connect(self._choose)
+        self.tree.itemExpanded.connect(self._expand)
+        self.tree.itemCollapsed.connect(self._collapse)
+        self.tree.installEventFilter(self)
+        box.addWidget(self.tree, 1)
+
+        footer = QHBoxLayout()
+        self.status = QLabel()
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        self.status.setProperty("muted", True)
+        self.status.setWordWrap(True)
+        self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        footer.addWidget(self.status, 1)
+        if not self._unscoped:
+            footer.addWidget(tool("download", tr("导出项目"), lambda: w.run("export")))
+        box.addLayout(footer)
+        self._switch(False)
+
+    def active(self):
+        return self.w.s.pid == self.pid
+
+    def edits(self):
+        for path, doc in self.docs.items():
+            if doc._modified() or doc.code.composing or doc._saving:
+                yield path, doc.code
+            if doc.note.composing or not doc.note.document().isEmpty():
+                yield tr("{} · 行评论", path), doc.note
+
+    def dispose(self):
+        self._timer.stop()
+        self._inventory_id += 1
+        self._search_id += 1
+        for doc in self.docs.values():
+            doc.dispose()
+        # Let a nested exec() unwind before its editor is destroyed.
+        for dialog in self.findChildren(QDialog):
+            if dialog.isVisible():
+                dialog.reject()
+
+    def browse(self, mode=""):
+        self.tabs.setCurrentIndex(0)
+        self.search.setChecked(mode == "search")
+        if not mode or mode == "tree":
+            self.query.clear()
+        self.query.setFocus()
+        self.query.selectAll()
+
+    def _switch(self, search):
+        self._last_query[int(not search)] = self.query.text()
+        self.case.setVisible(search)
+        label = tr("搜索文件内容") if self._unscoped else tr("搜索项目内容")
+        if not search:
+            label = tr("查找文件或路径，可加 :行号")
+        self.query.setPlaceholderText(label)
+        self.query.setAccessibleName(label)
+        self.query.blockSignals(True)
+        self.query.setMaxLength(160 if search else 2068)
+        self.query.setText(self._last_query[int(search)])
+        self.query.blockSignals(False)
+        self._filter()
+
+    def reload(self):
+        if not self.active() or not self.w.s.online:
+            bind(self.status, 'text', "连接恢复后可刷新文件")
+            return
+        self._inventory_id += 1
+        ticket = self._inventory_id
+        bind(self.status, 'text', "正在加载文件…")
+
+        def ready(data):
+            if ticket != self._inventory_id:
+                return
+            self._paths = [entry["path"] for entry in data["files"]]
+            self._limited = data["truncated"]
+            folders = defaultdict(dict)
+            for path in self._paths:
+                parent = ""
+                for component in path.split("/"):
+                    full = parent + "/" + component if parent else component
+                    folders[parent][component] = full
+                    parent = full
+            self._folders = folders
+            self._expanded.intersection_update(folders)
+            self._filter()
+
+        def failed(message):
+            if ticket == self._inventory_id:
+                self.revision = None
+                self.status.setText(message)
+
+        self.w.s.api.get("inventory", {"project": self.pid}, ready, failed)
+        # A project change may affect every tab. Re-read only the foreground
+        # file now, so a large tab set cannot exhaust the connection pool.
+        self._stale_tabs.update(self.docs.values())
+        self._check_tab()
+
+    def _check_tab(self):
+        doc = self.tabs.currentWidget()
+        if doc in self._stale_tabs:
+            self._stale_tabs.remove(doc)
+            doc.check_external()
+
+    def _filter(self):
+        self._timer.stop()
+        self._search_id += 1
+        self._pending = self._deferred = False
+        value = self.query.text()
+        if not self.search.isChecked() or not value.strip():
+            self._list(value if not self.search.isChecked() else "")
+            return
+        self.tree.clear()
+        bind(self.status, 'text', "正在搜索…")
+        self._pending = True
+        self._timer.start(250)
+
+    def _find(self):
+        if not self.active():
+            self._deferred = True
+            return
+        if not self.w.s.online:
+            bind(self.status, 'text', "连接恢复后可搜索内容")
+            self._pending = False
+            self._deferred = True
+            return
+        ticket = self._search_id
+
+        def ready(data):
+            if self._search_id != ticket:
+                return
+            self._pending = False
+            files = {}
+            for hit in data["hits"]:
+                path, line = hit["path"], hit["line"]
+                if path not in files:
+                    files[path] = self._add(self.tree, path, path, folder=True)
+                item = self._add(files[path], f"{line}    {hit['snippet'].strip()}", path, line, line)
+                item.setData(0, _ROLE + 1, _SearchHit(self.pid, line, hit.get("column", 1), hit["snippet"]))
+            self.tree.expandAll()
+            if files:
+                self.tree.setCurrentItem(next(iter(files.values())).child(0))
+            suffix = tr(" · 仅显示部分结果") if data["truncated"] else ""
+            self.status.setText(tr("{} 个文件 · {} 处匹配", len(files), len(data['hits'])) + suffix)
+
+        def failed(message):
+            if self._search_id == ticket:
+                self._pending = False
+                self.status.setText(message)
+
+        query = dict(project=self.pid, q=self.query.text(), case=int(self.case.isChecked()))
+        self.w.s.api.get("find", query, ready, failed)
+
+    def _add(self, parent, label, path, start=None, end=None, folder=False):
+        item = QTreeWidgetItem(parent, [label])
+        item.setData(0, _ROLE, (path, start, end, folder))
+        item.setToolTip(0, path)
+        item.setIcon(0, icon("folder" if folder else "paper", 16, "muted"))
+        return item
+
+    def _children(self, parent, key):
+        children = self._folders.get(key, {})
+        for name, path in sorted(children.items(), key=lambda p: (p[1] not in self._folders, p[0].casefold())):
+            folder = path in self._folders
+            node = self._add(parent, name, path, folder=folder)
+            if folder:
+                node.setChildIndicatorPolicy(QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator)
+                if path in self._expanded:
+                    node.setExpanded(True)
+
+    def _expand(self, node):
+        path = node.data(0, _ROLE)[0]
+        if path in self._folders:
+            self._expanded.add(path)
+            if not node.childCount():
+                self._children(node, path)
+
+    def _collapse(self, node):
+        self._expanded.discard(node.data(0, _ROLE)[0])
+
+    def _list(self, query):
+        if self._paths is None:
+            self.tree.clear()
+            if self.w.s.online:
+                bind(self.status, 'text', "正在加载文件…")
+            else:
+                bind(self.status, 'text', "连接恢复后可刷新文件")
+            return
+        scroll = self.tree.verticalScrollBar().value()
+        self.tree.clear()
+        self.tree.setUpdatesEnabled(False)
+        suffix = tr(" · 列表不完整") if self._limited else ""
+        try:
+            if not query.strip():
+                self._children(self.tree, "")
+                self.status.setText(tr("{} 个文件", len(self._paths)) + suffix)
+                self.tree.verticalScrollBar().setValue(scroll)
+                return
+            query = query.strip().replace("\\", "/")
+            pos = _POSITION.search(query)
+            start = end = None
+            if pos:
+                start = int(pos[1])
+                end = int(pos[2]) if pos[2] else start
+                query = query[:pos.start()]
+            key = query.casefold()
+            paths = sorted((p for p in self._paths if key in p.casefold()), key=lambda p: _rank(p, key))
+            for path in paths[:300]:
+                self._add(self.tree, path, path, start, end)
+            if paths:
+                self.tree.setCurrentItem(self.tree.topLevelItem(0))
+            if len(paths) > 300:
+                suffix = tr(" · 显示前 300 个") + suffix
+            self.status.setText(tr("{} 个匹配文件", len(paths)) + suffix)
+        finally:
+            self.tree.setUpdatesEnabled(True)
+
+    def _menu(self, position):
+        item = self.tree.itemAt(position)
+        if not item:
+            return
+        path, start, end, folder = item.data(0, _ROLE)
+        expected = item.data(0, _ROLE + 1)
+        s = self.w.s
+        target = s.cid, s.navigation, s.connection_epoch
+        menu = QMenu()
+        show = add = None
+        if not folder or path not in self._folders:
+            show = menu.addAction(tr("打开文件"))
+            add = menu.addAction(tr("引用文件路径"))
+        copy = menu.addAction(tr("复制路径"))
+        action = menu.exec(self.tree.viewport().mapToGlobal(position))
+        if action is None or not self.active():
+            return
+        if action == copy:
+            QApplication.clipboard().setText(path)
+        elif action == show:
+            self.open(path, start, end, expected)
+        elif action == add and not s.loading and target == (s.cid, s.navigation, s.connection_epoch):
+            self.w.compose.append_text("@" + json.dumps(path, ensure_ascii=False) + " ")
+
+    def _enter(self):
+        if not self._pending and not self._ime:
+            self._choose(self.tree.currentItem() or self.tree.topLevelItem(0))
+
+    def _choose(self, node):
+        if node is None or not self.active():
+            return
+        path, start, end, folder = node.data(0, _ROLE)
+        if folder:
+            node.setExpanded(not node.isExpanded())
+        else:
+            self.open(path, start, end, node.data(0, _ROLE + 1))
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.InputMethod:
+            self._ime = bool(event.preeditString())
+        elif event.type() == QEvent.Type.FocusOut and obj is self.query:
+            self._ime = False
+        if event.type() == QEvent.Type.KeyPress and not self._ime:
+            key = event.key()
+            if obj is self.tree and key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self._enter()
+                return True
+            if obj is self.query and key == Qt.Key.Key_Down:
+                if self.tree.topLevelItemCount():
+                    self.tree.setFocus()
+                    self.tree.setCurrentItem(self.tree.currentItem() or self.tree.topLevelItem(0))
+                return True
+            if obj is self.tree and key == Qt.Key.Key_Escape and self.query.text():
+                self.query.setFocus()
+                self.query.selectAll()
+                return True
+        return super().eventFilter(obj, event)
+
+    def open(self, path, start=None, end=None, expected=None):
+        if not path or not self.active():
+            return
+        doc = self.docs.get(path)
+        if doc is None:
+            doc = Editor(self.w, self.pid, path)
+            self.docs[path] = doc
+            doc.changed.connect(lambda: self._title(path))
+            index = self.tabs.addTab(doc, "")
+            close = tool("x", tr("关闭文件"), lambda: self._close_tab(self.tabs.indexOf(doc)))
+            close.setFixedSize(20, 20)
+            close.setIconSize(QSize(13, 13))
+            self.tabs.tabBar().setTabButton(index, QTabBar.ButtonPosition.RightSide, close)
+            self.home_button.show()
+            self.tabs.setTabToolTip(index, path)
+            self._retitle(path)
+        self.tabs.setCurrentWidget(doc)
+        doc.load(start, end, expected)
+
+    def _title(self, path):
+        doc = self.docs.get(path)
+        if doc:
+            index = self.tabs.indexOf(doc)
+            label = self.tabs.tabBar().tabData(index) or path.replace("&", "&&")
+            self.tabs.setTabText(index, ("● " if doc.dirty() else "") + label)
+
+    def _retitle(self, path):
+        name = path.rsplit("/", 1)[-1]
+        matches = [p for p in self.docs if p.rsplit("/", 1)[-1] == name]
+        for key in matches:
+            parts = key.split("/")
+            n = 1
+            while n < len(parts) and any(
+                    p != key and p.split("/")[-n:] == parts[-n:] for p in matches):
+                n += 1
+            title = "/".join(parts[-n:]).replace("&", "&&")
+            self.tabs.tabBar().setTabData(self.tabs.indexOf(self.docs[key]), title)
+            self._title(key)
+
+    def _close_tab(self, index):
+        if index <= 0:
+            return
+        doc = self.tabs.widget(index)
+        if not doc or not doc.can_close():
+            return
+        doc.dispose()
+        self._stale_tabs.discard(doc)
+        self.tabs.removeTab(index)
+        path = next(p for p, d in self.docs.items() if d is doc)
+        self.docs.pop(path)
+        self._retitle(path)
+        self.home_button.setVisible(bool(self.docs))
+        doc.deleteLater()
+
+
+class Files(QWidget):
+    def __init__(self, w):
+        super().__init__()
+        self.w = w
+        self._views = {}
+        self._unclaimed = []
+        self._prompt = None
+        self.pane = None
+        self._stack = QStackedLayout(self)
+        self._empty = labeled(QLabel, "选择或新建项目后即可查看文件")
+        self._empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty.setWordWrap(True)
+        self._empty.setProperty("muted", True)
+        self._stack.addWidget(self._empty)
+        w.s.projects_removed.connect(self._projects_removed)
+
+    def has_edits(self, pid):
+        pane = self._views.get(pid)
+        return bool(pane and any(pane.edits()))
+
+    def _projects_removed(self, projects, _chats):
+        for pid in projects:
+            pane = self._views.pop(pid, None)
+            if not pane:
+                continue
+            for label, edit in pane.edits():
+                self.keep_removed_edit(label, edit)
+            pane.dispose()
+            if self.pane is pane:
+                self.pane = None
+                self._stack.setCurrentWidget(self._empty)
+            self._stack.removeWidget(pane)
+            pane.deleteLater()
+
+    def keep_removed_edit(self, label, edit):
+        """Retain only local text, with no link to a new project or file."""
+        if edit.composing and edit.hasFocus():
+            QApplication.inputMethod().commit()
+        text = _raw(edit)
+        if edit.composing:
+            cursor = edit.textCursor()
+            pending = cursor.block().layout().preeditAreaText()
+            cursor.movePosition(cursor.MoveOperation.Start, cursor.MoveMode.KeepAnchor)
+            pos = len(cursor.selectedText())
+            text = text[:pos] + pending + text[pos:]
+        self._unclaimed.append((label, text))
+        QTimer.singleShot(0, self, self._recover)
+
+    def _recover(self):
+        if not self._unclaimed or self._prompt or getattr(self.w, "_locked", False):
+            return
+        label, text = self._unclaimed[0]
+        box = self._prompt = QMessageBox(self.w)
+        bind(box, 'windowTitle', "项目已删除")
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(tr("{}\n原项目已删除。这份未保存的内容仅保留在本机，退出前请复制。", label))
+        box.setDetailedText(text)
+        copy = box.addButton(tr("复制并关闭"), QMessageBox.ButtonRole.AcceptRole)
+        discard = box.addButton(tr("放弃修改"), QMessageBox.ButtonRole.DestructiveRole)
+        later = box.addButton(tr("稍后处理"), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(later)
+        box.setEscapeButton(later)
+
+        def finish():
+            choice = box.clickedButton()
+            self._prompt = None
+            box.deleteLater()
+            if choice in (copy, discard):
+                if choice is copy:
+                    QApplication.clipboard().setText(text)
+                self._unclaimed.pop(0)
+                QTimer.singleShot(0, self, self._recover)
+
+        box.finished.connect(finish)
+        box.open()
+
+    def refresh(self):
+        pid = self.w.s.pid
+        if not pid:
+            self.pane = None
+            self._stack.setCurrentWidget(self._empty)
+            return
+        if pid not in self._views:
+            self._views[pid] = _ProjectFiles(self.w, pid)
+            self._stack.addWidget(self._views[pid])
+        self.pane = self._views[pid]
+        self._stack.setCurrentWidget(self.pane)
+        revision = self.w.s.project().get("fileRevision", 0)
+        if self.pane.revision != revision and self.w.s.online:
+            self.pane.revision = revision
+            self.pane.reload()
+        elif self.pane._deferred and self.w.s.online:
+            self.pane._filter()
+
+    def activate(self, path=None, start=None, end=None, expected=None):
+        self._recover()
+        self.refresh()
+        if self.pane:
+            if path:
+                self.pane.open(path, start, end, expected)
+            elif start:
+                self.pane.browse(start)
+
+    def _current(self):
+        if self.pane and self.pane.active() and self.pane.tabs.currentIndex() > 0:
+            return self.pane.tabs.currentWidget()
+        return None
+
+    def save_current(self):
+        doc = self._current()
+        return bool(doc and doc.save_current())
+
+    def find_in_panel(self):
+        doc = self._current()
+        if doc:
+            return doc.find_in_panel()
+        self.activate(None, "search")
+        return bool(self.pane)
+
+    def can_close(self):
+        if self._unclaimed:
+            self._recover()
+            return False
+        closed = all(doc.can_close() for pane in list(self._views.values()) for doc in list(pane.docs.values()))
+        return closed and not self._unclaimed
