@@ -19,6 +19,8 @@ from .values import require, validate_request_id
 
 _PEERS = ("mac", "windows")
 _WAIT = 45
+# A visible prompt checks in every 1.7 seconds. Tolerate two missed checks.
+_OFFER_LEASE = 6
 
 
 class _Closed(Exception):
@@ -79,12 +81,12 @@ class _Peer:
 
 class _Call:
     def __init__(self, viewer, target, control):
-        self.id = secrets.token_hex(16)
+        self.id = None
+        self.reoffer_at = 0.
         self.viewer = viewer
         self.target = target
         self.control = control
         self.host = None
-        self.offered = False
         self.deadline = time.monotonic() + _WAIT
         self.ready = threading.Event()
         self.stop = threading.Event()
@@ -165,8 +167,8 @@ class _Call:
             if self.stop.is_set():
                 return
             remaining = self.deadline - time.monotonic()
-            if remaining <= 0 or not self.offered and remaining < _WAIT - 9:
-                raise _Closed("timeout" if self.offered else "offline")
+            if remaining <= 0 or (self.id is None and remaining < _WAIT - 9):
+                raise _Closed("timeout" if self.id else "offline")
             packet, _ = viewer.read(0.15)
             _allowed(packet is None)
         if self.stop.is_set():
@@ -208,6 +210,31 @@ class DesktopHub:
         return (c and c.target == device and c.host is None and not c.stop.is_set()
                 and time.monotonic() < c.deadline)
 
+    def _listen(self, device, deadline):
+        # A restarted client can leave an old long poll behind. Issuing its
+        # HTTP response does not mean a prompt was displayed. Wait for a
+        # check or a decision before offering again to this same device.
+        while not self.closed:
+            now = time.monotonic()
+            wait = deadline - now
+            if wait <= 0:
+                break
+            if self._pending(device):
+                call = self.call
+                if now >= call.reoffer_at:
+                    remaining = int(call.deadline - now)
+                    if remaining < 1:
+                        break
+                    # Invalidate any delayed decision from the old prompt.
+                    # The caller's original deadline and requested mode stand.
+                    call.id = secrets.token_hex(16)
+                    call.reoffer_at = now + _OFFER_LEASE
+                    return {"id": call.id, "from": call.viewer.device,
+                            "control": call.control, "remaining": remaining}
+                wait = min(wait, call.reoffer_at - now)
+            self.changed.wait(wait)
+        return {}
+
     def request(self, device, req):
         require(device in _PEERS and isinstance(req, dict))
         if req == {"action": "status"}:
@@ -218,8 +245,10 @@ class DesktopHub:
             if req.get("action") in ("check", "decline"):
                 require(len(req) == 2)
                 validate_request_id(req.get("id"))
-                current = bool(self._pending(device) and self.call.id == req["id"] and self.call.offered)
+                current = bool(self._pending(device) and self.call.id == req["id"])
                 if req["action"] == "check":
+                    if current:
+                        self.call.reoffer_at = time.monotonic() + _OFFER_LEASE
                     return {"pending": current}
                 if current:
                     self.call.finish("declined")
@@ -231,13 +260,7 @@ class DesktopHub:
             self.listeners.add(device)
             self.seen[device] = time.monotonic()
             try:
-                self.changed.wait_for(lambda: self.closed or (
-                    self._pending(device) and not self.call.offered), timeout=20)
-                if not self.closed and self._pending(device) and not self.call.offered:
-                    self.call.offered = True
-                    return {"id": self.call.id, "from": self.call.viewer.device, "control": self.call.control,
-                            "remaining": max(0, int(self.call.deadline - time.monotonic()))}
-                return {}
+                return self._listen(device, self.seen[device] + 20)
             finally:
                 self.listeners.discard(device)
 
@@ -255,8 +278,7 @@ class DesktopHub:
             else:
                 _allowed(req.get("role") == "host")
                 validate_request_id(req.get("id"))
-                if (not self._pending(peer.device) or not self.call.offered
-                        or self.call.id != req["id"]):
+                if not self._pending(peer.device) or self.call.id != req["id"]:
                     raise _Closed("superseded")
                 _allowed(self.call.control or not req["control"])
                 self.call.control = req["control"]
