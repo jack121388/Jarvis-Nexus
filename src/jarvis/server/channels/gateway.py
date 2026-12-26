@@ -16,6 +16,7 @@ _HELP = ("直接发文字开始工作，后续消息会在同一对话里依次�
          "/状态 查看进度\n/停止 停止当前任务并取消排队\n/结果 取回最近一次答复\n"
          "/新对话 开启新对话\n/帮助 查看这些命令")
 _COMMANDS = {"/帮助", "/状态", "/停止", "/结果", "/新对话"}
+_QUESTION_BLOCKED = 2  # Internal reply only. Never store the attempted answer.
 
 
 def identity(*parts):
@@ -84,13 +85,16 @@ class Gateway:
             CREATE TABLE IF NOT EXISTS seen(rid TEXT PRIMARY KEY, received INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS pending(
                 rid TEXT PRIMARY KEY, body TEXT, command INTEGER, hook TEXT, expires INTEGER,
-                chat TEXT, turn TEXT, notified INTEGER DEFAULT 0, detached INTEGER DEFAULT 0,
+                chat TEXT, turn TEXT, notified INTEGER DEFAULT 0, question_ids TEXT, detached INTEGER DEFAULT 0,
                 stop_requested INTEGER NOT NULL DEFAULT 0, receipt_pending INTEGER NOT NULL DEFAULT 0);
         """)
-        if not any(row["name"] == "stop_requested" for row in db.execute("PRAGMA table_info(pending)")):
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(pending)")}
+        if "question_ids" not in columns:
+            db.execute("ALTER TABLE pending ADD COLUMN question_ids TEXT")
+        if "stop_requested" not in columns:
             db.execute("ALTER TABLE pending ADD COLUMN stop_requested INTEGER NOT NULL DEFAULT 0")
         # Existing tasks must never acquire a new receipt on upgrade.
-        if not any(row["name"] == "receipt_pending" for row in db.execute("PRAGMA table_info(pending)")):
+        if "receipt_pending" not in columns:
             db.execute("ALTER TABLE pending ADD COLUMN receipt_pending INTEGER NOT NULL DEFAULT 0")
         polling = self.channel == "weixin"
         if polling:
@@ -137,6 +141,17 @@ class Gateway:
             if self.db.execute("SELECT 1 FROM pending WHERE command=1 AND body IS NULL").fetchone():
                 return False
             command, text = True, None
+        if not command and count:
+            # A phone reply cannot answer a desktop question. Classify it at
+            # arrival, before the desktop answer can turn it into a later job.
+            active = self.db.execute("""
+                SELECT chat,turn FROM pending WHERE chat IS NOT NULL AND NOT detached
+                AND NOT stop_requested AND NOT EXISTS (
+                    SELECT 1 FROM pending WHERE body IN ('/停止','/新对话')
+                ) LIMIT 1
+            """).fetchone()
+            if active and self.session.notice(*active):
+                command, text = _QUESTION_BLOCKED, None
         self.db.execute("INSERT INTO pending(rid,body,command,hook,expires,receipt_pending) VALUES(?,?,?,?,?,?)",
                         (rid, text.strip() if command and text else text, command, hook, expires, not command))
         return True
@@ -161,6 +176,8 @@ class Gateway:
                 self.peer = peer
         if bind:
             set_peer(self.store, self.channel, peer, stop=self.stop)
+        elif text.strip() == "/停止":
+            self._interrupt()
         self.report("paired" if bind else "received")
         self.receipts.set()
         self.wake.set()
@@ -174,27 +191,49 @@ class Gateway:
             return True
         now = int(time.time())
         accepted = 0
+        interrupt = False
         with self.lock, self.db as db:
             if rows:
                 count = db.execute("SELECT count(*) FROM pending").fetchone()[0]
                 db.execute("DELETE FROM seen WHERE received<?", (now - 86400,))
                 for row in rows:
-                    accepted += self._enqueue(*row, now, count + accepted)
+                    if self._enqueue(*row, now, count + accepted):
+                        accepted += 1
+                        interrupt = interrupt or row[1].strip() == "/停止"
             db.execute("INSERT OR REPLACE INTO progress(id,cursor) VALUES(1,?)", (cursor,))
             db.commit()
             self.cursor = cursor
         if accepted:
+            if interrupt:
+                self._interrupt()
             for _ in range(accepted):
                 self.report("received")
             self.receipts.set()
             self.wake.set()
         return True
 
+    def _interrupt(self):
+        # A slow outbound request must not delay cancellation. The durable stop
+        # remains in the queue for cleanup and confirmation by the normal worker.
+        try:
+            with self.lock:
+                row = self.db.execute("""
+                    SELECT chat,turn FROM pending p WHERE chat IS NOT NULL AND NOT detached
+                    AND EXISTS (SELECT 1 FROM pending WHERE body='/停止' AND rowid > p.rowid)
+                    LIMIT 1
+                """).fetchone()
+            if row:
+                self.session.stop(self.peer, expected=tuple(row))
+        except sqlite3.Error:
+            self.report("storage_error")
+
     def _claim_receipt(self):
         with self.lock, self.db as db:
             row = db.execute("""
                 SELECT rid,hook,expires FROM pending p WHERE receipt_pending AND NOT EXISTS (
                     SELECT 1 FROM pending WHERE body='/停止' AND rowid > p.rowid AND NOT p.detached
+                ) AND NOT EXISTS (
+                    SELECT 1 FROM pending WHERE body='/新对话' AND rowid < p.rowid
                 ) ORDER BY rowid LIMIT 1
             """).fetchone()
             if row:
@@ -245,8 +284,15 @@ class Gateway:
                 ORDER BY CASE WHEN body='/停止' THEN 0 ELSE 1 END,rowid LIMIT 1
             """).fetchone()
 
+    def _waiting_before(self, row):
+        with self.lock:
+            return self.db.execute("SELECT 1 FROM pending WHERE rowid<? AND chat IS NULL AND command=0",
+                                   (row["rowid"],)).fetchone() is not None
+
     def _control(self, row):
         command = row["body"]
+        if row["command"] == _QUESTION_BLOCKED:
+            return "这条消息未执行，也未排队。请在 Jarvis 桌面端回答问题。要开始其他任务，请先发送 /新对话。"
         if command is None:
             return "排队消息已满，超出上限的消息未执行，请稍后再发。"
         if not command:
@@ -254,10 +300,6 @@ class Gateway:
         if command == "/帮助":
             return _HELP
         if command == "/新对话":
-            with self.lock:
-                if self.db.execute("SELECT 1 FROM pending WHERE rowid<? AND chat IS NULL AND command=0",
-                                   (row["rowid"],)).fetchone():
-                    return "还有消息在排队。请等它们完成，或发送 /停止 取消后再开新对话。"
             result = self.session.reset(self.peer)
             with self.lock, self.db as db:
                 # Older turns still receive a reply through their own hook.
@@ -297,6 +339,24 @@ class Gateway:
         db.executemany("DELETE FROM pending WHERE rid=?", ((item["rid"],) for item in cancelled))
         return cancelled
 
+    def _notify_question(self, row):
+        notice = self.session.notice(row["chat"], row["turn"])
+        if not notice:
+            return
+        question_id, note = notice
+        # A blocking prompt can temporarily mask an asynchronous one. Keep
+        # only the IDs already claimed, and only for this pending delivery.
+        seen = json.loads(row["question_ids"] or "[]")
+        if question_id in seen:
+            return
+        with self.lock, self.db as db:
+            db.execute("UPDATE pending SET notified=1,question_ids=? WHERE rid=?",
+                       (json.dumps([*seen, question_id]), row["rid"]))
+        # Legacy queues recorded only a boolean. Do not re-announce an
+        # already claimed notice on upgrade.
+        if seen or not row["notified"]:
+            self._reply(row, note)
+
     def _step(self, row):
         if self.ending():
             return
@@ -309,16 +369,17 @@ class Gateway:
                 # An expired reply token does not mean the task has finished.
                 reply = self.session.result(row["chat"], row["turn"])
                 if reply is None:
-                    if fresh and not row["notified"]:
-                        note = self.session.notice(row["chat"], row["turn"])
-                        if note:
-                            with self.lock, self.db as db:
-                                db.execute("UPDATE pending SET notified=1 WHERE rid=?", (rid,))
-                            self._reply(row, note)
+                    if fresh:
+                        self._notify_question(row)
                     return
                 failed = not self.session.completed(row["chat"], row["turn"])
             elif row["command"]:
-                if fresh or row["body"] == "/停止":
+                if fresh and row["body"] == "/新对话" and self._waiting_before(row):
+                    # Cancel messages intended for the rejected new chat, while
+                    # preserving the older prompts that prevented the reset.
+                    failed = True
+                    reply = "还有消息在排队。请等它们完成，或发送 /停止 取消后再开新对话。"
+                elif fresh or row["body"] == "/停止":
                     reply = self._control(row)
                 else:
                     failed = True
@@ -348,6 +409,8 @@ class Gateway:
                 elif row["body"] == "/新对话":
                     # A failed reset must not send later prompts to the old conversation.
                     cancelled = self._cancel_waiting(db, row["rowid"])
+        if row["body"] == "/新对话":
+            self.receipts.set()
         if cancelled and reply:
             reply += f"已取消 {len(cancelled)} 条排队消息。"
         self._reply(row, reply if fresh else None)

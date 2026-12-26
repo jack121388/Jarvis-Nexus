@@ -106,6 +106,11 @@ class Enrollment:
                 flow.owner = owner
             if not flow or owner != flow.owner:
                 if flow and flow.worker.is_alive():
+                    # Reopening may overtake the same device's cancel, and an
+                    # old QR poll may still be blocked inside the provider.
+                    # Keep the worker exclusive and never replay a creation.
+                    if action == "start" and flow.owner[0] == device and not flow.committed:
+                        return dict(response, state="starting", retryStart=True)
                     return dict(response, state="busy")
                 if action != "start":
                     return dict(response, state="timeout")

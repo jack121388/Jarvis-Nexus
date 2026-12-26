@@ -186,9 +186,12 @@ class Session:
         with self.store.lock:
             return self._read(cid, tid)[0] == "done"
 
-    def notice(self, cid: str, tid: str) -> str | None:
+    def notice(self, cid: str, tid: str) -> tuple[str, str] | None:
         with self.store.lock:
-            return _QUESTION if self._read(cid, tid)[0] == "waiting" else None
+            active = self.store.running.get(cid)
+            if active and active.id == tid and (question := active.pending_question()):
+                return question["id"], _QUESTION
+            return None
 
     def status(self, peer: str) -> str:
         with self.store.lock:
@@ -203,16 +206,19 @@ class Session:
             state, answer = self._read(*current)
             return answer or _STATUS[state]
 
-    def stop(self, peer: str) -> str:
+    def stop(self, peer: str, *, expected: tuple[str, str] | None = None) -> str:
         with self.store.lock:
             current = self._current(peer)
-            if not current:
+            if not current or (expected is not None and tuple(current) != expected):
                 return self._missing
             cid, tid = current
             active = self.store.running.get(cid)
             if not active or active.id != tid:
+                if self._read(cid, tid)[0] == "stopped":
+                    return _STATUS["stopped"]
                 return f"当前没有可停止的{self._name}任务。"
             if active.terminal or active.final is not None:
                 return "正在保存这轮任务的结果。"
-            self.store.stop(cid, expected_turn=tid)
+            if not active.is_set():
+                self.store.stop(cid, expected_turn=tid)
             return _STATUS["stopping"]
