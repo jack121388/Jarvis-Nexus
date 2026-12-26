@@ -45,6 +45,11 @@ def _row(data):
         report = data.get("report")
         if row["status"] == "done" and isinstance(report, str) and len(report) <= 512 and report.strip():
             row["report"] = report
+    elif row["status"] == "done" and not row["parentId"] and not peer:
+        preview = data.get("completionPreview")
+        if (isinstance(preview, str) and len(preview) <= 512 and preview.strip()
+                and "\x00" not in preview and len(preview.splitlines()) == 1):
+            row["completionPreview"] = preview
     return row
 
 

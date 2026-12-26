@@ -159,7 +159,10 @@ def snapshot(session, feed, receiving=False) -> Snapshot:
             # expires. The stage decides which completions are new.
             # One speech bubble shows one excerpt. Keep numbering in the
             # agent's full result, where the rest of the list is visible.
-            text = re.sub(r"^\d{1,9}[.)]\s+(?=\S)", "", row.get("report") or "", count=1)
+            # A top-level preview supplies the words only. Leave the contact
+            # and delivery time to the verified report above.
+            caption = row.get("report") or row.get("completionPreview") or ""
+            text = re.sub(r"^\d{1,9}[.)]\s+(?=\S)", "", caption, count=1)
             destination = reports
         else:
             continue
