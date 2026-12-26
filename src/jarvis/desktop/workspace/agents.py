@@ -460,7 +460,10 @@ class _Detail(QTextBrowser):
             return
         bar = self.verticalScrollBar()
         scroll, anchor, pos, selected, y = restore or self.position()
-        follow = updating and not restore and anchor == pos and scroll == bar.maximum()
+        # A short activity log fits without scrolling. A long final answer
+        # should begin at the top instead of jumping to its last paragraph.
+        follow = (updating and not restore and anchor == pos and scroll == bar.maximum()
+                  and (not result or scroll > 0))
         self.setHtml(body)
         cursor = self.textCursor()
         if result:
