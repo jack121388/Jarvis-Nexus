@@ -42,22 +42,34 @@ _PRIVATE = re.compile(
     r"【(?:工作环境|我保存的记忆|Jarvis 自定义指令|本次请求)】|<(?:system|developer|environment_context|instructions)\b"
 )
 _UUID = re.compile(r"(?i)\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b")
+_LIST_NUMBER = re.compile(r"\d{1,9}\.\s+")
+_REPORT_END = re.compile(r"""[。！？]+[」』”’）】"'*]*|[.!?][」』”’）】"'*]*(?=\s|$)""")
+_HIDDEN_START = ("{", "[", "#", "<", "「系统", "system:", "developer:")
 
 
 def _key(value):
     return isinstance(value, str) and 0 < len(value) <= 256 and value.isprintable() and not value.isspace()
 
 
-def _text(value, size, *, title=False):
+def _text(value, size, *, title=False, report=False):
     # Check the entire source before shortening it. Never expose the assignment
     # body, terminal output, unclassified deltas or private reasoning.
     if not isinstance(value, str) or len(value) > 65536 or _PRIVATE.search(value):
         return ""
     value = _UUID.sub("", value).replace("\0", "").strip()
-    if title and value:
-        if value.startswith(("{", "[", "#", "<", "「系统", "system:", "developer:")):
+    if (title or report) and value:
+        line = value.splitlines()[0].strip()
+        # Only a report can skip a leading list number. Preserve it in
+        # the returned text for the store's result-prefix check.
+        marker = _LIST_NUMBER.match(line) if report else None
+        start = marker.end() if marker else 0
+        if line.startswith(_HIDDEN_START, start):
             return ""
-        value = re.split(r"(?<=[。！？])|(?<=[.!?])\s", value.splitlines()[0], maxsplit=1)[0].strip()
+        if report:
+            end = _REPORT_END.search(line, start)
+            value = line[:end.end()] if end else line
+        else:
+            value = re.split(r"(?<=[。！？])|(?<=[.!?])\s", line, maxsplit=1)[0].strip()
     return value if len(value) <= size else value[:size-1] + "…"
 
 
@@ -257,7 +269,7 @@ class _Child:
         # answer alone does not show that anyone received it.
         if (self.report_to and self.record["status"] == "done" and self.record["result"]
                 and "report" not in self.record):
-            report = _text(self.record["result"], 512, title=True)
+            report = _text(self.record["result"], 512, report=True)
             if report:
                 self.contact(self.report_to)
                 self.record["report"] = report
