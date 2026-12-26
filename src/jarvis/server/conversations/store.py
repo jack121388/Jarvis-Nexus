@@ -108,9 +108,10 @@ def _write_blocked(error, *, locks_only=False):
 
 class ActiveTurn(threading.Event):
     """Cancellation handle bound to one local turn, never to the whole chat."""
-    def __init__(self, tid):
+    def __init__(self, tid, *, origin=""):
         super().__init__()
         self.id = tid
+        self.origin = origin
         self.steering = queue.Queue()
         self.attempts = {}
         self.question = None
@@ -1514,7 +1515,10 @@ class Store:
 
     def _launch(self, cid, job):
         tid, turn, cwd, remote, instructions, agent_limit = job
-        active = self.running[cid] = ActiveTurn(tid)
+        # A plan or a fork may have been submitted from a different computer.
+        # Keep the same reference point the desktop shows for this turn.
+        origin, _ = self._origin_devices(turn, "")
+        active = self.running[cid] = ActiveTurn(tid, origin=origin)
         try:
             threading.Thread(target=self._run, name="turn-"+tid[:8], daemon=True,
                              args=(cid, tid, turn, active, cwd, remote, instructions, agent_limit)).start()
@@ -1546,12 +1550,15 @@ class Store:
         if raw and message["text"] != message["text"].strip():
             message["_queueContext"]["rawEdges"] = True
 
-    def _insert_pending(self, cid, tid, device, message, steer, *, raw=False):
+    def _insert_pending(self, cid, tid, device, message, steer, *, raw=False, answer_origin=None):
         n, last, paused = self.db.execute(
             "SELECT count(*),coalesce(max(position),0),coalesce(max(paused),0) "
             "FROM outbox WHERE chat=?", (cid,)).fetchone()
-        require(n < 32, "本对话已有 32 条待发消息，请先处理队列")
-        message = dict(message, _originPrefix=self._origin_prefix(device))
+        # One extra slot lets a pending question unblock a full queue. Only a
+        # validated answer can use it, never an ordinary follow-up or steer.
+        require(n < 32 or (n == 32 and steer and answer_origin is not None),
+                "本对话已有 32 条待发消息，请先处理队列")
+        message = dict(message, _originPrefix=self._origin_prefix(device, answer_origin))
         self._stamp_pending(cid, tid, message, raw=raw)
         if steer:
             message["_queueContext"]["attempted"] = True
@@ -2102,7 +2109,8 @@ class Store:
                 if chat["project"] == self.unscoped:
                     message["unscoped"] = True
                 with self._interactive_write():
-                    packet = self._insert_pending(cid, uid(), device, message, True)
+                    packet = self._insert_pending(cid, uid(), device, message, True,
+                                                  answer_origin=active.origin)
                 active.async_questions.popitem(last=False)
                 active.steer(packet)
             else:
@@ -2414,6 +2422,9 @@ class Store:
                     turn['plan'] = data
                 elif kind == 'proposed':
                     if data["text"].strip():
+                        # A superseded optional prompt may still be promoted to
+                        # an RPC. Only answers already submitted must stay seen.
+                        cancel.asked.difference_update(cancel.async_questions)
                         cancel.async_questions.clear()
                     turn['proposed'] = data["text"]
                 elif kind == 'diff':
