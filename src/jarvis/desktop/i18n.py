@@ -222,9 +222,9 @@ def initialize(app, install_language=None):
             settings.sync()
 
 
-def selector(parent, changed):
+def selector(parent, changed, *, factory=QComboBox):
     """Use native item data, independent of the translated display name."""
-    menu = QComboBox(parent)
+    menu = factory(parent)
     menu.setObjectName("language")
     menu.setItemDelegate(QStyledItemDelegate(menu))
     menu.setMaxVisibleItems(12)
