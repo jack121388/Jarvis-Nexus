@@ -31,8 +31,19 @@ from .projects import project_archive
 from .git.gitlog import history
 from .values import clean, require, validate_request_id
 
+
+def _build_id():
+    """Identify the loaded service release, including changes outside the HTTP handler."""
+    root = Path(__file__).resolve().parent
+    files = ((path.relative_to(root).as_posix(), path) for path in root.rglob("*.py"))
+    digest = hashlib.sha256()
+    for name, path in sorted(files):
+        digest.update(name.encode("utf-8") + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()[:24]
+
+
 API_VERSION = 1
-BUILD = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:24]
+BUILD = _build_id()
 LIMIT = 24 * 1024 * 1024
 
 
