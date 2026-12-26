@@ -491,23 +491,36 @@ def _projects(w, anchor=None):
 
 
 def _change_connection(w, parent=None):
+    from .. import i18n
     from ..services.connection import save_server
     from .onboarding import setup
 
+    language = i18n._active
     base = setup(parent or w, w.s.api.base)
+    # Changing the language takes effect even when the wizard is cancelled.
+    settings = getattr(w, "_settings_dialog", None)
+    if language != i18n._active:
+        if settings is not None:
+            settings.refresh_language()
+        else:
+            w._refresh_shortcuts()
+            w.sidebar.refresh_shortcuts()
     if not base:
+        return
+    if base == w.s.api.base:
+        # Rechecking this session must preserve a different next-launch address.
+        w.s.refresh()
+        w.s.recheck_account()
+        w.notify(tr("已重新验证连接"))
         return
     try:
         save_server(base)
     except (OSError, ValueError):
         QMessageBox.warning(parent or w, tr("更改连接"), tr("未能保存连接，请检查本机配置目录"))
         return
-    if base == w.s.api.base:
-        w.s.refresh()
-        w.s.recheck_account()
-        w.notify(tr("已重新验证连接"))
-    else:
-        QMessageBox.information(parent or w, tr("服务器已更改"), tr("重启 Jarvis 后使用新地址。在此之前，消息仍会发往当前服务器。"))
+    if settings is not None and "devices" in settings.pages:
+        settings.pages["devices"].refresh_pending()
+    QMessageBox.information(parent or w, tr("服务器已更改"), tr("重启 Jarvis 后使用新地址。在此之前，消息仍会发往当前服务器。"))
 
 
 def _login_state(session, *, manual=False, details=False):

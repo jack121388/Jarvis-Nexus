@@ -3,11 +3,12 @@
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout
+from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QSizePolicy, QVBoxLayout
 
 from ..design import color, icon, tool
 from ..i18n import bind, tr
 from ..services.channels import status_kind, status_text
+from ..services.connection import read_server, save_server
 from ..services.session import quota_duration
 from .actions import NewChatGuard, _button, _change_connection, _channel, _login_state, _meter
 from .devices import device_name, device_status
@@ -28,8 +29,6 @@ class _Connections(Page):
     def configure(self):
         # Keep the selected page and any unsaved controls alive through the wizard.
         _change_connection(self.w, self.dialog)
-        # The connection wizard has its own language selector.
-        self.dialog.refresh_language()
 
 
 class Account(_Connections):
@@ -130,6 +129,13 @@ class Devices(_Connections):
         line.addWidget(self.copy)
         self.content.addWidget(frame)
         self.content.addSpacing(5)
+        self._pending_server = ""
+        cancel = _button("", self._cancel_switch)
+        cancel.setObjectName("cancelServerSwitch")
+        bind(cancel, "text", "取消切换")
+        NewChatGuard(cancel, lambda: (self.s.api.base, self._pending_server))
+        self.pending_switch = self.row("重启 Jarvis 后使用新地址。在此之前，消息仍会发往当前服务器。", cancel, divider=False)
+        self.pending_switch.hide()
         self.devices = {}
         for key in ("server", "windows", "mac"):
             if key == "server":
@@ -153,6 +159,29 @@ class Devices(_Connections):
         self.s.changed.connect(self.refresh_ui)
         self.s.profileRefreshChanged.connect(self.refresh_ui)
         self.refresh_ui()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh_pending()
+
+    def refresh_pending(self):
+        # Check disk on entry and after a switch, not on each live session update.
+        saved = read_server()
+        self._pending_server = saved if saved != self.s.api.base else ""
+        self.pending_switch.setVisible(bool(self._pending_server))
+
+    def _cancel_switch(self):
+        current, pending = self.s.api.base, self._pending_server
+        if (not pending or self.address.text() != current or self.s.authorization_lost
+                or read_server() != pending):
+            self.refresh_pending()
+            return
+        try:
+            save_server(current)
+        except (OSError, ValueError):
+            QMessageBox.warning(self.dialog, tr("更改连接"), tr("未能保存连接，请检查本机配置目录"))
+            return
+        self.refresh_pending()
 
     def _copy(self):
         if self.address.text() != self.s.api.base:
