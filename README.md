@@ -5,6 +5,12 @@
 这是我在2026年5月份制作的一个基于我自己对钢铁侠jarvis的概念畅想。当时我家里的设备新增了一台mac，所以我的设备多起来了，并且平台也不一样了（win、mac、Linux、手机）管理起来难受的要命，于是打造一个基于AI的全生态智能。毕竟我人都不智能，AI得让我所有的设备都智能。
 自己藏着用不太共产。所以我打算开源我自己的Jarvis！
 我会在我闲暇时尽量的进行更新。
+多端兼容：
+Linux（中继端/AI执行端）
+win（使用端/AI执行端）
+mac（使用端/AI执行端）
+微信、钉钉（使用端）
+消息统一由中继端转发，所有使用端都无需开VPN
 
 
 This is a concept I envisioned in May 2026, based on my own ideas about Jarvis. The idea is to create an AI-based smart ecosystem. After all, I'm not smart, so AI needs to make all my devices smart.
