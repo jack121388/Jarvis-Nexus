@@ -371,113 +371,25 @@ class Bubbles:
                 return [first, second]
         return [cards[turn % 2]]
 
-    def _boss(self, speech, bounds, employees, scale, *, move_staff=False, phones=()):
-        w, head = bounds.width(), speech.head
-        above = min(head.y() - 12, min((phone.top() - 6 for phone in phones), default=head.y()))
-        pixels = 18 if w >= 940 else 17 if w >= 720 else 15
-        if w < 450 or bounds.height() < 140:
-            pixels = 14
-        elif self._faces and len(speech.text) > 24:
-            # Prefer two readable lines over a single oversized line when
-            # the last occupied row is close to the desk.
-            span = pixels * 13.5
-            bottom = max((r.bottom() + min(20, r.width() * .55) for r in self._faces
-                          if r.left() < head.x() + span and r.right() > head.x() - span), default=bounds.top())
-            if 52 <= above - bottom < 2 * round(pixels * 1.5) + 16:
-                pixels = 14
-        line = round(pixels * 1.5)
+    def _boss(self, speech, bounds, scale):
+        """Reserve the floor to the left of the lead, below the walking lane."""
+        # Keep the top right corner and tail fixed. A longer message grows
+        # left and down, then scrolls in place. A new visitor or report
+        # never changes the wrap width or pushes the text into the aisle.
+        head = speech.head
+        right = head.x() - 67 * scale
+        top = head.y() - 2 * scale
+        width = right - bounds.left() - 10
+        height = min(80 * scale, bounds.bottom() - top - 6)
+        if width < 72 or height < 31 or top < bounds.top():
+            return None
+        pixels = 18 if width >= 350 and height >= 97 else 16 if width >= 300 and height >= 88 else 14
         padding = 10 if pixels == 14 else 16
-        rows = _clamp(floor((bounds.height() * .34 - 16) / line), 1, 6)
-        area = bounds.adjusted(4, 2, -4, -3)
-        # The desk need not be centred after a pan. Reserve its actual head
-        # width and the nameplate, then use the wider half of the viewport.
-        gap = max(19 * scale + 9, 23 if bounds.height() < 140 else min(w * .16, 60))
-        left, right = head.x() - area.left() - gap, area.right() - head.x() - gap
-        sides = [(-1, left), (1, right)]
-        if right > left + 20:
-            sides.reverse()
-        below = head.y() + max(90 * scale + 10, 64 * scale + 32)
-        # The speaker reports on the right. Rewrap the upper reply in the
-        # space to their left instead of covering their whole report.
-        upper_right = min((c.box.left() - 5 for c in employees if c.speech.reporting),
-                          default=area.right())
-        width = upper_right - area.left()
-
-        def above_desk(card, bottom):
-            card.tip = QPointF(head.x(), head.y() - 2.5)
-            x = _clamp(head.x() - card.box.width() / 2, area.left(), upper_right - card.box.width())
-            card.box.moveBottomLeft(QPointF(x, bottom))
-            if card.rows > 1:
-                self._fit_aisle(card, area.left(), upper_right)
-            return area.contains(card.box) and self._clear_of_staff(card, employees, move_staff, phones)
-
-        for count in range(rows, 0, -1):
-            # Always try above the desk first. Keep the tip over the hair
-            # and shift the text left to make room for the current report.
-            if width >= 30 + 2 * pixels:
-                card = self._card(speech, pixels, min(width, pixels * 27), count)
-                if above_desk(card, above):
-                    return card
-            for side, space in sides:
-                if space < 30 + 2 * pixels:
-                    continue
-                card = self._card(speech, pixels, min(space, pixels * 27), count)
-                y = head.y() + 14 * scale
-                top = max(y - card.box.height() / 2, head.y() - 54 * scale + 22)
-                top = _clamp(top, area.top(), area.bottom() - card.box.height())
-                x = head.x() + side * gap
-                card.box.moveTopLeft(QPointF(x - (card.box.width() if side < 0 else 0), top))
-                card.tip = QPointF(x - side * 9, _clamp(y, top + 15, card.box.bottom() - 15))
-                if area.contains(card.box) and self._clear_of_staff(card, employees, move_staff, phones):
-                    return card
-            # A close-up can leave only the space below the nameplate.
-            if area.bottom() - below >= count * line + padding and area.width() >= 30 + 2 * pixels:
-                card = self._card(speech, pixels, min(area.width(), pixels * 27), count)
-                card.tip = QPointF(head.x(), below - 9)
-                x = _clamp(head.x() - card.box.width() / 2, area.left(), area.right() - card.box.width())
-                card.box.moveTopLeft(QPointF(x, below))
-                if self._clear_of_staff(card, employees, move_staff, phones):
-                    return card
-            # A passing face may only clip the edge of a wide update. Try
-            # to fit the whole message before resorting to a scrolling line.
-            if count == 2 and width >= 120 and len(speech.text) <= 120:
-                for size, columns in ((pixels, 19), (14, 21), (14, 15), (14, 13)):
-                    card = self._card(speech, size, min(width, size * columns + 30), min(rows, 3))
-                    if card.overflow:
-                        continue
-                    card.box.setHeight(card.rows * card.line + (6 if size == 14 else 10))
-                    if above_desk(card, min(head.y() - 6, self._phone_top)):
-                        return card
-                # A report on the right and a walker above can leave just
-                # the space between the left phone and the lead's shoulder.
-                # Measure that gap directly. Never scroll a narrow column.
-                edge = head.x() - max(24, 19 * scale + 8)
-                inner = max((r.right() + 6 for r in phones if r.center().x() < head.x()),
-                            default=edge)
-                if edge - inner >= 100:
-                    card = self._card(speech, 14, min(edge - inner, 14 * 21), rows)
-                    if not card.overflow:
-                        y = head.y() + 14 * scale
-                        bottom = min(area.bottom(), head.y() + 48 * scale, y + card.box.height() / 2)
-                        card.box.moveBottomRight(QPointF(edge, bottom))
-                        card.tip = QPointF(edge + 9, y)
-                        if (card.box.bottom() >= y + 12 and area.contains(card.box)
-                                and self._clear_of_staff(card, employees, move_staff, phones)):
-                            return card
-        if phones:
-            # A walker directly above the desk can leave just a thin strip
-            # between the phones. Use the compact line only as a fallback.
-            edge = min(upper_right, head.x() + 42 * scale)
-            inner = max((r.right() + 6 for r in phones if r.center().x() < head.x()), default=area.left())
-            if edge - inner >= 80:
-                card = self._card(speech, 14, min(edge - inner, 27 * 14), 1)
-                card.box.setHeight(card.line + 4)
-                x = _clamp(head.x() - card.box.width() / 2, inner, edge - card.box.width())
-                card.tip = QPointF(head.x(), head.y() - 2.5)
-                card.box.moveBottomLeft(QPointF(x, min(head.y() - 5, self._phone_top + 6)))
-                if area.contains(card.box) and self._clear_of_staff(card, employees, move_staff, phones):
-                    return card
-        return None
+        rows = min(6, floor((height - padding) / round(1.5 * pixels)))
+        card = self._card(speech, pixels, min(width, 28 * pixels), rows)
+        card.box.moveTopRight(QPointF(right, top))
+        card.tip = QPointF(right + min(24 * scale, 38), top + 16)
+        return card
 
     def _aisle_margin(self, card):
         # A little extra clearance before expanding keeps the card steady
@@ -511,15 +423,11 @@ class Bubbles:
         return any(key != card.speech.key and portrait.intersects(box)
                    for key, portrait in self._visitors.items())
 
-    def _clear_of_staff(self, card, employees=(), move_staff=False, phones=()):
-        if self._in_aisle(card) or any(phone.intersects(card.box.adjusted(-4, -4, 4, 4)) for phone in phones):
+    def _clear_of_staff(self, card):
+        if self._in_aisle(card):
             return False
-        if any(r.adjusted(0, 0, 0, min(25, r.width() * .71) if card.rows > 1 else 0).intersects(card.box)
-               for r in self._faces):
-            return False
-        return all((move_staff or not c.box.adjusted(-4, -4, 4, 4).intersects(card.box))
-                   and (c.speech.face is not None or not card.box.intersects(c.speech.portrait))
-                   for c in employees)
+        return not any(r.adjusted(0, 0, 0, min(25, r.width() * .71) if card.rows > 1 else 0).intersects(card.box)
+                       for r in self._faces)
 
     def _avoid(self, bounds, obstacle):
         # Keep an unaffected message still. Reflow only the covered one on
@@ -624,16 +532,7 @@ class Bubbles:
         self._cards = self._employees(pair, bounds, turn, scale)
         if boss:
             self._cards = [c for c in self._cards if not c.box.contains(boss.head)]
-            lead = self._boss(boss, bounds, self._cards, scale, phones=phones)
-            reporting = [c for c in self._cards if c.speech.reporting]
-            if not lead and reporting:
-                # Passing staff should never displace the current report.
-                self._cards = reporting
-                lead = self._boss(boss, bounds, reporting, scale, phones=phones)
-            if not lead and self._cards and not reporting:
-                lead = self._boss(boss, bounds, self._cards, scale, move_staff=True, phones=phones)
-                if lead:
-                    self._avoid(bounds, lead.box)
+            lead = self._boss(boss, bounds, scale)
             if lead:
                 self._cards.append(lead)
         if self._blocked:

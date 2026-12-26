@@ -452,14 +452,16 @@ def _phone_plate(p, plate, key, state, active):
 
 
 def draw_phones(p, area, projection, boss, states, rects, selected, width):
-    """Leave the aisle to the right of the boss clear for arriving visitors."""
+    """Group both phones between the reporting position and the right wall."""
     p.save()
     try:
         p.setRenderHint(QPainter.SmoothPixmapTransform, False)
-        spacing = (width - boss.x) * (159 / 360)
-        for key, offset in (("dingtalk", -spacing), ("weixin", spacing)):
+        # The last column can expand on a wide display. Keep the two
+        # individual status plates one pair, separated by 12 room units.
+        center = (boss.lane + width) / 2
+        for key, offset in (("dingtalk", -48), ("weixin", 48)):
             frame, mask = _phone(key, states[key][0] == "online")
-            box = projection.mapRect(QRectF(boss.x + offset - 42, boss.y - 60, 84, 84))
+            box = projection.mapRect(QRectF(center + offset - 42, boss.y - 60, 84, 84))
             visible = box.intersected(area)
             if visible.isEmpty():
                 continue

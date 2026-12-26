@@ -532,8 +532,12 @@ class OfficeView(QWidget):
                 text, updated = p.text, p.updated
             seated = p.pose in ("work", "idle") and p.key != _BOSS
             if text or seated or p.pose in ("walk", "stand"):
-                dx, dy = head_offset(p.style, p.pose, self._time)
-                dx *= p.direction if p.direction in (-1, 1) else 0
+                if p.key == _BOSS:
+                    # Keep replies anchored to the desk through typing and breathing.
+                    dx, dy = 0, -51
+                else:
+                    dx, dy = head_offset(p.style, p.pose, self._time)
+                    dx *= p.direction if p.direction in (-1, 1) else 0
                 head = projection.map(QPointF(round(p.x) + dx * p.scale, round(p.y) + dy * p.scale))
                 # Include offscreen text so zooming or panning away from a
                 # desk does not discard the reader's place in its update.
