@@ -165,6 +165,13 @@ class Bubbles:
     def hit(self, point):
         return next((c.speech.key for c in self._cards if c.box.contains(point)), "")
 
+    def visible_reply(self, bounds):
+        # Only the cards left after clipping, staff placement and popover
+        # avoidance count. A scrolled preview never exposes the whole reply.
+        return next((c.speech.text for c in self._cards
+                     if c.speech.key == "boss" and not c.speech.dots
+                     and not c.overflow and bounds.contains(c.box)), "")
+
     def tag_obstacles(self):
         # Reserve the tail separately so a name can still sit beside it.
         obstacles = []

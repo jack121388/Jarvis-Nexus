@@ -149,6 +149,7 @@ class OfficeView(QWidget):
     agentRequested = Signal(str, str)
     conversationRequested = Signal()
     channelRequested = Signal(str)
+    replyVisibilityChanged = Signal()
 
     def __init__(self, session, feed, parent=None):
         super().__init__(parent)
@@ -162,6 +163,7 @@ class OfficeView(QWidget):
         self.engine = Engine()
         self.camera = Camera()
         self.bubbles = Bubbles()
+        self.visible_reply = None
         self._label_scale = None
         self.device_rects = {}
         self.device_popup = DevicePopup(self, session)
@@ -200,7 +202,13 @@ class OfficeView(QWidget):
                 self._room.set_scene(index)
             self.update()
 
+    def _show_reply(self, reply=None):
+        if reply != self.visible_reply:
+            self.visible_reply = reply
+            self.replyVisibilityChanged.emit()
+
     def _clear(self):
+        self._show_reply()
         self.timer.stop()
         self._zoom.stop()
         self.device_popup.dismiss()
@@ -322,6 +330,7 @@ class OfficeView(QWidget):
         # leaving the conversation. Pause the scene, including any pending
         # reports. Explicit navigation and logout still discard its state.
         self._suspended = event.spontaneous()
+        self._show_reply()
         if self._suspended:
             self.timer.stop()
             self._finish_zoom()
@@ -350,6 +359,7 @@ class OfficeView(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._cancel_input()
+        self._show_reply()
         self._hits.clear()
         self._label_scale = None
         self.device_rects.clear()
@@ -437,6 +447,10 @@ class OfficeView(QWidget):
             if area.height() >= 24:
                 obstacles = phones + self.bubbles.tag_obstacles()
                 _tags(painter, area, projection, self.engine.people, self._hover or self._focus, self._hits, obstacles, items)
+        # Report only changes in what made it onto the floor. The reader's
+        # dwell timer also works when animation is disabled or suspended.
+        text = self.bubbles.visible_reply(area) if not self.state.busy and not self.state.receiving else ""
+        self._show_reply((self.state.chat, self.state.turn, text) if text else None)
 
     def _draw_staff(self, painter):
         t = self._time

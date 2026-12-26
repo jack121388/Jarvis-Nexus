@@ -759,7 +759,6 @@ class Conversation(QWidget):
         self.scroll.hide()
         self.s.focused.connect(self._focus_turn)
         self._check = QTimer(self)
-        self._check.setInterval(120)
         self._check.timeout.connect(self._observe)
         QApplication.instance().focusChanged.connect(self._body_focused)
         self.home.installEventFilter(self)
@@ -1490,42 +1489,78 @@ class Conversation(QWidget):
         self._manual = a.get("stamp") if a.get("manual") else None
         self._receipt = None
 
+    def office_visibility_changed(self):
+        # A covering window can open and close between ticks. Start over
+        # after the activation or paint event has finished.
+        if not self.scroll.isVisible():
+            self._check.stop()
+            self._receipt = None
+            QTimer.singleShot(0, self, self._observe)
+
+    def _office_reply_visible(self, chat, row):
+        target = unread_target(chat)
+        turn = row.record
+        if (not target or target[1] != self.cid or target[2] != chat.get("latestTurn")
+                or turn.get("id") != target[2] or turn.get("state") != "done"
+                or not turn.get("answer") or turn.get("proposed") or turn.get("error") or _patch(turn)
+                or (row.answer_gallery and row.answer_gallery.refs) or self.s.switching_editor):
+            return False
+        return self.w.visible_office_reply() == (self.cid, target[2], turn["answer"])
+
     def _observe(self):
         """An unseen result, a covered window or a new manual flag stays unread."""
         c = self.s.chat()
         a = c.get("activity") or {}
         row = self.rows.get(a.get("turn"))
+        office = not self.scroll.isVisible()
         if (not self.cid or not row or not a.get("unread") or c.get("archived")
                 or (a.get("manual") and a.get("stamp") != self._manual)
-                or not self.s.online or self.s.loading or not self.scroll.isVisible() or self.w.isMinimized()):
+                or not self.s.online or self.s.loading or self.w.isMinimized()
+                or (office and not self._office_reply_visible(c, row))):
             self._check.stop()
             self._receipt = None
             return
-        # Only unread messages in the visible reader need a dwell timer.
-        if not self._check.isActive():
-            self._check.start()
+        # The office wakes on changes to the painted card or window and
+        # once when the dwell expires. Only the scrolling reader polls.
+        if self._check.isSingleShot() != office:
+            self._check.stop()
+            self._check.setSingleShot(office)
+            self._receipt = None
+        if not office and not self._check.isActive():
+            self._check.start(120)
         if (not self.w.isActiveWindow() or QApplication.activeModalWidget() or QApplication.activePopupWidget()):
+            if office:
+                self._check.stop()
             self._receipt = None
             return
-        viewport = self.scroll.viewport()
-        top = row.body.mapTo(viewport, QPoint()).y()
-        available = min(viewport.height(), top + row.body.height()) - max(0, top)
-        if not row.body.isVisible() or available < min(48, row.body.height() * .6):
-            self._receipt = None
-            return
+        if not office:
+            viewport = self.scroll.viewport()
+            top = row.body.mapTo(viewport, QPoint()).y()
+            available = min(viewport.height(), top + row.body.height()) - max(0, top)
+            if not row.body.isVisible() or available < min(48, row.body.height() * .6):
+                self._receipt = None
+                return
         key = (self.cid, a["turn"], a["stamp"])
         now = time.monotonic()
         if not self._receipt or self._receipt[0] != key:
             self._receipt = key, now
+        if self._marked == key:
             return
-        if self._marked == key or now - self._receipt[1] < .85 or now < self._retry_at:
+        delay = max(self._receipt[1] + .85, self._retry_at) - now
+        if delay > 0:
+            if office:
+                self._check.start(max(1, round(delay * 1000)))
             return
+        if office:
+            self._check.stop()
         self._marked = key
 
         def failed(_):
             if self._marked == key:
                 self._marked = None
                 self._retry_at = time.monotonic() + 4.5
+                if not self.scroll.isVisible():
+                    self._observe()
 
         self.s.api.post("read", {"chat": key[0], "turn": key[1], "stamp": key[2], "unread": False},
                         lambda _: self.s.refresh(), failed)

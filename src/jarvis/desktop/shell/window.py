@@ -463,6 +463,7 @@ class Window(QMainWindow):
         self.office.agentRequested.connect(partial(self.show_panel, "agents"))
         self.office.channelRequested.connect(partial(self.run, "channel"))
         self.office.conversationRequested.connect(partial(self.set_office, False))
+        self.office.replyVisibilityChanged.connect(self.conversation.office_visibility_changed)
         self.view_rail = ViewRail(self.center)
         self.view_rail.requested.connect(self.set_office)
         self._motion = _PanelMotion(self)
@@ -522,6 +523,14 @@ class Window(QMainWindow):
         else:
             c._refresh_find()
             c._restore()
+
+    def visible_office_reply(self):
+        if (self._office and not self._closed and not self._locked and not self._drawer
+                and self.office.isVisible() and self.office.isEnabled() and not self._active_overlay
+                and not self.office.device_popup.isVisible() and not self._departure.isVisible()
+                and QApplication.applicationState() == Qt.ApplicationActive and QApplication.activeWindow() is self):
+            return self.office.visible_reply
+        return None
 
     def _place_overlays(self):
         rail = self.view_rail
@@ -1277,6 +1286,11 @@ class Window(QMainWindow):
             self._arrange()
         if target is self and kind == QEvent.WindowDeactivate:
             self.view_rail.finish()
+        if self._office and (kind == QEvent.ApplicationStateChange
+                or (target is self and kind in (QEvent.WindowActivate, QEvent.WindowDeactivate))
+                or (kind in (QEvent.Show, QEvent.Hide) and isinstance(target, QWidget)
+                    and (target.isWindow() or target in (self._shade, self._departure, self.office.device_popup)))):
+            self.conversation.office_visibility_changed()
         if (kind == QEvent.FocusIn and self._panel and self.center.isHidden()
                 and self.workspace.isVisible() and isinstance(target, QWidget)
                 and target.window() is self and self.center.isAncestorOf(target)):
