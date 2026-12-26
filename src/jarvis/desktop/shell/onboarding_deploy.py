@@ -87,6 +87,8 @@ class Permissions(QWidget):
         self.device = SelectableValue("服务器连接目标")
         self.details = label()
         self.note = label(muted=True)
+        self.desktop_note = label(muted=True)
+        bind(self.desktop_note, "text", "同一服务器上已配对的电脑可直接查看本机主屏幕并控制键盘和鼠标。可在“设备与权限”中关闭。")
         self.permission = _Consent(tr("我信任这台服务器，同意使用上述权限"))
         self.permission.toggled.connect(self._updated)
         self.copy_button = labeled(button, "复制核对命令", self._copy_command)
@@ -99,7 +101,7 @@ class Permissions(QWidget):
         self.open_button.hide()
         self.fingerprint.hide()
         self.trust.hide()
-        for item in (self.title, self.device, self.details, self.note, self.permission):
+        for item in (self.title, self.device, self.details, self.note, self.desktop_note, self.permission):
             layout.addWidget(item)
         layout.addWidget(self.copy_button, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.fingerprint)
@@ -146,6 +148,8 @@ class Permissions(QWidget):
     def _controls(self, busy=False):
         self.dialog.progress.busy(busy)
         self.permission.setVisible(not self._fingerprint and not busy)
+        self.desktop_note.setVisible(bool(self._target or self.dialog.desktop_scope)
+                                     and not self._fingerprint and not busy)
         self.trust.setVisible(bool(self._fingerprint) and not busy)
         self.fingerprint.setVisible(bool(self._fingerprint) and not busy)
         self.copy_button.setVisible(bool(self._fingerprint) and not busy)

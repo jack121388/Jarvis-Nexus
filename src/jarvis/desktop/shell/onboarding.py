@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from ..i18n import selector, bind, labeled, labels, tr
 from ..design import color, icon, motion_curve, motion_enabled, on_motion_disabled
 from ..services.browser import open_chrome
+from ..remote import access
 from ..services.transport import Api, normalize_base
 from .onboarding_deploy import Permissions, SelectableValue
 from .onboarding_network import ActionRow, Connection, button as _button, heading, label as _label
@@ -110,6 +111,7 @@ class SetupDialog(QDialog):
         self.resize(min(604, screen.width() - 32), min(540, screen.height() - 56))
         self.setMinimumSize(min(350, self.width()), min(320, self.height()))
         self.base = self._consent = ""
+        self.desktop_scope = ""
         self._restoring = bool(startup and base)
         self._first = True
         self.step = 0
@@ -383,6 +385,15 @@ class SetupDialog(QDialog):
         if result == QDialog.DialogCode.Accepted and not (
                 self.step == 2 and self._ready and self.base and self._consent == self.base):
             return
+        # A saved address is not a grant. Only a local permissions step that
+        # explicitly described sharing can enable it for a verified group.
+        if (result == QDialog.DialogCode.Accepted and self.desktop_scope
+                and not self._restoring and self.permission.isChecked()):
+            try:
+                access.save(self.base, self.desktop_scope, True)
+            except (OSError, ValueError):
+                self._localized_message("未能保存连接设置，请检查本机配置目录的写入权限。", True)
+                return
         super().done(result)
 
     def reject(self):
@@ -407,6 +418,7 @@ class SetupDialog(QDialog):
     def _choose_server(self):
         self._disconnect()
         self._consent = ""
+        self.desktop_scope = ""
         self._restoring = False
         self._show_step(0)
         self.connection.begin()
@@ -476,6 +488,7 @@ class SetupDialog(QDialog):
                 self.connection_error(tr("未能验证本机身份，请核对服务器和设备登记。"))
                 return
             self._identity = name
+            self.desktop_scope = access.scope_of(data) if name in ("mac", "windows") else ""
             if self._restoring or deployed:
                 self.approved()
             else:
