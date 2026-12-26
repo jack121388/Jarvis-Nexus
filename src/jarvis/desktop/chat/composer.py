@@ -673,6 +673,36 @@ class _ContextButton(QToolButton):
                 painter.drawArc(ring, 90 * 16, -round(360 * 16 * percent / 100))
 
 
+class _InlineProgress(QLabel):
+    """Use the spare room beside the project without moving the office camera."""
+
+    def __init__(self):
+        super().__init__()
+        self._full = ""
+        self.setProperty("muted", True)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setAlignment(Qt.AlignmentFlag.AlignTrailing | Qt.AlignmentFlag.AlignVCenter)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(28)
+        self.setMinimumWidth(24)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def show_status(self, text):
+        if text != self._full:
+            self._full = text
+            self.setAccessibleName(text)
+            self.setToolTip(text)
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not text)
+        self._fit()
+
+    def _fit(self):
+        self.setText(self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, self.width()))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+
 class Composer(QWidget):
     drafts_changed = Signal()
 
@@ -825,7 +855,8 @@ class Composer(QWidget):
         self.project.setMaximumWidth(180)
         self.context.addWidget(self.target)
         self.context.addWidget(self.project)
-        self.context.addStretch()
+        self.progress = _InlineProgress()
+        self.context.addWidget(self.progress, 1)
         self.notice_slot = QWidget()
         self.notice_slot.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.notice_slot.setFixedHeight(28)
@@ -981,7 +1012,7 @@ class Composer(QWidget):
     def _layout_tools(self):
         style = Qt.ToolButtonStyle
         self.target.setText(_TARGETS.get(self._options.get("target"), tr("自动")))
-        context_room = self._row_width(self.context) - self.context.spacing()
+        context_room = self._row_width(self.context) - 2 * self.context.spacing() - self.progress.minimumWidth()
         self.target.setToolButtonStyle(style.ToolButtonTextBesideIcon)
         if self.target.sizeHint().width() > min(self.target.maximumWidth(), context_room - self.project.minimumWidth()):
             self.target.setToolButtonStyle(style.ToolButtonIconOnly)
@@ -1826,11 +1857,18 @@ class Composer(QWidget):
             label = tr("原项目已不可用")
         self.send_button.setToolTip(label)
         self.send_button.setAccessibleName(label)
-        note = self.delivery.status or self._paste_issue or self._input_issue
-        if self._paste_issue and self.delivery.status:
+        receipt = self.delivery.status
+        note = receipt or self._paste_issue or self._input_issue
+        # Only passive updates belong in the context row. Recovery actions,
+        # warnings about unsent input and errors keep the full-width surface.
+        passive = False
+        if self._paste_issue and receipt:
             note = self._paste_issue + " · " + note
-        elif self.delivery.status and not self.delivery.recovering and self._has_input():
-            note += tr(" · 当前输入未发送")
+        elif receipt and not self.delivery.recovering:
+            if self._has_input():
+                note += tr(" · 当前输入未发送")
+            else:
+                passive = self.s.online and not uncertain
         if not note:
             if getattr(self.s, "missing_project", False):
                 note = tr("原项目已不可用，可复制输入或切换项目")
@@ -1846,27 +1884,33 @@ class Composer(QWidget):
                 note = lookup + tr("，按 Esc 取消后可发送原文")
             elif c.get("saving"):
                 note = tr("正在保存结果")
+                passive = True
             elif (c.get("compact") or {}).get("state") == "running":
                 note = tr("正在压缩上下文")
+                passive = True
             else:
                 note = self._model_notice()
         stopping = c.get("stopping")
+        inline = passive and not stopping
+        self.progress.show_status(note if inline else "")
+        if inline:
+            note = ""
         visible = note
         if stopping:
             # Keep the full advisory accessible while the stop and receipt
             # controls share a single line, even in a narrow conversation.
             if uncertain:
                 visible = tr("待核对")
-            elif not self.delivery.status:
+            elif not receipt:
                 if self._paste_issue or self._input_issue:
                     visible = tr("请核对输入")
                 elif not c.get("saving"):
                     visible = ""
             note = tr("正在停止") + (" · " + note if note else "")
             visible = tr("正在停止") + (" · " + visible if visible else "")
-        if self._paste_issue and self.delivery.status:
+        if self._paste_issue and receipt:
             # Keep the full reason in the tooltip and accessible name.
-            state = tr("正在停止") if stopping else self.delivery.status
+            state = tr("正在停止") if stopping else receipt
             action = (tr("拖入") if self._paste_issue.startswith(tr("未拖入，")) else
                       tr("粘贴") if self._paste_issue.startswith(tr("未粘贴，")) else tr("添加附件"))
             visible = tr("{} · {}失败，Esc 取消", state, action)
