@@ -5,8 +5,8 @@ import sys
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QPainter
 from PySide6.QtWidgets import (
-    QBoxLayout, QComboBox, QHBoxLayout, QLabel, QMainWindow, QPushButton, QSizePolicy, QStackedWidget,
-    QToolButton, QVBoxLayout, QWidget,
+    QBoxLayout, QComboBox, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton, QScrollArea,
+    QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from ..design import confirm_action, icon
@@ -157,8 +157,17 @@ class Viewer(QMainWindow):
 
         self._stack = QStackedWidget()
         outer.addWidget(self._stack, 1)
-        state = QWidget()
-        layout = QVBoxLayout(state)
+        # A long explanation can scroll in a short window without changing
+        # the minimum size of the live desktop or taking space from the bar.
+        state = QScrollArea()
+        state.setFrameShape(QFrame.NoFrame)
+        state.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        state.setWidgetResizable(True)
+        state.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        state.setAlignment(Qt.AlignCenter)
+        message = QWidget()
+        message.setMaximumWidth(520 + 2 * 18)
+        layout = QVBoxLayout(message)
         layout.setContentsMargins(18, 12, 18, 12)
         layout.setSpacing(10)
         layout.addStretch()
@@ -171,13 +180,17 @@ class Viewer(QMainWindow):
         self._headline.setProperty("heading", True)
         self._detail = QLabel()
         self._detail.setProperty("muted", True)
+        # Center the text inside full-width labels. Centering each widget
+        # would shrink it after Qt calculated its height for the wider column.
         for label in (self._headline, self._detail):
             label.setTextFormat(Qt.PlainText)
+            label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             label.setWordWrap(True)
             label.setAlignment(Qt.AlignCenter)
-            label.setMaximumWidth(520)
-            layout.addWidget(label, 0, Qt.AlignHCenter)
+            layout.addWidget(label)
         layout.addStretch()
+        state.setWidget(message)
+        message.setAutoFillBackground(False)
         self._stack.addWidget(state)
         self._canvas = Canvas(target)
         self._stack.addWidget(self._canvas)
