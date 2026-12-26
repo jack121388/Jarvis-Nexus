@@ -12,6 +12,7 @@ _CHANNELS = {
     "weixin": ("weixin_turns", "weixin_current", "微信"),
 }
 _QUESTION = "这轮任务需要你回答问题，请在 Jarvis 桌面端继续。"
+_CURRENT_CHAT = object()
 _STATUS = {
     "running": "这轮任务正在执行。",
     "waiting": _QUESTION,
@@ -20,6 +21,14 @@ _STATUS = {
     "stopped": "这轮任务已停止。",
     "error": "这轮任务未完成，请在 Jarvis 桌面端查看。",
 }
+
+
+class SessionBusy(ValueError):
+    """The desktop still owns this chat. Keep the original phone request."""
+
+
+class ConversationChanged(ValueError):
+    """A queued request must never fall through to a different chat."""
 
 
 def set_peer(store, channel, peer, *, stop=None):
@@ -96,7 +105,20 @@ class Session:
         validate_request_id(peer)
         return _current(self.store.db, self._table, self._channel, peer)
 
-    def submit(self, peer: str, rid: str, text: str, *, recover_only=False) -> tuple[str, str] | None:
+    def destination(self, peer, *, after_stop=False):
+        """Capture the phone's destination and any desktop question together."""
+        with self.store.lock:
+            current = self._current(peer)
+            if not current:
+                return "", False
+            active = self.store.running.get(current["chat"])
+            # A single phone poll can contain a stop followed by a new task.
+            # A phone stop never dismisses a question from a desktop turn.
+            stopping = after_stop and active and active.id == current["turn"]
+            return current["chat"], bool(active and not stopping and active.pending_question())
+
+    def submit(self, peer: str, rid: str, text: str, *, recover_only=False,
+               expected_chat=_CURRENT_CHAT, can_start=None) -> tuple[str, str] | None:
         validate_request_id(peer)
         validate_request_id(rid)
         require(isinstance(text, str) and text.strip(), "请输入消息。")
@@ -118,12 +140,18 @@ class Session:
                 return None
 
             current = self._current(peer)
+            if expected_chat is not _CURRENT_CHAT and expected_chat != (current["chat"] if current else ""):
+                raise ConversationChanged("无法确认原对话，这条消息未执行。请在桌面端核对，或发送 /新对话 重新开始。")
             req = dict(text=text, requestId=rid)
             if current:
                 cid = current["chat"]
-                require(cid not in store.running, "当前对话仍在执行任务，请稍后再发。")
-                require(not store.db.execute("SELECT 1 FROM outbox WHERE chat=? LIMIT 1", (cid,)).fetchone(),
-                        "当前对话还有待处理的消息，请先在 Jarvis 桌面端处理。")
+                active = store.running.get(cid)
+                if active and active.pending_question():
+                    raise SessionBusy("消息已排队。请先在 Jarvis 桌面端回答当前问题。")
+                if (active or store.db.execute("SELECT 1 FROM outbox WHERE chat=? LIMIT 1", (cid,)).fetchone()
+                        or store.db.execute("SELECT 1 FROM chat_compactions WHERE chat=? AND state='running'",
+                                            (cid,)).fetchone()):
+                    raise SessionBusy("消息已排队，正在等待原对话空闲。请在 Jarvis 桌面端查看任务和待发消息。")
                 req["chat"] = cid
             else:
                 req["project"] = store.unscoped
@@ -133,6 +161,9 @@ class Session:
                 db.execute(f"INSERT INTO {self._table}(request_id,peer,chat,turn,current) VALUES(?,?,?,?,1)",
                            (rid, peer, chat, turn))
 
+            # A slow store lock may have outlived the reply credential.
+            if can_start is not None and not can_start():
+                return None
             store.send(req, self._channel, on_accept=bind)
             accepted = store.db.execute(f"SELECT chat,turn FROM {self._table} WHERE request_id=? AND peer=?",
                                         (rid, peer)).fetchone()
