@@ -21,3 +21,7 @@ In the live 1.0.80 run the service retained the first recommendation including t
 Give the three workers different names, including two with nine letters. Use 18–24 characters for each recommendation. Check the report beside the phones and watch the two walkers pass above the main desk. Compare the nameplate positions with the colours and positions of the people on screen.
 
 On 1.0.81 the Mac showed the entire first quoted recommendation on two lines and the main speaker's full update. Both longer names were readable on Windows. A Mac frame showed a problem as two workers passed. Their nameplates appeared in reverse order. The earlier two-line report did not cover a simultaneous departure on the opposite side.
+
+On 1.0.82 both installed desktops showed a report and a departure at the same time. Those frames did not capture the exact crossing. All three workers had completed numbered recommendations in their individual details. The reporting bubbles still used the generic completion phrase. The later list read showed no live delivery hint. A missing hint at that time cannot establish whether an earlier one expired.
+
+For the next run compare the live list and the bubbles with the workers' actual first sentences during completion. A public top-level result may supply the words before a receipt arrives. Only a confirmed contact can identify a delivery recipient or time.
