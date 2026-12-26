@@ -54,7 +54,7 @@ For an unknown SSH host, click **Copy verification command** and run it in the s
 
 If prompted to sign in, enable device code login under **Open security settings** if needed. Click **Sign in with ChatGPT** to open Chrome automatically. To return, click **Reopen authorization**. Enter the code only on the [OpenAI device authorization page](https://auth.openai.com/codex/device). Click **Open Jarvis** and check that **Server** shows a green dot.
 
-**Windows ↔ Mac (optional)** — Keep both computers unlocked and connected to the same Jarvis server. Check **Settings → Devices and permissions** on the computer you want to control. On Mac, grant Jarvis Screen Recording and Accessibility. On Windows, run Jarvis without administrator privileges. In **Office** or the chat header, select the other computer and click **Remote desktop**. The host can click **Stop sharing** at any time.
+**Windows ↔ Mac (optional)** — Keep both computers unlocked and connected to the same Jarvis server. Check **Settings → Devices and permissions** on the computer you want to control. On Mac, grant Screen Recording and Accessibility to `~/Applications/Jarvis.app`. On Windows, run Jarvis without administrator privileges. In **Office** or the chat header, select the other computer and click **Remote desktop**. The host can click **Stop sharing** at any time.
 
 **Linux virtual desktop (optional)** — After deployment, SSH into Ubuntu with the account from step 3. Only this account should own and have write access to `~`, `~/.config` and `~/.config/jarvis`. Run once to grant registered computers access.
 
@@ -66,19 +66,19 @@ install -m 600 /dev/null "$HOME/.config/jarvis/linux-desktop.enabled"
 
 Select **Server → Remote desktop**. This separate desktop can access the server account’s files. Save your work before disconnecting, as this closes the desktop and its apps. Delete `~/.config/jarvis/linux-desktop.enabled` to revoke access.
 
-To let Codex manage computer files separately, configure SSH on each computer and verify `sftp jarvis-w` or `sftp jarvis-m` from the server.
+For Codex file access, enable SSH on the target computer and authorize the server user’s public key. In the server’s `~/.ssh/config`, map `jarvis-w` (Windows) or `jarvis-m` (Mac) to the computer’s Tailscale IP and login name. Verify with `sftp jarvis-w` or `sftp jarvis-m`.
 
 > Both desktop installers include the [Linux server](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Server-Linux.tar.gz). Skip the [optional network guard](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Network-Linux.tar.gz) unless the server already has a separate Mihomo configuration.
 
 ### 5. Connect DingTalk (optional)
 
-1. In Jarvis, open **Settings** and click **Add** next to **DingTalk**. You can also click the DingTalk phone beside the boss in **Office**.
+1. In **Settings → Mobile chats**, click **Add** next to **DingTalk**, or click the DingTalk phone in **Office**.
 2. Scan the code in Chrome with DingTalk. Select your organization and follow the prompts. In Jarvis, verify the organization and click **Create Jarvis**. If Chrome requests permissions, approve them and click **Authorized, continue** in Jarvis.
 3. Open a private chat with **Jarvis** in that organization. Send the full `绑定 <code>` message shown in Jarvis. Keep this code private.
 
 ### 6. Connect WeChat ClawBot (optional)
 
-1. In **Settings**, click **Add** next to **WeChat**, or click the WeChat phone in **Office**.
+1. In **Settings → Mobile chats**, click **Add** next to **WeChat ClawBot**, or click the WeChat phone in **Office**.
 2. Scan the QR code with your own WeChat account and confirm on your phone. This may disconnect an existing ClawBot assistant. If you see a PIN, enter it only in Jarvis.
 3. Send a test message in your private chat with ClawBot.
 
@@ -113,7 +113,7 @@ To let Codex manage computer files separately, configure SSH on each computer an
 
 如需登录且尚未启用设备码登录，先点「打开安全设置」开启。点「使用 ChatGPT 登录」，Chrome 会自动打开。需要时可点「重新打开授权页」。只在 [OpenAI 设备授权页](https://auth.openai.com/codex/device) 输入设备码。点「进入 Jarvis」，确认「服务器」旁显示绿点。
 
-**Windows 与 Mac 互连（可选）**　两台电脑保持解锁并连接同一台 Jarvis 服务器。在被控端「设置 → 设备与权限」中确认已允许远程控制。Mac 需允许 Jarvis 录屏并开启「辅助功能」，Windows 需以普通权限运行 Jarvis。在「办公室」或对话顶栏选择另一台电脑，点「远程桌面」直接连接。被控端可随时点击「停止共享」。
+**Windows 与 Mac 互连（可选）**　两台电脑保持解锁并连接同一台 Jarvis 服务器。在被控端「设置 → 设备与权限」中确认已允许远程控制。Mac 需为 `~/Applications/Jarvis.app` 开启录屏和「辅助功能」权限，Windows 需以普通权限运行 Jarvis。在「办公室」或对话顶栏选择另一台电脑，点「远程桌面」直接连接。被控端可随时点击「停止共享」。
 
 **Linux 虚拟桌面（可选）**　部署完成后，用第 3 步的 SSH 账户登录 Ubuntu。`~`、`~/.config` 和 `~/.config/jarvis` 必须归该账户所有，且仅限本人写入。执行一次下方命令，允许已登记的电脑访问。
 
@@ -125,19 +125,19 @@ install -m 600 /dev/null "$HOME/.config/jarvis/linux-desktop.enabled"
 
 在 Jarvis 中选「服务器」→「远程桌面」。独立桌面能访问该服务器账户的文件。断开会关闭桌面和其中的程序，请先保存工作。删除 `~/.config/jarvis/linux-desktop.enabled` 可撤销访问。
 
-如需让 Codex 单独管理电脑文件，请在目标电脑授权 SSH，并从服务器验证 `sftp jarvis-w` 或 `sftp jarvis-m`。
+如需让 Codex 管理电脑文件，请在目标电脑启用 SSH 并授权服务器用户的公钥。在服务器的 `~/.ssh/config` 中，将 `jarvis-w`（Windows）或 `jarvis-m`（Mac）指向对应电脑的 Tailscale 地址和登录用户名，再运行 `sftp jarvis-w` 或 `sftp jarvis-m` 验证。
 
 > 桌面安装包已内置 [Linux 服务端](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Server-Linux.tar.gz)。[网络守护包](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Network-Linux.tar.gz)仅供已单独配置 Mihomo 的服务器选用，首次部署可跳过。
 
 ### 5. 接入钉钉（可选）
 
-1. 打开 Jarvis「设置」，点「钉钉」旁的「添加」，也可以在「办公室」点老板旁的钉钉手机。
+1. 在「设置 → 手机对话」点「钉钉」旁的「添加」，也可以在「办公室」点钉钉手机。
 2. 用钉钉扫描 Chrome 中的二维码，选择组织并按提示登录。回到 Jarvis 核对组织，点「确认创建 Jarvis」。若 Chrome 提示授权，完成后回到 Jarvis 点「已授权，继续」。
 3. 在该组织中搜索「Jarvis」，打开机器人单聊，发送 Jarvis 显示的完整消息 `绑定 <口令>`。请勿分享口令。
 
 ### 6. 接入微信 ClawBot（可选）
 
-1. 在「设置」点「微信」旁的「添加」，也可以在「办公室」点微信手机。
+1. 在「设置 → 手机对话」点「微信 ClawBot」旁的「添加」，也可以在「办公室」点微信手机。
 2. 用本人微信扫码，在手机上确认。确认后，原来的 ClawBot 助手可能会断开。若手机显示验证码，只在 Jarvis 中输入。
 3. 在微信里给 ClawBot 发一条私聊消息测试。
 
