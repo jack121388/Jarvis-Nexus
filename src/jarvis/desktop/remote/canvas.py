@@ -1,0 +1,396 @@
+"""The remote screen, its bounded JPEG backing store and focused input."""
+
+import sys
+
+from PySide6.QtCore import QByteArray, QBuffer, QEvent, QIODevice, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPen
+from PySide6.QtWidgets import QApplication, QWidget
+
+from jarvis.remote import coordinate, unframe, validate_input
+
+from ..design import color
+
+
+_K = Qt.Key
+_FUNCTION = {
+    _K.Key_Shift: "Shift", _K.Key_Alt: "Alt", _K.Key_Backspace: "Backspace",
+    _K.Key_Tab: "Tab", _K.Key_Backtab: "Tab", _K.Key_Return: "Return", _K.Key_Enter: "Return",
+    _K.Key_Escape: "Esc", _K.Key_Delete: "Delete", _K.Key_Home: "Home", _K.Key_End: "End",
+    _K.Key_PageUp: "PageUp", _K.Key_PageDown: "PageDown", _K.Key_Left: "Left",
+    _K.Key_Right: "Right", _K.Key_Up: "Up", _K.Key_Down: "Down", _K.Key_Insert: "Insert",
+    **{_K.Key_F1 + i: f"F{i + 1}" for i in range(12)},
+}
+_SYMBOLS = {
+    " ": "Space", "-": "Minus", "=": "Equal", "[": "BracketLeft", "]": "BracketRight",
+    "\\": "Backslash", ";": "Semicolon", "'": "Apostrophe", ",": "Comma", ".": "Period",
+    "/": "Slash", "\x60": "Grave",
+}
+_SHIFTED = dict(zip("!@#$%^&*()_+{}|:\"<>?~", "1234567890-=[]\\;',./\x60"))
+_BUTTONS = {Qt.LeftButton: "left", Qt.RightButton: "right", Qt.MiddleButton: "middle"}
+_SHORTCUTS = ((Qt.ControlModifier, _K.Key_Control), (Qt.MetaModifier, _K.Key_Meta),
+              (Qt.AltModifier, _K.Key_Alt))
+# Qt's ControlModifier denotes the Command key on macOS. Keep the local
+# escape chord on physical Control so it cannot invoke Force Quit there.
+_LOCAL = (Qt.MetaModifier if sys.platform == "darwin" else Qt.ControlModifier) | Qt.AltModifier
+
+
+def _jpeg(data, width, height):
+    # The desktop protocol carries complete JPEGs only. Never probe for
+    # another image codec or allocate pixels from an unchecked JPEG header.
+    buffer = QBuffer()
+    buffer.setData(QByteArray(data))
+    if not buffer.open(QIODevice.ReadOnly):
+        raise ValueError
+    reader = QImageReader(buffer, b"jpeg")
+    reader.setAutoDetectImageFormat(False)
+    reader.setAutoTransform(False)
+    expected = QSize(width, height)
+    if not reader.canRead() or reader.size() != expected:
+        raise ValueError
+    image = reader.read()
+    if image.isNull() or image.size() != expected:
+        raise ValueError
+    image.setDevicePixelRatio(1.)
+    return image
+
+
+class Canvas(QWidget):
+    displayed = Signal()
+    outgoing = Signal(dict)
+    focus_changed = Signal()
+    local = Signal()
+    exit_fullscreen = Signal()
+
+    def __init__(self, target):
+        super().__init__()
+        self.setAttribute(Qt.WA_OpaquePaintEvent)
+        self.setMouseTracking(True)
+        self._target = target
+        self._image = QImage()
+        self._pointer = None
+        self._seq = self.displayed_seq = 0
+        self._control = False
+        self._preedit = False
+        self._keys = {}
+        self._buttons = set()
+        self._motion = QTimer(self)
+        self._motion.setSingleShot(True)
+        self._motion.setInterval(16)
+        self._motion.timeout.connect(self._send_move)
+        self._move = None
+
+    def apply(self, packet):
+        # unframe enforces the byte, canvas and tile bounds before decoding.
+        seq, cw, ch, x, y, w, h, jpeg = unframe(packet)
+        if seq != self._seq + 1:
+            raise ValueError
+        full = (x, y, w, h) == (0, 0, cw, ch)
+        if not full and self._image.size() != QSize(cw, ch):
+            raise ValueError
+        image = _jpeg(jpeg, w, h)
+        if full:
+            self._image = image.convertToFormat(QImage.Format_RGB32)
+            if self._image.isNull():
+                raise ValueError
+            self.update()
+        else:
+            with QPainter(self._image) as painter:
+                painter.drawImage(x, y, image)
+            rect = self._fit()
+            sx, sy = rect.width() / cw, rect.height() / ch
+            # Include the filter footprint on both sides of a changed tile.
+            dirty = QRectF(rect.x() + (x - 1) * sx, rect.y() + (y - 1) * sy,
+                           (w + 2) * sx, (h + 2) * sy)
+            self.update(dirty.toAlignedRect())
+        self._seq = seq
+
+    def clear(self):
+        self.allow_input(False)
+        self._image = QImage()
+        self._pointer = None
+        self._seq = self.displayed_seq = 0
+        self.update()
+
+    def _fit(self):
+        if self._image.isNull() or self.width() < 1 or self.height() < 1:
+            return QRectF()
+        # Use the same logical rectangle for painting, pointer and input,
+        # including when the window moves between displays at different DPI.
+        ratio = self.devicePixelRatioF()
+        size = self.size() * ratio
+        image = self._image.size().scaled(size, Qt.KeepAspectRatio).expandedTo(QSize(1, 1))
+        x = (size.width() - image.width()) // 2
+        y = (size.height() - image.height()) // 2
+        return QRectF(x / ratio, y / ratio, image.width() / ratio, image.height() / ratio)
+
+    def _span(self, rect):
+        # Both ends refer to addressable pixels, including the final physical
+        # pixel at the far edge of a Retina or fractionally scaled display.
+        pixel = 1 / self.devicePixelRatioF()
+        return max(0., rect.width() - pixel), max(0., rect.height() - pixel)
+
+    def _hotspot(self, rect):
+        if self._pointer is None:
+            return rect.center()
+        x, y = self._pointer
+        width, height = self._span(rect)
+        return QPointF(rect.x() + x * width, rect.y() + y * height)
+
+    def pointer(self, x, y):
+        if not coordinate(x) or not coordinate(y):
+            raise ValueError
+        rect = self._fit()
+        old = self._hotspot(rect)
+        self._pointer = (x, y)
+        for point in (old, self._hotspot(rect)):
+            self.update(QRectF(point.x() - 10, point.y() - 10, 20, 20).toAlignedRect())
+
+    def paintEvent(self, event):
+        rect = self._fit()
+        with QPainter(self) as painter:
+            painter.fillRect(event.rect(), QColor("#101113"))
+            if rect.isEmpty():
+                return
+            painter.setRenderHint(QPainter.SmoothPixmapTransform)
+            painter.drawImage(rect, self._image, QRectF(self._image.rect()))
+            if self._pointer is not None:
+                painter.save()
+                painter.setClipRect(rect)
+                painter.setRenderHint(QPainter.Antialiasing)
+                point = self._hotspot(rect)
+                for ink, width in (("#202124", 3.5), ("#ffffff", 1.8)):
+                    painter.setPen(QPen(QColor(ink), width))
+                    painter.drawEllipse(point, 5., 5.)
+                painter.restore()
+            if self._active():
+                painter.setPen(QPen(QColor(color("focus")), 2.))
+                painter.drawRect(QRectF(self.rect()).adjusted(1, 1, -1, -1))
+        if self._seq > self.displayed_seq:
+            self.displayed_seq = self._seq
+            self.displayed.emit()
+
+    def allow_input(self, enabled):
+        self._control = enabled and bool(self.displayed_seq)
+        if not self._control:
+            self.release_input()
+            self.clearFocus()
+        # Click focus is explicit below. A click in a letterbox margin must
+        # never arm the keyboard or map to a desktop edge.
+        self.setFocusPolicy(Qt.TabFocus if self._control else Qt.NoFocus)
+        self.setAttribute(Qt.WA_InputMethodEnabled, self._control)
+        self.update()
+
+    def _available(self):
+        return (self._control and self.isVisible() and self.isActiveWindow()
+                and not self.window().isMinimized() and not QApplication.activePopupWidget()
+                and not QApplication.activeModalWidget())
+
+    def _active(self):
+        return self.hasFocus() and self._available()
+
+    def release_input(self):
+        self._motion.stop()
+        self._move = None
+        held = bool(self._buttons) or any(self._keys.values())
+        self._buttons.clear()
+        self._keys.clear()
+        self._preedit = False
+        if held:
+            self.outgoing.emit({"type": "release"})
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self.update()
+        self.focus_changed.emit()
+
+    def focusOutEvent(self, event):
+        self.release_input()
+        super().focusOutEvent(event)
+        self.update()
+        self.focus_changed.emit()
+
+    def event(self, event):
+        kind = event.type()
+        if kind in (QEvent.WindowDeactivate, QEvent.Hide) or kind == QEvent.UngrabMouse and self._buttons:
+            self.release_input()
+        elif kind in (QEvent.ShortcutOverride, QEvent.KeyPress, QEvent.KeyRelease) and self._active():
+            # QWidget normally moves focus before keyPressEvent for Tab.
+            event.accept()
+            if kind != QEvent.ShortcutOverride:
+                self._key(event, kind == QEvent.KeyPress)
+            return True
+        return super().event(event)
+
+    def _position(self, point, drag=False):
+        box = self._fit()
+        if not self._available() or box.isEmpty():
+            return None
+        if not drag and not (box.left() <= point.x() < box.right() and box.top() <= point.y() < box.bottom()):
+            return None
+        w, h = self._span(box)
+        x = (point.x() - box.x()) / w if w else 0.
+        y = (point.y() - box.y()) / h if h else 0.
+        return dict(x=max(0., min(1., x)), y=max(0., min(1., y)))
+
+    def mouseMoveEvent(self, event):
+        if self._active():
+            self._move = self._position(event.position(), bool(self._buttons))
+            if self._move and not self._motion.isActive():
+                self._motion.start()
+
+    def _send_move(self):
+        pos, self._move = self._move, None
+        if pos and self._active():
+            self.outgoing.emit(dict(type="move", **pos))
+
+    def mousePressEvent(self, event):
+        button = _BUTTONS.get(event.button())
+        if not button or button in self._buttons:
+            return
+        pos = self._position(event.position())
+        if not pos:
+            self.clearFocus()
+            return
+        self.setFocus(Qt.MouseFocusReason)
+        if self._active():
+            self._move = None
+            self._buttons.add(button)
+            self.outgoing.emit(dict(type="button", button=button, down=True, **pos))
+
+    def mouseDoubleClickEvent(self, event):
+        self.mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        button = _BUTTONS.get(event.button())
+        if button not in self._buttons:
+            return
+        pos = self._position(event.position(), drag=True)
+        if not pos or not self._active():
+            self.release_input()
+            return
+        # A short drag may fit between two timer ticks. Deliver its motion
+        # while the button is still held so the host sees a drag, not a click.
+        self._send_move()
+        if button not in self._buttons:
+            return
+        self._buttons.remove(button)
+        self.outgoing.emit(dict(type="button", button=button, down=False, **pos))
+
+    def wheelEvent(self, event):
+        pos = self._position(event.position())
+        if not pos or not self._active():
+            event.ignore()
+            return
+        delta = event.angleDelta()
+        if delta.isNull():
+            delta = event.pixelDelta()
+        if not delta.isNull():
+            self._move = None
+            dx, dy = (max(-2400, min(2400, n)) for n in (delta.x(), delta.y()))
+            self.outgoing.emit(dict(type="wheel", dx=dx, dy=dy, **pos))
+        event.accept()
+
+    def _token(self, key):
+        # The protocol names real Ctrl and Cmd/Win. Use the target's
+        # conventional shortcut modifier for Qt's logical Control key.
+        if key == _K.Key_Control:
+            return "Meta" if self._target == "mac" else "Ctrl"
+        if key == _K.Key_Meta:
+            return "Ctrl" if self._target == "mac" else "Meta"
+        if 32 <= key <= 126:
+            char = _SHIFTED.get(chr(key), chr(key))
+            return char.upper() if char.isalnum() else _SYMBOLS.get(char)
+        return _FUNCTION.get(key)
+
+    def _key(self, event, down):
+        key, mods = event.key(), event.modifiers()
+        # Keep the key chosen at press time even when Shift or the keyboard
+        # layout changes before release. Repeats cannot cross a focus change.
+        physical = event.nativeScanCode() or event.nativeVirtualKey() or -key
+        if not down:
+            if not event.isAutoRepeat():
+                token = self._keys.pop(physical, None)
+                if token and token not in self._keys.values():
+                    self.outgoing.emit(dict(type="key", key=token, down=False))
+            return
+        if key == _K.Key_Escape:
+            if mods & _LOCAL == _LOCAL:
+                self.local.emit()
+                return
+            if not mods and self.window().isFullScreen() and not self._preedit:
+                self.exit_fullscreen.emit()
+                return
+        if event.isAutoRepeat() != (physical in self._keys):
+            return
+        token = self._token(key)
+        modifier = token in ("Ctrl", "Alt", "Meta", "Shift")
+        held = set(self._keys.values())
+        if {"Ctrl", "Alt", "Delete"} <= held | {token}:
+            return
+        if not modifier:
+            if self._preedit or mods & Qt.GroupSwitchModifier:
+                return
+            # A shortcut held before focus arrived must not turn into a
+            # different action on the remote desktop (e.g. Ctrl+S into S).
+            shortcut = {self._token(k) for flag, k in _SHORTCUTS if mods & flag}
+            if shortcut != held.intersection(("Ctrl", "Alt", "Meta")):
+                return
+            if not shortcut and key not in _FUNCTION and event.text():
+                text = event.text()
+                # The dedicated Linux display has a US keymap. Send normal
+                # ASCII as keystrokes there so shortcuts and terminal apps work.
+                if self._target == "server" and len(text) == 1 and " " <= text <= "~":
+                    token = self._token(ord(text))
+                    shifted = text.isupper() or text in _SHIFTED
+                    if shifted != ("Shift" in self._keys.values()):
+                        token = None
+                else:
+                    token = None
+                if token is None:
+                    if self._keys.get(physical):
+                        return  # Keep the original key paired through release.
+                    self._keys[physical] = None
+                    self._text(text)
+                    return
+        if token is None:
+            return
+        if physical in self._keys:
+            if modifier or self._keys[physical] != token:
+                return
+            self.outgoing.emit(dict(type="key", key=token, down=False))
+        elif token in held:
+            self._keys[physical] = token
+            return
+        self._keys[physical] = token
+        self.outgoing.emit(dict(type="key", key=token, down=True))
+
+    def _text(self, text):
+        for start in range(0, len(text), 64):
+            if not self._active():
+                return
+            try:
+                packet = validate_input(dict(type="text", text=text[start:start + 64]))
+            except ValueError:
+                return
+            self.outgoing.emit(packet)
+
+    def inputMethodEvent(self, event):
+        if not self._active():
+            event.ignore()
+            return
+        text = event.commitString()
+        if text and any(self._keys.values()):
+            # Candidate selection and IME switching can commit while a
+            # modifier is down. Never interpret the commit as a shortcut.
+            self.release_input()
+        self._preedit = bool(event.preeditString())
+        self._text(text)
+        event.accept()
+
+    def inputMethodQuery(self, query):
+        if query == Qt.ImCursorRectangle:
+            point = self._hotspot(self._fit())
+            return QRectF(point.x(), point.y(), 1, self.fontMetrics().height())
+        if query in (Qt.ImSurroundingText, Qt.ImCurrentSelection):
+            return ""
+        return super().inputMethodQuery(query)
