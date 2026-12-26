@@ -23,3 +23,11 @@ In the live cross-device runs the paired service accepted both replies. The answ
 Leave a live Mac question open on the service. Install both desktop updates and resume that conversation on each paired device. On Windows check the device hint, choose the local-computer option and submit. Confirm that the Mac dismisses the prompt on its own and the response names the original computer.
 
 On 1.0.81 both installed clients opened the same question with no option selected and a disabled submit button. The Windows hint named Mac. A single selection through Windows UI Automation enabled the button. Invoking it closed both dialogs. Both Office views displayed the same answer naming the Mac. The Mac window was observed without sending mouse or keyboard events.
+
+## Keep an unfinished answer private to the responding desktop
+
+On Windows choose the free-text option without typing. Defer the question, reopen it and enter a unique draft. Check the other desktop before sending. Defer and reopen again. Answer from the other computer, inspect the original response on Windows and delete only that local copy.
+
+On 1.0.82 the empty option no longer counted as an answer. With text entered, the Windows button changed to continue and reopening preserved the exact draft. The Mac prompt stayed blank. One answer from the paired Mac service closed both prompts and produced the same model response. A mouse click on Windows opened a read-only copy of the unsent draft. Confirming removal cleared the copy and left the shared answer intact. Text entry used the Windows accessibility interface. This did not exercise an input method editor or a Mac mouse click.
+
+Point inspection of the continue button on Windows sometimes returned the underlying Office group despite the visible control responding to clicks and named invocation. Verify the element at the button's center independently of invoking it by name.
