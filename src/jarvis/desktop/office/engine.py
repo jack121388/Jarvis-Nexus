@@ -55,9 +55,11 @@ class Person:
     text: str = ""
     updated: float = 0.
     reporting: bool = False
+    sidestep: float = 0.
 
     def sit(self, desk):
         desk.occupied = True
+        self.sidestep = 0.
         self.x, self.y = desk.x, desk.y
         self.scale, self.direction = desk.scale, desk.direction
         self.pose = "work" if desk.busy else "idle"
@@ -225,6 +227,44 @@ class _Actor:
             # reading time of a public result that just arrived.
             if visit is self.visits[0]:
                 self.hold = 0.
+
+
+def _pass_in_aisle(actors, dt):
+    """Make space for a passing face without changing visit destinations."""
+    walkers = []
+    for actor in actors:
+        p = actor.person
+        if p.pose not in ("walk", "stand"):
+            p.sidestep = 0.
+            continue
+        # Two workers can be walking in the same direction, one headed
+        # for a chair and one for the report line. Prefer the chair side
+        # for the former even when their feet are on exactly the same row.
+        target = actor.walk.goal[-1][1] if actor.walk else 318
+        walkers.append((p, target))
+    towards_desks, towards_phones = {}, {}
+    lane = [(p, target) for p, target in walkers if abs(p.y - 318) < 31]
+    lane.sort(key=lambda item: (item[0].y, item[1]))
+    for i, (back, _) in enumerate(lane):
+        for j in range(i + 1, len(lane)):
+            front = lane[j][0]
+            gap = front.y - back.y
+            if gap >= 30:
+                break
+            distance = abs(front.x - back.x)
+            if distance >= 80 or (front.pose == back.pose == "stand"):
+                continue
+            # Start yielding before the bodies meet. Bound the displacement
+            # even when several arrivals pass the same person together.
+            weight = min(1., (80 - distance) / 55)
+            amount = (15 - gap / 2) * weight * weight * (3 - 2 * weight)
+            towards_desks[back.key] = max(towards_desks.get(back.key, 0.), amount)
+            towards_phones[front.key] = max(towards_phones.get(front.key, 0.), amount)
+    step = 180 * dt
+    for p, _ in walkers:
+        # A third walker between two others can stay in the middle.
+        goal = towards_phones.get(p.key, 0.) - towards_desks.get(p.key, 0.)
+        p.sidestep += max(-step, min(step, goal - p.sidestep))
 
 
 class _Stage:
@@ -567,6 +607,7 @@ class _Stage:
                 reported = True
             elif action == "exit":
                 retired.append(key)
+        _pass_in_aisle(self._actors.values(), dt)
         for key, visit in plan.hosts.items():
             guest = self._actors[visit.key].person
             if guest.pose == "talk":
@@ -632,4 +673,6 @@ class Engine:
         self.zones = [replace(z, x=x(z.x), w=z.w * sx) for z in self._stage.zones]
         self.desks = [replace(d, x=x(d.x), y=y(d.y), lane=x(d.lane))
                       for d in self._stage.desks]
-        self.people = [replace(p, x=x(p.x), y=y(p.y)) for p in self._stage.people]
+        # Use one position for the body, label, bubble and click target.
+        # The unprojected positions continue to time the original routes.
+        self.people = [replace(p, x=x(p.x), y=y(p.y) + p.sidestep) for p in self._stage.people]
