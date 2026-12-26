@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QTextBrowser, QVBoxLayout, QWidget,
 )
 
+from .. import i18n
 from ..i18n import bind, labeled, labels, tr
 from ..design import color, icon, motion_enabled, on_motion_disabled, tool
 from ..services.agents import AgentFeed
@@ -37,6 +38,11 @@ _ACTIVITIES = {
 }
 
 
+def _display_text(text):
+    # Translate the server's redaction marker without translating user prose.
+    return tr("含敏感信息，已隐藏") if text == "含敏感信息，已隐藏" else text
+
+
 def _activity_label(text):
     # Older servers send generated UI labels and user prose in the same
     # summary field. Translate only the known status and operation vocabulary.
@@ -52,13 +58,12 @@ def _line(text):
 
 
 def _role(a):
-    role = _line(a["role"])
+    role = _line(_display_text(a["role"]))
     return "" if role.casefold() in _GENERIC_ROLES else role
 
 
 def _task(a):
-    text = a["task"]
-    return tr("含敏感信息，已隐藏") if text == "含敏感信息，已隐藏" else text
+    return _display_text(a["task"])
 
 
 def _name(a):
@@ -66,7 +71,7 @@ def _name(a):
         return a["alias"]
     if a.get("id") and a["name"] == "子 Agent " + a["id"][:6]:
         return tr("子 Agent") + " " + a["id"][:6]
-    return _line(a["name"]) or _role(a) or tr("子 Agent")
+    return _line(_display_text(a["name"])) or _role(a) or tr("子 Agent")
 
 
 def _assignment(a):
@@ -93,7 +98,7 @@ def _title(a):
 
 
 def _activity(a, title):
-    current = _activity_label(_line(a["activity"]).rstrip("。"))
+    current = _activity_label(_line(_display_text(a["activity"])).rstrip("。"))
     if current in (tr("正在启动"), tr("正在执行"), tr("已完成"), tr("执行失败"), tr("已停止"),
                    tr("状态未知"), _STATUS[a["status"]][0], title):
         return ""
@@ -128,7 +133,10 @@ def _elapsed(status, started, updated, now):
         return prefix + tr("{}分钟前", minutes)
     if minutes < 1440:
         return prefix + tr("{}小时前", minutes // 60)
-    return prefix + tr("{}天前", minutes // 1440)
+    days = minutes // 1440
+    if days == 1 and i18n._active == "en-US":
+        return prefix + "1 day ago"
+    return prefix + tr("{}天前", days)
 
 
 def _fit(metrics, text, width):
@@ -385,7 +393,7 @@ def _document(a, source, parent):
                  f"margin: {gap}px 0 0 0;white-space:pre-wrap;line-height:140%")
         return f'<p style="{style}">{escape(text)}</p>'
 
-    meta = "  ·  ".join(filter(None, (_role(a), a["model"], _stamp(a["updated"]))))
+    meta = "  ·  ".join(filter(None, (_role(a), _display_text(a["model"]), _stamp(a["updated"]))))
     body = [block(_name(a), size=17, bold=True, gap=0),
             block("  ·  ".join(filter(None, (state, meta))), tone, size=13, gap=3),
             block(source, "muted", size=13, gap=3)]
@@ -413,9 +421,9 @@ def _document(a, source, parent):
         body.append(block(tr("活动"), bold=True, gap=20))
         for i, (text, status) in enumerate(steps):
             ink = "error" if status == "error" else "fg" if i == len(steps) - 1 else "muted"
-            body.append(block("·  " + text, ink))
+            body.append(block("·  " + _display_text(text), ink))
     if a["result"]:
-        body.extend((block(tr("结果"), bold=True, gap=20), block(a["result"])))
+        body.extend((block(tr("结果"), bold=True, gap=20), block(_display_text(a["result"]))))
     return "".join(body)
 
 

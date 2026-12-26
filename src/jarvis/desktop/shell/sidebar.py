@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QStyleOptionButton, QStylePainter, QToolButton, QToolTip, QVBoxLayout, QWidget,
 )
 
+from .. import i18n
 from ..i18n import bind, project_name, labeled, tr
 from ..services import changes
 from ..services.session import project_ids
@@ -34,8 +35,11 @@ def _age(timestamp):
     seconds = max(0, int(time.time() - timestamp))
     if seconds < 60:
         return tr("刚刚")
-    for span, limit, suffix in ((60, 3600, tr("分")), (3600, 86400, tr("时")), (86400, 604800, tr("天"))):
+    for span, limit, unit, short in (
+        (60, 3600, "分", "m"), (3600, 86400, "时", "h"), (86400, 604800, "天", "d"),
+    ):
         if seconds < limit:
+            suffix = short if i18n._active == "en-US" else tr(unit)
             return str(seconds // span) + suffix
     return datetime.fromtimestamp(timestamp).strftime("%m/%d")
 
@@ -317,14 +321,17 @@ class _Delegate(QStyledItemDelegate):
                 if row.queue_review:
                     word, glyph, tone = tr("待核对"), "alert", "accent"
                 elif row.queue_paused:
-                    word, glyph, tone = tr("暂停"), "pause", "accent"
+                    word, glyph, tone = tr("已暂停"), "pause", "accent"
                 else:
                     word, glyph, tone = tr("待发"), "queue", "muted"
                 count = ("99+" if row.queued >= 100 else str(row.queued)) if row.queued else ""
                 text = f"{word} {count}".strip()
                 space = min_end + (metrics.horizontalAdvance(note) + 10 if note else 0)
-                if (row.queue_paused or row.queue_review) and end - metrics.horizontalAdvance(tr("队列") + text) - 8 >= space:
-                    text = tr("队列") + text
+                if row.queue_paused or row.queue_review:
+                    state = tr("队列待核对") if row.queue_review else tr("队列已暂停")
+                    full = f"{state} · {count}" if count else state
+                    if end - metrics.horizontalAdvance(full) - 8 >= space:
+                        text = full
                 x = end - metrics.horizontalAdvance(text)
                 if x - 8 >= space:
                     label(text, x, center, end, small, tone)
