@@ -13,7 +13,20 @@ from shiboken6 import isValid
 
 from ..i18n import bind, tr
 from ..design import confirm_action, icon, tool
-from .answer_text import PromptTextEdit, preserves_prompt_text
+from ..services.transport import RequestError
+from .answer_text import EditorActions, TextOnlyEdit, preserves_prompt_text
+
+
+def unavailable_hint():
+    return tr("这条待发消息无法读取，已保留原记录。请核对后再移除。")
+
+
+def queue_text(row):
+    return tr("读取失败") if row.get("unavailable") else row.get("text") or ""
+
+
+def movable(row):
+    return row.get("status") == "queued" and not row.get("unavailable")
 
 
 def queue_paused(rows):
@@ -59,6 +72,9 @@ def attachment_count(files, *, compact=False):
 def queue_devices(row):
     """Use this message's preferences, never the current editor or running task."""
     sender = {"mac": tr("来自 Mac"), "windows": tr("来自 Windows")}.get(str(row.get("device")), "")
+    if row.get("unavailable"):
+        # The fallback has no verified target or message content.
+        return "", sender, unavailable_hint()
     target = str(row.get("target"))
     label = {"mac": tr("默认 Mac"), "windows": tr("默认 Windows"), "server": tr("默认服务器"),
              "auto": tr("自动选设备")}.get(target, tr("设备偏好未知"))
@@ -82,7 +98,7 @@ def queue_error(message, other=False):
         return (tr("其他对话的待发消息操作未能确认，请切回原对话核对，避免重复执行。") if uncertain
                 else tr("其他对话的待发消息操作失败，请切回原对话核对。"))
     if uncertain:
-        return (f"{message}。" if status else "") + tr("未能确认操作结果，请先核对最新队列，避免重复执行。")
+        return (f"{message}\n" if status else "") + tr("未能确认操作结果，请先核对最新队列，避免重复执行。")
     return str(message)
 
 
@@ -111,7 +127,7 @@ def queue_context(s):
     """Track the intent of a gesture without invalidating it on streamed output."""
     chat = s.chat()
     queue = s.data.get("queue", []) if s.cid else []
-    keys = tuple((r["id"], r["version"], r["status"], r.get("paused"),
+    keys = tuple((r["id"], r["version"], r["status"], r.get("paused"), r.get("unavailable"),
                   r.get("files"), r.get("device"), r.get("target")) for r in queue)
     question = s.data.get("question") or {}
     return (s.pid, s.cid, keys, chat.get("latestTurn"), chat.get("status"),
@@ -133,9 +149,19 @@ def queue_payload(s, row, action, *, neighbor=None, text=None):
     return payload
 
 
+def _valid_reply(payload, result):
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        return False
+    if payload.get("action") != "editRaw":
+        return True
+    version = result.get("version")
+    return (isinstance(version, str) and re.fullmatch("[0-9a-f]{32}", version) is not None
+            and version != payload.get("expectedVersion"))
+
+
 def _confirmed_edit(payload, author, result, current):
-    if (not isinstance(result, dict) or result.get("ok") is not True
-            or current.get("id") != payload["id"] or not current.get("version")
+    if (not _valid_reply(payload, result)
+            or current.get("id") != payload["id"] or not current.get("version") or current.get("unavailable")
             or current.get("version") == payload["expectedVersion"]
             or (author and current.get("device") != author)):
         return False
@@ -143,10 +169,8 @@ def _confirmed_edit(payload, author, result, current):
     if payload["action"] == "edit":
         return current.get("text") == text.strip()
     # A different client can write the same words before our read completes.
-    version = result.get("version")
-    return (author in ("mac", "windows") and isinstance(version, str)
-            and re.fullmatch("[0-9a-f]{32}", version) is not None
-            and current.get("version") == version and current.get("text") == (text if text.strip() else ""))
+    return (author in ("mac", "windows") and current.get("version") == result.get("version")
+            and current.get("text") == (text if text.strip() else ""))
 
 
 def queue_post(s, payload, success, failure):
@@ -171,6 +195,10 @@ def queue_post(s, payload, success, failure):
             failure(None)
             s.changed.emit()
             return
+        if not failed and not _valid_reply(payload, reply):
+            # An invalid acknowledgement doesn't mean the write never ran.
+            failed = True
+            reply = RequestError(tr("服务器未返回有效回执"), 0, True)
         after = s.state_started
 
         def refreshed():
@@ -218,7 +246,7 @@ def queue_preview(text, limit):
 
 
 def _preview(row):
-    text = queue_preview(row.get("text") or "", 120)
+    text = queue_preview(queue_text(row), 120)
     if text:
         return text
     names = "、".join(f["name"] for f in row.get("files") or [])
@@ -236,14 +264,16 @@ class _Queue(QDialog):
         self.cid, self.pid = self.s.cid, self.s.pid
         self._target = selected["id"] if selected else None
         self.setWindowTitle(tr("编辑待发消息") if self._target else tr("待发消息"))
-        self.resize(500 if self._target else 560, 300 if self._target else 480)
+        screen = self.screen().availableGeometry()
+        self.resize(min(500 if self._target else 560, screen.width() - 32),
+                    min(300 if self._target else 480, screen.height() - 64))
         self._items = []
         self._state = None
         self._generation = 0
         self._base = {}
         self._saved = ""
         self._saved_item = None
-        self._conflict = None
+        self._failure = None
         self._busy = self._closed = self._child_open = False
 
         box = QVBoxLayout(self)
@@ -273,30 +303,34 @@ class _Queue(QDialog):
             bar.addWidget(item)
         bar.addStretch()
         box.addLayout(bar)
-        self.editor = PromptTextEdit()
+        self.editor = TextOnlyEdit()
         bind(self.editor, 'accessibleName', "待发消息正文")
         bind(self.editor, 'placeholderText', "选择消息后可编辑")
         self.editor.textChanged.connect(self._controls)
         self.editor.compositionChanged.connect(self._controls)
+        self.editor.fileRejected.connect(self._controls)
+        self.editor.commit_guard.timeout.connect(self._controls)
         box.addWidget(self.editor, 2)
         self.info = _label()
         box.addWidget(self.info)
 
-        actions = QHBoxLayout()
-        actions.addWidget(_button(tr("关闭"), self.reject))
-        actions.addStretch()
+        close = _button(tr("关闭"), self.reject)
         self.reload = _button(tr("撤销编辑"), self._reload)
         self.save = _button(tr("保存更改"), self._save, bool(self._target))
-        self.send = _button(tr("发送"), self._send, True)
+        self.send = _button(tr("立即引导"), self._send, True)
         self._held = self._pressed = None
         self._actions = {self.up: "up", self.down: "down", self.remove: "cancel", self.reload: "reload",
                          self.files: "files", self.save: "edit", self.send: None}
         for button, action in self._actions.items():
             button.installEventFilter(self)
             button.pressed.connect(lambda name=action: self._capture(name))
-        for item in (self.reload, self.save, self.send):
-            actions.addWidget(item)
-        box.addLayout(actions)
+        box.addWidget(EditorActions(close, self.reload, self.save, self.send))
+        # A turn can end between Save and its reply. Keep both translations
+        # in the same space so a longer Send label cannot cover the old Save.
+        self.send.ensurePolished()
+        steer_width = self.send.sizeHint().width()
+        self.send.setText(tr("发送此条"))
+        self.send.setMinimumWidth(max(steer_width, self.send.sizeHint().width()))
         if self._target:
             for widget in (self.list, self.up, self.down):
                 widget.hide()
@@ -321,8 +355,12 @@ class _Queue(QDialog):
     def eventFilter(self, obj, event):
         # A held pointer leaving and re-entering the button emits pressed() again.
         if obj in self._actions:
-            if (event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick)
-                    and event.button() == Qt.MouseButton.LeftButton):
+            if event.type() == QEvent.Type.MouseButtonDblClick and event.button() == Qt.MouseButton.LeftButton:
+                # A fast acknowledgement can put a different action under this pointer.
+                self._held = self._pressed = None
+                obj.setDown(False)
+                return True
+            if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
                 self._held = self._context(self._actions[obj])
             elif event.type() in (QEvent.Type.MouseButtonRelease, QEvent.Type.KeyPress):
                 self._held = None
@@ -421,7 +459,7 @@ class _Queue(QDialog):
             self._base = row
             # Programmatic changes must not temporarily disable the focused list.
             with QSignalBlocker(self.editor):
-                self.editor.setPlainText(row.get("text", ""))
+                self.editor.setPlainText(queue_text(row))
             self._saved = self.editor.message_text()
         self._controls()
 
@@ -439,7 +477,8 @@ class _Queue(QDialog):
         return next((q for q in self._rows() if q["id"] == self._base.get("id")), {})
 
     def _edit_key(self, row):
-        # The follow-up read toggles the queue lock, but not the rejected edit.
+        # A follow-up read and streaming updates must not erase the reason
+        # a write failed while the user is still reviewing the same item.
         chat = self.s.chat()
         return (queue_scope(self.s), self.s.online, chat.get("latestTurn"), chat.get("status"),
                 row.get("id"), row.get("version"), row.get("status"), row.get("paused"),
@@ -448,40 +487,44 @@ class _Queue(QDialog):
     def _controls(self):
         dirty = self._dirty()
         row = self._current()
-        if self._conflict and self._conflict[0] != self._edit_key(row):
-            self._conflict = None
+        if self._failure and self._failure[0] != self._edit_key(row):
+            self._failure = None
         chat = self.s.chat()
         changed = bool(self._base and self._base["version"] != row.get("version"))
         running = chat.get("status") == "running"
         held = (chat.get("stopping") or chat.get("saving") or
                 (chat.get("compact") or {}).get("state") == "running")
         locked = self._busy or queue_locked(self.s)
+        unavailable = bool(row.get("unavailable"))
         eligible = row.get("status") == "queued" and not changed
-        writable = eligible and not locked
+        writable = eligible and not locked and not unavailable
         text = self.editor.message_text()
         body = text.strip()
         valid = bool(body or row.get("files")) and len(text) <= 150000 and "\x00" not in text
         self.list.setEnabled(not dirty and not self._busy)
-        self.editor.setReadOnly(not self.editor.composing and (self._busy or held or not (eligible or dirty)))
+        self.editor.setReadOnly(not self.editor.composing and
+                                (self._busy or held or unavailable or not (eligible or dirty)))
         self.reload.setVisible(dirty or (changed and bool(row)))
-        self.reload.setEnabled(not self._busy and not self.editor.composing)
+        self.reload.setEnabled(not self._busy and not self.editor.editing_candidate())
         self.reload.setText(tr("载入新版") if changed and row else tr("撤销编辑"))
         self.save.setVisible(dirty)
-        self.save.setEnabled(writable and valid and not self.editor.composing)
-        self.remove.setEnabled(writable and not dirty)
+        self.save.setEnabled(writable and valid and not self.editor.editing_candidate())
+        self.remove.setEnabled(eligible and not locked and not dirty and bool(row.get("version")))
         for b, step in ((self.up, -1), (self.down, 1)):
             other = self.list.currentRow() + step
             b.setEnabled(writable and not dirty and 0 <= other < len(self._items)
-                         and self._items[other]["status"] == "queued")
+                         and movable(self._items[other]))
         files = row.get("files") or []
         self.files.setVisible(bool(files))
         if files:
             self.files.setText(tr("查看 ") + attachment_count(files))
-        self.files.setEnabled(not changed and not locked)
+        self.files.setEnabled(not changed and not locked and not unavailable)
         self.send.setText(tr("正在引导") if row.get("status") == "steering" else
                           tr("立即引导") if running else tr("发送此条"))
-        self.send.setVisible(not self._target or not dirty)
-        self.send.setEnabled(writable and not self.editor.composing and not dirty
+        # Reserve a separate target even while disabled. Never replace Save
+        # with Send in the same place when the acknowledgement arrives.
+        self.send.setVisible(not unavailable)
+        self.send.setEnabled(writable and not self.editor.editing_candidate() and not dirty
                              and not self.s.data.get("question")
                              and (not running or bool(chat.get("latestTurn"))))
         target, detail, hint = queue_devices(row) if row else ("", "", "")
@@ -493,7 +536,11 @@ class _Queue(QDialog):
             detail = (tr("已裁剪保存 · ") if body and text != row.get("text") else tr("已保存 · ")) + target
         self.detail.setText(detail)
         self.info.setToolTip("")
-        if changed:
+        if unavailable:
+            message = unavailable_hint()
+        elif self.editor.rejected_file():
+            message = tr("这里只能发文字。请在对话输入框添加附件。")
+        elif changed:
             if row:
                 preview = _preview(row)
                 self.info.setToolTip(preview)
@@ -503,8 +550,8 @@ class _Queue(QDialog):
                 message = tr("原消息已移除或执行，仍可复制本地编辑。")
         elif not self.s.online:
             message = tr("已断线。请在重新连接后核对队列。")
-        elif self._conflict:
-            message = self._conflict[1]
+        elif self._failure:
+            message = self._failure[1]
         elif self._busy or queue_updating(self.s):
             message = tr("正在更新队列…")
         elif held:
@@ -566,7 +613,10 @@ class _Queue(QDialog):
         if self._pressed != selected:
             bind(self.info, 'text', "消息已变化，请核对后再移除。")
             return
-        if self._confirm(tr("从队列移除这条消息及其附件？"), tr("移除消息")) and self._active():
+        prompt = tr("从队列移除这条消息及其附件？")
+        if self._current().get("unavailable"):
+            prompt = unavailable_hint() + "\n" + prompt
+        if self._confirm(prompt, tr("移除消息")) and self._active():
             if selected != self._context("cancel"):
                 bind(self.info, 'text', "消息已变化，请核对后再移除。")
             else:
@@ -611,15 +661,11 @@ class _Queue(QDialog):
                 self._busy = False
                 self._sync()
             return
-        conflict = getattr(message, "status", 0) == 409
         message = queue_error(message, other=(self.pid, self.cid) != (self.s.pid, self.s.cid))
         if self._active():
             self._busy = False
-            if conflict:
-                self._conflict = edit_key, message
+            self._failure = edit_key, message
             self._controls()
-            if not conflict:
-                self.info.setText(message)
         if not getattr(self.host, "_locked", False):
             self.host.notify(message)
 
@@ -635,7 +681,7 @@ class _Queue(QDialog):
         payload = queue_payload(self.s, row, action,
                                 neighbor=self._neighbor(action) if action in ("up", "down") else None,
                                 text=self.editor.message_text() if action == "edit" else None)
-        self._conflict = None
+        self._failure = None
         edit_key = self._edit_key(row)
         self._busy = True
         self._controls()

@@ -148,14 +148,17 @@ def _paragraph_break(before):
     return "\n" if before.endswith("\n") else "\n\n"
 
 
-def _insert_file(cursor, prefix, path):
+def _insert_file(cursor, prefix, path, *, menu=False):
     # Complete the whole token even when the caret is in its middle.
     pos = cursor.position()
     cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock, _KEEP)
     tail = cursor.selectedText()
     word = prefix.removeprefix('"')
     quoted = prefix.startswith('"') and re.match(r'(?:\\.|[^"\\])*"', tail)
-    if quoted:
+    if menu:
+        # Everything beyond the menu's temporary marker predates the lookup.
+        end = 0
+    elif quoted:
         end = quoted.end()
     elif path.startswith(word) and tail.startswith(path[len(word):]):
         end = len(path) - len(word)
@@ -166,7 +169,13 @@ def _insert_file(cursor, prefix, path):
     cursor.setPosition(pos - _units("@" + prefix))
     cursor.setPosition(pos + _units(tail[:end]), _KEEP)
     space = end == len(tail) or re.match(_FILE_WORD, tail[end:]).end() > 0
-    cursor.insertText("@" + json.dumps(path, ensure_ascii=False) + (" " if space else ""))
+    text = "@" + json.dumps(path, ensure_ascii=False) + (" " if space else "")
+    if menu:
+        # One Undo removes the reference without reopening its lookup.
+        cursor.joinPreviousEditBlock()
+    cursor.insertText(text)
+    if menu:
+        cursor.endEditBlock()
 
 
 def _window_shortcut(key, mods):
@@ -214,6 +223,7 @@ class _Prompt(QPlainTextEdit):
         self._drop_target = None
         self.composing = False
         self.ime_until = 0
+        self._direct_commit = QTimer(self, singleShot=True, interval=0)
         self._ime_selection = None
         self._ime_formatting = False
         self._edit_menu = None
@@ -388,6 +398,10 @@ class _Prompt(QPlainTextEdit):
             if preedit and event.commitString():
                 # Some input methods also forward the candidate-confirmation key.
                 self.ime_until = time.monotonic() + .05
+            elif event.commitString():
+                # A direct commit has no candidate UI. Only absorb a Return
+                # forwarded in this dispatch, not the user's next keystroke.
+                self._direct_commit.start()
             self.owner.suggest()
         if not preedit or not self.composing:
             self.owner._buttons()
@@ -400,6 +414,12 @@ class _Prompt(QPlainTextEdit):
             self.inputMethodEvent(QInputMethodEvent())
 
     def event(self, event):
+        if (event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress, QEvent.Type.InputMethod)
+                and not self.isVisible()):
+            # A narrow window can hide the composer behind the file panel
+            # while Qt still routes keyboard input to the previous focus.
+            event.ignore()
+            return False
         if event.type() in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
             key = event.key()
             if _window_shortcut(key, event.modifiers()):
@@ -413,7 +433,8 @@ class _Prompt(QPlainTextEdit):
                             self.inputMethodEvent(QInputMethodEvent())
                     event.accept()
                     return True
-                if (self.composing or self.isReadOnly() or (key in _ENTER and time.monotonic() < self.ime_until)
+                if (self.composing or self.isReadOnly()
+                        or key in _ENTER and (self._direct_commit.isActive() or time.monotonic() < self.ime_until)
                         or self.owner.hotkey(key, event.modifiers(), event.isAutoRepeat(),
                                              event.type() == QEvent.Type.ShortcutOverride)):
                     event.accept()
@@ -503,7 +524,7 @@ class _Prompt(QPlainTextEdit):
         if self.isReadOnly() or not text:
             return
         if issue or not event.possibleActions() & Qt.DropAction.CopyAction:
-            self._reject_paste(tr("未拖入，") + (issue or tr("请复制后粘贴")))
+            self._reject_paste(issue or tr("请复制后粘贴"), prefix=tr("未拖入，"))
             return
         cursor = self.cursorForPosition(point)
         if pos is not None:
@@ -515,8 +536,10 @@ class _Prompt(QPlainTextEdit):
         event.setDropAction(Qt.DropAction.CopyAction)
         event.accept()
 
-    def _reject_paste(self, message):
+    def _reject_paste(self, message, *, prefix=""):
         self.owner.dismiss()
+        if prefix:
+            message = prefix + ("" if prefix.endswith(("，", "。")) else " ") + message
         self.owner._paste_issue = message + tr(" · Esc 取消")
         self.owner._status()
         if not QApplication.activePopupWidget() and not QApplication.activeModalWidget():
@@ -533,7 +556,7 @@ class _Prompt(QPlainTextEdit):
             existing = len(self.owner.text()) - len(self.textCursor().selectedText())
             issue = _text_issue(text.replace("\r\n", "\n"), existing)
             if issue:
-                self._reject_paste(tr("未粘贴，") + issue)
+                self._reject_paste(issue, prefix=tr("未粘贴，"))
                 return
             # Rich paste can report the whole first paragraph as replaced,
             # including the separator owned by the next quote.
@@ -674,11 +697,13 @@ class Composer(QWidget):
         self._send_ready = False
         self._follow_modes = {}
         self._suggestion = None
+        self._file_marker = None
         self._lookup_issue = self._paste_issue = self._input_issue = ""
         self._await_project = False
-        self._retry_icon = False
+        self._send_glyph = "send"
         self._request = 0
         self._recalling = False
+        self._retry_history = None
         self._fetch = QTimer(self, singleShot=True, interval=125)
         self._fetch.timeout.connect(self._files)
         self._resize = QTimer(self, singleShot=True)
@@ -708,7 +733,7 @@ class Composer(QWidget):
         profile_row.addWidget(self.profile_label, 1)
         self.profile_retry = _button("", tr("重新检查 Codex 登录状态"), lambda: self.s.refresh_profile())
         bind(self.profile_retry, 'text', "重新检查")
-        self.profile_login = _button("", tr("打开设置以登录 Codex"), lambda: w.run("settings"))
+        self.profile_login = _button("", tr("打开设置以登录 Codex"), lambda: w.run("usage"))
         bind(self.profile_login, 'text', "打开设置")
         for button in (self.profile_retry, self.profile_login):
             button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
@@ -727,6 +752,7 @@ class Composer(QWidget):
         status.setContentsMargins(4, 0, 4, 0)
         status.setSpacing(3)
         self.note = QLabel()
+        self._status_line = ""
         self.note.setTextFormat(Qt.TextFormat.PlainText)
         self.note.setProperty("muted", True)
         self.note.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -863,6 +889,13 @@ class Composer(QWidget):
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(Qt.PenStyle.NoPen)
             rect = QRectF(self.box.geometry())
+            # Suggestions, account notices and delivery receipts normally
+            # draw on the chat background. Give just those rows a surface.
+            if self.w._office:
+                painter.setBrush(QColor(color("bg")))
+                for row in (self.suggestions, self.profile_notice, self.message):
+                    if row.isVisible():
+                        painter.drawRoundedRect(QRectF(row.geometry()).adjusted(-3, -2, 3, 2), 9, 9)
             painter.setBrush(QColor(color("soft")))
             painter.drawRoundedRect(QRectF(rect.x() + 14, rect.y(), rect.width() - 28,
                                            _CONTEXT_HEIGHT + 22), 16, 16)
@@ -915,6 +948,10 @@ class Composer(QWidget):
         # only when the current font and the visible buttons require it.
         row = self.message.layout()
         width = self._row_width(row)
+        # Preserve both the operation and its keyboard hint on narrow layouts.
+        # The accessible name and tooltip retain the complete explanation.
+        self.note.setText(self.note.fontMetrics().elidedText(
+            self._status_line, Qt.TextElideMode.ElideMiddle, max(0, width - 2)))
         actions = self.reconcile if self.delivery.uncertain else self.recovery if self.delivery.recovering else ()
         if actions:
             # Reserve short captions first. Keep full labels for keyboard and screen reader users.
@@ -1471,7 +1508,7 @@ class Composer(QWidget):
             # Invalidate even an already displayed result if the project
             # disappears. Restart the same lookup when it becomes available.
             if self._await_project != (self.s.loading or getattr(self.s, "missing_project", False)):
-                self.suggest()
+                self.suggest(retry=True)
         models = self.s.profile.get("models", [])
         # An empty model on a draft delegates to the server. A late profile
         # response must not change that choice or invalidate a recovery check.
@@ -1557,7 +1594,7 @@ class Composer(QWidget):
                     button.isEnabled())
         action = self._mode()
         selection = None
-        if self._suggestion or self._recalling:
+        if self._picking():
             selection = (self._request, self.suggestions.isHidden(), self.suggestions.currentRow())
         return (self.s.api, getattr(self.s, "connection_epoch", 0), getattr(self.s, "navigation", 0),
                 self.s.pid, self.s.cid, chat.get("latestTurn"), chat.get("status"), action,
@@ -1662,12 +1699,18 @@ class Composer(QWidget):
         self.stop_button.setAccessibleName(label)
         self._send_ready = bool(filled and not (blocked or locked or self.delivery.busy or uncertain))
         mode = self._mode()
+        question = self.s.data.get("question")
+        queued_hint = tr("另发消息会排队…") if question else ""
+        can_switch = not archived and not question and self._follow_key(c) is not None
+        switch = tr("切换排队或引导 (Tab)")
         self.follow.setText(tr("引导") if mode == "steer" else tr("排队"))
         self.follow.setIcon(icon("transfer" if mode == "steer" else "queue", 16))
-        self.follow.setAccessibleDescription(self.follow.text())
-        self.follow.setToolTip(self.follow.text() + " · " + tr("切换排队或引导 (Tab)"))
+        self.follow.setAccessibleName(switch if can_switch else self.follow.text())
+        self.follow.setAccessibleDescription(queued_hint or self.follow.text())
+        self.follow.setToolTip(self.follow.text() + " · " + switch if can_switch
+                               else queued_hint or self.follow.text())
         self.follow.setVisible(busy)
-        self.follow.setEnabled(not archived and not self.s.data.get("question") and self._follow_key(c) is not None)
+        self.follow.setEnabled(can_switch)
         self.plus.setEnabled(not archived and not self.s.switching_editor)
         self.target.setEnabled(not archived)
         self.plan.setEnabled(not archived and not busy and not blocked and not self.s.switching_editor)
@@ -1676,6 +1719,7 @@ class Composer(QWidget):
         with QSignalBlocker(self.plan):
             self.plan.setChecked(plan)
         self.input.fit_hint("" if self.input.composing else tr("恢复对话后可继续输入") if archived else
+                            queued_hint if question else
                             tr("补充任务要求…") if busy else tr("一起制定计划…") if plan else
                             tr(_PROMPT) if self.s.cid else tr("随心输入"))
         target = self._options["target"]
@@ -1750,10 +1794,15 @@ class Composer(QWidget):
         self._profile_status()
         c = self.s.chat()
         uncertain = self.delivery.uncertain
-        picking = self._suggestion or self._recalling
-        # This button also accepts suggestions, even while signed out.
+        picking = self._picking()
         needs_login = not picking and self._signed_out()
-        self.send_button.setEnabled(self._send_ready and not needs_login and not self._paste_issue)
+        # A local suggestion can be accepted even on an empty draft. While
+        # loading, neither a click nor Return may send the underlying draft.
+        ready = self._send_ready and not needs_login
+        if picking:
+            ready = (not self.input.composing and not self.input.isReadOnly() and not self.s.loading
+                     and not self._archived() and (not self.suggestions.isHidden() or bool(self._lookup_issue)))
+        self.send_button.setEnabled(ready and not self._paste_issue)
         self._check_press()
         lookup = ""
         if picking and self.suggestions.isHidden():
@@ -1765,11 +1814,13 @@ class Composer(QWidget):
             label = tr("请先在设置中登录 Codex")
         else:
             label = {"queue": tr("加入队列"), "steer": tr("立即引导")}.get(self._mode(), tr("发送"))
-        retry = bool(self._lookup_issue)
-        if retry != self._retry_icon:
-            self._retry_icon = retry
-            self.send_button.setIcon(icon("refresh" if retry else "send", 18, "bg"))
-        if retry:
+        glyph = "refresh" if self._lookup_issue else "check" if picking and not lookup else "send"
+        if glyph != self._send_glyph:
+            self._send_glyph = glyph
+            self.send_button.setIcon(icon(glyph, 18, "bg"))
+        if self._retry_history is not None:
+            label = tr("重试") + " · " + tr("提问历史")
+        elif self._lookup_issue:
             label = tr("重新查找项目文件")
         elif getattr(self.s, "missing_project", False):
             label = tr("原项目已不可用")
@@ -1785,8 +1836,12 @@ class Composer(QWidget):
                 note = tr("原项目已不可用，可复制输入或切换项目")
             elif self.s.loading and getattr(self.s, "drafting_new", False):
                 note = tr("正在连接项目，可继续输入")
+            elif self._retry_history is not None:
+                note = self._lookup_issue + " · Enter " + tr("重试") + tr(" · Esc 取消")
             elif self._lookup_issue:
                 note = self._lookup_issue + tr(" · Enter 重试 · Esc 后可发原文")
+            elif lookup and self._recalling:
+                note = lookup + tr(" · Esc 取消")
             elif lookup:
                 note = lookup + tr("，按 Esc 取消后可发送原文")
             elif c.get("saving"):
@@ -1809,15 +1864,11 @@ class Composer(QWidget):
                     visible = ""
             note = tr("正在停止") + (" · " + note if note else "")
             visible = tr("正在停止") + (" · " + visible if visible else "")
-        elif self._paste_issue and not self.delivery.status:
-            # Keep the action, cause and escape key visible on a narrow editor.
-            reason, separator, key = note.partition(" · ")
-            visible = "，".join(reason.split("，", 2)[:2]) + separator + key
         if self._paste_issue and self.delivery.status:
             # Keep the full reason in the tooltip and accessible name.
-            state = tr("正在停止") if stopping else self.delivery.status.partition("，")[0]
-            action = (tr("拖入") if self._paste_issue.startswith(tr("未拖入")) else
-                      tr("粘贴") if self._paste_issue.startswith(tr("未粘贴")) else tr("添加附件"))
+            state = tr("正在停止") if stopping else self.delivery.status
+            action = (tr("拖入") if self._paste_issue.startswith(tr("未拖入，")) else
+                      tr("粘贴") if self._paste_issue.startswith(tr("未粘贴，")) else tr("添加附件"))
             visible = tr("{} · {}失败，Esc 取消", state, action)
         for button in self.reconcile:
             button.setVisible(bool(uncertain))
@@ -1827,7 +1878,7 @@ class Composer(QWidget):
         for button in self.recovery:
             button.setVisible(self.delivery.recovering)
             button.setEnabled(not self.s.loading and not self.s.switching_editor and not self.input.composing)
-        self.note.setText(visible or "")
+        self._status_line = visible or ""
         self.note.setAccessibleName(note or "")
         self.note.setToolTip(note or "")
         self._layout_receipts()
@@ -1868,16 +1919,18 @@ class Composer(QWidget):
     def send(self, alternate=False):
         if self.input.composing or self.input.isReadOnly() or self._archived() or self._paste_issue:
             return False
-        if (not (self._suggestion or self._recalling) and (self.delivery.busy or self.delivery.uncertain)
+        if (not self._picking() and (self.delivery.busy or self.delivery.uncertain)
                 and (self.text().strip() or self.attachments.files())):
             self.delivery.explain_wait()
             return False
         if self.s.loading:
             return False
-        if self._suggestion or self._recalling:
+        if self._picking():
             if self.suggestions.isHidden():
-                if self._lookup_issue:
-                    self.suggest()
+                if self._retry_history is not None:
+                    self._recall_page(self._retry_history)
+                elif self._lookup_issue:
+                    self.suggest(retry=True)
                 self.focus_input()
             else:
                 self._accept()
@@ -1990,9 +2043,45 @@ class Composer(QWidget):
         standalone = self.s.project().get("unscoped") is True
         self._menu(self.plus, [
             (tr("添加附件"), "attach", self.pick_files),
-            (tr("引用文件") if standalone else tr("引用项目文件"), "files", lambda: self.input.insertPlainText(" @")),
+            (tr("引用文件") if standalone else tr("引用项目文件"), "files", self._mention_file),
             (tr("提问历史"), "history", self.recall),
         ])
+
+    def _mention_file(self):
+        # A menu action inserts a reference beside the selection, like a quote.
+        # Never replace selected draft text just to start looking up a file.
+        if self.input.isReadOnly() or self.input.composing:
+            return
+        cursor = self.input.textCursor()
+        selection = cursor.anchor(), cursor.position()
+        cursor.setPosition(cursor.selectionEnd())
+        previous = QTextCursor(cursor)
+        previous.movePosition(QTextCursor.MoveOperation.PreviousCharacter, _KEEP)
+        marker = "@" if cursor.atBlockStart() or previous.selectedText().isspace() else " @"
+        if len(self.text()) + len(marker) > _MAX:
+            self.w.notify(tr("内容过长或包含无效字符"))
+            return
+        self.input.setTextCursor(cursor)
+        cursor.beginEditBlock()
+        cursor.insertText(marker)
+        cursor.endEditBlock()
+        self.input.split_typing()
+        self.focus_input()
+        if self._suggestion == ("@", ""):
+            self._file_marker = self.input.document().revision(), selection
+
+    def _cancel_marker(self):
+        # Escape undoes only an untouched, menu-inserted marker. A typed
+        # mention, a later edit or a different draft belongs to the user.
+        if self._file_marker:
+            revision, (anchor, position) = self._file_marker
+            doc = self.input.document()
+            if revision == doc.revision() and doc.isUndoAvailable():
+                self.input.undo()
+                cursor = self.input.textCursor()
+                cursor.setPosition(anchor)
+                cursor.setPosition(position, _KEEP)
+                self.input.setTextCursor(cursor)
 
     def _choose(self, button, name, options):
         def select(value):
@@ -2048,21 +2137,27 @@ class Composer(QWidget):
         self._show_menu(self.effort, menu)
         (menu.slider if menu.slider.isEnabled() else menu.fast).setFocus()
 
+    def _picking(self):
+        return bool(self._suggestion or self._recalling or self._retry_history is not None)
+
     def dismiss(self):
         if (self._recalling or self._suggestion and self._suggestion[0] == "@") and self.suggestions.isVisible():
             QToolTip.hideText()
-        active = self._suggestion or self._recalling
+        active = self._picking()
         self._request += 1
         self._suggestion = None
+        self._file_marker = None
         self._lookup_issue = ""
         self._await_project = False
         self._recalling = False
+        self._retry_history = None
         self._fetch.stop()
         self.suggestions.hide()
         if active and not self._restoring:
             self._status()
 
-    def suggest(self):
+    def suggest(self, *, retry=False):
+        marker = self._file_marker if retry else None
         self.dismiss()
         if self._restoring or self.input.composing or self.input.isReadOnly():
             return
@@ -2072,7 +2167,8 @@ class Composer(QWidget):
         start = QTextCursor(cursor)
         start.movePosition(QTextCursor.MoveOperation.StartOfBlock, _KEEP)
         before = start.selectedText()
-        if cursor.blockNumber() == 0 and re.fullmatch(r"/[A-Za-z]*", before):
+        # Moving into a path or a longer draft must not arm a slash command.
+        if cursor.atEnd() and cursor.blockNumber() == 0 and re.fullmatch(r"/[A-Za-z]*", before):
             self._suggestion = ("/", len(before))
             standalone = self.s.project().get("unscoped") is True
             labels = {"files": tr("文件")} if standalone else {}
@@ -2082,6 +2178,7 @@ class Composer(QWidget):
         match = _MENTION.search(before)
         if match:
             self._suggestion = ("@", match[1])
+            self._file_marker = marker
             if self.s.loading or getattr(self.s, "missing_project", False):
                 self._await_project = True
             else:
@@ -2171,7 +2268,6 @@ class Composer(QWidget):
         if not turns:
             self.w.notify(tr("本次对话还没有提问"))
             return
-        self._recalling = True
         self.focus_input()
         self._history = tuple(turns)
         self._recall_page(len(turns) - 1)
@@ -2179,6 +2275,9 @@ class Composer(QWidget):
     def _recall_page(self, last):
         self._request += 1
         token = self._request
+        self._recalling = True
+        self._retry_history = None
+        self._lookup_issue = ""
         QToolTip.hideText()
         self.suggestions.hide()
         self._status()
@@ -2200,19 +2299,23 @@ class Composer(QWidget):
                         rows.append((" ".join(text.split()), text))
             if items and last >= len(items):
                 rows.append((tr("更早的提问"), last - len(items)))
-            self._rows(rows)
             if not rows:
-                self.w.notify(tr("没有可取回的文字提问"))
+                return failed(tr("没有可取回的文字提问"))
+            self._rows(rows)
 
         def failed(message):
             if token == self._request:
-                self.dismiss()
-                self.w.notify(str(message))
+                # Return was intended for a history item. Keep it bound to
+                # this page until the user dismisses the lookup or edits.
+                self._recalling = False
+                self._retry_history = last
+                self._lookup_issue = str(message) or tr("查找失败")
+                self._status()
 
         self.s.api.get("prompts", {"chat": self.s.cid, "last": self._history[last]}, result, failed)
 
     def _accept(self, item=None):
-        if self.input.isReadOnly():
+        if self.input.isReadOnly() or self.suggestions.isHidden():
             return
         item = item or self.suggestions.currentItem()
         if item is None:
@@ -2230,7 +2333,7 @@ class Composer(QWidget):
                 cursor.setPosition(cursor.position() - part, _KEEP)
                 cursor.insertText("")
             else:
-                _insert_file(cursor, part, value)
+                _insert_file(cursor, part, value, menu=self._file_marker is not None)
             self.input.setTextCursor(cursor)
             self.dismiss()
             if kind == "/":
@@ -2262,15 +2365,16 @@ class Composer(QWidget):
             return False
         picking = self.suggestions.isVisible()
         if key == Qt.Key.Key_Escape:
-            if not (picking or self._suggestion or self._recalling or self._paste_issue):
+            if not (picking or self._picking() or self._paste_issue):
                 return False
             if not probe:
                 self._paste_issue = ""
+                self._cancel_marker()
                 self.dismiss()
                 self._status()
             return True
         if key in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
-            if self._suggestion and not picking:
+            if self._picking() and not picking:
                 return True
             if not picking and not self._running() and not mods & _SHIFT:
                 return False

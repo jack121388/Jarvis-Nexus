@@ -97,7 +97,7 @@ class _Row(QWidget):
         self._measure()
 
     def _measure(self):
-        budget = self.width() - 3 * 26 - self.send.sizeHint().width() - 38
+        budget = self.width() - 3 * 26 - (0 if self.send.isHidden() else self.send.sizeHint().width()) - 38
         full_width = self.meta.fontMetrics().horizontalAdvance(self._meta) + 10
         preview_width = self.edit.fontMetrics().horizontalAdvance(tr("待发消息…"))
         text = self._meta if self.width() >= 435 and budget >= full_width + preview_width else self._compact
@@ -113,8 +113,9 @@ class _Row(QWidget):
     def bind(self, rows, index, chat, locked, paused):
         self.index = index
         row = rows[index]
+        unavailable = bool(row.get("unavailable"))
         files = row.get("files") or []
-        text = pending.queue_preview(row.get("text") or "", 240)
+        text = pending.queue_preview(pending.queue_text(row), 240)
         self._elide = Qt.TextElideMode.ElideRight if text else Qt.TextElideMode.ElideMiddle
         self._text = text or (pending.queue_preview(files[0]["name"], 240) if files else "") or tr("未命名消息")
         target, devices, hint = pending.queue_devices(row)
@@ -125,12 +126,12 @@ class _Row(QWidget):
         self.meta.setToolTip(hint)
         self.meta.setAccessibleDescription(hint)
         symbol = "image" if files and all(f.get("image") for f in files) else "attach" if files else "edit"
-        self.edit.setIcon(icon(symbol, 15, "muted"))
+        self.edit.setIcon(icon("alert", 15, "error") if unavailable else icon(symbol, 15, "muted"))
         queued = row["status"] == "queued"
-        edit_hint = tr("点击查看或编辑") if queued else tr("点击查看补充指令")
+        edit_hint = "" if unavailable else tr("点击查看或编辑") if queued else tr("点击查看补充指令")
         self.edit.setToolTip("\n".join(filter(None, (self._text, count, hint, edit_hint))))
         self.edit.setAccessibleDescription(self.edit.toolTip())
-        self.edit.setEnabled(not self.strip.s.loading)
+        self.edit.setEnabled(not self.strip.s.loading and not unavailable)
         running = chat.get("status") == "running"
         label = (tr("正在引导") if not queued else tr("核对") if paused else
                  tr("立即引导") if running else tr("发送"))
@@ -140,16 +141,20 @@ class _Row(QWidget):
                        tr("把这条消息补充给当前任务") if running else tr("发送此条，开始新一轮"))
         self.send.setToolTip(action_hint + "\n" + hint)
         self.send.setAccessibleDescription(self.send.toolTip())
-        writable = queued and not locked
+        writable = pending.movable(row) and not locked
+        self.send.setVisible(not unavailable)
         self.send.setEnabled(writable and (paused or (not self.strip.s.data.get("question")
                              and (not running or bool(chat.get("latestTurn"))))))
-        self.remove.setEnabled(writable)
-        self.up.setEnabled(writable and index > 0 and rows[index - 1]["status"] == "queued")
-        self.down.setEnabled(writable and index + 1 < len(rows) and rows[index + 1]["status"] == "queued")
+        self.remove.setEnabled(queued and not locked and bool(row.get("version")))
+        self.up.setEnabled(writable and index > 0 and pending.movable(rows[index - 1]))
+        self.down.setEnabled(writable and index + 1 < len(rows) and pending.movable(rows[index + 1]))
         for button, action in ((self.edit, tr("编辑")), (self.up, tr("上移")), (self.down, tr("下移")),
                                (self.send, label), (self.remove, tr("移除"))):
             if button in (self.up, self.down, self.remove):
                 button.setAccessibleDescription(hint)
+            if unavailable and button is self.edit:
+                button.setAccessibleName(self._text)
+                continue
             button.setAccessibleName(tr("{}第 {} 条待发消息", action, index + 1) if queued else
                                      tr("第 {} 条正在引导", index + 1) if button is self.send else
                                      tr("{}第 {} 条补充指令", (tr('查看') if button is self.edit else action), index + 1))
@@ -293,8 +298,10 @@ class QueueStrip(QWidget):
             return
         if action == "cancel":
             generation = self.generation
-            confirmed = confirm_action(
-                self.host, tr("移除待发消息"), tr("从队列中移除第 {} 条消息及其附件？", index + 1), tr("移除消息"))
+            prompt = tr("从队列中移除第 {} 条消息及其附件？", index + 1)
+            if row.get("unavailable"):
+                prompt = pending.unavailable_hint() + "\n" + prompt
+            confirmed = confirm_action(self.host, tr("移除待发消息"), prompt, tr("移除消息"))
             if not confirmed or not self._active():
                 return
             if self.generation != generation or self._snapshot() != self._state:
