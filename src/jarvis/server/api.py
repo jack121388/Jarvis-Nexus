@@ -406,6 +406,9 @@ class Handler(BaseHTTPRequestHandler):
                         or "Transfer-Encoding" in self.headers or self.headers.get_all("Content-Length", []) not in ([], ["0"])):
                     raise
                 device = self.server.connect_enrolled(gate, ip, self.headers)
+                # Enrollment atomically replaced the gate. The first connect
+                # must use the same membership as subsequent state requests.
+                gate = self.server.gate
             dest = urlsplit(self.path)
             require(not dest.netloc and not dest.scheme and not self.headers.get("Transfer-Encoding"))
             path = dest.path
