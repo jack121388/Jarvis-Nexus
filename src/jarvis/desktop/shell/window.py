@@ -8,7 +8,7 @@ from PySide6.QtCore import (QByteArray, QEasingCurve, QEvent, QObject, QPoint, Q
                             QTimer, QVariantAnimation)
 from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QPainter, QPalette
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
+    QAccessibleWidget, QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
     QPlainTextEdit, QPushButton, QSizePolicy, QSplitter, QTextEdit, QVBoxLayout, QWidget,
 )
 
@@ -335,6 +335,26 @@ class _Reconnect(QWidget):
         self.deleteLater()
 
 
+class _StageAccessibility(QAccessibleWidget):
+    """Use the same stacking order as mouse clicks for UI Automation."""
+
+    def childAt(self, x, y):
+        # The room extends behind the editor and view rail. A rectangle-only
+        # search can find the room first, even over a visible button.
+        if not self.isValid():
+            return None
+        stage = self.widget()
+        child = stage.childAt(stage.mapFromGlobal(QPoint(x, y)))
+        # Qt descends the accessible tree one level at a time.
+        while child is not None and child.parentWidget() is not stage:
+            child = child.parentWidget()
+        if child is not None:
+            interface = QAccessible.queryAccessibleInterface(child)
+            if interface is not None and interface.isValid():
+                return interface
+        return super().childAt(x, y)
+
+
 class Window(QMainWindow):
     """One chat session and its project tools, sharing a native window."""
 
@@ -382,6 +402,9 @@ class Window(QMainWindow):
         body.setSpacing(0)
         body.setContentsMargins(0, 0, 0, 0)
         self.center = QWidget()
+        if QApplication.platformName() == "windows":
+            self._stage_accessibility = _StageAccessibility(self.center)
+            QAccessible.registerAccessibleInterface(self._stage_accessibility)
         self.center.setMinimumWidth(430)
         self.center.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         layout = QVBoxLayout(self.center)
