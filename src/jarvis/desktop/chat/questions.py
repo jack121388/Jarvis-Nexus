@@ -1,29 +1,54 @@
 """Native input requests shared by direct and asynchronous Codex questions."""
 from copy import deepcopy
+import unicodedata
 import hashlib
 import json
+import re
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QPainter, QTextCursor
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QTextCursor
 from PySide6.QtWidgets import (
-    QButtonGroup, QDialog, QHBoxLayout, QLabel, QPushButton,
-    QRadioButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
+    QButtonGroup, QHBoxLayout, QLabel, QPushButton, QRadioButton, QScrollArea,
+    QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
 
 from ..i18n import bind, tr
-from ..design import confirm_action
+from ..design import color, confirm_action, icon, motion_curve, motion_enabled, on_motion_disabled, tool
+from ..overlay import Overlay
 from ..services.local_drafts import DraftError
-from .answer_text import PromptTextEdit
+from .answer_text import TextOnlyEdit
 
 
 def question_signature(request):
     """The same request ID must still describe exactly the same ordered form."""
-    questions = (request or {}).get("questions")
-    if (not isinstance(questions, list) or not 1 <= len(questions) <= 3
-            or any(not isinstance(q, dict) or q.get("isSecret", False) is not False
-                   for q in questions)):
+    def text(value):
+        return isinstance(value, str) and not re.search(r"[\x00\ud800-\udfff]", value)
+
+    if not isinstance(request, dict) or request.get("isSecret", False) is not False:
         return ""
+    questions = request.get("questions")
+    if not isinstance(questions, list) or not 1 <= len(questions) <= 3:
+        return ""
+    # Check the public shape before building widgets from a new snapshot.
+    # Otherwise duplicate IDs can silently replace an earlier answer.
+    seen = set()
+    for q in questions:
+        if (not isinstance(q, dict) or q.get("isSecret", False) is not False
+                or not isinstance(q.get("isOther", False), bool)
+                or not text(q.get("id")) or not q["id"].strip() or len(q["id"]) > 256
+                or q["id"] in seen or not text(q.get("header", ""))
+                or not text(q.get("question")) or not q["question"].strip()):
+            return ""
+        seen.add(q["id"])
+        options = q.get("options")
+        if options is not None and not isinstance(options, list):
+            return ""
+        for opt in options or ():
+            if (not isinstance(opt, dict) or not text(opt.get("label"))
+                    or not 1 <= len(opt["label"].strip()) <= 8000
+                    or not text(opt.get("description", ""))):
+                return ""
     body = json.dumps(questions, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(body.encode()).hexdigest()
 
@@ -36,21 +61,27 @@ def _connection(s):
     return s.api, getattr(s.api, "base", ""), s.data.get("device"), s.data.get("initialProject")
 
 
-def _device_hint(s, request, turn_id):
+def _device_context(s, request, turn_id):
     # A branch can retain the original meaning of “here” across devices.
     # Never infer it from the sender, the preferred target or another turn.
     turn = next((t for t in reversed(s.data.get("turns") or ()) if t.get("id") == turn_id), {})
     names = {"windows": "Windows", "mac": "Mac"}
-    origin = names.get(turn.get("originDevice"))
+    origin = names.get(str(turn.get("originDevice")))
     current = names.get(s.data.get("device"))
     lines = []
+    reference = ""
     if origin and current and origin != current:
+        reference = origin
         lines.append(tr("原文“本机”指 {} · {} 回答", origin, current))
     elif not origin:
         lines.append(tr("原消息中的“本机”指向不明。"))
-    if request.get("isBlocking", "collaboration" not in request) is False:
+    if lines and request.get("isBlocking", "collaboration" not in request) is False:
         lines.append(tr("回答将追加到任务，请写明设备名。"))
-    return "\n".join(lines)
+    return reference, "\n".join(lines)
+
+
+def _device_hint(s, request, turn_id):
+    return _device_context(s, request, turn_id)[1]
 
 
 def _live_key(w):
@@ -60,7 +91,7 @@ def _live_key(w):
     waiting = _waiting(chat)
     binding = getattr(s, "_binding", None)
     if (not isinstance(request, dict) or not s.cid or not s.pid or not chat.get("latestTurn")
-            or chat.get("project", s.pid) != s.pid or not waiting
+            or chat.get("project", s.pid) != s.pid or not isinstance(waiting, str) or not waiting
             or waiting != request.get("id") or getattr(w, "_closed", False)
             or getattr(w, "_locked", False) or getattr(s, "authorization_lost", False)
             or getattr(s, "_closed", False) or getattr(s.api, "_closed", False)
@@ -111,6 +142,8 @@ class _PageButton(QPushButton):
     def __init__(self, title, callback):
         super().__init__(title)
         self.setAutoDefault(False)
+        self.setMinimumHeight(34)
+        self.setCursor(Qt.PointingHandCursor)
         self.clicked.connect(callback)
 
     def mouseDoubleClickEvent(self, event):
@@ -118,19 +151,15 @@ class _PageButton(QPushButton):
         event.accept()
 
 
-class _Input(PromptTextEdit):
+class _Input(TextOnlyEdit):
     advance = Signal()
-    fileRejected = Signal()
-    _rejected_revision = None
 
     def __init__(self, title):
         super().__init__()
         self.setAccessibleName(title)
         bind(self, 'placeholderText', "输入回答，Shift + Enter 换行")
         self.setTabChangesFocus(True)
-        self.setFixedHeight(100)
-        self.commit_guard = QTimer(self)
-        self.commit_guard.setSingleShot(True)
+        self.setFixedHeight(max(82, self.fontMetrics().lineSpacing() * 3 + 20))
 
     def resizeEvent(self, event):
         # Line wrapping can move the caret when the dialog narrows.
@@ -142,44 +171,9 @@ class _Input(PromptTextEdit):
     def text(self):
         return self.message_text()
 
-    @staticmethod
-    def _local_files(mime):
-        return mime and mime.hasUrls() and any(url.isLocalFile() for url in mime.urls())
-
-    def canInsertFromMimeData(self, mime):
-        return not self._local_files(mime) and super().canInsertFromMimeData(mime)
-
-    def rejected_file(self):
-        return self._rejected_revision == self.document().revision()
-
-    def _reject_file(self):
-        self._rejected_revision = self.document().revision()
-        self.fileRejected.emit()
-
-    def viewportEvent(self, event):
-        if event.type() in (event.Type.DragEnter, event.Type.Drop) and self._local_files(event.mimeData()):
-            event.ignore()
-            self._reject_file()
-            return True
-        return super().viewportEvent(event)
-
-    def insertFromMimeData(self, mime):
-        if self._local_files(mime):
-            return self._reject_file()
-        super().insertFromMimeData(mime)
-
-    def inputMethodEvent(self, event):
-        # Preedit and cancellation can advance Qt's revision without editing the answer.
-        keep = self.rejected_file() and not (event.commitString() or event.replacementLength())
-        if event.commitString():
-            self.commit_guard.start(0)
-        super().inputMethodEvent(event)
-        if keep:
-            self._reject_file()
-
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            if self.composing or self.commit_guard.isActive() or event.isAutoRepeat():
+            if self.editing_candidate() or event.isAutoRepeat():
                 event.accept()
                 return
             if not event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
@@ -194,47 +188,148 @@ class _Input(PromptTextEdit):
         super().keyPressEvent(event)
 
 
-class _Choice(QWidget):
-    """Keep the native radio control and wrap long labels and descriptions."""
+class _Wrapped(QLabel):
+    """Keep unbroken paths and identifiers inside the same vertical scroll area."""
 
-    def __init__(self, title, description):
-        super().__init__()
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 5, 8, 5)
-        self.radio = QRadioButton()
-        self.radio.setAccessibleName(title)
-        self.radio.setAccessibleDescription(description)
-        layout.addWidget(self.radio, 0, Qt.AlignmentFlag.AlignTop)
-        lines = QVBoxLayout()
-        lines.setSpacing(3)
-        lines.addWidget(_label(title))
-        if description:
-            lines.addWidget(_label(description, "muted"))
-        layout.addLayout(lines, 1)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-
-    def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
-            self.radio.setFocus()
-            self.radio.click()
-        else:
-            super().mouseReleaseEvent(event)
-
-
-class _LongTitle(QLabel):
-    """Wrap even unbroken names inside the question's scroll area."""
+    def __init__(self, text="", parent=None):
+        super().__init__(parent)
+        self.setTextFormat(Qt.PlainText)
+        self.setWordWrap(True)
+        self.setText(text)
+        policy = QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
 
     def minimumSizeHint(self):
         return QSize(1, self.fontMetrics().height())
 
+    def _flags(self, width):
+        wrap = Qt.TextWordWrap
+        rect = QRect(0, 0, max(1, width), 0)
+        if self.fontMetrics().boundingRect(rect, wrap, self.text()).width() > width:
+            wrap = Qt.TextWrapAnywhere
+        align = Qt.AlignRight if self.isRightToLeft() else Qt.AlignLeft
+        return int(wrap) | int(align) | int(Qt.AlignAbsolute)
+
     def heightForWidth(self, width):
         return self.fontMetrics().boundingRect(
-            QRect(0, 0, max(1, width), 0), Qt.TextFlag.TextWrapAnywhere, self.text()).height()
+            QRect(0, 0, max(1, width), 0), self._flags(width), self.text()).height()
 
     def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setPen(self.palette().windowText().color())
-        painter.drawText(self.rect(), Qt.TextFlag.TextWrapAnywhere, self.text())
+        with QPainter(self) as painter:
+            # The interface can be RTL while the question is in another
+            # language. Keep trailing punctuation with its own text.
+            for ch in self.text():
+                direction = unicodedata.bidirectional(ch)
+                if direction in ("R", "AL", "L"):
+                    painter.setLayoutDirection(Qt.LeftToRight if direction == "L" else Qt.RightToLeft)
+                    break
+            painter.setPen(self.palette().windowText().color())
+            painter.drawText(self.rect(), self._flags(self.width()), self.text())
+
+
+class _Choice(QWidget):
+    """A whole-row hit target, with a native radio for keyboard and screen readers."""
+
+    def __init__(self, title, description):
+        super().__init__()
+        self._pressed = False
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 9, 12, 9)
+        layout.setSpacing(11)
+        self.radio = QRadioButton()
+        self.radio.setAccessibleName(title)
+        self.radio.setAccessibleDescription(description)
+        marker = QVBoxLayout()
+        marker.addSpacing(max(1, (self.fontMetrics().height() - 14) // 2))
+        marker.addWidget(self.radio)
+        marker.addStretch()
+        layout.addLayout(marker)
+        lines = QVBoxLayout()
+        lines.setSpacing(3)
+        name = _Wrapped(title)
+        name.setStyleSheet("font-weight: 500;")
+        name.setAttribute(Qt.WA_TransparentForMouseEvents)
+        lines.addWidget(name)
+        if description:
+            detail = _Wrapped(description)
+            detail.setProperty("muted", True)
+            detail.setStyleSheet("font-size: 13px;")
+            detail.setAttribute(Qt.WA_TransparentForMouseEvents)
+            lines.addWidget(detail)
+        layout.addLayout(lines, 1)
+        self.setCursor(Qt.PointingHandCursor)
+        self._highlight = QVariantAnimation(self)
+        self._highlight.setDuration(110)
+        self._highlight.setEasingCurve(motion_curve("ease"))
+        self._highlight.valueChanged.connect(self._redraw)
+        on_motion_disabled(self._highlight.stop)
+        self.radio.toggled.connect(self._transition)
+        self.radio.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.FocusIn, QEvent.FocusOut):
+            self.update()
+        return False
+
+    def _redraw(self):
+        self.update()
+
+    def _transition(self, checked):
+        start = self._highlight.currentValue() if self._highlight.state() == QVariantAnimation.State.Running else None
+        self._highlight.stop()
+        if self.isVisible() and motion_enabled():
+            self._highlight.setStartValue(start if start is not None else float(not checked))
+            self._highlight.setEndValue(float(checked))
+            self._highlight.start()
+        self.update()
+
+    def enterEvent(self, event):
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            bounds = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+            painter.setPen(Qt.NoPen)
+            if self.underMouse() and self.isEnabled():
+                painter.setBrush(QColor(color("pressed" if self._pressed else "hover")))
+                painter.drawRoundedRect(bounds, 10, 10)
+            amount = (self._highlight.currentValue() if self._highlight.state() == QVariantAnimation.State.Running
+                      else float(self.radio.isChecked()))
+            if amount:
+                painter.setOpacity(amount * .78)
+                painter.setBrush(QColor(color("selection")))
+                painter.drawRoundedRect(bounds, 10, 10)
+            if self.radio.hasFocus():
+                painter.setOpacity(1.)
+                painter.setPen(QColor(color("focus")))
+                painter.setBrush(Qt.NoBrush)
+                painter.drawRoundedRect(bounds, 10, 10)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._pressed = True
+            self.update()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._pressed and event.button() == Qt.LeftButton:
+            self._pressed = False
+            self.update()
+            if self.rect().contains(event.position().toPoint()):
+                self.radio.setFocus(Qt.MouseFocusReason)
+                self.radio.click()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
 
 class _Page(QScrollArea):
@@ -249,37 +344,52 @@ class _Page(QScrollArea):
         panel = QWidget()
         self.setWidget(panel)
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(0, 0, 8, 0)
-        layout.setSpacing(6)
-        self.long_title = _LongTitle(panel)
-        self.long_title.setTextFormat(Qt.TextFormat.PlainText)
-        self.long_title.setWordWrap(True)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(5)
+        self.long_title = _Wrapped(parent=panel)
         self.long_title.setProperty("heading", True)
         self.long_title.hide()
+        self.hint = _Wrapped()
+        self.hint.setProperty("muted", True)
+        self.hint.setStyleSheet("font-size: 13px;")
+        self.hint.hide()
+        layout.addWidget(self.hint)
         title = question["question"]
         self.setAccessibleName(title)
-        layout.addWidget(_label(title))
+        self.prompt = _Wrapped(title)
+        self.prompt.setStyleSheet("font-size: 18px; font-weight: 600;")
+        layout.addWidget(self.prompt)
+        layout.addSpacing(7)
         self.group = QButtonGroup(self)
-        rows = list(self.choices)
         self._other_label = tr("其他")
-        if rows and question.get("isOther"):
-            used = {row["label"].strip() for row in rows}
-            title_other = self._other_label
-            if title_other in used:
-                title_other = tr("自行填写")
-                suffix = 2
-                while title_other in used:
-                    title_other = tr("自行填写（{}）", suffix)
-                    suffix += 1
-            rows.append({"label": title_other})
-        for i, option in enumerate(rows):
+        self._option_names = {item["label"].strip() for item in self.choices}
+        for i, option in enumerate(self.choices):
             choice = _Choice(option["label"], option.get("description", ""))
             self.group.addButton(choice.radio, i)
             choice.radio.installEventFilter(self)
             layout.addWidget(choice)
         self.field = _Input(title)
-        layout.addWidget(self.field)
-        self.field.setVisible(not rows)
+        self.field.setObjectName("questionInput")
+        self.field.installEventFilter(self)
+        self.field.viewport().installEventFilter(self)
+        self.other = None
+        if self.choices and question.get("isOther"):
+            # No need to choose "Other" to reveal the input. Its radio
+            # distinguishes a retained draft from the answer being sent.
+            self.other = QRadioButton()
+            self.other.setCursor(Qt.PointingHandCursor)
+            self.manual_label()
+            self.other.installEventFilter(self)
+            self.group.addButton(self.other, len(self.choices))
+            custom = QHBoxLayout()
+            custom.setContentsMargins(12, 4, 1, 0)
+            custom.setSpacing(11)
+            custom.addWidget(self.other)
+            custom.addWidget(self.field, 1)
+            layout.addLayout(custom)
+        else:
+            layout.addWidget(self.field)
+            self.field.setVisible(not self.choices)
         layout.addStretch()
         self._focus_timer = QTimer(self)
         self._focus_timer.setSingleShot(True)
@@ -287,20 +397,38 @@ class _Page(QScrollArea):
         self.group.idToggled.connect(self._selected)
         self.group.idClicked.connect(self._choose)
         self.selectionChanged.connect(dialog.edited)
+        self.field.textChanged.connect(self._editing)
         self.field.textChanged.connect(dialog.edited)
         self.field.fileRejected.connect(dialog.input_changed)
         self.field.compositionChanged.connect(dialog.input_changed)
         self.field.advance.connect(dialog.advance)
-        self.field.textChanged.connect(self._editing)
         self.field.compositionChanged.connect(self._preedit)
+
+    def manual_label(self):
+        # Choices come from the model and can themselves be called "Other"
+        # or "Write your own". Keep the editor distinguishable on reopening
+        # in another language, without changing the saved answer.
+        label = tr("自行填写")
+        suffix = 2
+        while label in self._option_names:
+            label = tr("自行填写（{}）", suffix)
+            suffix += 1
+        if self.other:
+            self.other.setAccessibleName(label)
+            self.other.setToolTip(label)
+        return label
 
     def _preedit(self):
         if self.field.hasFocus() and (self.field.composing or self.field.commit_guard.isActive()):
+            if self.field.commit_guard.isActive() and self.other:
+                self.other.setChecked(True)
             self._show_field()
 
     def _editing(self):
         # Qt also emits textChanged during preedit cancellation.
         if self.field.hasFocus() and not self.field.composing:
+            if self.other:
+                self.other.setChecked(True)
             self._show_field()
 
     def _show_field(self):
@@ -336,6 +464,9 @@ class _Page(QScrollArea):
         self.long_title.setVisible(visible)
 
     def _show_choice(self, button):
+        if button is self.other:
+            self.ensureWidgetVisible(self.field, 0, 0)
+            return
         row = button.parentWidget()
         if row.height() <= self.viewport().height():
             self.ensureWidgetVisible(row, 0, 0)
@@ -345,6 +476,17 @@ class _Page(QScrollArea):
             self.ensureWidgetVisible(button, 0, 0)
 
     def eventFilter(self, watched, event):
+        if event.type() in (QEvent.MouseButtonPress, QEvent.KeyPress) and watched in (
+                self.field, self.field.viewport()):
+            if event.type() == QEvent.MouseButtonPress and self.other and event.button() == Qt.LeftButton:
+                self.other.setChecked(True)
+            if (event.type() == QEvent.KeyPress and self.other and not self.field.composing
+                    and self.field.document().isEmpty() and not event.modifiers()
+                    and event.key() in (Qt.Key_Up, Qt.Key_Down)):
+                option = self.group.button(0 if event.key() == Qt.Key_Down else len(self.choices) - 1)
+                option.setFocus(Qt.TabFocusReason)
+                option.setChecked(True)
+                return True
         if (isinstance(watched, QRadioButton) and event.type() == event.Type.FocusIn
                 and event.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason)):
             self._show_choice(watched)
@@ -371,28 +513,34 @@ class _Page(QScrollArea):
         # Native accessibility actions can change the selection without a click.
         if checked:
             other = index == len(self.choices)
-            if not other and self.field.hasFocus():
-                self.group.button(index).setFocus()
-            self.field.setVisible(other)
+            if not other:
+                self._focus_timer.stop()
+                if self.field.hasFocus():
+                    self.group.button(index).setFocus()
             self.selectionChanged.emit()
             if self.isVisible():
                 self._choose(index)
 
     def _choose(self, index):
         if index == len(self.choices):
-            # Arrow keys can move focus back to the radio after the click.
-            self._focus_timer.start(0)
+            # The editor may already own focus below a long question when
+            # an accessibility action activates the write-in option.
+            if self.field.hasFocus():
+                self._show_field()
+            else:
+                # Arrow keys can move focus back to the radio after the click.
+                self._focus_timer.start(0)
         else:
             self._show_choice(self.group.button(index))
 
     def _focus_other(self):
-        if self.field.isVisible():
+        if self.field.isVisible() and self.other and self.other.isChecked():
             self.field.setFocus()
             self._show_field()
 
     def focus_answer(self):
-        if self.field.isHidden():
-            selected = self.group.checkedButton()
+        selected = self.group.checkedButton()
+        if self.field.isHidden() or selected and selected is not self.other:
             (selected or self.group.button(0)).setFocus()
             if selected:
                 self._show_choice(selected)
@@ -400,12 +548,14 @@ class _Page(QScrollArea):
             self.field.setFocus()
             if not self.field.document().isEmpty():
                 self._show_field()
+            else:
+                self.verticalScrollBar().setValue(0)
 
     def answer(self):
         i = self.group.checkedId()
-        if not self.field.isHidden():
-            return self.field.text().strip()
-        return self.choices[i]["label"].strip() if 0 <= i < len(self.choices) else ""
+        if 0 <= i < len(self.choices):
+            return self.choices[i]["label"].strip()
+        return self.field.text().strip() if not self.field.isHidden() else ""
 
     def record(self):
         choice = self.group.checkedId()
@@ -430,16 +580,16 @@ class _Page(QScrollArea):
                     raise ValueError
                 self._other_label = page["label"]
             button.setChecked(True)
-            self.field.setVisible(index == len(self.choices))
         self.field.setPlainText(page["text"])
         self.field.moveCursor(QTextCursor.MoveOperation.End)
         if self.record() != page:
             raise ValueError
 
 
-class _Questions(QDialog):
+class _Questions(Overlay):
     def __init__(self, w, key, request):
-        super().__init__(w)
+        super().__init__(w, "question", QSize(548, 460))
+        self.covered = False
         self.w = w
         self.s = w.s
         self.key = key
@@ -450,32 +600,58 @@ class _Questions(QDialog):
         self.sending = self.submitted = self.retired = False
         self.error = ""
         bind(self, 'windowTitle', "回答问题")
-        self.setWindowModality(Qt.WindowModality.WindowModal)
-        has_other = any(q.get("isOther") and q.get("options") for q in request["questions"])
-        available = w.screen().availableGeometry()
-        self.resize(min(510, available.width() - 32), min(435 if has_other else 365, available.height() - 48))
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 18, 22, 18)
+        layout = QVBoxLayout(self.panel)
+        layout.setContentsMargins(24, 15, 24, 20)
         layout.setSpacing(12)
         head = QHBoxLayout()
-        self.title = _label(style="heading")
-        self.title.setMinimumWidth(1)
+        head.setSpacing(10)
+        self.title = _label(style="muted")
+        self.title.setWordWrap(False)
+        self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.counter = _label(style="muted")
+        self.counter.setLayoutDirection(Qt.LeftToRight)
+        self.counter.setWordWrap(False)
         head.addWidget(self.title, 1)
+        self.context = tool("right", "", self._toggle_context)
+        self.context.setObjectName("questionContext")
+        self.context.setCheckable(True)
+        self.context.setFocusPolicy(Qt.TabFocus)
+        self.context.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.context.setIconSize(QSize(15, 15))
+        self.context.setStyleSheet("font-size: 13px; color: palette(dark);")
+        self.context.hide()
+        self._context_scroll = None
+        head.addWidget(self.context)
+        self.write = tool("edit", tr("自行填写"), self._write_answer)
+        self.write.setObjectName("questionWrite")
+        self.write.setFocusPolicy(Qt.TabFocus)
+        self.write.setIconSize(QSize(15, 15))
+        self.write.hide()
+        head.addWidget(self.write)
         head.addWidget(self.counter)
+        self.dismiss = tool("close", tr("关闭"), self.reject)
+        self.dismiss.setObjectName("questionClose")
+        head.addWidget(self.dismiss)
         layout.addLayout(head)
-        self.device_hint = _label(style="muted")
-        layout.addWidget(self.device_hint)
         self.pages = QStackedWidget()
         for question in deepcopy(request["questions"]):
-            self.pages.addWidget(_Page(question, self))
+            page = _Page(question, self)
+            self.pages.addWidget(page)
+            page.verticalScrollBar().rangeChanged.connect(self._write_link)
         layout.addWidget(self.pages, 1)
-        self.status = _label(style="muted")
+        self.status = _Wrapped()
+        self.status.setProperty("muted", True)
+        self.status.setStyleSheet("font-size: 13px;")
         layout.addWidget(self.status)
-        row = QHBoxLayout()
-        row.addWidget(_PageButton(tr("稍后回答"), self.reject))
+        row = self.actions = QHBoxLayout()
+        row.setSpacing(8)
+        self.defer = _PageButton(tr("稍后回答"), self.reject)
+        bind(self.defer, "text", "稍后回答")
+        self.defer.setProperty("flat", True)
+        row.addWidget(self.defer)
         row.addStretch()
         self.previous = _PageButton(tr("上一题"), lambda: self.go(self.pages.currentIndex() - 1))
+        bind(self.previous, "accessibleName", "上一题")
         self._revision = 0
         self._pressed = self._mouse_press = None
         self.next = _PageButton(tr("下一题"), self._confirm)
@@ -541,31 +717,176 @@ class _Questions(QDialog):
             self.retire()
             return
         if not self._current():
+            if self.submitted and _waiting(chat) != self.key[3]:
+                self.retire()
+                return
             # A direct request can temporarily cover a pending async question.
+            if self.isVisible():
+                self.covered = True
             self.hide()
             return
         if self.check_after is not None and self.s.state_applied > self.check_after:
             self.check_after = None
         self.update_actions()
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._heading()
+    @property
+    def device_hint(self):
+        return self.pages.currentWidget().hint
 
-    def _heading(self):
+    def can_quit(self):
+        # Keep the active editor in place while it owns unsent preedit text.
+        reason = self.drafts.blocking_reason() if self.drafts else ""
+        if not reason:
+            return True
+        self.status.setText(reason)
+        self.status.show()
+        self._fit_overlay()
+        return False
+
+    def _display_context(self):
+        expanded = self.context.isChecked()
+        arrow = "down" if expanded else "left" if self.isRightToLeft() else "right"
+        self.context.setIcon(icon(arrow, 15, "muted"))
+        for i in range(self.pages.count()):
+            label = self.pages.widget(i).hint
+            # Always show a warning when the original device is unknown.
+            label.setVisible(bool(label.text()) and (expanded or self.context.isHidden()))
+
+    def _toggle_context(self):
+        page = self.pages.currentWidget()
+        bar = page.verticalScrollBar()
+        if self.context.isChecked():
+            self._context_scroll = page, bar.value()
+            bar.setValue(0)
+        elif bar.value():
+            bar.setValue(bar.value() - page.hint.height() - page.widget().layout().spacing())
+        elif self._context_scroll and self._context_scroll[0] is page:
+            bar.setValue(self._context_scroll[1])
+        self._revision += 1
+        self._display_context()
+        self._fit_overlay()
+
+    def _fit_overlay(self):
+        # Let the form scroll under a stable header and a reachable action
+        # row, even when the window is short or the language is verbose.
+        width = min(548, self._available().width())
+        compact = self._available().height() < 420
+        layout = self.panel.layout()
+        if compact:
+            layout.setContentsMargins(16, 8, 16, 12)
+        else:
+            layout.setContentsMargins(24, 15, 24, 20)
+        layout.setSpacing(8 if compact else 12)
+        margins = layout.contentsMargins()
+        # Calculate wraps at the real content width, including the panel's
+        # styled border and a possible native vertical scroll bar.
+        inside = max(1, width - margins.left() - margins.right() - 2 * self.panel.frameWidth())
+        self._heading(inside)
+        self._fit_actions(inside)
+        # Use the same footprint for each step so advancing does not move
+        # the primary button onto another action under a held pointer.
+        text_width = max(1, inside - self.pages.currentWidget().verticalScrollBar().sizeHint().width())
+        want = max(self.pages.widget(i).widget().layout().heightForWidth(text_width)
+                   for i in range(self.pages.count()))
+        fixed = (margins.top() + margins.bottom() + layout.itemAt(0).sizeHint().height()
+                 + self.actions.sizeHint().height() + 2 * layout.spacing())
+        if not self.status.isHidden():
+            fixed += self.status.heightForWidth(inside) + layout.spacing()
+        self._panel_size = QSize(width, max(220, min(630, fixed + want + 10)))
+        super()._fit_overlay()
+
+    def _fit_actions(self, width):
+        # "Answer later" and the close button perform the same action.
+        # Keep the latter and the full submit label on a crowded row.
+        self.previous.setText(tr("上一题"))
+        self.previous.setIcon(QIcon())
+        multi = self.pages.count() > 1
+        minimum = self.next.sizeHint().width()
+        if multi:
+            minimum += self.previous.sizeHint().width() + 8
+        show_later = minimum + self.defer.sizeHint().width() + 10 <= width
+        self.defer.setVisible(show_later)
+        self.dismiss.setToolTip(tr("关闭") if show_later else tr("稍后回答"))
+        self.dismiss.setAccessibleName(self.dismiss.toolTip())
+        if multi and minimum > width:
+            self.previous.setText("")
+            self.previous.setIcon(icon("right" if self.isRightToLeft() else "left", 16))
+            self.previous.setToolTip(tr("上一题"))
+        else:
+            self.previous.setToolTip("")
+
+    def _heading(self, available=None):
         page = self.pages.currentWidget()
         title = page.question.get("header") or tr("请补充信息")
-        width = max(1, self.width() - 64 - self.counter.sizeHint().width())
+        request = self.s.data.get("question")
+        if title == "补充信息" and isinstance(request, dict) and request.get("isBlocking") is False:
+            title = tr("补充信息")
+        if available is None:
+            margins = self.panel.layout().contentsMargins()
+            available = self.panel.contentsRect().width() - margins.left() - margins.right()
+        width = max(1, available - 50 - self.counter.sizeHint().width())
+        # Use the same measurement when allocating shortcuts and drawing the
+        # heading. A wider window must not move a readable title into the body.
+        # Fallback glyphs may be taller than the UI font without wrapping.
         font = self.title.fontMetrics()
-        box = font.boundingRect(QRect(0, 0, width, 0), Qt.TextFlag.TextWordWrap, title)
-        long = box.width() > width or box.height() > 2 * font.height()
-        if long and not page.long_title.text():
+        flags = Qt.TextFlag.TextSingleLine | Qt.TextFlag.TextExpandTabs
+        extent = font.boundingRect(QRect(0, 0, width, 0), flags, title).width()
+        multiline = bool(re.search(r"[\r\n\u0085\u2028\u2029]", title))
+        reserve = 110 if multiline else max(110, extent)
+        if not self.context.isHidden():
+            text = self.context.accessibleName()
+            metrics = self.context.fontMetrics()
+            short = tr("原文") + " · " + self._reference
+            # Prefer the short label if the title fits without the edit button
+            # but might be pushed out by the full label and the 40px shortcut.
+            full = metrics.horizontalAdvance(text) + 38
+            budget = width - reserve - 10
+            if full > width - 160 or metrics.horizontalAdvance(short) + 38 <= budget < full + 40:
+                text = short
+            self.context.setText(text)
+            self.context.setFixedWidth(metrics.horizontalAdvance(text) + 38)
+            width = max(1, width - self.context.width() - 10)
+        label = page.manual_label()
+        if not self.write.isHidden():
+            wanted = self.write.fontMetrics().horizontalAdvance(label) + 38
+            wide = wanted <= min(available // 3, width - reserve - 10)
+            self.write.setText(label if wide else "")
+            self.write.setToolTip(label)
+            self.write.setAccessibleName(label)
+            self.write.setToolButtonStyle(Qt.ToolButtonTextBesideIcon if wide else Qt.ToolButtonIconOnly)
+            self.write.setFixedWidth(wanted if wide else 30)
+            width = max(1, width - self.write.width() - 10)
+        long = extent > width or multiline
+        if long and page.long_title.text() != title:
+            if not page.long_title.text():
+                page.widget().layout().insertWidget(1, page.long_title)
             page.long_title.setText(title)
             page.long_title.setAccessibleName(title)
-            page.widget().layout().insertWidget(0, page.long_title)
         page.show_title(long)
-        self.title.setText(tr("请补充信息") if long else title)
-        self.title.setAccessibleName(self.title.text())
+        caption = tr("请补充信息") if long else title
+        if long and font.elidedText(caption, Qt.ElideRight, width) != caption:
+            caption = tr("回答")
+        self.title.setText(font.elidedText(caption, Qt.ElideRight, width) if long else title)
+        self.title.setAccessibleName(caption)
+        self.title.setToolTip(caption if caption != self.title.text() else "")
+
+    def _write_link(self):
+        # A short window or a long option can push the free-form editor
+        # below the fold. Keep a direct way to reach it even without typing.
+        page = self.pages.currentWidget()
+        show = bool(page and not page.field.isHidden() and page.verticalScrollBar().maximum())
+        self.write.setVisible(show)
+        if self.isVisible():
+            self._heading()
+
+    def _write_answer(self):
+        page = self.pages.currentWidget()
+        if self.sending or page.field.isHidden() or not self._current():
+            return
+        if page.other:
+            page.other.setChecked(True)
+        page.field.setFocus()
+        page._show_field()
 
     def go(self, index):
         if self.sending or not 0 <= index < self.pages.count():
@@ -577,8 +898,9 @@ class _Questions(QDialog):
             self._remember()
         page = self.pages.currentWidget()
         self.counter.setText(f"{index + 1} / {self.pages.count()}" if self.pages.count() > 1 else "")
-        self._heading()
         self.update_actions()
+        self._fit_overlay()
+        self._write_link()
         page.focus_answer()
 
     def edited(self):
@@ -593,11 +915,20 @@ class _Questions(QDialog):
         self.update_actions()
 
     def update_actions(self):
-        hint = _device_hint(self.s, self.s.data.get("question") or {}, self.key[2])
-        if self.device_hint.text() != hint:
+        reference, hint = _device_context(self.s, self.s.data.get("question") or {}, self.key[2])
+        hint_changed = self.device_hint.text() != hint
+        if hint_changed:
             self._revision += 1
-        self.device_hint.setText(hint)
-        self.device_hint.setVisible(bool(hint))
+            self._reference = reference
+            self.context.setAccessibleName(tr("“本机”指 {}", reference) if reference else "")
+            self.context.setAccessibleDescription(hint)
+            self.context.setToolTip(hint)
+            self.context.setChecked(False)
+            self.context.setVisible(bool(reference))
+            self._context_scroll = None
+            for i in range(self.pages.count()):
+                self.pages.widget(i).hint.setText(hint)
+            self._display_context()
         page = self.pages.currentWidget()
         index, count = self.pages.currentIndex(), self.pages.count()
         final = index == count - 1
@@ -620,12 +951,19 @@ class _Questions(QDialog):
                 reason = tr("无法读取本机原稿。当前回答仅在此窗口保留。")
             elif self.key in self.drafts.conflicts:
                 reason = tr("其他窗口已更改本机原稿。这里保留了本窗口的编辑，请核对后再提交。")
+        relayout = hint_changed or self.status.text() != reason
         self.status.setText(reason)
         self.status.setVisible(bool(reason))
         self.pages.setEnabled(not self.sending)
+        self.context.setEnabled(not self.sending and not page.field.composing)
+        self.write.setEnabled(not self.sending and not page.field.composing)
         self.previous.setVisible(count > 1)
         self.previous.setEnabled(not self.sending and index > 0)
-        self.next.setText(tr("下一题") if not final else tr("核对并重试") if self.uncertain else tr("提交回答"))
+        caption = tr("下一题") if not final else tr("核对并重试") if self.uncertain else tr("提交回答")
+        relayout = relayout or caption != self.next.text()
+        self.next.setText(caption)
+        if relayout and self.isVisible():
+            self._fit_overlay()
         self.next.setEnabled(not self.sending and not self.submitted and not page.field.composing
                              and 0 < len(answer) <= 8000
                              and "\x00" not in answer and (not final or self._can_submit()))
@@ -737,13 +1075,14 @@ class _Questions(QDialog):
 
         _, cid, _, group, _ = self.key
         self.s.api.post("answer", dict(chat=cid, id=group, answers=answers),
-                        lambda _: finish(True), lambda _: finish(False))
+                        lambda reply: finish(isinstance(reply, dict) and reply.get("ok") is True),
+                        lambda _: finish(False))
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if not event.isAutoRepeat():
                 focus = self.focusWidget()
-                if isinstance(focus, QPushButton) or isinstance(focus, QRadioButton) and not focus.isChecked():
+                if isinstance(focus, (QPushButton, QToolButton)) or isinstance(focus, QRadioButton) and not focus.isChecked():
                     focus.click()
                 else:
                     self.advance()
@@ -797,6 +1136,7 @@ def show_questions(w, question=None):
             dialog.retire()
             w.notify(tr("无法核对回答草稿，请先检查原问题"))
             return None
+    dialog.covered = False
     dialog.show()
     dialog.raise_()
     dialog.activateWindow()

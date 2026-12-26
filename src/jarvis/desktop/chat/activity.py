@@ -338,6 +338,10 @@ class Activity(QWidget):
         if steps:
             done = sum(item.get("status") == "completed" for item in steps)
             parts.append(tr("计划 {}/{}", done, len(steps)))
+        answered = sum(len(reply.get("items") or ()) for reply in replies
+                       if reply.get("delivery") == "written")
+        if answered:
+            parts.append(tr("已回答 1 个问题") if answered == 1 else tr("已回答 {} 个问题", answered))
         if tools:
             parts.append(tr("{} 次操作", len(tools)))
         self._caption = state, parts, current

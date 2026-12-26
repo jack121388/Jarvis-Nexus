@@ -4,14 +4,15 @@ from __future__ import annotations
 import re
 import uuid
 
-from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel, QPushButton,
     QScrollArea, QVBoxLayout, QWidget,
 )
 
+from ..design import confirm_action
 from ..i18n import bind, labeled, labels, tr
-from .answer_text import PromptTextEdit, preserves_prompt_text
+from .answer_text import EditorActions, PromptTextEdit, TextOnlyEdit, preserves_prompt_text
 
 _PC = {"windows": "Windows", "mac": "Mac"}
 _TARGETS = labels({"windows": "未指定时使用 Windows", "mac": "未指定时使用 Mac",
@@ -81,20 +82,7 @@ class _BranchOrigin(QComboBox):
         event.ignore()
 
 
-class _BranchText(PromptTextEdit):
-    def __init__(self):
-        super().__init__()
-        self.commit_guard = QTimer(self)
-        self.commit_guard.setSingleShot(True)
-
-    def inputMethodEvent(self, event):
-        if not self.isReadOnly() and event.commitString():
-            self.commit_guard.start(0)
-        super().inputMethodEvent(event)
-
-    def editing_candidate(self):
-        return self.composing or self.commit_guard.isActive()
-
+class _BranchText(TextOnlyEdit):
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if self.editing_candidate():
@@ -102,7 +90,12 @@ class _BranchText(PromptTextEdit):
                 return
             if event.modifiers() == Qt.KeyboardModifier.ControlModifier:
                 if not event.isAutoRepeat():
-                    self.window().submit.click()
+                    if self.rejected_file():
+                        # Don't submit the old message after a refused paste.
+                        self._rejected_revision = None
+                        self.window().update_controls()
+                    else:
+                        self.window().submit.click()
                 event.accept()
                 return
         super().keyPressEvent(event)
@@ -143,15 +136,19 @@ class _Branch(QDialog):
             self.field = _BranchText()
             self.field.setObjectName("branchText")
             self.field.setPlainText(turn.get("text", ""))
+            self.original = self.field.message_text()
             bind(self.field, 'placeholderText', "输入修改后的消息")
             bind(self.field, 'accessibleName', "编辑消息内容")
             self.trim_hint = _label(tr("当前服务器会移除消息首尾的空白和换行。"))
+            self.file_hint = _label(tr("这里只能发文字。请在对话输入框添加附件。"))
             self._has_edges = False
             self.s.changed.connect(self._show_format_hint)
             self.field.textChanged.connect(self.update_controls)
             self.field.compositionChanged.connect(self.update_controls)
+            self.field.fileRejected.connect(self.update_controls)
             self.field.commit_guard.timeout.connect(self.update_controls)
             layout.addWidget(self.field)
+            layout.addWidget(self.file_hint)
             layout.addWidget(self.trim_hint)
             files = turn.get("files", [])
             if files:
@@ -194,12 +191,11 @@ class _Branch(QDialog):
             layout.addWidget(self.meaning)
             hint = tr("原对话保留，分支与原对话共享文件。重复执行可能改动文件或操作设备。")
             if turn.get("steers"):
-                hint += tr("本轮后续补充的指令和附件不会重新发送。")
+                hint += "\n" + tr("本轮后续补充的指令和附件不会重新发送。")
         layout.addWidget(_label(hint))
         self.status = _label("")
         self.status.hide()
         outer.addWidget(self.status)
-        buttons = QHBoxLayout()
         self.discard = labeled(QPushButton, "放弃核对")
         self.cancel = labeled(QPushButton, "取消")
         self.submit = QPushButton(self.submit_text)
@@ -214,16 +210,13 @@ class _Branch(QDialog):
         self.submit.installEventFilter(self)
         self.submit.pressed.connect(self._press)
         self.submit.clicked.connect(self._confirm)
-        buttons.addWidget(self.discard)
-        buttons.addStretch()
-        buttons.addWidget(self.cancel)
-        buttons.addWidget(self.submit)
-        outer.addLayout(buttons)
+        outer.addWidget(EditorActions(self.discard, self.cancel, self.submit))
         self.update_controls()
-        available = self.screen().availableGeometry().height() - 64
+        screen = self.screen().availableGeometry()
+        width = min(510, screen.width() - 32)
         # Keep room for a receipt notice without obscuring the last warning.
         notice = self.status.fontMetrics().lineSpacing() + outer.spacing()
-        self.resize(510, min(available, layout.totalHeightForWidth(466) + 104 + notice))
+        self.resize(width, min(screen.height() - 64, layout.totalHeightForWidth(width - 44) + 104 + notice))
 
     def present(self):
         self.hidden_by_user = False
@@ -241,6 +234,7 @@ class _Branch(QDialog):
         valid = True
         if self.field:
             self.field.setReadOnly(pending)
+            self.file_hint.setVisible(self.field.rejected_file() and not pending)
             text = self.field.message_text()
             body = text.strip()
             self._has_edges = bool(body and text != body)
@@ -263,7 +257,7 @@ class _Branch(QDialog):
                     detail = tr("“本机”指 {}，", _PC[here]) + detail
                 if not origin and not replay and self.field:
                     detail = tr("原消息中的“本机”指向未知。编辑后") + detail
-                self.meaning.setText(detail + tr("明确指定的设备和方向优先。"))
+                self.meaning.setText(detail + " " + tr("明确指定的设备和方向优先。"))
             else:
                 bind(self.meaning, 'text', "无法确认“本机”对应的设备。涉及跨设备操作时，请在消息中写明设备名称。")
         self.cancel.setText(tr("收起") if pending else tr("取消"))
@@ -276,8 +270,20 @@ class _Branch(QDialog):
             self.visit = None
             self.hidden_by_user = True
             self.hide()
-        else:
+        elif self._may_discard():
             self.close_task()
+
+    def _may_discard(self):
+        # The edited branch has no other draft, including after a lost receipt.
+        if not self.field or self.field.message_text() == self.original:
+            return True
+        context = self._gesture()
+        pending = bool(self.request)
+        detail = tr("分支结果尚未确认。重试将沿用这次请求编号，放弃核对不会撤销操作。") if pending else ""
+        return (confirm_action(self, self.windowTitle(), tr("放弃这条消息尚未保存的编辑？"),
+                               tr("放弃核对") if pending else tr("放弃编辑"),
+                               cancel=tr("取消") if pending else tr("继续编辑"), detail=detail)
+                and not self.busy and pending == bool(self.request) and context == self._gesture())
 
     def close_task(self):
         self.host._branch_tasks.pop(self.cid, None)
@@ -285,7 +291,7 @@ class _Branch(QDialog):
         self.deleteLater()
 
     def forget(self):
-        if not self.busy:
+        if not self.busy and self.request and self._may_discard():
             self.close_task()
             self.host.notify(tr("已放弃核对，请在侧栏确认分支。已执行的操作不会撤销。"))
 
@@ -324,8 +330,11 @@ class _Branch(QDialog):
         # the button. Only a new physical press may start a new gesture.
         if watched is self.submit:
             kind = event.type()
-            if (kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick)
-                    and event.button() == Qt.MouseButton.LeftButton):
+            if kind == QEvent.Type.MouseButtonDblClick and event.button() == Qt.MouseButton.LeftButton:
+                self._mouse_press = self._pressed = None
+                watched.setDown(False)
+                return True
+            if kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
                 self._mouse_press = self._gesture()
             elif (kind in (QEvent.Type.Hide, QEvent.Type.UngrabMouse)
                     or kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton):
@@ -392,7 +401,7 @@ class _Branch(QDialog):
 
         def rejected(error):
             # A missing receipt alone cannot exclude an in-flight original.
-            conflict = getattr(error, "status", 0) == 409 and getattr(error, "sent", True)
+            conflict = getattr(error, "status", 0) in (400, 403, 409) and getattr(error, "sent", True)
             self.uncertain(reason=error if conflict and self._same_sender() else "")
 
         self.api.post("fork", self.request, self.received, rejected)

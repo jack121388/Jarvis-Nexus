@@ -5,7 +5,7 @@ import time
 from datetime import datetime
 
 from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer, QVariantAnimation
-from PySide6.QtGui import QFont, QTextBlockFormat, QTextCursor
+from PySide6.QtGui import QColor, QFont, QPainter, QTextBlockFormat, QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMenu, QPushButton, QScrollArea, QSizePolicy, QSpacerItem,
@@ -18,6 +18,7 @@ from ..design import ProjectLabels, color, icon, motion_curve, motion_enabled, o
 from ..services.session import unread_target
 from .activity import Activity
 from .answer_copy import AnswerActions
+from .attachments import _Click
 from .change_card import ChangeCard
 from .gallery import Gallery
 from .markdown import MessageText, _copied, plain_text, prose_height
@@ -171,14 +172,15 @@ class _Prompt(QWidget):
     """Messages from a person are plain, selectable text, never rich content."""
 
     def __init__(self, row, record, part=None):
-        super().__init__()
+        super().__init__(row)
         self.row, self.record = row, record
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout = _layout(QVBoxLayout, self, 6)
         origin = _DEVICES.get(record.get("device"), "")
         if part is not None:
             heading = _layout(QHBoxLayout, spacing=1)
-            heading.addWidget(_label(tr("补充指令") + ("  ·  " + origin if origin else ""), True))
+            self.supplement = _label(tr("补充指令") + ("  ·  " + origin if origin else ""), True)
+            heading.addWidget(self.supplement)
             layout.addLayout(heading)
             layout.setAlignment(heading, _RIGHT)
         else:
@@ -187,9 +189,9 @@ class _Prompt(QWidget):
         self.chips = []
         self.gallery = None
         self.text = record.get("text", "")
-        self.frame = QFrame()
+        self.frame = QFrame(self)
         self.frame.setObjectName("questionBubble")
-        self.bubble = _PlainText(row.w, self.text)
+        self.bubble = _PlainText(row.w, self.text, self.frame)
         self.bubble.horizontalScrollBar().actionTriggered.connect(row.owner._pan_message)
         actions = row.owner.quotes
         if part is None:
@@ -315,7 +317,7 @@ class _Prompt(QWidget):
 
 class _Turn(QWidget):
     def __init__(self, conversation, turn, ordinal):
-        super().__init__()
+        super().__init__(conversation.page)
         self.owner, self.w = conversation, conversation.w
         self.cid = self.w.s.cid
         self.tid, self.ordinal = turn["id"], ordinal
@@ -334,9 +336,9 @@ class _Turn(QWidget):
         self.prompts = [self.prompt]
         self.activity = Activity(self)
         shell.addWidget(self.activity)
-        self.body = QWidget()
+        self.body = QWidget(self)
         area = _layout(QVBoxLayout, self.body, 5)
-        self.answer = MessageText(self.w, "")
+        self.answer = MessageText(self.w, "", self.body)
         self.answer.horizontalScrollBar().actionTriggered.connect(conversation._pan_message)
         conversation.quotes.bind(self.answer, self, "answer")
         area.addWidget(self.answer)
@@ -364,12 +366,23 @@ class _Turn(QWidget):
     def copy_button(self, label, source, *, reply=False):
         button = _message_tool("copy", label, None)
 
+        def target():
+            s = self.w.s
+            if (self.owner.rows.get(self.tid) is not self or self.cid != self.owner.cid or self.cid != s.cid
+                    or s.loading or self.w._closed or self.w._locked
+                    or (reply and self.record.get("state") == "running")):
+                return None
+            return s.navigation, s.connection_epoch, source()
+
         def copy():
-            QApplication.clipboard().setText(source())
+            text = source()
+            if not text or not text.strip():
+                return
+            QApplication.clipboard().setText(text)
             _copied(button, reply=reply)
             self.w.notify(tr("已复制"))
 
-        button.clicked.connect(copy)
+        _Click(button, target, copy)
         return button
 
     def quote_button(self, widget, label="引用追问"):
@@ -417,6 +430,8 @@ class _Turn(QWidget):
         self.activity.sync()
         text = turn.get("answer") or ""
         if text != old.get("answer"):
+            if self.tools.count() and hasattr(self.reply_tools[0], "_copy_feedback"):
+                self.reply_tools[0]._copy_feedback.clear()
             self.answer.set_text(text)
         self.answer.setVisible(bool(text))
         proposed = turn.get("proposed")
@@ -430,7 +445,8 @@ class _Turn(QWidget):
             bind(title, "text", "建议计划")
             heading.addWidget(title)
             heading.addStretch()
-            heading.addWidget(self.copy_button(tr("复制计划"), lambda: self.record["proposed"]))
+            self.copy_plan = self.copy_button(tr("复制计划"), lambda: self.record.get("proposed"))
+            heading.addWidget(self.copy_plan)
             heading.addWidget(self.quote_button(self.proposal, tr("引用计划")))
             self.plan.addWidget(self.plan_header)
             self.plan.addWidget(self.proposal)
@@ -448,6 +464,8 @@ class _Turn(QWidget):
             line.addStretch()
             self.plan.addWidget(self.plan_buttons)
         elif self.proposal and proposed != old.get("proposed"):
+            if hasattr(self.copy_plan, "_copy_feedback"):
+                self.copy_plan._copy_feedback.clear()
             self.proposal.set_text(proposed or "")
         if self.proposal:
             target = turn.get("target") or "auto"
@@ -458,6 +476,22 @@ class _Turn(QWidget):
             self.plan_header.setVisible(bool(proposed))
             self.proposal.setVisible(bool(proposed))
             self.plan_buttons.setVisible(bool(proposed) and latest and state == "done")
+        if (not old or translated
+                or old.get("steers") != turn.get("steers") or bool(old.get("proposed")) != bool(proposed)):
+            prefix = tr("第 {} 轮", self.ordinal) + " · "
+            self.prompt.bubble.setAccessibleName(prefix + tr("提问"))
+            self.answer.setAccessibleName(prefix + tr("回复"))
+            if self.proposal:
+                self.proposal.setAccessibleName(prefix + tr("建议计划"))
+            for index, prompt in enumerate(self.prompts[1:], 1):
+                prompt.bubble.setAccessibleName(prefix + tr("补充指令") + f" {index}")
+                if translated:
+                    device = _DEVICES.get(prompt.record.get("device"), "")
+                    prompt.supplement.setText(tr("补充指令") + ("  ·  " + device if device else ""))
+            if translated:
+                self.answer.refresh_labels()
+                if self.proposal:
+                    self.proposal.refresh_labels()
         changed = text != old.get("answer") or proposed != old.get("proposed")
         if root != self._picture_root or (root is not None and changed):
             self._picture_root = root
@@ -468,8 +502,15 @@ class _Turn(QWidget):
         patch = _patch(turn)
         if patch != _patch(old):
             self._sync_changes(patch)
-        if not running and not self.tools.count():
-            self._add_tools()
+        # A later snapshot can fill in an initially empty reply. Keep the
+        # actions bound to the row, but show them only for the current text.
+        if not running:
+            if not self.tools.count():
+                self._add_tools()
+            has_text = bool(text.strip())
+            for button in self.reply_tools:
+                button.setVisible(has_text)
+        self.controls.setVisible(not running)
 
     def _sync_changes(self, patch):
         view = self.owner
@@ -550,9 +591,12 @@ class _Turn(QWidget):
 
     def _add_tools(self):
         t = self.record
-        if t.get("answer"):
-            self.tools.addWidget(self.copy_button(tr("复制回复"), lambda: self.record["answer"], reply=True))
-            self.tools.addWidget(self.quote_button(self.answer))
+        self.reply_tools = (
+            self.copy_button(tr("复制回复"), lambda: self.record.get("answer"), reply=True),
+            self.quote_button(self.answer),
+        )
+        for button in self.reply_tools:
+            self.tools.addWidget(button)
         self.more = _message_tool("more", tr("更多回复操作"), self._more_actions)
         self.tools.addWidget(self.more)
         self.tools.addSpacing(8)
@@ -607,6 +651,9 @@ class Conversation(QWidget):
         self._project_labels = ProjectLabels()
         self.cid = ""
         self._latest_id = None
+        self._pending_rows = False
+        self._fill = QTimer(self, singleShot=True)
+        self._fill.timeout.connect(self._fill_history)
         self._picture_root = None
         self.rows, self.gaps, self.positions = {}, {}, {}
         self.expanded = set()
@@ -627,10 +674,8 @@ class Conversation(QWidget):
         # Only replace the reading surface. Questions, pending messages and
         # the composer stay live in both views, with one shared draft.
         shell = _layout(QVBoxLayout, self)
-        self.views = _layout(QHBoxLayout, spacing=0)
-        shell.addLayout(self.views, 1)
         self.reader = QWidget()
-        self.views.addWidget(self.reader, 1)
+        shell.addWidget(self.reader, 1)
         layout = _layout(QVBoxLayout, self.reader)
         self._make_find(layout)
         self.home = QWidget()
@@ -716,7 +761,6 @@ class Conversation(QWidget):
         self._check = QTimer(self)
         self._check.setInterval(120)
         self._check.timeout.connect(self._observe)
-        self._check.start()
         QApplication.instance().focusChanged.connect(self._body_focused)
         self.home.installEventFilter(self)
         self.search.installEventFilter(self)
@@ -742,7 +786,14 @@ class Conversation(QWidget):
         if obj is self.home and event.type() == QEvent.Type.Resize:
             self._greeting()
         if obj is self.scroll and event.type() == QEvent.Type.Hide:
+            self._fill.stop()
+            self._check.stop()
+            self._receipt = None
             self._finish_return()
+        if obj is self.scroll and event.type() == QEvent.Type.Show:
+            if self._pending_rows:
+                self._fill.start(16)
+            QTimer.singleShot(0, self, self._observe)
         if obj is self.w and event.type() == QEvent.Type.UpdateRequest:
             self._before_paint()
         if obj is self.w and event.type() == QEvent.Type.WindowDeactivate:
@@ -777,8 +828,12 @@ class Conversation(QWidget):
         elif self._follow and self._latest_id in self.rows:
             row = self.rows[self._latest_id]
             text = row.proposal if row.proposal and row.proposal.isVisible() else row.answer
-        elif self._anchor and self._anchor.line and self._anchor.turn in self.rows:
-            text = self._anchor.line.widget(self.rows[self._anchor.turn])
+        elif self._anchor and self._anchor.turn in self.rows:
+            row = self.rows[self._anchor.turn]
+            if self._anchor.line:
+                text = self._anchor.line.widget(row)
+            else:
+                text = row.answer if self._anchor.reply else row.prompt.bubble
         else:
             return
         if not text or not text.isVisible():
@@ -831,6 +886,17 @@ class Conversation(QWidget):
             _margins(self.find_bar.layout(), max(20, self._gutter), 1, 20, 1)
             if self.first.preview:
                 self.first.render_preview()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.reader.isHidden():
+            # Only pending messages and questions remain over the office.
+            edge = max(0, self.tray.layout().contentsMargins().left() - 8)
+            with QPainter(self) as painter:
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(color("bg")))
+                painter.drawRoundedRect(self.rect().adjusted(edge, 0, -edge, 0), 10, 10)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -996,9 +1062,55 @@ class Conversation(QWidget):
         self._observe()
         self.quotes.refreshed()
 
-    def _sync_rows(self, data, *, live=False):
+    def _deferred(self, turns, *, batch=False, target=None):
+        # Keep existing rows, the live exchange and any explicit destination.
+        # The office shares questions and the composer but hides the reader.
+        available = list(turns)
+        offstage = self.reader.isHidden()
+        keep = set(self.rows)
+        keep.update(available[-1:] if offstage else available[-5:])
+        keep.add(self._latest_id)
+        keep.add((self.s.chat().get("activity") or {}).get("turn"))
+        saved = self.positions.get(self.cid)
+        for tid in (target, self.s.focus, saved and saved.turn,
+                    self._wanted and self._wanted[0], self._pending_hit and self._pending_hit[0]):
+            if tid and tid in turns:
+                if offstage:
+                    keep.add(tid)
+                else:
+                    i = available.index(tid)
+                    keep.update(available[max(0, i-2):i+4])
+        pending = [tid for tid in available if tid not in keep]
+        if not offstage and (batch or len(pending) <= 2):
+            del pending[-2:]
+        self._pending_rows = bool(pending)
+        if pending and self.scroll.isVisible() and not self.s.loading:
+            if not self._fill.isActive():
+                self._fill.start(12 if batch else 32)
+        else:
+            self._fill.stop()
+        return set(pending)
+
+    def _fill_history(self):
+        # Re-read the current page on every tick. A navigation or background
+        # refresh can supersede the entire page between two frames.
+        if (not self._pending_rows or not self.scroll.isVisible() or self.w.isMinimized()
+                or self.w._closed or self.s.loading or self.cid != self.s.cid):
+            return
+        if self._refreshing:
+            self._fill.start(24)
+            return
+        self._refreshing = True
+        try:
+            self._sync_rows(self.s.data, batch=True)
+        finally:
+            self._refreshing = False
+        self._jump.start(0)
+
+    def _sync_rows(self, data, *, live=False, batch=False, target=None):
         turns = {t["id"]: t for t in data.get("turns", [])}
         ids = data.get("turnIds") or list(turns)
+        deferred = self._deferred(turns, batch=batch, target=target)
         order = []
         gap = []
         for i, tid in enumerate(ids):
@@ -1008,7 +1120,11 @@ class Conversation(QWidget):
             if gap:
                 order.append((gap[-1], len(gap)))
                 gap = []
+            if tid in deferred:
+                continue
             order.append(tid)
+            if batch and tid in self.rows:
+                continue
             if tid not in self.rows:
                 self.rows[tid] = _Turn(self, turns[tid], i + 1)
             else:
@@ -1017,7 +1133,7 @@ class Conversation(QWidget):
                 if (self._anchor and self._anchor.turn == tid and not self._tracking
                         and (previous.get("answer") != turns[tid].get("answer")
                              or previous.get("proposed") != turns[tid].get("proposed"))):
-                    self._anchor = self._anchor.prepare(row)
+                    self._anchor = self._anchor.prepare(row, turns[tid])
                 row.sync(turns[tid])
                 # Only the first fragment of an already mounted, running turn.
                 # Never fade restored history or an incremental text replacement.
@@ -1067,7 +1183,8 @@ class Conversation(QWidget):
                 if self.stack.indexOf(child) != i:
                     self.stack.insertWidget(i, child, 0, _CENTER if isinstance(key, tuple) else Qt.AlignmentFlag(0))
             self._order = order
-        for button in self.gaps.values():
+        for (_, count), button in self.gaps.items():
+            button.setText(tr("加载较早消息  ·  %d 轮") % count)
             button.setEnabled(self.s.online and not self.s.paging and not self.s.loading)
 
     def _cancel_drag(self):
@@ -1290,6 +1407,7 @@ class Conversation(QWidget):
         self._reading_changed()
         self._pause_find()
         self._clear_result()
+        self._ensure_target(turn_id)
         if turn_id in self.rows:
             row = self.rows[turn_id]
             if match and not unread:
@@ -1357,6 +1475,7 @@ class Conversation(QWidget):
             line.addWidget(_mini("x", tr("关闭搜索片段"), self._clear_result))
             box.addLayout(line)
             preview = _PlainText(self.w, text)
+            preview.setAccessibleName(title)
             box.addWidget(preview)
             row.layout().insertWidget(row.layout().indexOf(row.body), self._excerpt)
         preview.mark_match(query if hit else "", plain=True)
@@ -1378,9 +1497,14 @@ class Conversation(QWidget):
         row = self.rows.get(a.get("turn"))
         if (not self.cid or not row or not a.get("unread") or c.get("archived")
                 or (a.get("manual") and a.get("stamp") != self._manual)
-                or not self.s.online or self.s.loading or not self.isVisible()
-                or not self.w.isActiveWindow() or self.w.isMinimized()
-                or QApplication.activeModalWidget() or QApplication.activePopupWidget()):
+                or not self.s.online or self.s.loading or not self.scroll.isVisible() or self.w.isMinimized()):
+            self._check.stop()
+            self._receipt = None
+            return
+        # Only unread messages in the visible reader need a dwell timer.
+        if not self._check.isActive():
+            self._check.start()
+        if (not self.w.isActiveWindow() or QApplication.activeModalWidget() or QApplication.activePopupWidget()):
             self._receipt = None
             return
         viewport = self.scroll.viewport()
@@ -1420,6 +1544,7 @@ class Conversation(QWidget):
         _margins(strip, max(20, self._gutter), 1, 20, 1)
         self.search = QLineEdit()
         bind(self.search, 'placeholderText', "在对话中查找")
+        bind(self.search, 'accessibleName', "在对话中查找")
         self.search.setMaxLength(256)
         self.search.setClearButtonEnabled(True)
         self.count = _label("", True)
@@ -1605,8 +1730,8 @@ class Conversation(QWidget):
         if not self._find_query():
             self.count.clear()
             return
-        for row in self.rows.values():
-            self._index_turn(row.record)
+        for turn in self.s.data.get("turns", ()):
+            self._index_turn(turn)
         ids = self.s.data.get("turnIds", ())
         self._scan = token = object()
         if not self._find_paused:
@@ -1672,8 +1797,14 @@ class Conversation(QWidget):
                 return
             number -= count
 
+    def _ensure_target(self, tid):
+        if (tid not in self.rows and self._pending_rows and self.cid == self.s.cid
+                and any(t["id"] == tid for t in self.s.data.get("turns", []))):
+            self._sync_rows(self.s.data, target=tid)
+
     def _reveal_hit(self, hit):
         tid, part, index = hit
+        self._ensure_target(tid)
         if tid not in self.rows:
             if self.s.online and not self.s.paging and not self.s.loading:
                 self._pending_hit = hit
@@ -1705,7 +1836,9 @@ class Conversation(QWidget):
         layout = QVBoxLayout(dialog)
         field = QLineEdit()
         bind(field, 'placeholderText', "输入轮次编号或查找提问")
+        bind(field, 'accessibleName', "输入轮次编号或查找提问")
         entries = QListWidget()
+        bind(entries, 'accessibleName', "对话目录")
         status = _label("", True)
         layout.addWidget(field)
         layout.addWidget(entries)
