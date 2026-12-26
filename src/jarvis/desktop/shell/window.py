@@ -22,6 +22,7 @@ from ..office.rail import ViewRail
 from ..office.scenes import valid_scene
 from ..office.sign import SceneSign
 from ..office.view import OfficeView
+from ..remote.controller import DesktopSharing
 from .chat_groups import attention, project_chat
 from .devices import DeviceBar
 from .local_drafts import LocalDrafts
@@ -505,6 +506,7 @@ class Window(QMainWindow):
         self._bind_keys()
         self.s.changed.connect(self.refresh)
         self.s.notice.connect(self.notify)
+        self.remote = DesktopSharing(self)
         geometry = prefs.value("window/geometry")
         if isinstance(geometry, (QByteArray, bytes)):
             self.restoreGeometry(geometry)
@@ -1887,7 +1889,7 @@ class Window(QMainWindow):
         if dialog and dialog.isVisible() and not dialog.isModal():
             if QApplication.activeModalWidget() or not dialog.close():
                 return False
-        return self.local_drafts.can_close()
+        return self.remote.can_close() and self.local_drafts.can_close()
 
     def closeEvent(self, event):
         overlay = self._active_overlay
@@ -1910,6 +1912,7 @@ class Window(QMainWindow):
         if not prefs.contains("window/layoutVersion"):
             prefs.setValue("window/layoutVersion", 1)
         self._closed = True
+        self.remote.close()
         if overlay and overlay is self._active_overlay:
             overlay.reject()
         self._clear_notice()

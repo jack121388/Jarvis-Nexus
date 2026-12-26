@@ -2,7 +2,7 @@
 
 from functools import partial
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPolygonF
 from PySide6.QtWidgets import (
     QApplication, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QPushButton,
@@ -42,6 +42,14 @@ def device_status(session, key):
     return False, tr("暂时无法确认状态")
 
 
+def _remote_target(session, key):
+    local = session.data.get("device")
+    if local not in ("windows", "mac") or key == local:
+        return False
+    peers = session.data.get("online")
+    return key == "server" or (key in ("windows", "mac") and isinstance(peers, dict) and key in peers)
+
+
 class _DeviceButton(QPushButton):
     def __init__(self, key, name):
         super().__init__(name)
@@ -54,7 +62,7 @@ class _DeviceButton(QPushButton):
         self.healthy = False
 
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and not event.modifiers():
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and event.modifiers() in (Qt.NoModifier, Qt.KeypadModifier):
             if not event.isAutoRepeat():
                 self.click()
             return
@@ -80,21 +88,34 @@ class _DeviceButton(QPushButton):
 
 
 class _Bubble(QWidget):
-    def __init__(self, parent):
+    dismissRequested = Signal()
+
+    def __init__(self, parent, session):
         super().__init__(parent)
         self.setObjectName("deviceStatusBubble")
         self.hide()
+        self.session = session
+        self._anchor = None
+        self._key = ""
         self.name = QLabel()
         self.name.setTextFormat(Qt.PlainText)
         self.name.setProperty("heading", True)
         self.message = QLabel()
         self.message.setTextFormat(Qt.PlainText)
         self.message.setProperty("muted", True)
+        self.desktop = QPushButton()
+        self.desktop.setProperty("primary", True)
+        self.desktop.setAutoDefault(False)
+        self.desktop.setCursor(Qt.PointingHandCursor)
+        self.desktop.setFocusPolicy(Qt.StrongFocus)
+        self.desktop.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.desktop.clicked.connect(self._open_desktop)
         layout = QVBoxLayout(self)
+        layout.setSizeConstraint(QVBoxLayout.SetNoConstraint)
         layout.setContentsMargins(15, 19, 15, 13)
-        layout.setSpacing(4)
         layout.addWidget(self.name)
         layout.addWidget(self.message)
+        layout.addWidget(self.desktop)
         self.setAttribute(Qt.WA_NoMousePropagation)
         shadow = QGraphicsDropShadowEffect(self)
         shadow.setBlurRadius(18)
@@ -104,17 +125,76 @@ class _Bubble(QWidget):
         self._tip = 0
         self._above = False
 
-    def place_at(self, plate, title, message, avoid=None):
+    def _return_focus(self):
+        if self.desktop.hasFocus():
+            self._anchor.setFocus(Qt.BacktabFocusReason)
+
+    def hideEvent(self, event):
+        # Reusing this button for another device must cancel a held press.
+        self.desktop.setDown(False)
+        super().hideEvent(event)
+
+    def _open_desktop(self):
+        key = self._key
+        # A presence update may have arrived between press and release.
+        if (not self.desktop.isVisible() or not _remote_target(self.session, key)
+                or not device_status(self.session, key)[0]):
+            return
+        self._return_focus()
+        self.dismissRequested.emit()
+        self.window().remote.open(key)
+
+    def handle_key(self, target, event):
+        key = event.key()
+        if key == Qt.Key_Escape:
+            self._return_focus()
+            self.dismissRequested.emit()
+            return True
+        if (target is self._anchor and key == Qt.Key_Tab and not event.modifiers()
+                and self.desktop.isVisible() and self.desktop.isEnabled()):
+            self.desktop.setFocus(Qt.TabFocusReason)
+            return True
+        if target is self.desktop:
+            if key == Qt.Key_Backtab or key == Qt.Key_Tab and event.modifiers() == Qt.ShiftModifier:
+                self._return_focus()
+                return True
+            if key in (Qt.Key_Return, Qt.Key_Enter) and event.modifiers() in (Qt.NoModifier, Qt.KeypadModifier):
+                if not event.isAutoRepeat():
+                    self.desktop.click()
+                return True
+        return False
+
+    def place_at(self, plate, key, anchor, avoid=None):
         root = self.parentWidget()
         self.ensurePolished()
+        self._anchor, self._key = anchor, key
+        title = device_name(self.session, key)
+        online, message = device_status(self.session, key)
+        remote = _remote_target(self.session, key)
+        if not (remote and online):
+            self._return_focus()
+        self.desktop.setVisible(remote)
+        self.desktop.setEnabled(remote and online)
+        self.layout().setSpacing(6 if remote else 4)
+        fields = [(self.name, title, 30), (self.message, message, 30)]
+        action_width = action_height = 0
+        if remote:
+            caption = tr("远程桌面")
+            self.desktop.setText(caption)
+            self.desktop.setAccessibleDescription(title)
+            action = self.desktop.sizeHint()
+            action_width, action_height = action.width() + 30, action.height() + 8
+            padding = action_width - self.desktop.fontMetrics().horizontalAdvance(caption)
+            fields.append((self.desktop, caption, padding))
         x = round(plate.center().x())
         margin = max(2, min(10, x - 2, root.width() - x - 2))
         start, end = margin, root.width() - margin
         name_metrics, metrics = self.name.fontMetrics(), self.message.fontMetrics()
-        height = name_metrics.height() + metrics.height() + 38
+        height = name_metrics.height() + metrics.height() + 38 + action_height
         below = round(plate.bottom()) + 2
         above = round(plate.top()) - 2
         bottom = root.contentsRect().bottom() - 1
+        height = min(height, max(1, bottom))
         self._above = below + height > bottom and above >= height + 2
         y = min(above - height if self._above else below, bottom - height)
         if avoid and y < avoid.bottom() and y + height > avoid.top():
@@ -122,10 +202,10 @@ class _Bubble(QWidget):
                 start = max(start, round(avoid.right()) + 4)
             else:
                 end = min(end, round(avoid.left()) - 4)
-        width = min(max(164, name_metrics.horizontalAdvance(title) + 32,
+        width = min(max(164, action_width, name_metrics.horizontalAdvance(title) + 32,
                         metrics.horizontalAdvance(message) + 32), max(1, end - start))
-        for label, text in ((self.name, title), (self.message, message)):
-            visible = label.fontMetrics().elidedText(text, Qt.ElideRight, max(0, width - 30))
+        for label, text, padding in fields:
+            visible = label.fontMetrics().elidedText(text, Qt.ElideRight, max(0, width - padding))
             label.setText(visible)
             label.setAccessibleName(text)
             label.setToolTip(text if visible != text else "")
@@ -158,8 +238,8 @@ class DevicePopup(_Bubble):
     """Status bubble anchored to a device in the office viewport."""
 
     def __init__(self, office, session):
-        super().__init__(office)
-        self.session = session
+        super().__init__(office, session)
+        self.dismissRequested.connect(self.dismiss)
         self.current = ""
         self._plate = QRectF()
         self._geometry = None
@@ -174,7 +254,7 @@ class DevicePopup(_Bubble):
         if rail is not None and rail.isVisible():
             offset = office.mapFromGlobal(rail.mapToGlobal(QPoint()))
             avoid = QRectF(rail.rect().translated(offset))
-        return QRectF(office.rect()), avoid
+        return QRectF(office.contentsRect()), avoid
 
     def toggle(self, key, plate):
         was_open = key == self.current
@@ -208,7 +288,7 @@ class DevicePopup(_Bubble):
         if visible.isEmpty() or getattr(self.session, "authorization_lost", False):
             self.dismiss()
             return
-        self.place_at(visible, device_name(self.session, self.current), device_status(self.session, self.current)[1], rail)
+        self.place_at(visible, self.current, self.parentWidget(), rail)
 
     def dismiss(self):
         if self.current:
@@ -219,14 +299,17 @@ class DevicePopup(_Bubble):
 
     def eventFilter(self, target, event):
         kind = event.type()
-        if kind == QEvent.KeyPress and event.key() == Qt.Key_Escape:
-            self.dismiss()
+        if kind == QEvent.KeyPress and self.handle_key(target, event):
             return True
         office = self.parentWidget()
+        # Focus may move between the office and its action. The destination's
+        # FocusIn below dismisses the popup when focus leaves both.
         if (kind == QEvent.WindowDeactivate and target is self.window()
-                or target is office and kind in (QEvent.Hide, QEvent.FocusOut, QEvent.Wheel)):
+                or target is office and kind in (QEvent.Hide, QEvent.Wheel)):
             self.dismiss()
         elif kind in (QEvent.MouseButtonPress, QEvent.FocusIn) and isinstance(target, QWidget):
+            if target is self.desktop:
+                return False
             if target is self or self.isAncestorOf(target):
                 return kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton
             # The office toggles this plate on release. Let other clicks
@@ -245,7 +328,8 @@ class DeviceBar(QWidget):
         self.session = window.s
         self.buttons = {}
         self.current = ""
-        self.bubble = _Bubble(window.centralWidget())
+        self.bubble = _Bubble(window.centralWidget(), self.session)
+        self.bubble.dismissRequested.connect(self.dismiss)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -278,7 +362,7 @@ class DeviceBar(QWidget):
     def _place(self, button):
         plate = QRectF(button.rect())
         plate.moveTopLeft(button.mapTo(self.bubble.parentWidget(), QPoint()))
-        self.bubble.place_at(plate, button.accessibleName(), button.accessibleDescription())
+        self.bubble.place_at(plate, self.current, button)
 
     def _toggle(self, key):
         self.dismiss()
@@ -304,8 +388,7 @@ class DeviceBar(QWidget):
 
     def eventFilter(self, target, event):
         kind = event.type()
-        if kind == QEvent.KeyPress and event.key() == Qt.Key_Escape:
-            self.dismiss()
+        if kind == QEvent.KeyPress and self.bubble.handle_key(target, event):
             return True
         if kind == QEvent.WindowDeactivate and target is self.window():
             self.dismiss()
