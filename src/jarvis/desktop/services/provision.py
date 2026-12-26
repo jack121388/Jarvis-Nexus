@@ -20,8 +20,8 @@ from ..i18n import labels, tr
 from .tailscale import APPROVAL_URL, Device, inspect_network, validate_login_url
 
 
-_ARCHIVE_SHA256 = "1ed80281d290c2a6018dd9bf8aa117ae0cd5c9684b724f61fa0a3b0e4b73409b"
-_BOOTSTRAP_SHA256 = "dbf895ba3926cde480d6bf069b1ba53d09ae7ccfc52b6dd0689990fcdb926db1"
+_ARCHIVE_SHA256 = "bc385f41d85b5b2d897f714eef2cb94fb024521e4b692f1003935ab240fa7967"
+_BOOTSTRAP_SHA256 = "1694c5b8ab7a519cdba8349adc8e2898fcaf195d10e52fab3148da19d0ce223a"
 _STAGES = labels({
     "system": "正在检查 Ubuntu 和部署权限…",
     "network": "正在配置服务器的 Tailscale…",
