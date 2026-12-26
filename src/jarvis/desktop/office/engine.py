@@ -70,7 +70,10 @@ def _places(zone):
     cols = rows = 2
     cells = [(0, 0), (0, 1), (1, 0), (1, 1)]
     while len(cells) < capacity:
-        if width / (140 * (cols + 1)) > 174 / (94 * (rows + 1)):
+        # Six rows leave 29 units between heads for compact speech. Add
+        # columns while paired seats can still be picked on a small screen.
+        next_pitch = width / (cols + 1)
+        if (rows >= 6 and next_pitch >= 4.5) or next_pitch / 140 > 174 / (94 * (rows + 1)):
             cells.extend((cols, row) for row in range(rows))
             cols += 1
         else:
@@ -138,10 +141,14 @@ class _Walk:
 
     def __init__(self, person, aisle, goal, scale):
         self.goal = goal
+        self.aisle = aisle
         self.start, self.scale = person.scale, scale
         points = [(person.x, person.y)]
         if person.y < 300:
             points.append((aisle, person.y))
+            if aisle == goal[0][0] and len(goal) > 1:
+                # A colleague on the same aisle needs no detour to the exit.
+                goal = goal[1:]
         if points[-1][0] != goal[0][0]:
             points.append((points[-1][0], 318))
         points.extend(goal)
@@ -161,6 +168,12 @@ class _Walk:
                 f = (self.elapsed - offset) / duration
                 person.pose, person.direction = "walk", direction
                 person.x, person.y = x + dx * f, y + dy * f
+                # A new assignment can interrupt the last few steps into a
+                # chair. Turn back to this aisle, not the original doorway.
+                if dy:
+                    self.aisle = x
+                elif y < 300 and offset == self.path[-1][0]:
+                    self.aisle = self.goal[0][0]
                 break
         return False
 
@@ -172,6 +185,23 @@ class _Visit:
     text: str
     turn: str
     final: bool
+    order: int
+    booked: bool = False
+
+
+@dataclass
+class _Schedule:
+    positions: dict = field(default_factory=dict)
+    hosts: dict = field(default_factory=dict)
+    expected: set = field(default_factory=set)
+    pending: int = 0
+
+
+@dataclass
+class _Completion:
+    turn: str
+    updated: float
+    published: bool
 
 
 @dataclass
@@ -185,6 +215,7 @@ class _Actor:
     leaving: bool = False
     signal: tuple = ()
     exit_x: float = 0.
+    arriving: bool = False
 
     def publish(self, text):
         visit = self.visits[-1]
@@ -208,6 +239,7 @@ class _Stage:
         self._finished = {}
         self._live_turns = {}
         self._style = 0
+        self._order = 0
         self._last = 0.
         self._gap = 0.
 
@@ -235,13 +267,38 @@ class _Stage:
             actor.publish(worker.text)
             actor.signal = stamp
             return
-        if actor.signal == stamp:
+        if actor.signal == stamp and not (final and worker.text):
             return
         actor.signal = stamp
-        visit = _Visit(worker.key, peer, worker.text, worker.turn, final)
+        self._order += 1
+        visit = _Visit(worker.key, peer, worker.text, worker.turn, final, self._order)
         actor.visits.append(visit)
         if peer == "boss":
             self._queue.append(visit)
+
+    def _result(self, actor, worker, job):
+        """Join a delayed public result to its completion, not a prior send."""
+        if not worker.text:
+            return
+        peer = worker.peer or "boss"
+        last = actor.visits[-1] if actor and actor.visits else None
+        if last and last.final and last.turn == job.turn:
+            if not job.published and last.peer == "boss" and not last.text and peer != "boss":
+                # The placeholder assumed the boss. A nested worker may
+                # actually be reporting to a colleague. Keep its place in
+                # the worker's sequence, but free the boss's queue slot.
+                self._queue.remove(last)
+                last.peer = peer
+            if last.peer == peer:
+                actor.publish(worker.text)
+                job.published = True
+        if not job.published:
+            # A prior visit was to somebody else, or the placeholder was
+            # already spoken. Deliver the actual result exactly once.
+            actor = actor or self._add(worker)
+            actor.leaving = True
+            self._visit(actor, worker)
+            job.published = True
 
     def sync(self, snapshot: Snapshot, t, *, animate=True):
         previous = self._snapshot
@@ -253,7 +310,8 @@ class _Stage:
                 self._live_turns[snapshot.turn] = t
             for worker in snapshot.workers:
                 self._add(worker, fresh=True)
-            self._finished = {w.key: (w.turn, w.updated) for w in snapshot.reports}
+            # Historical completions must not play on open or reconnect.
+            self._finished = {w.key: _Completion(w.turn, w.updated, True) for w in snapshot.reports}
             self._arrange(fresh=True)
             return
         if snapshot == previous:
@@ -266,9 +324,9 @@ class _Stage:
                 self._live_turns[previous.turn] = t
             self._live_turns = {turn: end for turn, end in self._live_turns.items()
                                 if t - end < 8.}
-            self._finished = {key: (turn, stamp) for key, (turn, stamp) in self._finished.items()
-                              if key in self._actors or turn in self._live_turns
-                              or turn in (previous.turn, snapshot.turn)}
+            self._finished = {key: job for key, job in self._finished.items()
+                              if key in self._actors or job.turn in self._live_turns
+                              or job.turn in (previous.turn, snapshot.turn)}
         if snapshot.busy and snapshot.turn:
             self._live_turns[snapshot.turn] = t
         self._snapshot = snapshot
@@ -295,20 +353,27 @@ class _Stage:
                 continue
             # A follow-up may start and finish between two polls. Only a
             # start after the previous completion proves it is another job.
-            turn, finished_at = self._finished.get(key, (None, 0.))
-            if turn == worker.turn and worker.started <= finished_at:
-                if (actor and actor.visits and actor.visits[-1].final
-                        and actor.visits[-1].turn == worker.turn):
-                    actor.publish(worker.text)
+            job = self._finished.get(key)
+            if job and job.turn == worker.turn and worker.started <= job.updated:
+                self._result(actor, worker, job)
                 continue
             if (worker.turn != snapshot.turn and worker.turn not in self._live_turns
                     and not (actor and actor.worker.turn == worker.turn)):
                 continue
-            self._finished[key] = worker.turn, worker.updated
+            self._finished[key] = _Completion(worker.turn, worker.updated, bool(worker.text))
             if not actor:
                 actor = self._add(worker)
             actor.leaving = True
             self._visit(actor, worker)
+
+        # A delayed nested result may arrive after its recipient walked out.
+        # Bring back only that listener, without replaying their own report.
+        missing = {(v.turn, v.peer) for a in self._actors.values() for v in a.visits
+                   if v.final and v.peer != "boss" and v.peer not in self._actors}
+        if missing:
+            for worker in snapshot.reports:
+                if (worker.turn, worker.key) in missing:
+                    self._add(worker).leaving = True
         self._arrange()
 
     def _arrange(self, fresh=False):
@@ -327,7 +392,7 @@ class _Stage:
         boss = Person("boss", tr("老板 · 当前会话"), 0)
         boss.sit(homes["boss"])
         self.people = [boss]
-        rank = 0
+        arrivals = [0, 0]
         for key, actor in self._actors.items():
             person, home = actor.person, homes[key]
             person.name, person.updated = actor.worker.name, actor.worker.updated
@@ -339,23 +404,72 @@ class _Stage:
                 actor.aisle = home.lane
                 person.text = actor.worker.text
             elif not old:
-                gap = 105 + rank % 7 * 18
-                person.x = -gap if home.x <= 360 else 720 + gap
+                # Stagger each doorway without repeating the same seven
+                # positions or extending a large batch far off screen.
+                right = home.x > 360
+                rank = arrivals[right]
+                arrivals[right] += 1
+                gap = 105 + 18 * rank / (1 + rank / 14)
+                person.x = 720 + gap if right else -gap
                 person.y, person.scale = 318, max(.56, home.scale)
                 actor.aisle = person.x
-                rank += 1
+                actor.arriving = True
             elif person.pose in ("work", "idle") and old.device == home.device:
+                # Reflow a seated person with their own chair. Only changing
+                # devices should send them across the room.
+                person.sit(home)
                 actor.aisle = home.lane
         self._homes = homes
         if not fresh:
             self._advance(0.)
 
-    def _route(self, actor, place):
+    def _schedule(self):
+        """Pair available colleagues without interrupting a visit in flight."""
+        plan = _Schedule()
+        for index, visit in enumerate(self._queue):
+            plan.positions.setdefault(visit.key, index)
+        calls = []
+        for actor in self._actors.values():
+            plan.pending += len(actor.visits)
+            # Retain a host even if their visitor has another action first.
+            for visit in actor.visits:
+                if visit.peer != "boss":
+                    plan.expected.add(visit.peer)
+            if actor.visits and actor.visits[0].peer != "boss":
+                calls.append(actor.visits[0])
+
+        # Reserve both people and the shared aisle position. Reciprocal
+        # visits take turns, while unrelated pairs can meet in parallel.
+        occupied, spots = set(), set()
+        for visit in sorted(calls, key=lambda v: (not v.booked, v.order)):
+            if visit.key in occupied or visit.peer in occupied:
+                continue
+            host = self._actors.get(visit.peer)
+            if not host or host.person.reporting:
+                continue
+            first = host.visits[0] if host.visits else None
+            if first and first.peer == "boss" and first.order < visit.order:
+                continue
+            target = self._homes[visit.peer]
+            spot = target.lane, target.y
+            if spot not in spots:
+                visit.booked = True
+                plan.hosts[visit.peer] = visit
+                occupied.update((visit.key, visit.peer))
+                spots.add(spot)
+        return plan
+
+    def _route(self, actor, plan):
         """Return the destination, pose and size for one visible action."""
         person = actor.person
         home = self._homes[person.key]
+        desk = ((home.lane, 318), (home.lane, home.y), (home.x, home.y)), "sit", home.scale
         visit = actor.visits[0] if actor.visits else None
+        if person.key in plan.hosts:
+            # Stay at (or return to) the desk while receiving a colleague.
+            return desk
         if visit and visit.peer == "boss":
+            place = plan.positions[person.key]
             if place == 0 and self._gap <= 0:
                 return ((454, 318), (454, 384)), "talk", .86
             # Only the front of a long line leaves their desks. There is no
@@ -365,29 +479,34 @@ class _Stage:
                 return ((507 + slot * 44, 318),), "stand", .73
         elif visit:
             target = self._homes.get(visit.peer)
-            if target:
+            if not target:
+                actor.visits.pop(0)
+                actor.hold = 0.
+            elif plan.hosts.get(visit.peer) is visit:
                 return ((target.lane, 318), (target.lane, target.y)), "talk", target.scale
-            # The colleague left while the message was in flight.
-            actor.visits.pop(0)
-            actor.hold = 0.
-        elif actor.leaving:
+        elif actor.leaving and person.key not in plan.expected:
             if not actor.exit_x:
                 actor.exit_x = -135 if person.x < 360 or person.y > 328 else 820
             return ((actor.exit_x, 318),), "exit", .78
-        return ((home.lane, 318), (home.lane, home.y), (home.x, home.y)), "sit", home.scale
+        return desk
 
-    def _move(self, actor, place, dt, speed):
+    def _move(self, actor, plan, dt, speed):
         person = actor.person
         person.reporting = False
         home = self._homes[person.key]
-        goal, action, scale = self._route(actor, place)
+        goal, action, scale = self._route(actor, plan)
         if (person.x, person.y) != goal[-1]:
             if not actor.walk or actor.walk.goal != goal:
                 if person.direction in (0, 2) or person.pose == "talk":
                     actor.aisle = person.x
                 actor.walk = _Walk(person, actor.aisle, goal, scale)
             home.occupied = False
+            if action == "exit":
+                # The last worker can still be heading for the door after
+                # the line clears. Keep that walk brisk without skipping it.
+                speed = max(speed, 1.9)
             if not actor.walk.advance(person, dt * speed):
+                actor.aisle = actor.walk.aisle
                 if action == "exit":
                     person.text = tr("我先走啦。")
                 elif action == "talk":
@@ -395,9 +514,10 @@ class _Stage:
                 elif action == "stand":
                     person.text = ""
                 else:
-                    person.text = tr("我来看看。") if actor.aisle < 0 or actor.aisle > 720 else tr("我回工位了。")
+                    person.text = tr("我来看看。") if actor.arriving else tr("我回工位了。")
                 return
         actor.walk = None
+        actor.arriving = False
         person.scale = scale
         if action == "exit":
             return "exit"
@@ -416,6 +536,10 @@ class _Stage:
         if visit.peer != "boss":
             target = self._homes[visit.peer]
             person.direction = 1 if target.x > target.lane else -1
+            host = self._actors[visit.peer].person
+            if (host.x, host.y) != (target.x, target.y):
+                person.pose, person.text = "stand", ""
+                return
         person.pose = "talk"
         person.reporting = visit.peer == "boss"
         person.text = visit.text or (tr("我这部分做完了。") if actor.leaving else tr("我来同步一下进度。"))
@@ -423,7 +547,7 @@ class _Stage:
             self.people[0].text = tr("原来是这样。") if visit.text and actor.leaving else tr("好，我听着呢。")
         actor.hold += dt
         # Never compress a report to zero frames, even after a slow paint.
-        if actor.hold >= max(.95, min(3.6, 1.9 + len(person.text) * .04) / (1 + .17 * len(self._queue))):
+        if actor.hold >= max(.95, min(3.6, 1.9 + len(person.text) * .04) / (1 + .17 * plan.pending)):
             actor.visits.pop(0)
             actor.hold = 0.
             if visit.peer == "boss":
@@ -433,20 +557,28 @@ class _Stage:
     def _advance(self, dt):
         self.people[0].text = ""
         self._gap = max(0., self._gap - dt)
-        positions = {}
-        for index, visit in enumerate(self._queue):
-            positions.setdefault(visit.key, index)
-        speed = min(4., 1.45 + .36 * len(self._queue) + (.65 if not self._snapshot.busy else 0))
+        plan = self._schedule()
+        speed = min(4., 1.45 + .36 * plan.pending + (.65 if not self._snapshot.busy else 0))
         retired = []
         reported = False
         for key, actor in self._actors.items():
-            action = self._move(actor, positions.get(key), dt, speed)
+            action = self._move(actor, plan, dt, speed)
             if action == "reported":
                 reported = True
             elif action == "exit":
                 retired.append(key)
+        for key, visit in plan.hosts.items():
+            guest = self._actors[visit.key].person
+            if guest.pose == "talk":
+                # Pause typing and turn to listen. Keep the same chair and
+                # avoid echoing an identical activity bubble over both heads.
+                host = self._actors[key].person
+                host.pose = "idle"
+                host.direction = 1 if guest.x > host.x else -1
+                if host.text == guest.text:
+                    host.text = ""
         if reported:
-            self._gap = .28
+            self._gap = .12 if len(self._queue) > 4 else .28
         if retired:
             for key in retired:
                 del self._actors[key]

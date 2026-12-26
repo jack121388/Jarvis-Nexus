@@ -4,6 +4,7 @@ import re
 import sys
 from dataclasses import dataclass
 from math import ceil, cos, floor, tau
+from typing import Optional
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QTextLayout, QTextOption
@@ -24,6 +25,14 @@ class Speech:
     dots: bool = False
     speaking: bool = False
     reporting: bool = False
+    face: Optional[QRectF] = None
+    scale: float = 1.
+
+    @property
+    def portrait(self):
+        # Walkers grow from their seat scale as they enter the aisle.
+        return self.face or QRectF(self.head.x() - 14 * self.scale, self.head.y(),
+                                   28 * self.scale, 32 * self.scale)
 
 
 def _clamp(value, lo, hi):
@@ -60,16 +69,14 @@ class _Card:
     layout: QTextLayout
     rows: int
     line: int
+    crowded: bool = False
 
     @property
     def overflow(self):
         return self.layout.lineCount() - self.rows
 
-    def path(self):
+    def tail(self):
         r, tip = self.box, self.tip
-        paper = QPainterPath()
-        radius = 16 if self.speech.key == "boss" else 13
-        paper.addRoundedRect(r, radius, radius)
         tail = QPainterPath(tip)
         if tip.y() > r.bottom() or tip.y() < r.top():
             neck = _clamp(tip.x(), r.left() + 18, r.right() - 18)
@@ -81,7 +88,13 @@ class _Card:
             tail.lineTo(x, tip.y() - 9)
             tail.lineTo(x, tip.y() + 9)
         tail.closeSubpath()
-        return paper.united(tail)
+        return tail
+
+    def path(self):
+        paper = QPainterPath()
+        radius = 16 if self.speech.key == "boss" else 13
+        paper.addRoundedRect(self.box, radius, radius)
+        return paper.united(self.tail())
 
     def paint(self, painter, first, t):
         boss = self.speech.key == "boss"
@@ -110,7 +123,8 @@ class _Card:
             top = r.center().y() - self.rows * self.line / 2
             left = r.left() + (14 if boss else 11)
             painter.setPen(QColor("#1d2028"))
-            painter.setClipRect(r.adjusted(6, 2, -6, -2), Qt.IntersectClip)
+            inset = 0 if r.height() < self.line + 2 else 1
+            painter.setClipRect(r.adjusted(6, inset, -6, -inset), Qt.IntersectClip)
             for row in range(self.rows):
                 line = self.layout.lineAt(first + row)
                 y = top + row * self.line + (self.line - line.height()) / 2
@@ -132,19 +146,32 @@ class Bubbles:
 
     def clear(self):
         self._wraps = {}
+        self._answer = ("", "")
         self._used = set()
         self._cards = []
+        self._faces = []
+        self._compact_report = ""
+        self._visitors = {}
+        self._phone_top = float("inf")
         self._active = ()
         self._since = 0
         self._reading = ""
         self._blocked = False
-        self._visible = {}
         self._turn_id = ""
         self._hold = self._time = 0
         self._scroll = {}
+        self._bookmarks = {}
 
     def hit(self, point):
         return next((c.speech.key for c in self._cards if c.box.contains(point)), "")
+
+    def tag_obstacles(self):
+        # Reserve the tail separately so a name can still sit beside it.
+        obstacles = []
+        for card in self._cards:
+            obstacles.append(card.box.adjusted(-3, -3, 3, 3))
+            obstacles.append(card.tail().boundingRect().adjusted(-2, -2, 2, 2))
+        return obstacles
 
     def wheel(self, point, delta):
         for card in self._cards:
@@ -152,6 +179,11 @@ class Bubbles:
                 key = card.speech.key
                 offset = self._scroll.get(key, 0) - delta / 120 * max(1, card.rows // 2)
                 self._scroll[key] = _clamp(offset, 0, card.overflow)
+                # Save a character position and the fractional wheel delta.
+                # Rewrapping can change every line number.
+                first = round(self._scroll[key])
+                char = card.layout.lineAt(first).textStart()
+                self._bookmarks[key] = card.speech.text, char, self._scroll[key] - first
                 if key != "boss":
                     self._reading, self._hold = key, self._time + 4
                 return True
@@ -173,7 +205,14 @@ class Bubbles:
         while True:
             token = speech.key, text, pixels, limit
             if token not in self._wraps:
-                body = plain_text(text) if boss and _MARKUP.search(text) else text
+                body = text
+                if boss:
+                    # Candidate widths share one Markdown parse. Preserve
+                    # paragraph breaks without a whole blank scroll page.
+                    if self._answer[0] != text:
+                        plain = plain_text(text) if _MARKUP.search(text) else text
+                        self._answer = text, re.sub(r"\n(?:[ \t\r]*\n)+", "\n", plain).strip("\r\n")
+                    body = self._answer[1]
                 self._wraps[token] = _wrap(body or text, pixels, limit)
             self._used.add(token)
             layout, width = self._wraps[token]
@@ -202,11 +241,65 @@ class Bubbles:
         space = floor((bottom - bounds.top() - (12 if pixels == 14 else 14)) / round(pixels * 1.38))
         if space < 1 or right - left < 60:
             return None
-        card = self._card(speech, pixels, min(21 * pixels, right - left), min(space, 4))
-        width = card.box.width()
-        x = _clamp(round(head.x() - width / 2), left, right - width)
-        card.box.moveBottomLeft(QPointF(x, bottom))
-        card.tip = QPointF(head.x(), head.y() - 2.5)
+
+        def place(card, bottom):
+            width = card.box.width()
+            x = _clamp(round(head.x() - width / 2), left, right - width)
+            card.box.moveBottomLeft(QPointF(x, bottom))
+            card.tip = QPointF(head.x(), head.y() - 2.5)
+            return card
+
+        if speech.reporting and self._compact_report:
+            # Keep the whole report scrollable below the waiting line.
+            card = self._card(speech, 14, min(21 * 14, right - left), 1)
+            card.box.setHeight(card.line + 4)
+            return place(card, min(head.y() - 5, self._phone_top))
+        card = place(self._card(speech, pixels, min(21 * pixels, right - left), min(space, 4)), bottom)
+        # Make a long update scroll within its own row before it obscures
+        # the employee at the desk above. Keep its tip on the same head.
+        extra = 28 if card.rows > 1 else 0
+        zone = card.box.adjusted(0, -extra, 0, 0)
+        floor_y = max((r.bottom() + extra for r in self._faces if r.intersects(zone)), default=card.box.top())
+        if speech.moving and not speech.reporting and (floor_y > card.box.top() or len(self._visitors) > 1):
+            # Reserve the centre of each face. Treating every chair as a
+            # solid obstacle makes the text jump across several rows.
+            card = self._card(speech, 12, min(21 * 12, right - left), 1)
+            heads = [*self._faces, *(r for key, r in self._visitors.items() if key != speech.key)]
+            card.box.setHeight(16 if len(heads) > 12 else 18)
+            place(card, head.y() - 3.5)
+            limit = max(bounds.top() + card.box.height(), head.y() - 48)
+            for _ in range(4):
+                cover = card.box.adjusted(-1, -.5, 1, .5)
+                edge = min((r.center().y() - max(1., r.height() * .13)
+                            for r in heads if cover.contains(r.center())), default=card.box.bottom())
+                if edge < limit or edge >= card.box.bottom():
+                    break
+                card.box.moveBottom(edge)
+            return card
+        if card.rows > 1:
+            trim = min(card.rows - 1, ceil((floor_y - card.box.top()) / card.line))
+            if trim:
+                card.rows -= trim
+                card.box.adjust(0, trim * card.line, 0, 0)
+        if speech.face is not None and floor_y > card.box.top():
+            # In a dense grid even one normal line can span two rows. Size
+            # this compact line from the seat, independent of idle motion.
+            pixels = _clamp(round(speech.face.width()), 12, pixels)
+            card = self._card(speech, pixels, min(21 * pixels, right - left), 1)
+            card.box.setHeight(round(pixels * 1.5))
+            place(card, head.y() - 4)
+            # A single device can hold the entire workforce. Let the body
+            # extend toward an empty aisle, keeping the tip above the head.
+            if speech.face.width() < 12:
+                width = card.box.width()
+                span = card.box.adjusted(-width, 0, width, 0)
+                row = [r.center() for r in self._faces if span.intersects(r)]
+                candidates = [card.box]
+                for x in (head.x() + 18 - width, head.x() - 18):
+                    x = _clamp(x, left, right - width)
+                    candidates.append(card.box.translated(x - card.box.left(), 0))
+                card.box = min(candidates, key=lambda box: sum(box.contains(pt) for pt in row))
+                card.crowded = any(card.box.contains(pt) for pt in row)
         return card
 
     def _employees(self, pair, bounds, turn, scale):
@@ -215,6 +308,8 @@ class Bubbles:
         cards = [c for c in cards if c]
         if len(cards) < 2:
             return cards
+        if any(c.crowded for c in cards):
+            return [cards[turn % 2]]
         a, b = sorted(cards, key=lambda c: c.tip.x())
         face = 26 * scale
         if (not a.box.adjusted(-6, -12, 6, 12).intersects(b.box)
@@ -232,13 +327,22 @@ class Bubbles:
             second = self._employee(b.speech, bounds, split + 3, right)
             if first and second and not ((first.overflow and not a.overflow) or (second.overflow and not b.overflow)):
                 return [first, second]
-        return [cards[0 if cards[0].speech.moving or self._reading else turn % 2]]
+        return [cards[turn % 2]]
 
     def _boss(self, speech, bounds, employees, scale, *, move_staff=False, phones=()):
         w, head = bounds.width(), speech.head
+        above = min(head.y() - 12, min((phone.top() - 6 for phone in phones), default=head.y()))
         pixels = 18 if w >= 940 else 17 if w >= 720 else 15
         if w < 450 or bounds.height() < 140:
             pixels = 14
+        elif self._faces and len(speech.text) > 24:
+            # Prefer two readable lines over a single oversized line when
+            # the last occupied row is close to the desk.
+            span = pixels * 13.5
+            bottom = max((r.bottom() + min(20, r.width() * .55) for r in self._faces
+                          if r.left() < head.x() + span and r.right() > head.x() - span), default=bounds.top())
+            if 52 <= above - bottom < 2 * round(pixels * 1.5) + 16:
+                pixels = 14
         line = round(pixels * 1.5)
         padding = 10 if pixels == 14 else 16
         rows = _clamp(floor((bounds.height() * .34 - 16) / line), 1, 6)
@@ -251,11 +355,23 @@ class Bubbles:
         if right > left + 20:
             sides.reverse()
         below = head.y() + max(90 * scale + 10, 64 * scale + 32)
-        above = min(head.y() - 12, min((phone.top() - 6 for phone in phones), default=head.y()))
         # The speaker reports on the right. Rewrap the upper reply in the
         # space to their left instead of covering their whole report.
         upper_right = min((c.box.left() - 5 for c in employees if c.speech.reporting),
                           default=area.right())
+        if (self._visitors or self._compact_report) and phones:
+            # The path to the desk crosses the usual reply position. Keep a
+            # strip between the phones, below the walkers and above the hair.
+            edge = min(upper_right, head.x() + 42 * scale)
+            inner = max((r.right() + 6 for r in phones if r.center().x() < head.x()), default=area.left())
+            if edge - inner >= 80:
+                card = self._card(speech, 14, min(edge - inner, 27 * 14), 1)
+                card.box.setHeight(card.line + 4)
+                x = _clamp(head.x() - card.box.width() / 2, inner, edge - card.box.width())
+                card.tip = QPointF(head.x(), head.y() - 2.5)
+                card.box.moveBottomLeft(QPointF(x, min(head.y() - 5, self._phone_top + 6)))
+                if area.contains(card.box) and self._clear_of_staff(card, employees, move_staff, phones):
+                    return card
         for count in range(rows, 0, -1):
             for side, space in sides:
                 if space < 30 + 2 * pixels:
@@ -267,7 +383,7 @@ class Bubbles:
                 x = head.x() + side * gap
                 card.box.moveTopLeft(QPointF(x - (card.box.width() if side < 0 else 0), top))
                 card.tip = QPointF(x - side * 9, _clamp(y, top + 15, card.box.bottom() - 15))
-                if self._clear_of_staff(card, employees, scale, move_staff, phones):
+                if self._clear_of_staff(card, employees, move_staff, phones):
                     return card
             # At very high magnification, the face can occupy almost the
             # whole width. Pin the tip above the hair or below the nameplate.
@@ -280,20 +396,21 @@ class Bubbles:
                 card.tip = QPointF(head.x(), below - 9 if low else head.y() - 2.5)
                 # A visitor can be reporting in the aisle beside a phone.
                 # Keep the tail on the boss while shifting the reply aside.
-                for fraction in (.5, 1., 0.) if employees and phones else (.5,):
+                for fraction in (.5, 1., 0.) if upper_right < area.right() and phones else (.5,):
                     x = _clamp(head.x() - card.box.width() * fraction, area.left(), edge - card.box.width())
                     card.box.moveTopLeft(QPointF(x, below if low else above - card.box.height()))
-                    if self._clear_of_staff(card, employees, scale, move_staff, phones):
+                    if self._clear_of_staff(card, employees, move_staff, phones):
                         return card
         return None
 
-    @staticmethod
-    def _clear_of_staff(card, employees, scale, move_staff, phones):
+    def _clear_of_staff(self, card, employees, move_staff, phones):
         if any(phone.intersects(card.box.adjusted(-4, -4, 4, 4)) for phone in phones):
             return False
-        face = 13 * scale
+        if card.rows > 1 and any(r.adjusted(0, 0, 0, min(25, r.width() * .71)).intersects(card.box)
+                                 for r in self._faces):
+            return False
         return all((move_staff or not c.box.adjusted(-4, -4, 4, 4).intersects(card.box))
-                   and not card.box.adjusted(-face, -2 * face, face, 0).contains(c.speech.head)
+                   and (c.speech.face is not None or not card.box.intersects(c.speech.portrait))
                    for c in employees)
 
     def _avoid(self, bounds, obstacle):
@@ -320,21 +437,7 @@ class Bubbles:
                 kept.append(shifted)
         self._cards = kept
 
-    def draw(self, painter, bounds, items, t, scale=None, obstacle=None, phones=(), turn_id=""):
-        if bounds.width() < 82 or bounds.height() < 42:
-            self.clear()
-            return
-        if scale is None:
-            scale = min(bounds.width() / 720, bounds.height() / 400)
-        boss = None
-        workers = []
-        for item in items:
-            if not item.text or not bounds.contains(item.head):
-                continue
-            if item.key == "boss":
-                boss = item
-            elif item.head.y() >= bounds.top() + 38:
-                workers.append(item)
+    def _speakers(self, workers, bounds, t, obstacle, selected):
         # Hold the rotation while inspecting a device so closing its popup
         # brings back the very same speakers, unless their activity changed.
         if self._blocked:
@@ -342,38 +445,74 @@ class Bubbles:
             self._hold += t - self._time
         self._blocked = obstacle is not None and not obstacle.isEmpty()
         self._time = t
-        if t > self._hold:
+        if t > self._hold or self._reading not in self._bookmarks:
             self._reading = ""
-        workers.sort(key=lambda s: (s.reporting, s.speaking, s.key == self._reading, s.moving, s.updated),
-                     reverse=True)
-        active = tuple((s.key, s.updated, s.moving) for s in workers)
-        if active != self._active:
-            self._active, self._since = active, t
+        # Preserve the order of existing speakers. Re-sorting and restarting
+        # on every timestamp starves quiet workers during frequent updates.
+        order = {key: i for i, key in enumerate(self._active)}
+        workers.sort(key=lambda s: (order.get(s.key, len(order)), -s.updated))
+        if not workers or workers[0].key not in order:
+            self._since = t
+        self._active = tuple(s.key for s in workers)
+        workers.sort(key=lambda s: (s.reporting, s.speaking, s.key == selected,
+                                   s.key == self._reading, s.moving), reverse=True)
+        pinned = bool(workers and (workers[0].moving or workers[0].key in (selected, self._reading)))
         turn = max(0, floor((t - self._since) / 3.3))
         if len(workers) > 2:
-            fixed = int(workers[0].moving or bool(self._reading))
+            fixed = int(pinned)
             index = fixed + turn % (len(workers) - fixed)
             workers = workers[:fixed] + workers[index:] + workers[fixed:index]
             turn = 0
         pair = workers[:2]
         if bounds.height() < 168 and len(pair) == 2:
-            pair = [pair[0 if pair[0].moving or self._reading else turn % 2]]
+            pair = [pair[0 if pinned else turn % 2]]
+        return pair, 0 if pinned else turn
 
-        # Keep only measurements and scroll positions for current speech.
-        visible = {s.key: s.text for s in pair}
-        if boss:
-            visible[boss.key] = boss.text
-        self._used.clear()
-        # An appended reply is still the same document. A new turn can
-        # begin with the same text, so compare its identity as well.
-        self._scroll = {
-            key: offset for key, offset in self._scroll.items()
-            if key in visible and key in self._visible
-            and (turn_id == self._turn_id and visible[key].startswith(self._visible[key])
-                 if key == "boss" else visible[key] == self._visible[key])
-        }
+    def _keep_bookmarks(self, documents, turn_id):
+        # Rotation and panning only change visibility. A replacement, a new
+        # turn or the departure of an employee invalidates the saved place.
+        for key, (old, char, delta) in tuple(self._bookmarks.items()):
+            text = documents.get(key, "")
+            if turn_id == self._turn_id and (text == old or key == "boss" and text.startswith(old)):
+                self._bookmarks[key] = text, char, delta
+            else:
+                del self._bookmarks[key]
+                self._scroll.pop(key, None)
         self._turn_id = turn_id
-        self._visible = visible
+
+    def draw(self, painter, bounds, items, t, scale=None, obstacle=None, phones=(), turn_id="", selected=""):
+        if scale is None:
+            scale = min(bounds.width() / 720, bounds.height() / 400)
+        boss = None
+        workers, documents = [], {}
+        self._faces = []
+        self._visitors = {}
+        self._phone_top = min((phone.top() - 4 for phone in phones), default=float("inf"))
+        for item in items:
+            if item.text:
+                documents[item.key] = item.text
+            if not bounds.contains(item.head):
+                continue
+            if item.face is not None:
+                self._faces.append(item.face)
+            if item.moving and not item.reporting:
+                self._visitors[item.key] = item.portrait
+            if item.key == "boss" and item.text:
+                boss = item
+            elif item.text and item.head.y() >= bounds.top() + 38:
+                workers.append(item)
+        reporter = next((s.key for s in workers if s.reporting), "")
+        # Do not resize the same report when the previous visitor walks out.
+        self._compact_report = reporter if self._visitors or reporter == self._compact_report else ""
+        if "boss" not in documents:
+            self._answer = ("", "")
+        self._keep_bookmarks(documents, turn_id)
+        self._used.clear()
+        if bounds.width() < 82 or bounds.height() < 42:
+            self._cards.clear()
+            self._wraps.clear()
+            return
+        pair, turn = self._speakers(workers, bounds, t, obstacle, selected)
         self._cards = self._employees(pair, bounds, turn, scale)
         if boss:
             self._cards = [c for c in self._cards if not c.box.contains(boss.head)]
@@ -397,7 +536,13 @@ class Bubbles:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setClipRect(bounds, Qt.IntersectClip)
             for card in self._cards:
-                first = min(card.overflow, round(self._scroll.get(card.speech.key, 0)))
+                key = card.speech.key
+                if key in self._bookmarks:
+                    _, char, delta = self._bookmarks[key]
+                    line = card.layout.lineForTextPosition(char)
+                    if line.isValid():
+                        self._scroll[key] = _clamp(line.lineNumber() + delta, 0, card.overflow)
+                first = min(card.overflow, round(self._scroll.get(key, 0)))
                 card.paint(painter, first, t)
         finally:
             painter.restore()

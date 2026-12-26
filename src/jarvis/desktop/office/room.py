@@ -224,7 +224,7 @@ class Room:
             self._index = index
             self._layout = self._tick = None
 
-    def _build(self, w, h, boss, rugs):
+    def _build(self, w, h, boss, rugs, work_height):
         # Bound both image caches even for a window just a few pixels tall.
         scale = min(1, 4096 / max(w, h), (1_600_000 / (w * h)) ** .5)
         size = max(1, round(w * scale)), max(1, round(h * scale))
@@ -247,15 +247,15 @@ class Room:
                 paint_window(p, span, h)
                 p.restore()
                 for center, width, device, _ in rugs:
-                    _mat(p, scene.accent, center, width, 109, h - 232, device)
-                _mat(p, scene.accent, boss, 168, h - 93, 86)
+                    _mat(p, scene.accent, center, width, 109, work_height - 232, device)
+                _mat(p, scene.accent, boss, 168, work_height - 93, 86)
                 return
             p.fillRect(0, 0, w, 428, self._floor)
             p.setBrushOrigin(0, 428)
             p.fillRect(0, 428, w, h - 428, self._boards)
             p.setBrushOrigin(0, 0)
             for rug in rugs:
-                _rug(p, *rug, h - 232)
+                _rug(p, *rug, work_height - 232)
 
             # Repeat complete window bays, including the rays of light. Keep
             # the bookcase, clock, lounge and coffee station at their corners.
@@ -271,7 +271,7 @@ class Room:
             p.fillRect(131, 0, bays - 131, 300, self._windows)
             p.restore()
             p.drawImage(0, h - 100, self._furniture, 0, 328, 100, 100)
-            p.drawImage(boss - 90, h - 100, self._furniture, 270, 328, 180, 100)
+            p.drawImage(boss - 90, work_height - 100, self._furniture, 270, 328, 180, 100)
             p.drawImage(w - 140, h - 100, self._furniture, 580, 328, 140, 100)
 
     def _animate(self, p, t, w, h):
@@ -315,12 +315,17 @@ class Room:
             self._tick = tick
         return self._frame
 
-    def draw(self, painter, zones, t, world_width=720, world_height=428):
+    def draw(self, painter, zones, t, world_width=720, world_height=428, extra_floor=0.):
+        work_height = max(428, round(world_height))
+        world_height += extra_floor
         w, h = max(720, round(world_width)), max(428, round(world_height))
-        gutter = getattr(zones[0], "x", 0) if zones else 0
+        # The view switch can sit on either edge. Centre the boss's rug
+        # between the outer desks, independent of which edge has the gutter.
+        left = zones[0].cx - zones[0].w / 2 if zones else 0
+        right = zones[-1].cx + zones[-1].w / 2 if zones else world_width
         rugs = tuple((round(z.cx), min(round(z.w), max(1, 2 * floor(z.rug_width / 2 + .5))),
                       z.theme, getattr(z, "count", None) == 0) for z in zones)
-        frame = self._render((w, h, round((world_width + gutter) / 2), rugs), t)
+        frame = self._render((w, h, round((left + right) / 2), rugs, work_height), t)
         painter.save()
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
@@ -345,7 +350,7 @@ def scene_preview(index):
     """A still window onto the same room, with no conversation content."""
     room = Room()
     room.set_scene(index)
-    frame = room._render((720, 428, 360, ()), 0)
+    frame = room._render((720, 428, 360, (), 428), 0)
     # Centre the thumbnail on the landmark, even when it sits off the aisle.
     center = {"orbit": 240, "reef": 432, "forest": 462, "neon": 480, "coast": 537}.get(room._theme, 360)
     return frame.copy(center - 104, 0, 208, 112)

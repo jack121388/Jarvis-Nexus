@@ -137,13 +137,17 @@ def snapshot(session, feed, receiving=False) -> Snapshot:
     connected_feed = feed.available and not feed.error and feed.s is session
     rows = [row for row in feed.agents if row["chat"] == chat] if connected_feed else []
     active = {row["id"] for row in rows if row["status"] in _ACTIVE}
+    completed = {(row["turn"], row["id"]) for row in rows if row["status"] == "done"}
     keys = {device.key for device in devices}
     targets = {turn["id"]: turn.get("target") for turn in turns}
     workers, reports = [], []
     for row in rows:
         key, status = row["id"], row["status"]
         peer = row.get("peer", "")
-        if peer != "boss" and (peer not in active or peer == key):
+        # A nested result can arrive in the same poll as its recipient's
+        # completion. Keep that address only for a confirmed same-turn report.
+        delivered = status == "done" and row.get("report") and (row["turn"], peer) in completed
+        if peer != "boss" and (peer == key or (peer not in active and not delivered)):
             peer = ""
         if status in _ACTIVE:
             text = _ACTIVITY.get(row["activity"], tr(row["activity"]))

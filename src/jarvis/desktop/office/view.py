@@ -1,4 +1,4 @@
-"""Paint a single conversation's live office above the normal composer."""
+"""Paint a single conversation's live office behind the floating composer."""
 
 from html import escape
 from time import monotonic
@@ -43,7 +43,33 @@ def _plate(painter, box, fill, stroke, radius):
     painter.drawRoundedRect(box, radius, radius)
 
 
-def _tags(painter, area, projection, people, selected, hits, obstacles=()):
+def _fit_tag(box, person, foot, scale, area, right, occupied):
+    """Keep the name near the chair and off neighbouring faces and speech."""
+    def clear(rect):
+        return not any(rect.intersects(other) for other in occupied)
+
+    if clear(box):
+        return box
+    if person.key != _BOSS:
+        # Tuck the plate up to the feet before using the compact type.
+        box.moveTop(round(foot.y() - 5 * scale))
+        if person.reporting:
+            box.moveLeft(min(box.left(), right - box.width()))
+        if clear(box):
+            return box
+        box.setHeight(14)
+        if clear(box):
+            return box
+        # A longer answer can reach the desk. Prefer the empty aisle.
+        for side in ((-1, 1) if person.direction == 1 else (1, -1)):
+            edge = foot.x() + side * (19 * scale + 3)
+            box.moveTopLeft(QPointF(edge - (box.width() if side < 0 else 0), foot.y() - 21 * scale))
+            if area.contains(box) and clear(box):
+                return box
+    return None
+
+
+def _tags(painter, area, projection, people, selected, hits, obstacles=(), items=()):
     scale = projection.m11()
     size = 13
     metrics = _font(painter, size)
@@ -52,12 +78,14 @@ def _tags(painter, area, projection, people, selected, hits, obstacles=()):
     visitor = next((p.key for p in people if p.pose in ("walk", "talk")
                     and area.contains(projection.map(QPointF(p.x, p.y)))), "")
     occupied = list(obstacles)
-    # Reserve selected labels first. Unimportant badges become small dots
-    # before they can cover a neighbour or force the scene to scroll.
-    for person in sorted(people, key=lambda p: (p.key != _BOSS, p.key != selected, p.key != visitor)):
+    if selected or visitor or len(people) <= 25:
+        occupied.extend(item.portrait for item in items)
+    # The current report takes precedence over a departing colleague.
+    for person in sorted(people, key=lambda p: (p.key != _BOSS, not p.reporting,
+                                                p.key != selected, p.key != visitor)):
         boss = person.key == _BOSS
         focus = person.key == selected
-        full = boss or focus or person.key == visitor
+        full = boss or focus or person.reporting or person.key == visitor
         if not full and len(people) > 25:
             break
         foot = projection.map(QPointF(round(person.x), round(person.y)))
@@ -69,11 +97,25 @@ def _tags(painter, area, projection, people, selected, hits, obstacles=()):
         y = min(area.bottom() - height - 2, cy)
         tone = "#ffd575" if boss else _ACCENTS[(person.style - 1) % len(_ACCENTS)]
         limit = min(area.width() - size * 3, 390 if full else 156 * person.scale)
+        left, right = area.left() + 1, area.right() - 1
+        if person.reporting:
+            # Fit long names into the space between the boss and phone.
+            row = QRectF(left, y - 1, right - left, height + 2)
+            for rect in occupied:
+                if rect.intersects(row):
+                    if rect.right() < cx:
+                        left = max(left, rect.right() + 3)
+                    elif rect.left() > cx:
+                        right = min(right, rect.left() - 3)
+            limit = min(limit, max(28, right - left - 2.1 * size))
         label = metrics.elidedText(person.name, Qt.ElideRight, int(limit)) if full or not dense else ""
         width = metrics.horizontalAdvance(label) + size * (3 if boss else 2.1)
-        x = max(area.left() + 1, min(cx - width / 2, area.right() - width - 1))
-        box = QRectF(round(x), round(y), width, height)
-        if not label or any(rect.intersects(box) for rect in occupied):
+        x = max(left, min(cx - width / 2, right - width))
+        box = None
+        if label:
+            box = _fit_tag(QRectF(round(x), round(y), width, height), person, foot,
+                           person.scale * scale, area, right, occupied)
+        if box is None:
             box = QRectF(cx - 5, y + 1, 10, 10)
             if any(rect.intersects(box) for rect in occupied):
                 continue
@@ -96,7 +138,11 @@ def _tags(painter, area, projection, people, selected, hits, obstacles=()):
             painter.drawEllipse(dot, r, r)
         if label:
             painter.setPen(QColor("#fff0b0" if boss else "#fffdf6"))
+            if box.height() < height:
+                _font(painter, 11)
             painter.drawText(box.adjusted(size * (1.35 if boss else .8), 0, 0, 0), Qt.AlignCenter, label)
+            if box.height() < height:
+                _font(painter, size)
 
 
 class OfficeView(QWidget):
@@ -128,6 +174,7 @@ class OfficeView(QWidget):
         self._device_hover = self._device_focus = ""
         self._phone_hover = self._phone_focus = ""
         self._ready = self._live = False
+        self._suspended = False
         self._origin = monotonic()
         self._time = 0.
         self.timer = QTimer(self)
@@ -174,7 +221,7 @@ class OfficeView(QWidget):
         self.bubbles.clear()
 
     def _animate(self):
-        return (self.isVisible() and self.isEnabled() and not self.size().isEmpty()
+        return (not self._suspended and self.isVisible() and self.isEnabled() and not self.size().isEmpty()
                 and not self.window().isMinimized() and self.isActiveWindow() and motion_enabled())
 
     def set_receiving(self, receiving):
@@ -183,7 +230,11 @@ class OfficeView(QWidget):
             self.refresh()
 
     def refresh(self):
-        if not self.isVisible() or not self.isEnabled():
+        # A Cocoa overlay disables the main window's controls. Keep the
+        # scene and queue in sync underneath it, with the clock stopped.
+        covered = getattr(self.window(), "_active_overlay", None) is not None
+        if (not self.isVisible() or getattr(self.s, "authorization_lost", False)
+                or (not self.isEnabled() and not covered)):
             if self.state is not None:
                 self._clear()
             return
@@ -263,10 +314,21 @@ class OfficeView(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._suspended = False
         self.refresh()
 
     def hideEvent(self, event):
-        self._clear()
+        # A window-manager minimize hides the widget spontaneously without
+        # leaving the conversation. Pause the scene, including any pending
+        # reports. Explicit navigation and logout still discard its state.
+        self._suspended = event.spontaneous()
+        if self._suspended:
+            self.timer.stop()
+            self._finish_zoom()
+            self._cancel_input()
+            self._moved()
+        else:
+            self._clear()
         super().hideEvent(event)
 
     def event(self, event):
@@ -279,7 +341,7 @@ class OfficeView(QWidget):
             event.accept()
             return True
         result = super().event(event)
-        if event.type() in (QEvent.WindowDeactivate, QEvent.UngrabMouse):
+        if event.type() in (QEvent.WindowDeactivate, QEvent.UngrabMouse, QEvent.EnabledChange):
             self._cancel_input()
         if event.type() in (QEvent.EnabledChange, QEvent.WindowActivate, QEvent.WindowDeactivate):
             self.refresh()
@@ -300,18 +362,27 @@ class OfficeView(QWidget):
     def _scene(self):
         # The room extends behind the floating switch. Reserve only the
         # overlap for occupants, leaving the rest of the floor full bleed.
-        viewport = QRectF(self.rect())
+        viewport = QRectF(self.contentsRect())
         rail = getattr(self.window(), "view_rail", None)
         inset = 0.
+        on_right = False
         if rail and rail.isVisible():
             origin = self.mapFromGlobal(rail.mapToGlobal(QPoint()))
             overlap = QRectF(rail.rect().translated(origin)).adjusted(-4, -4, 4, 4).intersected(viewport)
-            inset = min(overlap.right(), max(0., viewport.width() - 80))
-        available = viewport.adjusted(inset, 0, 0, 0)
+            if not overlap.isEmpty():
+                on_right = overlap.center().x() > viewport.center().x()
+                edge = viewport.right() - overlap.left() if on_right else overlap.right() - viewport.left()
+                inset = min(edge, max(0., viewport.width() - 80))
+        available = viewport.adjusted(0, 0, -inset, 0) if on_right else viewport.adjusted(inset, 0, 0, 0)
         self.camera.frame(viewport, inset)
-        self.engine.fit(self.camera.room)
-        width, height, _ = self.camera.room
-        return available, self.camera.transform(), width, height
+        width, height, gutter = self.camera.room
+        # In right-to-left layouts the free strip belongs after the desks.
+        # Move the furnishings without mirroring text or the camera controls.
+        self.engine.fit((width - gutter, height, 0.) if on_right else self.camera.room)
+        # Fit the occupants to the clear area, then extend the same floor in
+        # world coordinates. The editor stays fixed during camera gestures.
+        floor = self.contentsMargins().bottom() * height / max(1., viewport.height())
+        return available, self.camera.transform(), width, height, floor
 
     def paintEvent(self, event):
         self._hits.clear()
@@ -324,19 +395,20 @@ class OfficeView(QWidget):
         if self._room is None:
             self._room = Room()
             self._room.set_scene(self._scene_index)
-        area, projection, width, height = self._scene()
+        area, projection, width, height, floor = self._scene()
         t = self._time if self.timer.isActive() else 0.
         with QPainter(self) as painter:
             painter.save()
             painter.setTransform(projection)
-            self._room.draw(painter, self.engine.zones, t, width, height)
+            self._room.draw(painter, self.engine.zones, t, width, height, floor)
             painter.restore()
             # The hardware belongs behind the staff. Its hit shapes and the
             # status popover share the same projection as the moving camera.
             selected = self.device_popup.current or self._device_hover or self._device_focus
             top = draw_devices(painter, QRectF(self.rect()), projection, self.engine.zones, self.device_rects, selected, t)
+            right = self.engine.zones[-1].x + self.engine.zones[-1].w if self.engine.zones else width
             draw_phones(painter, QRectF(self.rect()), projection, self.engine.desks[0], self._phones,
-                        self.phone_rects, self._phone_hover or self._phone_focus, width)
+                        self.phone_rects, self._phone_hover or self._phone_focus, right)
             painter.save()
             painter.setTransform(projection)
             self._draw_staff(painter)
@@ -345,9 +417,7 @@ class OfficeView(QWidget):
             self.device_popup.sync(self.device_rects)
             if self._hover and not any(p.key == self._hover for p in self.engine.people):
                 self._highlight("")
-            if ((self._focus and not any(p.key == self._focus for p in self.engine.people))
-                    or (self._device_focus and self._device_focus not in self.device_rects)
-                    or (self._phone_focus and self._phone_focus not in self.phone_rects)):
+            if self.hasFocus() or self._focus or self._device_focus or self._phone_focus:
                 self._select(0)
             popup = QRectF(self.device_popup.geometry()) if self.device_popup.isVisible() else None
             # Shrink speech and badges with a small room. Above natural
@@ -362,10 +432,11 @@ class OfficeView(QWidget):
             if popup is not None:
                 popup = labels.mapRect(popup)
             items = self._speech(projection, area)
-            if area.height() >= 24:
-                _tags(painter, area, projection, self.engine.people, self._hover or self._focus, self._hits, phones)
             self.bubbles.draw(painter, area, items, self._time, scale=projection.m11(), obstacle=popup,
-                              phones=phones, turn_id=self.state.turn)
+                              phones=phones, turn_id=self.state.turn, selected=self._hover or self._focus)
+            if area.height() >= 24:
+                obstacles = phones + self.bubbles.tag_obstacles()
+                _tags(painter, area, projection, self.engine.people, self._hover or self._focus, self._hits, obstacles, items)
 
     def _draw_staff(self, painter):
         t = self._time
@@ -389,7 +460,12 @@ class OfficeView(QWidget):
                     draw_desk(*base, True, person.pose == "work", t, front=True)
                 box = QRectF(-19, -58, 38, 61)
             hit = QRectF(x + box.x() * scale, y + box.y() * scale, box.width() * scale, box.height() * scale)
-            visible = painter.transform().mapRect(hit).intersected(QRectF(self.rect()))
+            visible = painter.transform().mapRect(hit)
+            if person and visible.width() < 2:
+                # In a crowded room a head can be narrower than a mouse
+                # pixel. Allow for rounding without stealing the next seat.
+                visible.adjust(-.25, -.25, .25, .25)
+            visible = visible.intersected(QRectF(self.rect()))
             if not visible.isEmpty():
                 self._hits.append((visible, item.key))
 
@@ -401,13 +477,23 @@ class OfficeView(QWidget):
                 text, updated = "•••" if dots else p.text or self.state.boss, 0.
             else:
                 text, updated = p.text, p.updated
-            if text:
+            seated = p.pose in ("work", "idle") and p.key != _BOSS
+            if text or seated or p.pose in ("walk", "stand"):
                 dx, dy = head_offset(p.style, p.pose, self._time)
                 dx *= p.direction if p.direction in (-1, 1) else 0
                 head = projection.map(QPointF(round(p.x) + dx * p.scale, round(p.y) + dy * p.scale))
-                if area.contains(head):
-                    items.append(Speech(p.key, text, head, updated, p.pose in ("walk", "talk"),
-                                        dots, p.pose == "talk", p.reporting))
+                # Include offscreen text so zooming or panning away from a
+                # desk does not discard the reader's place in its update.
+                visible = area.contains(head)
+                if text or visible:
+                    # Reserve the full seated head independently of the
+                    # breathing/typing frame so nearby text doesn't bounce.
+                    face = None
+                    if seated and visible:
+                        face = projection.mapRect(QRectF(round(p.x) - 18 * p.scale, round(p.y) - 56 * p.scale,
+                                                         36 * p.scale, 40 * p.scale))
+                    items.append(Speech(p.key, text, head, updated, p.pose in ("walk", "talk", "stand"),
+                                        dots, p.pose == "talk", p.reporting, face, p.scale * projection.m11()))
         return items
 
     def _device_at(self, point):
@@ -568,13 +654,18 @@ class OfficeView(QWidget):
         super().leaveEvent(event)
 
     def _select(self, delta):
-        # Keep the original staff order, followed by the visible devices.
-        choices = [(p.key, "", "") for p in self.engine.people]
-        choices.extend(("", key, "") for key in self.device_rects)
-        choices.extend(("", "", key) for key in self.phone_rects)
+        # After zooming, skip offscreen targets and the floor under the
+        # editor. Preserve staff order, followed by the visible devices.
+        area = QRectF(self.contentsRect())
+        visible = {key for rect, key in self._hits if area.contains(rect.center())}
+        choices = [(p.key, "", "") for p in self.engine.people if p.key in visible]
+        choices.extend(("", key, "") for key, rect in self.device_rects.items() if area.intersects(rect))
+        choices.extend(("", "", key) for key, rect in self.phone_rects.items() if area.intersects(rect))
         current = self._focus, self._device_focus, self._phone_focus
         index = choices.index(current) if current in choices else 0
         target = choices[(index + delta) % len(choices)] if choices else ("", "", "")
+        if target == current:
+            return
         self._focus, self._device_focus, self._phone_focus = target
         self.setAccessibleDescription(self._description(*target))
         self.update()
