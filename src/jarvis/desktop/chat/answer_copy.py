@@ -86,6 +86,8 @@ class AnswerActions(QObject):
         self.w.installEventFilter(self)
         self.question.installEventFilter(self)
         self.w.compose.input.installEventFilter(self)
+        self.w.compose.input.textChanged.connect(self._schedule)
+        self.w.compose.attachments.changed.connect(self._schedule)
         QApplication.instance().focusChanged.connect(self._focus_changed)
 
     def eventFilter(self, obj, event):
@@ -124,9 +126,16 @@ class AnswerActions(QObject):
         if (isinstance(focus, (QPlainTextEdit, QTextEdit, QLineEdit))
                 and focus is not w.compose.input and not focus.isReadOnly()):
             return
-        if focus is w.compose.input and w.compose.text() and time.monotonic() < self._typing_until:
-            self._auto.start(max(30, int((self._typing_until - time.monotonic()) * 1000)))
-            return
+        if focus is w.compose.input:
+            # An idle pause is not a signal to redirect the next keystroke.
+            # The inline action remains available for an explicit answer.
+            # Reconsider after the draft clears or focus leaves this editor.
+            if w.compose._has_input():
+                return
+            delay = self._typing_until - time.monotonic()
+            if delay > 0:
+                self._auto.start(max(30, int(delay * 1000)))
+                return
         if (QApplication.activePopupWidget() or QApplication.mouseButtons()
                 or QApplication.keyboardModifiers() or w.compose.input.composing
                 or w.compose.suggestions.isVisible()):
