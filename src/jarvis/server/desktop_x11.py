@@ -26,6 +26,7 @@ from .desktop_linux import _grant, _RESULTS
 
 _WIDTH, _HEIGHT = 1920, 1200
 _MODES = {"smooth": (960, 600, 58), "auto": (1280, 800, 76), "sharp": (1920, 1200, 88)}
+_FILES = "/usr/bin/pcmanfm"
 
 
 def _stopped():
@@ -48,6 +49,7 @@ class _Desktop:
         self.children = []
         self.essential = []
         self.done = False
+        self.files_configured = False
         self.panel = self.x = None
 
     def launch(self, *args, pipe=False):
@@ -107,20 +109,21 @@ class _Desktop:
             if self.cancelled() or manager.poll() is not None or monotonic() > deadline:
                 raise RuntimeError
             sleep(0.025)
-        profile = Path(os.environ["XDG_CONFIG_HOME"]) / "pcmanfm" / "default"
-        profile.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with (profile / "pcmanfm.conf").open("x", encoding="utf-8") as config:
-            config.write("[volume]\nmount_on_startup=0\nmount_removable=0\nautorun=0\n"
-                         "[ui]\nwin_width=1280\nwin_height=820\nsplitter_pos=240\n")
+        # Give the first file window time to appear without making it a
+        # prerequisite for displaying the panel or using the terminal.
         files = self.files()
+        if files is None:
+            return
         clients = self.x.intern_atom("_NET_CLIENT_LIST")
         deadline = monotonic() + 2
         while monotonic() < deadline:
             windows = self.root.get_full_property(clients, Xatom.WINDOW)
             if windows is not None and any(xid != self.panel_id for xid in windows.value):
                 break
-            if self.cancelled() or files.poll() not in (None, 0):
-                raise RuntimeError
+            if self.cancelled():
+                raise EOFError
+            if files.poll() is not None:
+                break
             self.panel.update()
             sleep(0.025)
 
@@ -147,7 +150,7 @@ class _Desktop:
 
         label("Jarvis   /   Ubuntu", "#ffffff")
         label("●  可控制   Control" if control else "●  仅查看   View only", "#7be4c1")
-        button("文件   Files", self.files)
+        self.file_button = button("文件   Files", self.files)
         button("终端   Terminal", self.terminal)
         button("窗口   Windows", self.windows)
         self.finish = button("结束会话   End", self.end, "right")
@@ -159,8 +162,44 @@ class _Desktop:
         outer.change_property(self.x.intern_atom("_NET_WM_STRUT"), Xatom.CARDINAL, 32, [0, 0, 72, 0])
         self.x.sync()
 
+    def _configure_files(self):
+        profile = Path(os.environ["XDG_CONFIG_HOME"]) / "pcmanfm" / "default"
+        profile.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = profile / "pcmanfm.conf"
+        config = path.open("x", encoding="utf-8")
+        try:
+            with config:
+                config.write("[volume]\nmount_on_startup=0\nmount_removable=0\nautorun=0\n"
+                             "[ui]\nwin_width=1280\nwin_height=820\nsplitter_pos=240\n")
+        except OSError:
+            with suppress(OSError):
+                path.unlink()
+            raise
+        self.files_configured = True
+
+    def _files_failed(self):
+        self.file_button.configure(text="重试文件   Retry Files", bg="#864619")
+
     def files(self):
-        return self.launch("/usr/bin/pcmanfm", "--no-desktop", "--new-win", str(Path.home()))
+        try:
+            if not self.files_configured:
+                self._configure_files()
+            process = self.launch(_FILES, "--no-desktop", "--new-win", str(Path.home()))
+        except (OSError, subprocess.SubprocessError):
+            self._files_failed()
+            return None
+        self.file_button.configure(text="文件   Files", bg="#33465b")
+        return process
+
+    def reap(self):
+        live = []
+        for child in self.children:
+            status = child.poll()
+            if status is None:
+                live.append(child)
+            elif status and child.args[0] == _FILES:
+                self._files_failed()
+        self.children = live
 
     def terminal(self):
         self.launch("/usr/bin/xterm", "-u8", "-fa", "Monospace", "-fs", "13",
@@ -493,7 +532,7 @@ class _Session:
                 if _stopped():
                     return "ended"
                 if any(child.poll() is not None for child in desktop.essential):
-                    return "screen"
+                    return "unready"
                 now = monotonic()
                 # A minimized viewer can stop painting. Its two outstanding
                 # pictures pause capture, while heartbeats keep the apps open.
@@ -501,7 +540,7 @@ class _Session:
                     return "timeout"
                 if now >= tick:
                     os.write(1, b".")
-                    desktop.children = [child for child in desktop.children if child.poll() is None]
+                    desktop.reap()
                     tick = now + 1
                 if now >= ping:
                     self.send(remote.message("ping"))
@@ -548,8 +587,9 @@ def _main():
     except (EOFError, ConnectionError):
         return "network"
     except Exception:
+        # A virtual X display has no screen-recording permission to grant.
         # Error text can contain display paths, window data or input.
-        return "screen"
+        return "unready"
 
 
 if __name__ == "__main__":

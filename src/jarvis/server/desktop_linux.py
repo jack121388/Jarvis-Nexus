@@ -18,9 +18,9 @@ from jarvis import remote
 
 
 _PYTHON = "/usr/bin/python3"
-_TOOLS = (_PYTHON, "/usr/bin/Xvfb", "/usr/bin/openbox", "/usr/bin/pcmanfm",
-          "/usr/bin/xterm", "/usr/bin/dbus-daemon")
-_RESULTS = ("ended", "failed", "screen", "network", "protocol", "timeout", "denied", "disabled")
+# A missing file manager must not prevent access to a working terminal.
+_TOOLS = (_PYTHON, "/usr/bin/Xvfb", "/usr/bin/openbox", "/usr/bin/xterm", "/usr/bin/dbus-daemon")
+_RESULTS = ("ended", "failed", "unready", "network", "protocol", "timeout", "denied", "disabled")
 _SLOT = threading.Lock()
 
 
