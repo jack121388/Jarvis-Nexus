@@ -1,7 +1,7 @@
 """Consent, SSH identity confirmation and deployment progress."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QTextOption
 from PySide6.QtWidgets import QApplication, QCheckBox, QHBoxLayout, QSizePolicy, QTextEdit, QVBoxLayout, QWidget
 
@@ -135,6 +135,13 @@ class Permissions(QWidget):
         self._controls()
         self._updated()
         self.permission.setFocus()
+        QTimer.singleShot(0, self, self._check_focus)
+
+    def _check_focus(self):
+        # On short displays start at the server identity. Tab then reveals the
+        # consent box, without leaving an off-screen approval focused on Space.
+        if self.permission.hasFocus() and not self.permission.visibleRegion().contains(self.permission.rect().bottomLeft()):
+            self.device.setFocus()
 
     def _controls(self, busy=False):
         self.dialog.progress.busy(busy)
@@ -218,6 +225,6 @@ class Permissions(QWidget):
             self.trust.setChecked(False)
             self._controls()
             self._updated()
-            self.trust.setFocus()
+            self.dialog.focus_action(self.trust)
             return
         self.dialog.connection_error(event.message if event else tr("部署没有完成，请核对连接与权限后重试。"))

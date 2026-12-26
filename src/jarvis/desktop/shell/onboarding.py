@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import QEventLoop, QRectF, QTimer, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
-    QDialog, QHBoxLayout, QLabel, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
+    QApplication, QDialog, QHBoxLayout, QLabel, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from ..i18n import selector, bind, labeled, labels, tr
@@ -18,6 +18,7 @@ from ..services.browser import open_chrome
 from ..services.transport import Api, normalize_base
 from .onboarding_deploy import Permissions, SelectableValue
 from .onboarding_network import ActionRow, Connection, button as _button, heading, label as _label
+from .setting_controls import LanguageChoice
 
 _VERIFY = "https://auth.openai.com/codex/device"
 _SECURITY = "https://chatgpt.com/#settings/Security"
@@ -121,6 +122,8 @@ class SetupDialog(QDialog):
         self._timer.timeout.connect(self._poll)
         self._clock = QTimer(self)
         self._clock.timeout.connect(self._countdown)
+        self._focus_timer = QTimer(self, singleShot=True)
+        self._focus_timer.timeout.connect(self._reveal_focus)
         self.finished.connect(self._disconnect)
 
         layout = QVBoxLayout(self)
@@ -129,14 +132,12 @@ class SetupDialog(QDialog):
         mark = QLabel()
         mark.setPixmap(icon("mark", 28).pixmap(28, 28))
         header.addWidget(mark)
-        brand = _label("Jarvis")
-        brand.setWordWrap(False)
+        brand = QLabel("Jarvis")
         brand.setMinimumWidth(60)
         brand.setStyleSheet("font-size: 17px; font-weight: 600")
         header.addWidget(brand)
         header.addStretch()
-        self.language = selector(self, self._language_changed)
-        self.language.setMinimumContentsLength(18)
+        self.language = selector(self, self._language_changed, factory=LanguageChoice)
         header.addWidget(self.language)
         layout.addLayout(header)
         progress = QVBoxLayout()
@@ -235,6 +236,8 @@ class SetupDialog(QDialog):
         self.layout().setContentsMargins(x, y, x, y)
         self.layout().setSpacing(8 if self.height() < 450 else 12)
         self._step_labels()
+        self._fit_message()
+        self._focus_timer.start()
 
     def _add_page(self, page):
         scroll = QScrollArea()
@@ -256,15 +259,40 @@ class SetupDialog(QDialog):
     def _message(self, text="", error=False):
         self._notice = None
         self.status.setStyleSheet("color: " + color("error" if error else "muted"))
-        # Keep server error text from displacing the controls on short displays.
-        text = " ".join(text.splitlines())
-        self.status.setText(text if len(text) <= 88 else text[:87] + "…")
-        self.status.setToolTip(text if len(text) > 88 else "")
-        self.status.setVisible(bool(text))
+        self._status_text = " ".join(text.splitlines())
+        self.status.setAccessibleDescription(self._status_text)
+        self._fit_message()
+        self.status.setVisible(bool(self._status_text))
+
+    def _fit_message(self):
+        # Keep complete instructions whenever they fit, including after resizing.
+        text = self._status_text
+        metrics = self.status.fontMetrics()
+        margins = self.layout().contentsMargins()
+        width = max(1, self.width() - margins.left() - margins.right() - 2)
+        height = max(metrics.height(), self.height() // 6)
+
+        def fits(value):
+            rect = metrics.boundingRect(0, 0, width, 10000, int(Qt.TextWordWrap), value)
+            return rect.width() <= width and rect.height() <= height
+
+        if not text or fits(text):
+            self.status.setText(text)
+            self.status.setToolTip("")
+            return
+        low, high = 0, len(text)
+        while low + 1 < high:
+            mid = (low + high) // 2
+            if fits(text[:mid] + "…"):
+                low = mid
+            else:
+                high = mid
+        self.status.setText(text[:low].rstrip() + "…")
+        self.status.setToolTip(text)  # The shared tooltip filter escapes plain text.
 
     def _localized_message(self, source, error=False):
-        # Re-render fixed notices on language changes, never server-supplied text.
-        self._message(tr(source), error)
+        # Only fixed notices and local validation are re-evaluated on language changes.
+        self._message(source() if callable(source) else tr(source), error)
         self._notice = (source, error)
 
     def browse(self, url, error=_CHROME_ERROR):
@@ -278,6 +306,24 @@ class SetupDialog(QDialog):
     def showEvent(self, event):
         super().showEvent(event)
         self._begin()
+        self._focus_timer.start()
+
+    def focus_action(self, widget):
+        if QApplication.activePopupWidget():
+            return  # A network result can arrive while the user searches for a language.
+        widget.setFocus()
+        # The scroll range changes after the new controls have been laid out.
+        self._focus_timer.start()
+
+    def _reveal_focus(self):
+        focus = self.focusWidget()
+        scroll = self.pages.currentWidget()
+        if focus and focus.isVisible() and scroll.widget().isAncestorOf(focus):
+            self.layout().activate()  # Wrapped footer actions can shrink the viewport.
+            # ensureWidgetVisible may reveal only the caret in an editable field.
+            y = focus.mapTo(scroll.widget(), focus.rect().center()).y()
+            margin = min(focus.height() // 2 + 12, scroll.viewport().height() // 2)
+            scroll.ensureVisible(0, y, 0, margin)
 
     def _begin(self):
         if self._first:
@@ -289,6 +335,7 @@ class SetupDialog(QDialog):
 
     def _show_step(self, step):
         self._serial += 1
+        self._focus_timer.stop()
         self.step = step
         self.language.setVisible(step == 0)
         self.pages.setCurrentIndex(step)
@@ -352,6 +399,7 @@ class SetupDialog(QDialog):
             self.api = None
 
     def _disconnect(self):
+        self._focus_timer.stop()
         self.connection.pause()
         self.permissions.reset()
         self._close_api()
@@ -507,6 +555,7 @@ class SetupDialog(QDialog):
         self.next_button.setEnabled(True)
         self.next_button.show()
         self._message(message, error)
+        self.focus_action(self.login_button)
 
     def _start_login(self):
         if self.login_button.isHidden() or self._active or self._ready or self.step != 2:
@@ -542,13 +591,17 @@ class SetupDialog(QDialog):
             return
         # The server may still own a live device code even if the start reply
         # was lost. Only query the existing attempt until its state is known.
-        self._clear_code()
+        first_failure = self.retry_login.isHidden()
+        if first_failure:
+            self._clear_code()
         bind(self.account, 'text', "暂时无法确认登录状态")
         bind(self.detail, 'text', "服务器可能仍在等待授权。连接恢复后会自动核对，不会重复申请设备码。")
         self._message(message, True)
         self.retry_login.setEnabled(True)
         self.retry_login.show()
         self.cancel_login.show()
+        if first_failure:
+            self.focus_action(self.retry_login)
         self._timer.start(3000)
 
     def _progress(self, result):
@@ -581,7 +634,8 @@ class SetupDialog(QDialog):
             bind(self.account, 'text', "在 OpenAI 官方授权页输入设备码")
             bind(self.detail, 'text', "只在下方地址输入此码，请勿分享给他人。授权完成后会自动检测。")
             self.url.show()
-            if self.code.text() != code:
+            new_code = self.code.text() != code
+            if new_code:
                 size = "24px; letter-spacing: 2px" if len(code) <= 16 else "14px"
                 self.code.setStyleSheet("QTextEdit { padding: 5px 0; border: none; font-size: "
                                         + size + "; font-weight: 600 }")
@@ -589,6 +643,8 @@ class SetupDialog(QDialog):
             self.code.show()
             self.open_button.show()
             self.countdown.show()
+            if new_code:
+                self.focus_action(self.code)
             self._deadline = time.monotonic() + ttl
             self._clock.start(1000)
             self._countdown()

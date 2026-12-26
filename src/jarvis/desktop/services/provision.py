@@ -20,8 +20,8 @@ from ..i18n import labels, tr
 from .tailscale import APPROVAL_URL, Device, inspect_network, validate_login_url
 
 
-_ARCHIVE_SHA256 = "5a5f45a55a49d5611e9b0b27c826596ddb30afff75e587b153fa4503bc83e335"
-_BOOTSTRAP_SHA256 = "c7ea2a1355d245729807002b405431ad3a0291be7b34f8872e6890ab03c68264"
+_ARCHIVE_SHA256 = "83b38b78c2262f87197f2bafa265d3569ab8b8543b9556aa5614c3396e72e315"
+_BOOTSTRAP_SHA256 = "464fa887cdf0db235fd91afd0f3ed33493c4cf7dc9175f9a4d0bf8b9a5495ff4"
 _STAGES = labels({
     "system": "正在检查 Ubuntu 和部署权限…",
     "network": "正在配置服务器的 Tailscale…",
@@ -134,6 +134,15 @@ def _target(value):
         except ValueError:
             raise _Failure(tr("请检查服务器的 IPv6 地址。")) from None
     return (match[1] or "") + host, match[3]
+
+
+def target_error(value: str) -> str:
+    """Validate the destination locally before asking the user to grant access."""
+    try:
+        _target(value)
+    except _Failure as exc:
+        return str(exc)
+    return ""
 
 
 @contextmanager

@@ -15,7 +15,8 @@ from PySide6.QtWidgets import (
 
 from ..i18n import bind, labeled, tr
 from ..design import color, icon, tool
-from ..services import tailscale
+from ..services import provision, tailscale
+from ..services.transport import normalize_base
 
 
 def label(text="", muted=False):
@@ -160,6 +161,10 @@ class Job(QObject):
 
 
 class _ServerPicker(QComboBox):
+    def wheelEvent(self, event):
+        # Scrolling the setup page must not silently change the deployment target.
+        event.ignore()
+
     def paintEvent(self, event):
         super().paintEvent(event)
         with QPainter(self) as painter:
@@ -231,6 +236,7 @@ class Connection(QWidget):
         self.key = field("一次性 Tailscale 密钥", "tskey-auth-…", 512)
         self.key.setEchoMode(QLineEdit.EchoMode.Password)
         self.target = field("SSH 连接目标", "ubuntu@服务器地址 或 SSH 别名", 320)
+        self.target.textEdited.connect(self._clear_registration)
         for item in (self.server, self.key, self.target):
             item.textChanged.connect(self._updated)
             item.returnPressed.connect(dialog._forward)
@@ -327,6 +333,7 @@ class Connection(QWidget):
             self._enroll_ip = ""
             bind(self.deploy_button, 'text', "自动部署或登记")
             self.deploy_button.setVisible(self.mode == "choose")
+        if self.mode in ("manual", "choose", "deploy") and self.dialog.status.text():
             self.dialog._message()
 
     def registration(self, ip):
@@ -336,6 +343,8 @@ class Connection(QWidget):
         if self.mode in ("manual", "choose"):
             self.deploy_button.setVisible(bool(ip))
             bind(self.deploy_button, 'text', "登记这台电脑")
+            if ip:
+                self.dialog.focus_action(self.deploy_button)
 
     def _website(self):
         url = tailscale.KEYS_URL if self.mode == "key" else tailscale.download_page()
@@ -427,6 +436,9 @@ class Connection(QWidget):
                             "choose": tr("选择 Jarvis 服务器"), "deploy": tr("自动部署或登记"),
                             "manual": tr("连接已有服务器")}[mode])
         self.summary.setVisible(mode != "manual")
+        # The machine name is already elided for the available width. Letting
+        # it wrap on resize can repeatedly add and remove the page scrollbar.
+        self.description.setWordWrap(local is None)
         if local:
             self.symbol.setPixmap(icon("check", 22, "ok").pixmap(22, 22))
             bind(self.name, 'text', "已连接 Tailscale")
@@ -471,6 +483,10 @@ class Connection(QWidget):
         self.help.setText(help_text)
         self.help.setVisible(bool(help_text))
         self._updated()
+        if not translate:
+            field = {"key": self.key, "manual": self.server, "deploy": self.target, "choose": self.peers}.get(mode)
+            if field is not None:
+                self.dialog.focus_action(field)
 
     def _updated(self):
         if not hasattr(self, "mode") or self.dialog.step != 0:
@@ -490,7 +506,20 @@ class Connection(QWidget):
         self.dialog.next_button.setText(text)
         self.dialog.next_button.setEnabled(bool(enabled) and not self.job.running and self.isEnabled())
 
+    def _address_error(self):
+        if self.mode == "deploy":
+            return provision.target_error(self.target.text().strip())
+        try:
+            normalize_base(self.server.text())
+        except ValueError as exc:
+            return str(exc)
+        return ""
+
     def forward(self):
+        if self.mode in ("manual", "deploy") and self._address_error():
+            self.dialog._localized_message(self._address_error, True)
+            self.dialog.focus_action(self.server if self.mode == "manual" else self.target)
+            return
         if self.mode == "manual":
             self.dialog._connect()
         elif self.mode == "choose":
