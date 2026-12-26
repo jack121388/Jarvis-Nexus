@@ -441,13 +441,29 @@ class Bubbles:
             # A passing face may only clip the edge of a wide update. Try
             # to fit the whole message before resorting to a scrolling line.
             if count == 2 and width >= 120 and len(speech.text) <= 120:
-                for size, columns in ((pixels, 19), (14, 21), (14, 15)):
+                for size, columns in ((pixels, 19), (14, 21), (14, 15), (14, 13)):
                     card = self._card(speech, size, min(width, size * columns + 30), min(rows, 3))
                     if card.overflow:
                         continue
                     card.box.setHeight(card.rows * card.line + (6 if size == 14 else 10))
                     if above_desk(card, min(head.y() - 6, self._phone_top)):
                         return card
+                # A report on the right and a walker above can leave just
+                # the space between the left phone and the lead's shoulder.
+                # Measure that gap directly. Never scroll a narrow column.
+                edge = head.x() - max(24, 19 * scale + 8)
+                inner = max((r.right() + 6 for r in phones if r.center().x() < head.x()),
+                            default=edge)
+                if edge - inner >= 100:
+                    card = self._card(speech, 14, min(edge - inner, 14 * 21), rows)
+                    if not card.overflow:
+                        y = head.y() + 14 * scale
+                        bottom = min(area.bottom(), head.y() + 48 * scale, y + card.box.height() / 2)
+                        card.box.moveBottomRight(QPointF(edge, bottom))
+                        card.tip = QPointF(edge + 9, y)
+                        if (card.box.bottom() >= y + 12 and area.contains(card.box)
+                                and self._clear_of_staff(card, employees, move_staff, phones)):
+                            return card
         if phones:
             # A walker directly above the desk can leave just a thin strip
             # between the phones. Use the compact line only as a fallback.
