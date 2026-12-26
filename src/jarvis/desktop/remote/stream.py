@@ -36,7 +36,8 @@ def _body(request):
     if request.get("role") == "viewer":
         _require(len(request) == 3 and request.get("target") in ("mac", "windows", "server"))
     else:
-        _require(request.get("role") == "host" and len(request) == 3
+        _require(request.get("role") == "host" and len(request) == 4
+                 and isinstance(request.get("scope"), str) and re.fullmatch("[a-f0-9]{64}", request["scope"])
                  and isinstance(request.get("id"), str) and re.fullmatch("[a-f0-9]{32}", request["id"]))
     return json.dumps(request, separators=(",", ":")).encode("ascii")
 
@@ -109,6 +110,7 @@ class _Session:
         self.sock = None
         self.reason = ""
         self.first = self.waiting = self.pong = self.writing = self.goodbye = False
+        self.seen = self.setup_deadline = float("inf")  # Armed after the HTTP upgrade.
         self.control = None
         self.size = None
         self.seq = self.delivered = self.ack = 0
@@ -159,6 +161,9 @@ class _Session:
             _require(self.control is None and len(event) == 2 and type(event.get("control")) is bool)
             _require(not event["control"] or self.requested)
             self.control = event["control"]
+            # Allow time to start the desktop, but heartbeats alone cannot
+            # keep an empty viewer waiting forever.
+            self.setup_deadline = monotonic() + 2 * _IDLE
         elif self.control is None:
             raise ValueError
         elif from_host:
@@ -179,16 +184,34 @@ class _Session:
             remote.validate_input(event)
         return kind
 
+    def _deadline(self):
+        deadline = self.seen + _IDLE
+        if self.inbox:
+            deadline = min(deadline, self.inbox[0][2])
+        if self.outbox:
+            deadline = min(deadline, self.outbox[0][2])
+        # Once the first frame arrives, a static desktop or a minimized
+        # viewer may legitimately go without frames or ACKs.
+        if not self.seq:
+            deadline = min(deadline, self.setup_deadline)
+        return deadline
+
     def queue(self, packet, *, incoming):
         with self.cv:
             if self.reason or (not incoming and self.control is None):
+                return
+            # The reader may resume before the writer after a long stall.
+            # A late packet must not refresh an already expired session.
+            now = monotonic()
+            if now >= self._deadline():
+                self.stop("timeout")
                 return
             kind = self._check(packet, incoming)
             if not incoming or not self.first or self.pong:
                 self.cv.notify()
             if incoming:
                 self.first = True
-                self.seen = monotonic()
+                self.seen = now
             if kind in ("ping", "pong", "end"):
                 return
             items = self.inbox if incoming else self.outbox
@@ -199,7 +222,7 @@ class _Session:
             if len(items) >= 128:
                 self.stop("network")
                 return
-            items.append((kind, packet, monotonic() + _IDLE))
+            items.append((kind, packet, now + _IDLE))
         if incoming:
             self.notify()
 
@@ -220,13 +243,7 @@ class _Session:
             self.writing = False
             while not self.reason:
                 now = monotonic()
-                deadline = self.seen + _IDLE
-                if self.inbox:
-                    deadline = min(deadline, self.inbox[0][2])
-                if self.outbox:
-                    deadline = min(deadline, self.outbox[0][2])
-                if self.control is None:
-                    deadline = min(deadline, self.opened + 50)
+                deadline = self._deadline()
                 if now >= deadline:
                     raise TimeoutError
                 if self.pong:
@@ -301,8 +318,9 @@ class _Session:
             if code:
                 return
             self.sock.settimeout(_IDLE)
-            self.opened = self.seen = monotonic()
-            self.ping = self.opened + 3
+            self.seen = monotonic()
+            self.setup_deadline = self.seen + 50
+            self.ping = self.seen + 3
             thread = threading.Thread(target=self._write, name="Jarvis desktop send", daemon=True)
             thread.start()
             writer = thread
