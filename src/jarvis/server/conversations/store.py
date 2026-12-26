@@ -2,7 +2,7 @@
 import base64
 import binascii
 from collections import OrderedDict
-from contextlib import closing, contextmanager, suppress
+from contextlib import ExitStack, closing, contextmanager, nullcontext, suppress
 import hashlib
 import json
 import os
@@ -114,7 +114,10 @@ class ActiveTurn(threading.Event):
         self.steering = queue.Queue()
         self.attempts = {}
         self.question = None
-        self.async_question = None
+        # An input RPC takes precedence. Retain earlier optional questions
+        # and their stable IDs while the model continues to work.
+        self.rpc_pending = False
+        self.async_questions = OrderedDict()
         self.asked = set()
         self.response = None
         self.record_answer = None
@@ -126,12 +129,21 @@ class ActiveTurn(threading.Event):
         self.terminal = False
         self.final = None
         self.ended = None
+        self.submitted = False
+        self.checked_next = None
+
+    def on_submitting(self):
+        # This is a one-way boundary. Even an RPC failure after this point
+        # cannot prove that the instruction never reached the model.
+        self.submitted = True
 
     def pending_question(self):
         if (self.terminal or self.final is not None or self.is_set() or self.response
                 or (self.question_ended and self.question_ended.is_set())):
             return None
-        return self.question or self.async_question
+        if self.question or self.rpc_pending:
+            return self.question
+        return next(iter(self.async_questions.values()), None)
 
     def steer(self, packet):
         packet["attempt"] = self.attempts[packet["id"]] = uid()
@@ -148,6 +160,7 @@ def _attachment_name(value):
 
 def _message_options(req):
     model, effort = clean(req.get("model"), 100), clean(req.get("effort"), 24)
+    model.encode("utf-8")
     target = clean(req.get("target"), 20) or "auto"
     collaboration = clean(req.get("collaboration"), 10, "default")
     require(collaboration in {"default", "plan"})
@@ -185,6 +198,38 @@ def _message_body(row, *, history=False):
     return body
 
 
+_PENDING_UNREADABLE = "这条待发消息无法读取，已保留原记录。请核对后再移除。"
+
+
+def _pending_body(row, *, display=False):
+    """A damaged queue item must not block saving the preceding answer."""
+    try:
+        body = _message_body(row)
+        _check_event_text(body)
+        options = _message_options(body)
+        require(all(body[k] == options[k] for k in ("model", "effort", "target")))
+        require(isinstance(body.get("_queueContext", {}), dict))
+        require(isinstance(body.get("_originPrefix", ""), str))
+        if "_queueVersion" in body:
+            validate_request_id(body["_queueVersion"])
+        require(not {"id", "created", "device", "status", "paused", "unavailable", "_sourceFiles"} & body.keys())
+        files = body["files"]
+        require(isinstance(files, list) and len(files) <= 8)
+        require(isinstance(body["text"], str) and (_prompt_text(body["text"]) or files))
+        for item in files:
+            require(isinstance(item, dict) and _attachment_name(item["name"]) == item["name"]
+                    and type(item["size"]) is int and 0 <= item["size"] <= ATTACHMENT_LIMIT
+                    and type(item["image"]) is bool)
+        return body
+    except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
+        if not display:
+            raise ChangeConflict(_PENDING_UNREADABLE) from None
+        # Use a content-derived version, never the unreadable record's stamp.
+        # This placeholder is for display and explicit removal only.
+        return dict(text="读取失败", files=[], model="", effort="", target="auto",
+                    collaboration="default", unavailable=True)
+
+
 def _queue_version(row, message):
     if "_queueVersion" in message:
         return message["_queueVersion"]
@@ -202,12 +247,33 @@ def _local_path(p):
         return False
 
 
+def _tool_rows(turn):
+    # A partial legacy entry must not prevent interruption recovery. Only
+    # filter it for display and status updates, preserving the original data.
+    items = turn.get("tools")
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
 def _finish_tools(turn):
     # A completed conversation does not imply successful subprocesses. Missing
     # completion notices are distinct from a known non-zero exit status.
-    for item in turn.get("tools", []):
+    for item in _tool_rows(turn):
         if item.get("status") == "running":
             item["status"] = "stopped" if turn["state"] == "stopped" else "unknown"
+
+
+def _check_event_text(value):
+    # Validate before mutating an in-memory snapshot. A lone surrogate in a
+    # provider ID or nested field would make every later SQLite flush fail.
+    if isinstance(value, str):
+        value.encode("utf-8")
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _check_event_text(key)
+            _check_event_text(item)
+    elif isinstance(value, (tuple, list)):
+        for item in value:
+            _check_event_text(item)
 
 
 def _record_tool(turn, patch, starts):
@@ -254,6 +320,7 @@ class Store:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.changed = threading.Condition(self.lock)
+        self._upload_slots = threading.BoundedSemaphore(2)
         self.revision = secrets.randbits(42)
         self.initial_file_rev = self.revision
         self.file_versions = {}
@@ -649,12 +716,13 @@ class Store:
     @classmethod
     def _public_turn(cls, row):
         body = _message_body(row, history=True)
+        body["tools"] = _tool_rows(body)
         origin, replay = cls._origin_devices(body, row["device"])
         body["originDevice"] = origin
         body.pop("retryOriginDevice", None)
         if replay != origin:
             body["retryOriginDevice"] = replay
-        for field in ("_sourceFiles", "_originPrefix", "_queueVersion"):
+        for field in ("_sourceFiles", "_originPrefix", "_queueVersion", "_localOnly"):
             body.pop(field, None)
         return dict(id=row["id"], created=row["created"], device=row["device"], **body)
 
@@ -979,21 +1047,14 @@ class Store:
                         query += " AND (created,rowid) > (?,?)"
                         values += (anchor["created"], anchor["rowid"])
                     turns = [self._public_turn(r) for r in self.db.execute(query + " ORDER BY created,rowid", values)]
-                for r in self.db.execute("SELECT * FROM outbox WHERE chat=? ORDER BY position", (cid,)):
-                    body = _message_body(r)
-                    body["version"] = _queue_version(r, body)
-                    body.pop("_queueVersion", None)
-                    body.pop("_queueContext", None)
-                    body.pop("_originPrefix", None)
-                    pending.append(dict(id=r["id"], created=r["created"], device=r["device"],
-                                        status=r["status"], paused=bool(r["paused"]), **body))
+                pending = self.db.execute("SELECT * FROM outbox WHERE chat=? ORDER BY position", (cid,)).fetchall()
             # Older clients index this list when validating an unsent message.
             state = dict(rev=self.revision, promptTextVersion=1, sceneVersion=1,
                          personalizationRevision=personalization.revision(self.db),
                          agentLimit=agents.limit(self.db),
                          subagents=dict(active=agents.active_count(self.db), rev=self._agent_rev),
                          projects=projects, initialProject=self.initial_project, defaultProject=default_project,
-                         chats=chats, turns=turns, queue=pending,
+                         chats=chats, turns=turns, queue=[],
                          drafts=[], question=question, after=after if anchor else "")
             if changes:
                 state["changes"] = 1
@@ -1009,6 +1070,15 @@ class Store:
                     activity = chat["activity"] or {}
                     stamp = activity["stamp"] if activity.get("manual") else ""
                     chat["versions"] = self._chat_versions(chat, chat["latestTurn"], stamp)
+        # Queue rows belong to the same revision. Decode large prompts after
+        # releasing the lock so another client can stop an unrelated task.
+        for row in pending:
+            body = _pending_body(row, display=True)
+            body["version"] = _queue_version(row, body)
+            for field in ("_queueVersion", "_queueContext", "_originPrefix"):
+                body.pop(field, None)
+            state["queue"].append(dict(id=row["id"], created=row["created"], device=row["device"],
+                                       status=row["status"], paused=bool(row["paused"]), **body))
         if recent is not None:
             state["scanLimit"] = _SCAN_LIMIT
         if window:
@@ -1450,7 +1520,7 @@ class Store:
                              args=(cid, tid, turn, active, cwd, remote, instructions, agent_limit)).start()
         except (OSError, RuntimeError):
             # The turn was persisted but its worker never started.
-            turn.update(state="error", error="无法启动任务，请稍后重试")
+            turn.update(state="error", error="无法启动任务，请稍后重试", _localOnly=True)
             self._end_turn(cid, active, turn)
             return
         self.tick()
@@ -1485,9 +1555,11 @@ class Store:
         self._stamp_pending(cid, tid, message, raw=raw)
         if steer:
             message["_queueContext"]["attempted"] = True
-        packet = self._input(tid, message) if steer else None
+        # Fresh steering uploads were verified before taking the writer
+        # lock. In-flight question replies do not carry attachments.
+        packet = self._input(tid, message, validate=False) if steer else None
         self.db.execute("INSERT INTO outbox VALUES(?,?,?,?,?,?,?,?)",
-                        (tid, cid, time.time(), device, json.dumps(message), last+1,
+                        (tid, cid, time.time(), device, json.dumps(message, ensure_ascii=False), last+1,
                          "steering" if steer else "queued", paused))
         return packet
 
@@ -1578,6 +1650,7 @@ class Store:
                 WHERE t.chat=? AND (t.created,t.rowid) <= (?,?) ORDER BY t.created,t.rowid
             """, (parent, *anchor_row)).fetchall()
         selected = json.loads(rows[-1]["content"])
+        anchor_remote = rows[-1]["remote"]
         require(selected["state"] != "running", "请等这一轮结束再创建分支")
         replacement = None
         if action == "fork":
@@ -1613,7 +1686,7 @@ class Store:
 
         # Collect immutable, settled turns before calling the CLI. A slow fork
         # must not hold up streaming, state reads or cancellation in other chats.
-        history, copies = [], []
+        history, copies, linked = [], [], []
         for row in rows:
             t = json.loads(row["content"])
             require(t["state"] != "running", "历史记录仍在更新")
@@ -1627,25 +1700,55 @@ class Store:
                 elif t.get("_memoryPrefix"):
                     # Match legacy history locally without forwarding the old preferences.
                     entry["promptHash"] = self._prompt_hash(row["id"], t, t["_memoryPrefix"])
-            history.append(entry)
+            # Keep failed attempts visible in the local history. A worker
+            # that never tried turn/start has no counterpart to fork.
+            if not (t.get("_localOnly") is True and row["remote"] is None
+                    and t["state"] in ("error", "stopped")):
+                linked.append(len(copies))
+                history.append(entry)
             _strip_legacy_fields(t)
             copies.append((uid(), row["created"], row["device"], json.dumps(t, ensure_ascii=False)))
 
-        branch_id, remote, ids = uid(), None, []
+        branch_id, remote, ids = uid(), None, [None] * len(copies)
         if history:
             require(source["remote"] and callable(getattr(self.engine,"fork",None)),
                     "这段历史缺少可核对的 Codex 线程")
+            # An edit excludes the selected turn. Its known remote ID can
+            # still establish the boundary after an unconfirmed submission.
+            uncertain_tail = (replacement is not None and not history[-1]["remoteTurn"]
+                              and history[-1]["state"] in ("error", "stopped"))
+            boundary = anchor_remote if uncertain_tail else None
+            if boundary:
+                history[-1]["nextRemoteTurn"] = boundary
+            elif (uncertain_tail and selected["state"] in ("error", "stopped")
+                  and selected.get("_localOnly") is not True):
+                # Two lost acknowledgements with the same input can match
+                # either remote turn. Never copy the retry target as its own
+                # predecessor, even if only one matching record is visible.
+                raise ValueError("Codex 无法核对这段历史，原对话保持不变。请重新选择轮次或稍后重试。")
             try:
                 result = self.engine.fork(thread_id=source["remote"], cwd=cwd, history=history)
             except (RuntimeError, OSError, TimeoutError):
                 raise ValueError("Codex 无法核对这段历史，原对话保持不变。请重新选择轮次或稍后重试。") from None
-            remote, ids = result.get("thread"), result.get("turns")
-            require(isinstance(remote,str) and remote and remote != source["remote"]
-                    and isinstance(ids,list) and len(ids)==len(history)
-                    and all((isinstance(x,str) and x) or (x is None and not h["remoteTurn"]
-                            and h["state"] in ("error","stopped")) for x,h in zip(ids,history))
-                    and ids[-1] and len(set(filter(None,ids))) == sum(map(bool,ids)),
-                    "分支历史校验失败，请选择其他轮次")
+            remote, matched = result.get("thread"), result.get("turns")
+            invalid = "分支历史校验失败，请选择其他轮次"
+            require(isinstance(matched, list) and len(matched) == len(history), invalid)
+            require(all((isinstance(x, str) and x.strip()) or
+                        (x is None and not h["remoteTurn"] and h["state"] in ("error", "stopped"))
+                        for x, h in zip(matched, history)), invalid)
+            known = [value for value in matched if value]
+            require((matched[-1] or boundary) and len(set(known)) == len(known), invalid)
+            if known:
+                require(isinstance(remote, str) and remote.strip() and remote != source["remote"], invalid)
+            else:
+                require(boundary and remote is None, invalid)
+            for index, remote_id in zip(linked, matched):
+                ids[index] = remote_id
+                if remote_id is None:
+                    # A verified gap also has no remote turn in the new thread.
+                    tid, created, origin, content = copies[index]
+                    body = dict(json.loads(content), _localOnly=True)
+                    copies[index] = tid, created, origin, json.dumps(body, ensure_ascii=False)
         label = {"fork":"分支", "edit":"编辑", "retry":"重试"}[action]
         title = " · ".join((label, " ".join((replacement or selected)["text"].split())[:58]
                            or source["title"][:58]))
@@ -1676,6 +1779,21 @@ class Store:
                 self.tick()
         return branch_id
 
+    @contextmanager
+    def _stage_uploads(self, req):
+        # Slow storage must not delay stop or watch in other conversations.
+        # A second client may win while we write. Its receipt and the observed
+        # turn are checked under the lock before we commit these files.
+        tid, incoming = uid(), req.get("files", [])
+        with (self._upload_slots if incoming else nullcontext()), ExitStack() as cleanup:
+            files = self._uploads(incoming, tid)
+            if files:
+                cleanup.callback(self._discard_uploads, tid, files)
+                if clean(req.get("mode"), 12) == "steer":
+                    for index, meta in enumerate(files):
+                        self._verified_attachment(tid, index, meta)
+            yield tid, files, cleanup.pop_all
+
     def send(self, req, device, *, on_accept=None):
         _check_message_source(req)
         request_id = req.get("requestId")
@@ -1684,7 +1802,12 @@ class Store:
             digest = hashlib.sha256(json.dumps(
                 req, sort_keys=True, separators=(",", ":"), allow_nan=False
             ).encode()).digest()
-        with self.lock:
+            if req.get("files"):
+                with self.lock:
+                    previous = self._receipt(device, request_id, digest)
+                    if previous:
+                        return previous  # No disk space is needed to replay a receipt.
+        with self._stage_uploads(req) as (tid, files, keep_uploads), self.lock:
             if request_id:
                 require((device, request_id) not in self.forking, "该请求编号正在用于创建分支")
                 previous = self._receipt(device, request_id, digest)
@@ -1704,7 +1827,6 @@ class Store:
                 require(getattr(self.engine, "supports_fast", False), "当前服务不支持加速，请关闭加速后重试")
             require(mode in {"send", "queue", "steer"})
             require(text or req.get("files"), "请输入消息或添加文件")
-            tid = uid()
             cid = clean(req.get("chat"), 32)
             chat = self._chat(cid) if cid else None
             require(not chat or not chat['archived'], "请先恢复归档的对话")
@@ -1753,33 +1875,28 @@ class Store:
             if chat and "project" in req and req["project"] != pid:
                 raise ChangeConflict("当前对话与所选工作目录不匹配，请新建对话")
             cwd = self.project_path(pid)
-            message = dict(text=text, **options)
+            message = dict(text=text, files=files, **options)
             if pid == self.unscoped:
                 message["unscoped"] = True
-            files = self._uploads(req.get("files", []), tid)
-            message["files"] = files
-            try:
-                cid = cid or uid()
-                with self._interactive_write(reject=on_accept is None), self.db:
-                    self.db.execute("BEGIN IMMEDIATE")
-                    if not chat:
-                        title = " ".join(text.split())[:42] or files[0]["name"][:42]
-                        scene = req["scene"] if "scene" in req else secrets.randbelow(_SCENE_COUNT)
-                        self.db.execute("INSERT INTO chats(id,project,title,scene) VALUES(?,?,?,?)",
-                                        (cid, pid, title, scene))
-                    if active:
-                        packet = self._insert_pending(cid, tid, device, message, mode == "steer", raw=True)
-                    else:
-                        job = self._activate(cid, tid, device, message, cwd, chat and chat["remote"])
-                    if request_id:
-                        self.db.execute("INSERT INTO send_receipts VALUES(?,?,?,?)",
-                                        (device, request_id, digest, cid))
-                    if on_accept is not None:
-                        # Local channels bind the exact turn in this same transaction.
-                        on_accept(self.db, cid, tid)
-            except Exception:
-                self._discard_uploads(tid, files)
-                raise
+            cid = cid or uid()
+            with self._interactive_write(reject=on_accept is None), self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                if not chat:
+                    title = " ".join(text.split())[:42] or files[0]["name"][:42]
+                    scene = req["scene"] if "scene" in req else secrets.randbelow(_SCENE_COUNT)
+                    self.db.execute("INSERT INTO chats(id,project,title,scene) VALUES(?,?,?,?)",
+                                    (cid, pid, title, scene))
+                if active:
+                    packet = self._insert_pending(cid, tid, device, message, mode == "steer", raw=True)
+                else:
+                    job = self._activate(cid, tid, device, message, cwd, chat and chat["remote"])
+                if request_id:
+                    self.db.execute("INSERT INTO send_receipts VALUES(?,?,?,?)",
+                                    (device, request_id, digest, cid))
+                if on_accept is not None:
+                    # Local channels bind the exact turn in this same transaction.
+                    on_accept(self.db, cid, tid)
+            keep_uploads()
             # The engine must never see an instruction whose receipt can still roll back.
             if active:
                 if packet:
@@ -1789,16 +1906,34 @@ class Store:
                 self._launch(cid, job)
             return cid
 
+    def _checked_pending(self, cid, tid=None):
+        """Read attachment bytes with neither the store lock nor a SQLite writer held."""
+        with self.lock:
+            if tid is None:
+                row = self.db.execute("SELECT * FROM outbox WHERE chat=? AND status='queued' "
+                                      "AND paused=0 ORDER BY position LIMIT 1", (cid,)).fetchone()
+            else:
+                row = self.db.execute("SELECT * FROM outbox WHERE chat=? AND id=?", (cid, tid)).fetchone()
+        if row is not None:
+            try:
+                self._input(row["id"], _pending_body(row))
+            except ValueError:
+                with self.lock:
+                    self._check_queue_row(row)  # A cancellation may have removed its files.
+                raise
+        return row
+
     def _next_job(self, cid, row):
         chat = self._chat(cid)
         require(not chat["archived"], "请先恢复归档的对话")
         cwd = self.project_path(chat["project"])
-        message = _message_body(row)
+        message = _pending_body(row)
         if chat["project"] == self.unscoped:
             message["unscoped"] = True
         message.pop("_queueVersion", None)
         message.pop("_queueContext", None)
-        self._input(row["id"], message)  # Validate attachments before removing the row.
+        # Callers compare the full row with the one whose files were checked.
+        # The new worker verifies the bytes again immediately before sending.
         return self._activate(cid, row["id"], row["device"], message, cwd, chat["remote"],
                               queued=True)
 
@@ -1826,15 +1961,21 @@ class Store:
             require("expectedVersion" in req, "请核对最新队列版本")
             require(isinstance(req.get("text"), str), "请明确提供待发消息正文")
             action = "edit"
+        if action in ("run", "steer"):
+            checked = self._checked_pending(cid, tid)
         with self.lock:
             chat = self._chat(cid)
             require(not chat['archived'], "请先恢复归档的对话")
             row = self.db.execute("SELECT * FROM outbox WHERE chat=? AND id=?", (cid, tid)).fetchone()
-            message = _message_body(row) if row is not None else None
+            if action in ("run", "steer") and row != checked:
+                raise ChangeConflict("这条待发消息已修改、移除或发送，请先核对最新内容")
+            message = _pending_body(row, display=True) if row is not None else None
             if "expectedVersion" in req and (
                     row is None or req["expectedVersion"] != _queue_version(row, message)):
                 raise ChangeConflict("这条待发消息已修改、移除或发送，请先核对最新内容")
             require(row is not None, "这条消息已发送或已取消")
+            if message.get("unavailable") and (action != "cancel" or "expectedVersion" not in req):
+                raise ChangeConflict(_PENDING_UNREADABLE)
             context = message.get("_queueContext", {})
             if action in ("run", "steer"):
                 if "expectedTurn" in req:
@@ -1849,7 +1990,6 @@ class Store:
             if action == "cancel":
                 with self._queue_write(row):
                     self.db.execute("DELETE FROM outbox WHERE id=?", (tid,))
-                self._discard_uploads(tid, message["files"])
             elif action == "edit":
                 if raw_edit:
                     message["text"] = _prompt_text(req.get("text"))
@@ -1858,6 +1998,7 @@ class Store:
                     formatted = context.get("rawEdges") or message["text"] != message["text"].strip()
                     submitted = req.get("text")
                     text = clean(submitted, 150000)
+                    text.encode("utf-8")
                     if formatted and (submitted is None or (text and text != submitted)):
                         raise ChangeConflict("待发消息含首尾空白，请更新 Jarvis 后再编辑")
                     require(submitted is not None, "请明确提供待发消息正文")
@@ -1868,7 +2009,7 @@ class Store:
                 with self._queue_write(row):
                     self._stamp_pending(cid, tid, message, raw=raw_edit)
                     self.db.execute("UPDATE outbox SET content=?,device=? WHERE id=?",
-                                    (json.dumps(message), author, tid))
+                                    (json.dumps(message, ensure_ascii=False), author, tid))
             elif action in ("up", "down"):
                 with self._queue_write(row):
                     direction = "< ? ORDER BY position DESC" if action == "up" else "> ? ORDER BY position ASC"
@@ -1881,6 +2022,7 @@ class Store:
                         raise ChangeConflict("无法核对相邻消息，请升级 Jarvis 后再移动")
                     require(other is not None, "已到队列边界")
                     require(other["status"] == "queued", "不能移动正在引导的消息")
+                    _pending_body(other)  # Do not move another item across an unreadable one.
                     self.db.execute("UPDATE outbox SET position=CASE WHEN id=? THEN ? ELSE ? END "
                                     "WHERE id IN (?,?)", (tid, other["position"], row["position"], tid, other["id"]))
             elif action == "steer":
@@ -1888,19 +2030,14 @@ class Store:
                 message.setdefault("_originPrefix", self._origin_prefix(row["device"]))
                 if chat["project"] == self.unscoped:
                     message["unscoped"] = True
-                try:
-                    packet = self._input(tid, message)
-                except ValueError:
-                    # A concurrent cancellation may already have removed the upload.
-                    self._check_queue_row(row)
-                    raise
+                packet = self._input(tid, message, validate=False)
                 # An unconfirmed steer may already have reached the model.
                 # Consume the observed version before exposing the RPC packet.
                 message["_queueVersion"] = uid()
                 message.setdefault("_queueContext", {})["attempted"] = True
                 with self._queue_write(row):
                     self.db.execute("UPDATE outbox SET status='steering',content=? WHERE id=?",
-                                    (json.dumps(message), tid))
+                                    (json.dumps(message, ensure_ascii=False), tid))
                 active.steer(packet)
             elif action == "run":
                 self._check_compacting(cid)
@@ -1914,6 +2051,10 @@ class Store:
             self.tick()
             if raw_edit:
                 return message["_queueVersion"]
+        if action == "cancel" and message["files"]:
+            # The queue row can no longer be activated. Removing its dedicated
+            # upload directory must not hold up readers or cancellation.
+            self._discard_uploads(tid, message["files"])
 
     def stop(self, cid, expected_turn=None):
         with self.lock:
@@ -1941,11 +2082,15 @@ class Store:
                 values = item.get("answers") if isinstance(item, dict) else None
                 require(isinstance(values, list) and len(values) == 1, "每个问题需要一条回答")
                 value = clean(values[0], 8000)
+                try:
+                    value.encode("utf-8")
+                except UnicodeEncodeError:
+                    raise ValueError("消息包含无效字符") from None
                 choices = {o["label"].strip() for o in q.get("options") or ()}
                 require(value and (not choices or q.get("isOther") or value in choices),
                         "请选择有效选项或补充回答")
                 answers[q["id"]] = {"answers": [value]}
-            if question is active.async_question:
+            if question is not active.question:
                 # The asynchronous form is a message, not an RPC. Deliver the
                 # reply on the running turn and reuse the durable steering ack.
                 chat = self._chat(cid)
@@ -1958,7 +2103,7 @@ class Store:
                     message["unscoped"] = True
                 with self._interactive_write():
                     packet = self._insert_pending(cid, uid(), device, message, True)
-                active.async_question = None
+                active.async_questions.popitem(last=False)
                 active.steer(packet)
             else:
                 if active.record_answer is not None:
@@ -1974,9 +2119,9 @@ class Store:
                               (cid, qid)).fetchone()
         if not row:
             return False
-        active.acks[qid] = data.get("ok") is True
+        message = _pending_body(row, display=True)
+        active.acks[qid] = data.get("ok") is True and not message.get("unavailable")
         if active.acks[qid]:
-            message = json.loads(row["content"])
             turn["steers"].append(dict(id=qid, device=row["device"], created=row["created"],
                                         text=message["text"], files=message["files"], target=message["target"]))
         active.attempts.pop(qid, None)
@@ -2007,6 +2152,9 @@ class Store:
                                   (cid,)).fetchone()
             if row:
                 try:
+                    if row != active.checked_next:
+                        self._pause(cid)
+                        return
                     return self._next_job(cid, row)
                 except (ValueError, OSError):
                     self._pause(cid)
@@ -2087,7 +2235,7 @@ class Store:
         seen_agents = {}
         parts, commentary = {}, set()
 
-        def ask(questions, ended=None, on_delivery=None):
+        def ask(questions, ended=None, on_delivery=None, item_id=None):
             with self.changed:
                 def live():
                     return (self.running.get(cid) is cancel and cancel.final is None and not cancel.is_set()
@@ -2095,6 +2243,13 @@ class Store:
 
                 if not live() or cancel.question:
                     return None
+                if item_id:
+                    # The same item can also appear as an async agent message.
+                    # A live RPC supersedes its unsent copy, never an answer.
+                    if item_id in cancel.asked and item_id not in cancel.async_questions:
+                        return False
+                    cancel.asked.add(item_id)
+                    cancel.async_questions.pop(item_id, None)
                 reply = None
 
                 def record(answers, device):
@@ -2138,11 +2293,19 @@ class Store:
             key = data.get("itemId")
             fragment = parts.setdefault(key, {"text": "", "position": len(turn["tools"])})
             if kind == "commentary":
-                commentary.add(key)
+                if data.get("enabled", True):
+                    commentary.add(key)
+                else:
+                    commentary.discard(key)
+            elif data.get("replace") is True:
+                fragment["text"] = data["text"]
             else:
                 fragment["text"] += data["text"]
             if not commentary:
                 turn["answer"] = "".join(p["text"] for p in parts.values())
+                if not next(iter(parts.values()))["text"]:
+                    turn["answer"] = turn["answer"].removeprefix("\n\n")
+                turn.pop("progress", None)
                 return
             turn["progress"] = [
                 {"position": p["position"], "text": p["text"].removeprefix("\n\n")}
@@ -2190,6 +2353,7 @@ class Store:
             with self.lock:
                 if self.running.get(cid) is not cancel or cancel.final is not None:
                     return  # A late callback must not affect a later turn.
+                _check_event_text(data)
                 if kind == "terminal":
                     # The engine can still emit final items or outstanding acks.
                     # Starting now, a stop cannot change the observed outcome.
@@ -2201,11 +2365,27 @@ class Store:
                     if self._ack(cid, cancel, turn, data):
                         flush()
                     return
+                if kind == "withdraw_question":
+                    if cancel.async_questions.pop(data["itemId"], None) is not None:
+                        self.tick()
+                    return
+                if kind == "rpc_question":
+                    # Do not flash an async form between two RPC answers. The
+                    # next RPC may even be the source of that same form.
+                    before = cancel.pending_question()
+                    cancel.rpc_pending = data["pending"]
+                    item_id = data.get("itemId")
+                    if item_id and cancel.async_questions.pop(item_id, None) is not None:
+                        cancel.asked.discard(item_id)
+                    if cancel.pending_question() is not before:
+                        self.tick()
+                    return
                 if kind == "async_question":
                     if (not cancel.is_set() and getattr(self.engine, "supports_steer", False)
                             and data.get("questions") and data["itemId"] not in cancel.asked):
                         cancel.asked.add(data["itemId"])
-                        cancel.async_question = dict(id=uid(), questions=data["questions"],
+                        cancel.async_questions[data["itemId"]] = dict(
+                            id=uid(), questions=data["questions"],
                             collaboration=turn.get("collaboration", "default"))
                         self.tick()
                     return
@@ -2234,7 +2414,7 @@ class Store:
                     turn['plan'] = data
                 elif kind == 'proposed':
                     if data["text"].strip():
-                        cancel.async_question = None
+                        cancel.async_questions.clear()
                     turn['proposed'] = data["text"]
                 elif kind == 'diff':
                     turn['diff'] = data.get('text', '')[:180000]
@@ -2258,21 +2438,33 @@ class Store:
                     raise RuntimeError("当前服务不支持加速，请关闭加速后重试")
                 options["fast"] = True
             if not cancel.is_set():
+                if not getattr(self.engine, "supports_submission_event", False):
+                    cancel.on_submitting()  # Uninstrumented engines may submit immediately.
                 self.engine.run(cwd=cwd, thread_id=remote, text=packet["text"], model=turn["model"] or None,
                                 effort=turn["effort"] or None, images=packet["images"], emit=emit,
                                 cancel=cancel, **options)
             if not turn["answer"] and not turn["tools"] and not turn.get("proposed") and not cancel.is_set():
                 raise RuntimeError("没有收到模型回复，请重试")
             outcome, error = "done", ""
+            if not cancel.is_set():
+                # An unavailable attachment pauses the queue, without losing
+                # the answer or opening a transaction across disk I/O.
+                with suppress(ValueError, OSError):
+                    cancel.checked_next = self._checked_pending(cid)
         except Exception as e:
             if isinstance(e, RuntimeError):
-                error = str(e)[:500]
+                with suppress(UnicodeEncodeError):
+                    detail = str(e)[:500]
+                    detail.encode("utf-8")
+                    error = detail
         finally:
             with self.changed:
                 turn["state"], turn["error"] = outcome, error
                 turn["duration"] = round(time.monotonic() - started, 2)
                 if cancel.is_set() and not cancel.terminal:
                     turn["state"], turn["error"] = "stopped", ""
+                if not cancel.submitted and turn["state"] in ("error", "stopped"):
+                    turn["_localOnly"] = True
                 _finish_tools(turn)
                 wake.notify()  # A late stream flush must not overwrite the frozen result.
                 self._end_turn(cid, cancel, turn)

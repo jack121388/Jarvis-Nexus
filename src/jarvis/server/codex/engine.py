@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import io
 import json
 import os
 import queue
 import re
+import selectors
+import signal
 import subprocess
 import threading
 import time
@@ -20,7 +23,16 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from typing import NamedTuple
 
-from .agents import DELEGATION_MARKERS, Agents
+from .agents import DELEGATION_MARKERS, Agents, restricted
+
+if os.name == "nt":
+    # Resolve the API before launching the CLI. A small executable shim can
+    # otherwise start its worker during the first import of ctypes.
+    from ctypes import WinDLL, c_void_p
+
+    _KERNEL = WinDLL("kernel32")
+    _KERNEL.CreateJobObjectW.restype = c_void_p
+    _KERNEL.OpenThread.restype = c_void_p
 
 
 class EngineError(RuntimeError):
@@ -102,11 +114,51 @@ def _command(agent_limit=None) -> list[str]:
     return command
 
 
+def _windows_job(process):
+    """Own only descendants of the private CLI, without process enumeration."""
+    handle = getattr(process, "_handle", None)
+    if os.name != "nt" or not isinstance(handle, int):
+        return None
+    job = c_void_p(_KERNEL.CreateJobObjectW(None, None))
+    if job:
+        if _KERNEL.AssignProcessToJobObject(job, c_void_p(handle)):
+            return job
+        # Some launchers already use a job that forbids nesting.
+        _KERNEL.CloseHandle(job)
+    return None
+
+
+def _stop_posix_group(process, *, graceful=False, exit_fd=None):
+    """Signal only the private group created by start_new_session in _open."""
+    pid = getattr(process, "pid", None)
+    if os.name != "posix" or type(pid) is not int or pid <= 1 or process.returncode is not None:
+        return
+    try:
+        if os.getpgid(pid) != pid:
+            return
+        # Keep our child unreaped until after the signal. Its PID and thus
+        # the group ID cannot be reused for an unrelated process in between.
+        if graceful and exit_fd is not None:
+            with selectors.DefaultSelector() as ready:
+                ready.register(exit_fd, selectors.EVENT_READ)
+                ready.select(1.5)
+        elif graceful and hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+            flags = os.WEXITED | os.WNOHANG | os.WNOWAIT
+            for _ in range(75):
+                if os.waitid(os.P_PID, pid, flags):
+                    break
+                time.sleep(.02)
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        pass  # A child that exited independently may already have gone.
+
+
 class _Session:
     deadline = float("inf")
 
     def __init__(self, process: subprocess.Popen, cancel: threading.Event):
         self.process = process
+        self.job = _windows_job(process)
         self.cancel = cancel
         self.closed = threading.Event()
         self.inbox = queue.Queue(maxsize=512)
@@ -116,11 +168,19 @@ class _Session:
         self.sequence = 0
         self.reader = threading.Thread(target=self._read, name="jarvis-codex-stdio", daemon=True)
         self.writer = threading.Thread(target=self._write, name="jarvis-codex-stdin", daemon=True)
+        self.wakeup = self.exit_fd = self.reader_handle = None
         try:
+            if os.name == "posix" and isinstance(process.stdout, io.BufferedReader):
+                self.wakeup = os.pipe()
+                if hasattr(os, "pidfd_open") and type(getattr(process, "pid", None)) is int:
+                    try:
+                        self.exit_fd = os.pidfd_open(process.pid)
+                    except OSError:
+                        pass  # Older kernels can still use the ordinary pipe.
             self.reader.start()
             self.writer.start()
         except (OSError, RuntimeError):
-            self.close()
+            self.close(abort=True)
             raise EngineError("无法启动 Codex 通信，请稍后重试。", kind="startup") from None
 
     def _publish(self, message) -> None:
@@ -131,16 +191,72 @@ class _Session:
             except queue.Full:
                 pass
 
+    def _lines(self):
+        """Read until EOF or client shutdown, even if a service inherits stdout."""
+        stream = self.process.stdout
+        if not self.wakeup:
+            if os.name == "nt" and isinstance(stream, io.BufferedReader):
+                # CancelSynchronousIo requires THREAD_TERMINATE access. Capture
+                # only the current reader, never another process or its threads.
+                self.reader_handle = c_void_p(_KERNEL.OpenThread(1, False, threading.get_native_id()))
+            yield from stream
+            return
+
+        # A separate EOF wakes the selector without polling or closing a
+        # buffered reader from a second thread. Handle split UTF-8 sequences
+        # and multiple JSON lines per read before decoding.
+        tail, exited = bytearray(), False
+        with selectors.DefaultSelector() as ready:
+            ready.register(self.wakeup[0], selectors.EVENT_READ)
+            ready.register(stream, selectors.EVENT_READ)
+            if self.exit_fd is not None:
+                ready.register(self.exit_fd, selectors.EVENT_READ)
+            while not self.closed.is_set():
+                if not exited:
+                    events = ready.select()
+                    if self.closed.is_set():
+                        return
+                    if any(key.fd == self.exit_fd for key, _ in events):
+                        # The CLI has exited. Drain its buffered answer, but
+                        # never wait for an inherited writer to close the pipe.
+                        exited = True
+                        os.set_blocking(stream.fileno(), False)
+                try:
+                    chunk = os.read(stream.fileno(), 65536)
+                except BlockingIOError:
+                    chunk = b""
+                if not chunk:
+                    if tail:
+                        yield bytes(tail)
+                    return
+                lines = chunk.split(b"\n")
+                if len(lines) > 1:
+                    yield bytes(tail) + lines[0]
+                    yield from lines[1:-1]
+                    tail.clear()
+                tail.extend(lines[-1])
+
     def _read(self) -> None:
         try:
-            for line in self.process.stdout:
+            for line in self._lines():
                 if self.closed.is_set():
                     break
                 if line.strip():
+                    # bytes -> json.loads allows surrogate-pass input. A lone
+                    # surrogate in *any* field, including an ID, would later
+                    # prevent SQLite from committing even the failure state.
+                    if isinstance(line, bytes):
+                        line = line.decode("utf-8")
                     message = json.loads(line)
                     if not isinstance(message, dict):
                         raise ValueError
+                    if "\\ud" in line or "\\uD" in line:
+                        # Escaped, correctly paired surrogates decode to a
+                        # single character and round-trip through UTF-8.
+                        json.dumps(message, ensure_ascii=False).encode("utf-8")
                     self._publish(message)
+                    if self.closed.is_set():
+                        break
         except (ValueError, RecursionError):
             self._publish(_INVALID_PACKET)
         except OSError:
@@ -196,6 +312,7 @@ class _Session:
         return self.sequence
 
     def receive(self, deadline: float, *, stopping=False, poll=None, interactive=False) -> dict:
+        exited_at = None
         while time.monotonic() < deadline:
             if not stopping and self.cancel.is_set():
                 raise _Cancelled()
@@ -204,6 +321,14 @@ class _Session:
             try:
                 packet = self.inbox.get(timeout=0.1)
             except queue.Empty:
+                # Windows anonymous pipes do not signal EOF if a descendant
+                # holds a writer. Reuse the normal cancellation check and
+                # give the reader a chance to deliver the CLI's last packet.
+                if self.reader_handle and self.process.poll() is not None:
+                    if exited_at is None:
+                        exited_at = time.monotonic()
+                    elif time.monotonic() - exited_at >= .3:
+                        raise EngineError("Codex 服务已断开，请重试。", kind="transport")
                 continue
             if packet is _INVALID_PACKET:
                 raise _protocol_error()
@@ -279,12 +404,45 @@ class _Session:
             # Closing the process below is also the fallback for a dead server.
             return
 
-    def close(self) -> None:
+    def close(self, *, abort=False) -> None:
         self.closed.set()
+        if self.wakeup:
+            os.close(self.wakeup[1])
         self.outbox.put(None)
+        abort = abort or self.cancel.is_set() or self.stalled
+        try:
+            self._stop_process(abort)
+        finally:
+            if self.job:
+                if abort:
+                    _KERNEL.TerminateJobObject(self.job, 1)
+                _KERNEL.CloseHandle(self.job)
+                self.job = None
+            if self.reader.ident is not None:
+                if self.reader_handle:
+                    self.reader.join(timeout=.05)
+                    if self.reader.is_alive():
+                        _KERNEL.CancelSynchronousIo(self.reader_handle)
+                self.reader.join(timeout=1)
+            if self.reader_handle:
+                _KERNEL.CloseHandle(self.reader_handle)
+                self.reader_handle = None
+            if self.wakeup:
+                os.close(self.wakeup[0])
+                self.wakeup = None
+            if self.exit_fd is not None:
+                os.close(self.exit_fd)
+                self.exit_fd = None
+            if not self.reader.is_alive():
+                self.process.stdout.close()
+
+    def _stop_process(self, abort: bool) -> None:
         if self.stalled:
             # A buffered close would wait for the lock held by the blocked
             # writer. Stop this private process first, without replaying data.
+            _stop_posix_group(self.process)
+            if self.job:
+                _KERNEL.TerminateJobObject(self.job, 1)
             try:
                 self.process.kill()
             except OSError:
@@ -296,19 +454,26 @@ class _Session:
                 self.process.stdin.close()
             except OSError:
                 pass
+        if abort and not self.stalled:
+            _stop_posix_group(self.process, graceful=True, exit_fd=self.exit_fd)
         try:
             self.process.wait(timeout=1.5)
         except subprocess.TimeoutExpired:
+            # A successful task can intentionally leave a service running.
+            # Only a cancelled or failed session owns group-wide cleanup.
+            if abort:
+                _stop_posix_group(self.process)
+                if self.job:
+                    _KERNEL.TerminateJobObject(self.job, 1)
             self.process.terminate()
             try:
                 self.process.wait(timeout=1)
             except subprocess.TimeoutExpired:
                 self.process.kill()
-                self.process.wait()
-        if self.reader.ident is not None:
-            self.reader.join(timeout=1)
-        if not self.reader.is_alive():
-            self.process.stdout.close()
+                try:
+                    self.process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass  # Never hold an already finished conversation open.
 
 
 @contextmanager
@@ -323,6 +488,7 @@ def _open(cwd=None, cancel=None, *, experimental=False, deadline=None, agent_lim
     session = _Session(process, cancel or threading.Event())
     if deadline is not None:
         session.deadline = deadline
+    finished = False
     try:
         init = {"clientInfo": {"name": "jarvis", "title": "Jarvis", "version": "1.0.0"}}
         if experimental:
@@ -330,8 +496,9 @@ def _open(cwd=None, cancel=None, *, experimental=False, deadline=None, agent_lim
         session.rpc("initialize", init)
         session.write({"method": "initialized", "params": {}})
         yield session
+        finished = True
     finally:
-        session.close()
+        session.close(abort=not finished)
 
 
 _SENSITIVE = re.compile(
@@ -532,8 +699,16 @@ def _input(text: str, images: list[str]) -> list[dict]:
     return content
 
 
+def _question_text(text):
+    """JSON escape sequences can represent invalid UTF-8 in an RPC ID or a form."""
+    return isinstance(text, str) and not re.search(r"[\x00\ud800-\udfff]", text)
+
+
 def _questions(raw) -> list[dict]:
     """Select only the public fields of ordinary, non-secret input requests."""
+    def public(text):
+        return _question_text(text) and not _SENSITIVE.search(text)
+
     if not isinstance(raw, list) or not 1 <= len(raw) <= 3:
         return []
     output, seen = [], set()
@@ -541,8 +716,9 @@ def _questions(raw) -> list[dict]:
         if not isinstance(item, dict) or item.get("isSecret", False) is not False:
             return []
         question = {k: item.get(k) for k in ("id", "header", "question")}
-        if (not all(isinstance(s, str) and not _SENSITIVE.search(s) for s in question.values())
-                or not question["id"] or not question["question"].strip() or question["id"] in seen):
+        if (not all(map(public, question.values())) or not question["id"].strip()
+                or len(question["id"]) > 256
+                or not question["question"].strip() or question["id"] in seen):
             return []
         seen.add(question["id"])
         for key in ("isOther", "isSecret"):
@@ -557,7 +733,9 @@ def _questions(raw) -> list[dict]:
                 if not isinstance(opt, dict):
                     return []
                 label, desc = opt.get("label"), opt.get("description", "")
-                if not all(isinstance(s, str) and not _SENSITIVE.search(s) for s in (label, desc)):
+                # A listed answer must pass the same length and content checks
+                # as a submitted one, including on older desktop clients.
+                if not public(label) or not 1 <= len(label.strip()) <= 8000 or not public(desc):
                     return []
                 question["options"].append({"label": label, "description": desc})
         output.append(question)
@@ -585,46 +763,86 @@ def _async_questions(raw) -> list[dict]:
 class _Questions:
     """Keep reading the RPC stream while a user responds from either device."""
 
-    def __init__(self, session, thread_id, turn_id, ask, on_async):
+    def __init__(self, session, thread_id, turn_id, ask, turn=None):
         self.session, self.ask = session, ask
-        self.on_async = on_async
+        self.turn = turn
+        self.hidden = turn.hidden if turn else set()
         self.thread_id, self.turn_id = thread_id, turn_id
-        self.request_id = self.worker = None
+        self.request_id = self.item_id = self.worker = None
+        self.waiting = {}
+        self.seen = set()
 
     def _reject(self, rid):
         self.session.write({"id": rid, "error": {
             "code": -32602, "message": "Input request unavailable."
         }})
 
+    def _idle(self):
+        if self.turn and self.worker is None and not self.waiting:
+            self.turn.emit("rpc_question", {"pending": False})
+
     def event(self, packet):
         method = packet.get("method")
         if method not in _USER_INPUT and method != "serverRequest/resolved":
             return False
-        params = packet.get("params") or {}
+        params = packet.get("params")
         if method == "serverRequest/resolved":
-            if (params.get("threadId") == self.thread_id
+            if (isinstance(params, dict) and params.get("threadId") == self.thread_id
                     and params.get("turnId") in (None, self.turn_id)
-                    and not isinstance(params.get("requestId"), bool)
-                    and params.get("requestId") == self.request_id):
-                self.close()
+                    and type(params.get("requestId")) in (str, int)):
+                rid = params["requestId"]
+                if rid == self.request_id:
+                    self.close()
+                elif self.waiting.pop(rid, None) is not None:
+                    self._idle()
             return True
         rid = packet.get("id")
         if rid is None:
             return True
-        if params.get("threadId") != self.thread_id or params.get("turnId") != self.turn_id:
+        if type(rid) is not int and not _question_text(rid):
+            self._reject(None)
+            return True
+        if (not isinstance(params, dict) or params.get("threadId") != self.thread_id
+                or params.get("turnId") != self.turn_id):
             self._reject(rid)
             return True
-        if params.get("isBlocking") is False:
-            self.on_async(params.get("itemId"), _questions(params.get("questions")))
-            self.session.write({"id": rid, "result": {"answers": {}}})
+        item_id = params.get("itemId")
+        if (type(params.get("isBlocking", True)) is not bool
+                or (item_id is not None and not _question_text(item_id))):
+            self._reject(rid)
             return True
-        if self.request_id == rid:
+        if self.request_id == rid or rid in self.waiting or (rid, item_id) in self.seen:
             return True
+        self.seen.add((rid, item_id))
         questions = _questions(params.get("questions"))
-        if not questions or self.ask is None or self.worker is not None:
+        if not questions or item_id in self.hidden or params.get("isSecret", False) is not False:
+            # Do not let a rejected form reappear in a later item snapshot.
+            if item_id and self.turn:
+                self.turn.suppress(item_id)
             self._reject(rid)
             return True
-        self.request_id = rid
+        # isBlocking=false lets the model continue, but the request ID still
+        # expects the actual answers. Only standalone async agent messages
+        # have no RPC to resolve and use steering instead.
+        if self.ask is None:
+            self._reject(rid)
+            return True
+        if self.turn:
+            # Reserve the item before starting the worker. A matching message
+            # may already be in the inbox, even for a queued request.
+            if item_id:
+                self.turn.questions_sent.add(item_id)
+            self.turn.emit("rpc_question", {"pending": True, "itemId": item_id})
+        if self.worker is not None or self.waiting:
+            # Only the active request owns a worker. Queued requests can still
+            # be withdrawn independently by serverRequest/resolved.
+            self.waiting[rid] = item_id, questions
+        else:
+            self._start(rid, item_id, questions)
+        return True
+
+    def _start(self, rid, item_id, questions):
+        self.request_id, self.item_id = rid, item_id
         self.ids = {q["id"] for q in questions}
         self.ended = ended = threading.Event()
         self.response = response = queue.SimpleQueue()
@@ -639,17 +857,42 @@ class _Questions:
                     options["ended"] = ended
                 if "on_delivery" in params:
                     options["on_delivery"] = observers.append
+                if "item_id" in params:
+                    options["item_id"] = item_id
                 answers = self.ask(questions, **options)
             except Exception:
                 answers = False
             response.put(answers)
 
         self.worker = threading.Thread(target=wait, name="jarvis-input", daemon=True)
-        self.worker.start()
-        return True
+        try:
+            self.worker.start()
+        except RuntimeError:
+            # A failed start cannot be joined. Decline this request without
+            # abandoning the live stream or the next question.
+            self.worker = self.request_id = self.item_id = None
+            self._idle()
+            self._reject(rid)
+
+    def _advance(self):
+        while self.waiting and not self.session.cancel.is_set() and self.session.inbox.empty():
+            rid = next(iter(self.waiting))
+            item_id, questions = self.waiting.pop(rid)
+            if item_id not in self.hidden:
+                self._start(rid, item_id, questions)
+                return
+            self._reject(rid)
+            self._idle()
 
     def poll(self):
-        if self.worker is None or not self.session.inbox.empty():
+        if (self.worker is None and not self.waiting) or not self.session.inbox.empty():
+            return
+        if self.worker is not None and self.item_id in self.hidden:
+            rid = self.request_id
+            self.close()
+            self._reject(rid)
+        if self.worker is None:
+            self._advance()
             return
         try:
             answers = self.response.get_nowait()
@@ -680,14 +923,16 @@ class _Questions:
             delivery = "written"
         finally:
             self.close(delivery)
+        self._advance()
 
     def close(self, delivery="unsent"):
         if self.worker is not None:
             self.ended.set()
             self.worker.join(timeout=.4)
-            self.worker = self.request_id = None
+            self.worker = self.request_id = self.item_id = None
             for notify in self.observers:
                 notify(delivery)
+            self._idle()
 
 
 class _Steering:
@@ -783,20 +1028,26 @@ class _Steering:
 
 
 def _finish_agents(session, agents, steering):
-    """Give lifecycle-only workers one shared deadline after a successful turn."""
-    if not agents.awaiting_results():
+    """Drain delayed child completions without reopening the parent turn."""
+    if not agents.children:
         return
     previous = session.deadline
-    session.deadline = min(previous, time.monotonic() + 1)
+    now = time.monotonic()
+    grace = now + .2
+    session.deadline = min(previous, now + 1)
     try:
-        while agents.awaiting_results() and time.monotonic() < session.deadline:
-            packet = session.receive(session.deadline, poll=lambda: agents.poll(session, finishing=True))
+        while time.monotonic() < session.deadline:
+            deadline = session.deadline
+            if not agents.awaiting_results():
+                if not agents.awaiting_terminal():
+                    break
+                deadline = min(grace, deadline)
+                if time.monotonic() >= deadline:
+                    break
+            packet = (session.pending.popleft() if session.pending else
+                      session.receive(deadline, poll=lambda: agents.poll(session, finishing=True)))
             if not steering.reply(packet) and not agents.reply(packet):
-                params = packet.get("params")
-                method = packet.get("method")
-                if (method in ("item/completed", "turn/completed") and isinstance(params, dict)
-                        and params.get("threadId") != agents.root):
-                    agents.event(method, params)
+                agents.terminal_event(packet.get("method"), packet.get("params"))
     except (EngineError, _Cancelled):
         # Optional reads cannot overturn the successful parent answer.
         pass
@@ -880,7 +1131,9 @@ class _CommandOutput:
 class _Turn:
     def __init__(self, emit: Emit):
         self.emit = emit
-        self.lengths: dict[str, int] = {}
+        self.fragments: dict[str, list[str]] = {}
+        self.hidden: set[str] = set()
+        self.tool_kinds: dict[str, str] = {}
         self.completed: set[str] = set()
         self.commentary: set[str] = set()
         self.questions_sent: set[str] = set()
@@ -892,15 +1145,55 @@ class _Turn:
         if command and (output := command.delta(delta)):
             self.emit("tool", {"id": item_id, "status": "running", **output})
 
-    def _append(self, item_id: str, text: str) -> None:
-        if not text or item_id in self.completed:
+    def suppress(self, item_id: str) -> None:
+        """A restriction can be announced after earlier public-looking deltas."""
+        if not isinstance(item_id, str) or not item_id or item_id in self.hidden:
             return
-        prefix = "\n\n" if self.lengths and item_id not in self.lengths else ""
-        self.lengths[item_id] = self.lengths.get(item_id, 0) + len(text)
+        self.hidden.add(item_id)
+        self.commands.pop(item_id, None)
+        if self.fragments.pop(item_id, None):
+            self.emit("delta", {"itemId": item_id, "replace": True, "text": ""})
+        if self.proposals.pop(item_id, None):
+            self.emit("proposed", {"text": ""})
+        if item_id in self.questions_sent:
+            self.emit("withdraw_question", {"itemId": item_id})
+        if kind := self.tool_kinds.pop(item_id, None):
+            self.emit("tool", {"id": item_id, "kind": kind, "label": _HIDDEN,
+                               "status": "stopped", "commandHidden": True, "outputHidden": True})
+
+    def _append(self, item_id: str, text: str | None, *, final=False) -> None:
+        if text is None and final:
+            return  # A sparse terminal item does not retract the stream.
+        if not isinstance(item_id, str) or not item_id or not isinstance(text, str):
+            raise _protocol_error()
+        if item_id in self.hidden or (not final and item_id in self.completed):
+            return
+        if not text:
+            if final and self.fragments.get(item_id):
+                self.fragments[item_id].clear()
+                self.emit("delta", {"itemId": item_id, "replace": True, "text": ""})
+            return
+        # The final item and the terminal snapshot can revise, shorten or
+        # extend a streamed message. Only use a suffix for a proven prefix.
+        prefix = "\n\n" if (self.fragments and not self.fragments.get(item_id)
+                              and item_id != next(iter(self.fragments))) else ""
+        chunks = self.fragments.setdefault(item_id, [])
+        if final:
+            previous = "".join(chunks)
+            chunks[:] = [text]
+            if text == previous:
+                return
+            if not text.startswith(previous):
+                prefix = "" if next(iter(self.fragments)) == item_id else "\n\n"
+                self.emit("delta", {"itemId": item_id, "replace": True, "text": prefix + text})
+                return
+            text = text[len(previous):]
+        else:
+            chunks.append(text)
         self.emit("delta", {"itemId": item_id, "text": prefix + text})
 
     def _propose(self, item_id: str, text: str, *, final=False) -> None:
-        if item_id in self.completed or not isinstance(text, str):
+        if item_id in self.hidden or (not final and item_id in self.completed) or not isinstance(text, str):
             return
         previous = self.proposals.get(item_id, "")
         current = text if final else previous + text
@@ -909,11 +1202,12 @@ class _Turn:
             self.emit("proposed", {"text": current})
 
     def async_question(self, item_id: str, questions: list[dict]) -> None:
-        if questions and isinstance(item_id, str) and item_id and item_id not in self.questions_sent:
+        if (questions and isinstance(item_id, str) and item_id
+                and item_id not in self.hidden and item_id not in self.questions_sent):
             self.questions_sent.add(item_id)
             self.emit("async_question", {"itemId": item_id, "questions": questions})
 
-    def _item(self, item: dict, done: bool) -> None:
+    def _item(self, item: dict, done: bool, *, snapshot=False) -> None:
         # Lifecycle notices belong to the child observer. A malformed child
         # tool ID must not invalidate the parent turn or enter its tool list.
         if not isinstance(item, dict) or item.get("type") == "subAgentActivity":
@@ -921,26 +1215,37 @@ class _Turn:
         if item.get("type") == "collabAgentToolCall" and not isinstance(item.get("id"), str):
             return
         item_id = item["id"]
+        if item_id in self.hidden or restricted(item):
+            self.suppress(item_id)
+            return
         questions = []
-        if (done and item["type"] == "agentMessage" and item.get("delivery") == "async"
-                and item.get("isSecret", False) is False):
-            questions = _async_questions(item.get("questions"))
+        if item["type"] == "agentMessage" and item.get("delivery") == "async":
+            choices = _async_questions(item.get("questions"))
+            if item.get("questions") and not choices:
+                self.suppress(item_id)
+                return
+            if done:
+                questions = choices
         # The final turn snapshot can supply a phase even for an item that
         # already completed. Classify it once without replaying its text.
         if (item["type"] == "agentMessage" and (item.get("phase") == "commentary" or questions)
                 and item_id not in self.commentary):
             self.commentary.add(item_id)
             self.emit("commentary", {"itemId": item_id})
+        elif (done and item["type"] == "agentMessage" and item.get("phase") == "final_answer"
+              and item_id in self.commentary and not questions and item_id not in self.questions_sent):
+            self.commentary.discard(item_id)
+            self.emit("commentary", {"itemId": item_id, "enabled": False})
         if questions:
             self.async_question(item_id, questions)
-        if item_id in self.completed:
+        if item_id in self.completed and not (snapshot and item["type"] in ("agentMessage", "plan")):
             return
         if item["type"] == "agentMessage" and done:
-            # Some providers return only the completed message, or a final suffix.
-            self._append(item_id, item.get("text", "")[self.lengths.get(item_id, 0):])
+            self._append(item_id, item.get("text"), final=True)
         elif item["type"] == "plan" and done:
             self._propose(item_id, item.get("text"), final=True)
         elif tool := _tool(item, done):
+            self.tool_kinds[item_id] = tool["kind"]
             if item["type"] == "commandExecution":
                 if not done:
                     if item_id in self.commands:
@@ -953,7 +1258,10 @@ class _Turn:
             self.completed.add(item_id)
 
     def event(self, method: str, params: dict) -> bool:
-        if method == "item/agentMessage/delta":
+        if restricted(params) and method.startswith("item/"):
+            item = params.get("item")
+            self.suppress(params.get("itemId") or (item.get("id") if isinstance(item, dict) else None))
+        elif method == "item/agentMessage/delta":
             self._append(params["itemId"], params["delta"])
         elif method == "item/plan/delta":
             self._propose(params["itemId"], params["delta"])
@@ -962,19 +1270,27 @@ class _Turn:
         elif method in ("item/started", "item/completed"):
             self._item(params["item"], method == "item/completed")
         elif method == "turn/plan/updated":
-            if isinstance(params.get("plan"), list):
+            if restricted(params):
+                self.emit("plan", _plan([], None))
+            elif isinstance(params.get("plan"), list):
                 self.emit("plan", _plan(params["plan"], params.get("explanation")))
         elif method == "thread/tokenUsage/updated":
             if usage := _usage(params.get("tokenUsage")):
                 self.emit("usage", usage)
         elif method == "turn/diff/updated":
-            self.emit("diff", {"text": _preview(params["diff"], 100_000)})
+            self.emit("diff", {"text": "" if restricted(params) else _preview(params["diff"], 100_000)})
         elif method == "error" and not params.get("willRetry"):
             raise _failure(params.get("error"))
         elif method == "turn/completed":
             turn = params["turn"]
+            if restricted(params) or restricted(turn):
+                for key in set(self.fragments) | self.proposals.keys() | self.tool_kinds.keys() | self.questions_sent:
+                    self.suppress(key)
+                self.emit("plan", _plan([], None))
+                self.emit("diff", {"text": ""})
+                raise EngineError(_HIDDEN)
             for item in turn.get("items", []):
-                self._item(item, True)
+                self._item(item, True, snapshot=True)
             if turn["status"] == "interrupted":
                 raise EngineError("这次任务已被中断。")
             if turn["status"] != "completed":
@@ -1038,7 +1354,7 @@ def _list_prefix(session, thread_id: str, count: int, *, anchors=frozenset()) ->
     return turns
 
 
-def _match_prefix(history: list[dict], turns: list[_StoredTurn]) -> tuple[int, ...]:
+def _match_prefix(history: list[dict], turns: list[_StoredTurn], *, bounded=False) -> tuple[int, ...]:
     """Find the unique prefix, allowing old failed submissions with no remote turn.
 
     Each position maps the number of consumed remote turns to the skipped local
@@ -1051,7 +1367,7 @@ def _match_prefix(history: list[dict], turns: list[_StoredTurn]) -> tuple[int, .
         anchor = row.get("remoteTurn")
         state = row["state"]
         for pos, skipped in positions.items():
-            if anchor is None and state in ("error", "stopped") and index < len(history) - 1:
+            if anchor is None and state in ("error", "stopped") and (bounded or index < len(history) - 1):
                 matches[pos] = None if pos in matches or skipped is None else skipped + (index,)
             if pos >= len(turns):
                 continue
@@ -1070,6 +1386,10 @@ def _match_prefix(history: list[dict], turns: list[_StoredTurn]) -> tuple[int, .
                 continue
             matches[pos + 1] = None if pos + 1 in matches else skipped
         positions = matches
+    if bounded:
+        # The next turn was found by remote ID. Every earlier remote turn
+        # must be accounted for, with one unique mapping to local history.
+        positions = {len(turns): positions.get(len(turns))}
     if len(positions) != 1 or None in positions.values():
         raise EngineError("无法准确对应这段对话的历史轮次，请选择其他分支位置。")
     return next(iter(positions.values()))
@@ -1160,6 +1480,7 @@ class Engine:
     supports_collaboration = True
     supports_fast = True
     supports_agent_limit = True
+    supports_submission_event = True
 
     def compact(self, *, cwd: str, thread_id: str, model: str | None = None) -> dict | None:
         """Compact an existing thread in place without adding a user prompt."""
@@ -1191,9 +1512,21 @@ class Engine:
         try:
             with _open(cwd, experimental=True) as session:
                 anchors = {row["remoteTurn"] for row in history if row.get("remoteTurn")}
-                source = _list_prefix(session, thread_id, len(history), anchors=anchors)
-                skipped = set(_match_prefix(history, source))
+                boundary = history[-1].get("nextRemoteTurn")
+                if boundary:
+                    anchors.add(boundary)
+                source = _list_prefix(session, thread_id, len(history) + bool(boundary), anchors=anchors)
+                if boundary:
+                    end = next((i for i, item in enumerate(source) if item.id == boundary), None)
+                    if end is None:
+                        raise EngineError("无法准确对应这段对话的历史轮次，请选择其他分支位置。")
+                    source = source[:end]
+                skipped = set(_match_prefix(history, source, bounded=bool(boundary)))
                 source = source[:len(history) - len(skipped)]
+                if not source:
+                    # The selected turn is the first remote message. Starting
+                    # fresh avoids copying it into its own retry.
+                    return {"thread": None, "turns": [None] * len(history)}
                 result = session.rpc("thread/fork", {
                     "threadId": thread_id, "lastTurnId": source[-1].id, "cwd": cwd,
                     "excludeTurns": True, "deferGoalContinuation": True,
@@ -1348,6 +1681,14 @@ class Engine:
                     self._check_fast(session, model)
                 options = {"cwd": cwd, "approvalPolicy": "never", "sandbox": "danger-full-access",
                            "config": {"features.multi_agent": True}}
+                if ask is not None:
+                    # Offer questions on normal turns as well as plans, without
+                    # changing the user's global Codex or maintenance sessions.
+                    options["config"]["features.default_mode_request_user_input"] = True
+                    # The CLI budgets the whole JSON answer as one tool result.
+                    # Keep three 8,000-character replies intact, including UTF-8
+                    # and JSON escapes. This setting is scoped to the thread.
+                    options["config"]["tool_output_token_limit"] = 32_768
                 if model:
                     options["model"] = model
                 if thread_id:
@@ -1380,6 +1721,11 @@ class Engine:
                     }
                 elif collaboration == "plan" or thread_id:
                     raise EngineError("无法确定协作模式所使用的模型，请先选择模型。")
+                # Failures before this point cannot have appended a remote
+                # turn. After it, even a lost RPC acknowledgement is ambiguous.
+                on_submitting = getattr(cancel, "on_submitting", None)
+                if on_submitting:
+                    on_submitting()
                 turn_id = session.rpc("turn/start", params)["turn"]["id"]
                 if not isinstance(turn_id, str) or not turn_id.strip():
                     raise EngineError("Codex 未返回有效的任务编号。")
@@ -1396,7 +1742,7 @@ class Engine:
 
                 agents = Agents(actual, turn_id, child_update)
                 active = _Steering(session, actual, turn_id, steering, emit)
-                questions = _Questions(session, actual, turn_id, ask, turn.async_question)
+                questions = _Questions(session, actual, turn_id, ask, turn)
 
                 def poll():
                     questions.poll()
@@ -1431,8 +1777,12 @@ class Engine:
                             # Seal the turn before final items, steer acknowledgments
                             # and subprocess cleanup give a late stop time to arrive.
                             emit("terminal", {})
-                        if method and (payload.get("threadId") == actual or payload.get("turnId") == turn_id
-                                       or notice.get("id") == turn_id):
+                        # Repeated thread status and keepalive notifications
+                        # can continue after the model or its transport hangs.
+                        progress = (method.startswith(("item/", "turn/"))
+                                    or method in ("error", "thread/tokenUsage/updated"))
+                        if progress and (payload.get("threadId") == actual or payload.get("turnId") == turn_id
+                                         or notice.get("id") == turn_id):
                             idle_deadline = time.monotonic() + _TURN_IDLE_SECONDS
                         agents.event(method, payload)
                         if turn.event(method, payload):

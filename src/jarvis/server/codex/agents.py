@@ -65,6 +65,14 @@ def _mapping(value):
     return value if isinstance(value, dict) else {}
 
 
+def restricted(item):
+    """Respect visibility flags on the envelope as well as individual items."""
+    moderation = item.get("moderation")
+    return item.get("isSecret", False) is not False or bool(
+        moderation and (not isinstance(moderation, dict)
+                        or moderation.get("moderated") or moderation.get("display")))
+
+
 def _device(item):
     # A device name in a prompt, argument, or file path is not a destination.
     command = item.get("command")
@@ -82,18 +90,25 @@ def _device(item):
     if not argv or argv[0] not in ("ssh", "/usr/bin/ssh", "sftp", "/usr/bin/sftp"):
         return None
     sftp = argv[0].endswith("sftp")
+    port = "-P" if sftp else "-p"
     args = iter(argv[1:])
     for arg in args:
-        if arg in ("-F", "-i", "-l", "-b") or arg == ("-P" if sftp else "-p"):
+        if arg in ("-F", "-i", "-l", "-b", port):
             next(args, None)
-        elif sftp and arg == "-p":
+        elif arg.startswith(port) and re.fullmatch(r"[0-9]{1,5}", arg[2:]):
             continue
-        elif arg == "-o":
-            if next(args, "").split("=", 1)[0].lower() not in (
+        elif (sftp and arg == "-p") or (not sftp and arg == "-tt"):
+            continue
+        elif arg.startswith("-o"):
+            option = arg[2:] or next(args, "")
+            if option.split("=", 1)[0].lower() not in (
                     "batchmode", "stricthostkeychecking", "connecttimeout", "forwardagent", "clearallforwardings"):
                 return None
         elif arg not in ("-q", "-T", "-t", "-n", "-4", "-6"):
-            return {"jarvis-w": "windows", "jarvis-m": "mac"}.get(arg)
+            target = next(args, "") if arg == "--" else arg
+            # Only SFTP accepts a remote path after its host alias.
+            host = target.partition(":")[0] if sftp else target
+            return {"jarvis-w": "windows", "jarvis-m": "mac"}.get(host)
     return None
 
 
@@ -120,24 +135,35 @@ class _Child:
         self.named = False
         self.final_reads = 0
         self.report_to = ""
+        self.result_source = None
+        self.private_result = False
+        self.event_sources = []
         self.turn = self.plan_turn = ""
         self.retired = set()
         self.due = time.monotonic() + 1
 
-    def note(self, kind, text, status=None):
+    def note(self, kind, text, status=None, *, source=None):
         row = dict(kind=kind, text=text[:2048], status=status or self.record["status"])
         events = self.record["events"]
         if not events or events[-1] != row:
             events.append(row)
+            self.event_sources.append(source)
             del events[:-40]
+            del self.event_sources[:-40]
         if kind in ("status", "message", "tool"):
             self.record["activity"] = text[:512]
 
-    def state(self, status, *, restart=False):
+    def state(self, status, *, restart=False, failed_delivery=False):
         prior = self.record["status"]
         if prior == status:
             return
-        if prior in _FINAL:
+        if failed_delivery and prior == "done" and status == "error":
+            # A successful child turn and successful delivery to its parent
+            # are distinct. Keep the actual result for inspection.
+            self.report_to = ""
+            for field in ("peer", "peerAt", "report"):
+                self.record.pop(field, None)
+        elif prior in _FINAL:
             if not restart:
                 return
             if self.turn:
@@ -161,22 +187,69 @@ class _Child:
         if type(started) is int and 0 < started <= time.time():
             self.record.setdefault("started", started)
 
-    def result(self, text):
-        if text and self.record["result"] != text:
+    def result(self, text, source=None):
+        if text and not self.private_result and self.record["result"] != text:
             self.record["result"] = text
-            self.note("result", text, "done")
+            self.result_source = source
+            self.note("result", text, "done", source=source)
+
+    def message(self, source, phase, text, *, restricted=False, repeated=False):
+        """Reconcile a completed public message with its terminal snapshot."""
+        final = phase == "final_answer"
+        if not restricted and not final and phase not in (None, "commentary", "partial_answer"):
+            return
+        events = self.record["events"]
+        if source in self.event_sources:
+            index = self.event_sources.index(source)
+            row = events[index]
+            if (not restricted and row["kind"] == ("result" if final else "message")
+                    and row["text"] == text[:2048]
+                    and (not final or source != self.result_source or text == self.record["result"])):
+                return
+            # Never leave the previous preview in the activity history.
+            events.pop(index)
+            self.event_sources.pop(index)
+            if row["kind"] == "message" and self.record["activity"] == row["text"][:512]:
+                self.record["activity"] = next((e["text"][:512] for e in reversed(events)
+                    if e["kind"] in ("status", "message", "tool")), "")
+        elif repeated and not final and not restricted and source != self.result_source:
+            return  # Do not replay history that aged out of the last 40 events.
+        if source == self.result_source:
+            self.result_source = None
+            self.record["result"] = ""
+            self.record.pop("report", None)
+            if restricted:
+                self.private_result = True
+        if restricted:
+            self.private_result |= final
+        elif final and text:
+            self.private_result = False
+            self.result(text, source)
+        elif text:
+            self.note("message", text, source=source)
 
     def reset_contact(self):
         self.report_to = ""
         self.record["result"] = ""
+        self.result_source = None
+        self.private_result = False
         for field in ("peer", "peerAt", "report", "device"):
             self.record.pop(field, None)
+
+    def conceal(self):
+        self.reset_contact()
+        self.private_result = True
+        self.record["events"].clear()
+        self.event_sources.clear()
+        self.record["activity"] = _LABELS[self.record["status"]]
+        if self.record["task"]:
+            self.record["task"] = "含敏感信息，已隐藏"
 
     def contact(self, peer):
         self.record.update(peer=peer, peerAt=time.time())
 
     def missing_result(self):
-        return (self.verified and self.lifecycle and self.record["status"] == "done"
+        return (self.verified and self.lifecycle and not self.private_result and self.record["status"] == "done"
                 and not self.record["result"])
 
     def public(self, emit):
@@ -201,6 +274,8 @@ class Agents:
         self.root, self.turn, self.emit = thread_id, turn_id, emit
         self.children = OrderedDict()
         self.seen = set()
+        self.hidden = set()
+        self.hidden_turns = set()
         self.pending = {}
         self.next_poll = 0
 
@@ -309,9 +384,30 @@ class Agents:
                     child.report_to = parent_id or "boss"
             child.public(self.emit)
 
-    def _item(self, parent, turn_id, item, done):
+    def _item(self, parent, turn_id, item, done, *, snapshot=False):
         kind, key = item.get("type"), item.get("id")
-        if not _key(key) or not isinstance(kind, str) or item.get("isSecret", False) is not False:
+        if not _key(key) or not isinstance(kind, str) or (parent, turn_id) in self.hidden_turns:
+            return
+        if kind == "agentMessage" and parent in self.children:
+            token = parent, turn_id, key, None
+            if token in self.hidden:
+                return
+            private = restricted(item)
+            raw = item.get("text")
+            repeated = token in self.seen
+            if not private and (not done or not isinstance(raw, str) or repeated and not snapshot):
+                return
+            text = "" if private else _text(raw, 8192)
+            # A blank placeholder is not a redaction. Its authoritative
+            # snapshot may still provide the answer under this same ID.
+            if private or (not text and len(raw) <= 65536 and _PRIVATE.search(raw)):
+                private = True
+                self.hidden.add(token)
+            self.children[parent].message(token, item.get("phase"), text,
+                                          restricted=private, repeated=repeated)
+            self.seen.add(token)
+            return
+        if item.get("isSecret", False) is not False:
             return
         if kind in ("collabAgentToolCall", "subAgentActivity", "commandExecution") and item.get("moderation"):
             return
@@ -346,7 +442,8 @@ class Agents:
                     status = "error"
                 # The matching item/completed can still report failure.
                 if status and (action != "completed" or done):
-                    agent.state(status, restart=restart)
+                    agent.state(status, restart=restart, failed_delivery=(
+                        action == "completed" and status == "error" and agent.lifecycle is not None))
                 if (done and action == "completed" and agent.lifecycle and item.get("success", True) is True
                         and agent.record["parentId"] == ("" if parent == self.root else self.children[parent].record["id"])):
                     agent.report_to = agent.record["parentId"] or "boss"
@@ -367,16 +464,6 @@ class Agents:
                         if title:
                             child.record["task"] = title
                             child.note("task", title)
-            elif kind == "agentMessage" and done:
-                moderation = item.get("moderation")
-                if moderation and (not isinstance(moderation, dict)
-                                   or moderation.get("moderated") or moderation.get("display")):
-                    return
-                text = _text(item.get("text"), 8192)
-                if text and item.get("phase") == "final_answer":
-                    child.result(text)
-                elif text and item.get("phase") in (None, "commentary", "partial_answer"):
-                    child.note("message", text)
             elif kind in _TOOLS:
                 device = _device(item) if kind == "commandExecution" else None
                 if device:
@@ -393,6 +480,13 @@ class Agents:
     def event(self, method, params):
         if not isinstance(params, dict):
             return
+        if restricted(params):
+            if method in ("item/started", "item/completed"):
+                params = dict(params, item=dict(_mapping(params.get("item")), isSecret=True))
+            elif method == "turn/completed":
+                params = dict(params, turn=dict(_mapping(params.get("turn")), isSecret=True))
+            else:
+                return
         if method == "thread/started":
             self._thread(_mapping(params.get("thread")))
             return
@@ -416,7 +510,15 @@ class Agents:
             if tid != self.turn:
                 return
         elif child:
-            if tid in child.retired or turn.get("rootTurnId") not in (None, self.turn, tid):
+            # An empty terminal snapshot may precede the final public item.
+            # Never revive an old assignment or accept unrelated operations.
+            late_result = (tid == child.turn and child.missing_result()
+                           and (method == "turn/completed" and turn.get("status") == "completed"
+                                or method == "item/completed"
+                                and _mapping(params.get("item")).get("type") == "agentMessage"
+                                and params["item"].get("phase") == "final_answer"))
+            if ((tid in child.retired and not late_result)
+                    or turn.get("rootTurnId") not in (None, self.turn, tid)):
                 return
             restart = bool(child.turn and tid != child.turn)
             if restart:
@@ -456,6 +558,13 @@ class Agents:
     def _snapshot(self, parent, turn):
         active = turn.get("status") == "inProgress"
         rows = turn.get("items")
+        if restricted(turn):
+            self.hidden_turns.add((parent, turn["id"]))
+            targets = self.children.values() if parent == self.root else (self.children[parent],)
+            for child in targets:
+                child.conceal()
+                child.public(self.emit)
+            rows = None
         if isinstance(rows, list):
             for index, row in enumerate(rows):
                 item = _mapping(row)
@@ -463,7 +572,7 @@ class Agents:
                         and (index == len(rows) - 1 or item.get("phase") != "commentary")):
                     continue
                 done = not active or item.get("status") not in ("pending", "inProgress", "running")
-                self._item(parent, turn["id"], item, done)
+                self._item(parent, turn["id"], item, done, snapshot=not active)
         if parent in self.children:
             child = self.children[parent]
             child.timing(turn)
@@ -480,6 +589,39 @@ class Agents:
         pending = {p[1] for p in self.pending.values()}
         return any(c.missing_result() and (c.final_reads < 3 or target in pending)
                    for target, c in self.children.items())
+
+    def awaiting_terminal(self):
+        """A parent completion can overtake a child's final status or receipt."""
+        return any(c.verified and (c.record["status"] not in _FINAL
+                                  or c.record["status"] == "done" and not c.report_to
+                                  and not c.private_result)
+                   for c in self.children.values())
+
+    def terminal_event(self, method, params):
+        if method not in ("item/completed", "turn/completed") or not isinstance(params, dict):
+            return
+        sender = params.get("threadId")
+        if sender == self.root:
+            item = _mapping(params.get("item"))
+            if method != "item/completed":
+                return
+            if item.get("type") == "collabAgentToolCall" and item.get("tool") == "wait":
+                # Older CLIs signal receipt via wait. Limit this terminal
+                # update to already verified targets of the current turn.
+                targets = item.get("receiverThreadIds")
+                states = _mapping(item.get("agentsStates"))
+                if not isinstance(targets, list):
+                    return
+                known = [t for t in targets[:512] if _key(t) and t in self.children and self.children[t].verified]
+                if known:
+                    item = dict(item, receiverThreadIds=known, agentsStates={t: states[t] for t in known if t in states})
+                    self.event(method, dict(params, item=item))
+                return
+            if item.get("type") != "subAgentActivity" or item.get("kind") not in ("completed", "interrupted"):
+                return
+            sender = item.get("agentThreadId")
+        if _key(sender) and sender in self.children and self.children[sender].verified:
+            self.event(method, params)
 
     def poll(self, session, *, finishing=False):
         """Fill gaps on CLI versions that do not forward child item notifications."""
