@@ -233,7 +233,9 @@ def _allocate(db, turn, prior, changes):
                 free = (slot for slot in roster if not occupied[slot])
                 choice = min(free, key=uses.__getitem__, default=None)
                 row["alias"] = roster.get(choice, "")
-            if roster and row["alias"]:
+            # A resumed worker keeps its display name even while the list
+            # is empty. The owner can restore that name later in this turn.
+            if row["alias"]:
                 slot = name_key(row["alias"])
                 # Reusing a worker's own name does not count as another hire.
                 uses[slot] += db.execute("""
