@@ -291,7 +291,11 @@ def setup(path, revoke=None):
             port = int(value)
         print("仅登记你信任的设备。获准设备能查看共享对话、修改文件，"
               "并通过 Codex 使用服务器运行账号的全部权限执行命令。")
-        print("登记仅允许客户端访问服务器。若需远程操作电脑，请另外在对应系统中启用 SSH 并明确授信。")
+        print("Windows 与 Mac 互连前，请确认两台电脑都已在本机授予本组设备完整管理权限。"
+              "被控端在“设备与权限”中允许远程控制后，连接时无需逐次确认。")
+        print("系统权限需在被控端另行授予。Mac 需允许 Jarvis 录屏并开启辅助功能，"
+              "Windows 请以普通用户权限运行 Jarvis。")
+        print("远程桌面无需 SSH。如需让 Codex 单独管理电脑文件，请在目标电脑配置 SSH 并授权服务器访问。")
         print("如需撤销，请运行 jarvis-setup --revoke windows 或 --revoke mac。")
         changes = []
         for role in SYSTEMS:
