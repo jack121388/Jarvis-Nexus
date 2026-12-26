@@ -2182,6 +2182,7 @@ class Store:
         if self.db.in_transaction:
             return False
         final = active.final is not None
+        superseded = False
         if final:
             turn = active.final
         events = active.remote is not None or active.remote_turn is not None or bool(active.acks)
@@ -2199,18 +2200,18 @@ class Store:
                             ORDER BY created DESC,rowid DESC LIMIT 1) AS latest
                         FROM chats WHERE id=?
                     """, (cid,)).fetchone()
-                    if not head or head["status"] != "running" or head["latest"] != active.id:
-                        del self.running[cid]
-                        self.tick()
-                        return True
-                if events:
-                    self._write_events(cid, active)
-                agents_changed = agents.write(self.db, cid, active.id, active.subagents, active.final)
-                if turn is not None:
-                    self.db.execute("UPDATE turns SET content=? WHERE id=?",
-                                    (json.dumps(turn, ensure_ascii=False), active.id))
-                if final:
-                    job = self._handoff(cid, active)
+                    superseded = not head or head["status"] != "running" or head["latest"] != active.id
+                if superseded:
+                    agents.clear_name_uses(self.db, active.id)
+                else:
+                    if events:
+                        self._write_events(cid, active)
+                    agents_changed = agents.write(self.db, cid, active.id, active.subagents, active.final)
+                    if turn is not None:
+                        self.db.execute("UPDATE turns SET content=? WHERE id=?",
+                                        (json.dumps(turn, ensure_ascii=False), active.id))
+                    if final:
+                        job = self._handoff(cid, active)
         except sqlite3.OperationalError as exc:
             if _write_blocked(exc):
                 return False
@@ -2218,6 +2219,10 @@ class Store:
         finally:
             self.db.execute(f"PRAGMA busy_timeout={timeout}")
         # Nothing is consumed in memory and no engine is launched until commit.
+        if superseded:
+            del self.running[cid]
+            self.tick()
+            return True
         active.remote = active.remote_turn = None
         active.acks.clear()
         # Publish the last snapshot only. Its ordered name changes must also

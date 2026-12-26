@@ -40,6 +40,15 @@ def recover(db):
           id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, names TEXT NOT NULL)
     """)
     db.execute("INSERT OR IGNORE INTO agent_names(id,revision,names) VALUES(1,0,'[]')")
+    # A worker can change names on resumption, overwriting its last snapshot.
+    # Keep each assignment on the turn's write connection until the turn ends.
+    # TEMP data rolls back with the parent write and disappears on restart.
+    db.execute("""
+        CREATE TEMP TABLE IF NOT EXISTS subagent_name_uses(
+          turn TEXT NOT NULL, slot TEXT NOT NULL, agent TEXT NOT NULL,
+          PRIMARY KEY(turn,slot,agent)) WITHOUT ROWID
+    """)
+    db.execute("DELETE FROM temp.subagent_name_uses")  # Recovery also ends turns on a reused connection.
     db.execute("""
         CREATE TABLE IF NOT EXISTS subagents(
           chat TEXT NOT NULL REFERENCES chats(id), turn TEXT NOT NULL REFERENCES turns(id),
@@ -199,6 +208,7 @@ def _allocate(db, turn, prior, changes):
     """Replay the batch against the live names in the parent write transaction."""
     roster = None
     occupied = Counter()
+    uses = Counter()
     changes.sort()
     for _, key, (status, name, observed, started) in changes:
         old = prior[key]
@@ -206,13 +216,29 @@ def _allocate(db, turn, prior, changes):
                    alias=old["alias"] if old else "", turn=turn, started=started)
         if not observed and _joining(old, row):
             if roster is None:
-                roster = [(name_key(n), n) for n in names(db)["names"]]
+                roster = {}
+                for value in names(db)["names"]:
+                    roster.setdefault(name_key(value), value)
+                if roster:
+                    uses.update(dict(db.execute("""
+                        SELECT slot,count(*) FROM temp.subagent_name_uses
+                        WHERE turn=? GROUP BY slot
+                    """, (turn,))))
                 # Changes before the first arrival (including departures)
                 # already contributed their deltas to the counter.
                 occupied.update(name_key(_display_name(active)) for active in db.execute(
                     f"SELECT id,alias,name FROM subagents WHERE {_LIVE}"))
             if not row["alias"] or occupied[name_key(row["alias"])]:
-                row["alias"] = next((n for k, n in roster if not occupied[k]), "")
+                # A missing count is zero. min keeps roster order for ties.
+                free = (slot for slot in roster if not occupied[slot])
+                choice = min(free, key=uses.__getitem__, default=None)
+                row["alias"] = roster.get(choice, "")
+            if roster and row["alias"]:
+                slot = name_key(row["alias"])
+                # Reusing a worker's own name does not count as another hire.
+                uses[slot] += db.execute("""
+                    INSERT OR IGNORE INTO temp.subagent_name_uses(turn,slot,agent) VALUES(?,?,?)
+                """, (turn, slot, key)).rowcount
         if old and old["status"] in _ACTIVE:
             occupied[name_key(_display_name(old))] -= 1
         if status in _ACTIVE:
@@ -220,9 +246,14 @@ def _allocate(db, turn, prior, changes):
         prior[key] = row
 
 
+def clear_name_uses(db, turn):
+    """End a turn's rotation, including when a newer head superseded it."""
+    if db.execute("SELECT 1 FROM temp.subagent_name_uses WHERE turn=? LIMIT 1", (turn,)).fetchone():
+        db.execute("DELETE FROM temp.subagent_name_uses WHERE turn=?", (turn,))
+
+
 def write(db, chat, turn, pending, final):
     """Commit agent snapshots with the parent turn and retain them for retry on failure."""
-    before = db.total_changes
     prior, changes, rows = {}, [], []
     for key, record in pending.items():
         # A follow-up can reference an existing worker with only its local ID.
@@ -253,6 +284,8 @@ def write(db, chat, turn, pending, final):
             changes.append((next(_ARRIVAL), key, _name_state(record)))
         rows.append(row)
     _allocate(db, turn, prior, changes)
+    # Only changes to public snapshots should wake agent feeds.
+    before = db.total_changes
     for row in rows:
         row["alias"] = prior[row["id"]]["alias"]
         row["updated"] = time.time()
@@ -267,7 +300,10 @@ def write(db, chat, turn, pending, final):
         db.execute(f"UPDATE subagents SET status=?,activity=?,updated=? WHERE chat=? AND turn=? AND {_LIVE}",
                    ("stopped" if stopped else "unknown", "主任务已停止" if stopped else "主任务已结束，结果未确认",
                     time.time(), chat, turn))
-    return db.total_changes != before
+    changed = db.total_changes != before
+    if final:
+        clear_name_uses(db, turn)
+    return changed
 
 
 def publish(signals, chat, turn, pending):
