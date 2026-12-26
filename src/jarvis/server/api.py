@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import signal
 import socket
 import stat
 import sys
@@ -656,6 +657,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._finish_rejected_post()
 
 
+def _stop_service(_signal, _frame):
+    # Leave serve_forever via the normal server context. A direct shutdown()
+    # call would wait for this same thread and never reach server_close().
+    raise SystemExit(0)
+
+
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--config", type=Path, required=True, help="已登记私网设备的服务器配置文件")
@@ -678,4 +685,5 @@ def main():
             httpd.channels = httpd.store.channel_enrollment = Enrollment(args.config.parent.absolute(), httpd.store.root)
             httpd._cleanup.callback(start(httpd.store, args.config.parent, args.root))
             httpd._cleanup.callback(httpd.channels.close)
+            signal.signal(signal.SIGTERM, _stop_service)
         httpd.serve_forever()

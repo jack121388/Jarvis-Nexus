@@ -201,9 +201,14 @@ class DesktopHub:
     def close(self):
         with self.changed:
             self.closed = True
-            if self.call:
-                self.call.finish("updated")
+            call = self.call
+            if call:
+                call.finish("updated")
             self.changed.notify_all()
+            if call and call.target == "server":
+                # The viewer's daemon thread owns the virtual display and
+                # temporary Xauthority. Wait for its cleanup before CLI exit.
+                self.changed.wait_for(lambda: self.call is not call, timeout=5)
 
     def _pending(self, device):
         c = self.call
