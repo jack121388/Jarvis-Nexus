@@ -162,7 +162,9 @@ def snapshot(session, feed, receiving=False) -> Snapshot:
             # A top-level preview supplies the words only. Leave the contact
             # and delivery time to the verified report above.
             caption = row.get("report") or row.get("completionPreview") or ""
-            text = re.sub(r"^\d{1,9}[.)]\s+(?=\S)", "", caption, count=1)
+            # List markers may run straight into an opening CJK quote.
+            # Preserve decimal numbers and version strings in actual text.
+            text = re.sub(r"^\d{1,9}[.)](?:\s+(?=\S)|(?=[「『“]))", "", caption, count=1)
             destination = reports
         else:
             continue
