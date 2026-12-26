@@ -93,7 +93,6 @@ class _Bubble(QWidget):
     def __init__(self, parent, session):
         super().__init__(parent)
         self.setObjectName("deviceStatusBubble")
-        self.hide()
         self.session = session
         self._anchor = None
         self._key = ""
@@ -124,6 +123,9 @@ class _Bubble(QWidget):
         self.setGraphicsEffect(shadow)
         self._tip = 0
         self._above = False
+        # Qt may deliver hideEvent synchronously, even in a parent that
+        # has not yet been shown. Finish creating the action first.
+        self.hide()
 
     def _return_focus(self):
         if self.desktop.hasFocus():
