@@ -1,4 +1,4 @@
-"""Local preferences and the session-wide subagent limit."""
+"""Local preferences and shared subagent settings."""
 
 from PySide6.QtCore import QEvent, QObject, QRect, QSettings, Qt
 from PySide6.QtWidgets import (
@@ -9,7 +9,8 @@ from shiboken6 import isValid
 from ..design import apply_theme, color, confirm_action, protect_ime, tool
 from ..i18n import bind, labeled, selector, tr
 from .actions import NewChatGuard, _button
-from .setting_controls import LanguageChoice, Page, ThemeChoice, caption, rule
+from .agent_names import AgentNames
+from .setting_controls import LanguageChoice, Page, ThemeChoice
 
 
 class _LimitField(QLineEdit):
@@ -337,13 +338,11 @@ class General(Page):
         self.limit.field.installEventFilter(self)
         line = self.row("子 Agent 并行上限", self.limit)
         line.title.setBuddy(self.limit.field)
+        bind(line.title, "toolTip", "每个会话最多可同时运行的子 Agent 数量。修改后从下一轮生效。")
         self.limit.tip = line.note
         line.note.show()
         self.limit.sync()
-        self.content.addWidget(rule())
-        self.content.addSpacing(14)
-        info = caption("每个会话最多可同时运行的子 Agent 数量。修改后从下一轮生效。", secondary=True)
-        self.content.addWidget(info)
+        self.names = AgentNames(self)
         self.refresh_ui()
 
     def _theme(self, button):
@@ -396,11 +395,13 @@ class General(Page):
         self._explain()
         self._arrange()
         self.limit.render()
+        self.names.refresh_ui()
         for choice in self.themes.buttons():
             choice.update()
 
     def can_close(self):
-        return self.limit.can_close()
+        return self.names.can_close() and self.limit.can_close()
 
     def detach(self):
+        self.names.detach()
         self.limit.detach()
