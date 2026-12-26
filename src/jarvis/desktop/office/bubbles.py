@@ -12,7 +12,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QTextLayo
 from ..chat.markdown import plain_text
 
 
-_MARKUP = re.compile(r"(?m)^ {0,3}(?:#{1,6}|[-+*>]|\d+[.)])\s|\*\*|__|~~|`|\]\(")
+_MARKUP = re.compile(r"(?m)^ {0,3}(?:#{1,6}|[-+*>]|\d{1,9}[.)])\s|\*(?=\S)|(?<!\w)_(?=\S)|~~|`|\]\(")
 
 
 @dataclass(frozen=True)
@@ -146,7 +146,7 @@ class Bubbles:
 
     def clear(self):
         self._wraps = {}
-        self._answer = ("", "")
+        self._bodies = {}
         self._used = set()
         self._cards = []
         self._faces = []
@@ -212,15 +212,16 @@ class Bubbles:
         while True:
             token = speech.key, text, pixels, limit
             if token not in self._wraps:
-                body = text
-                if boss:
-                    # Candidate widths share one Markdown parse. Preserve
-                    # paragraph breaks without a whole blank scroll page.
-                    if self._answer[0] != text:
-                        plain = plain_text(text) if _MARKUP.search(text) else text
-                        self._answer = text, re.sub(r"\n(?:[ \t\r]*\n)+", "\n", plain).strip("\r\n")
-                    body = self._answer[1]
-                self._wraps[token] = _wrap(body or text, pixels, limit)
+                # All speakers share the chat renderer. Keep the source for
+                # read receipts and bookmarks, and parse once across widths.
+                source = speech.key, text
+                if source not in self._bodies:
+                    body = plain_text(text) if _MARKUP.search(text) else text
+                    if boss:
+                        body = re.sub(r"\n(?:[ \t\r]*\n)+", "\n", body).strip("\r\n")
+                    # An empty link or image label must not reveal its URL.
+                    self._bodies[source] = body or ("…" if "](" in text else text)
+                self._wraps[token] = _wrap(self._bodies[source], pixels, limit)
             self._used.add(token)
             layout, width = self._wraps[token]
             if len(text) == len(speech.text) or layout.lineCount() > max_rows:
@@ -553,13 +554,12 @@ class Bubbles:
         self._limited_height = {c.speech.key: c.box.height() for c in self._cards
                                 if turn_id == self._turn_id and c.overflow
                                 and documents.get(c.speech.key) == c.speech.text}
-        if "boss" not in documents:
-            self._answer = ("", "")
         self._keep_bookmarks(documents, turn_id)
         self._used.clear()
         if bounds.width() < 82 or bounds.height() < 42:
             self._cards.clear()
             self._wraps.clear()
+            self._bodies.clear()
             return
         pair, turn = self._speakers(workers, bounds, t, obstacle, selected)
         self._cards = self._employees(pair, bounds, turn, scale)
@@ -571,6 +571,7 @@ class Bubbles:
         if self._blocked:
             self._avoid(bounds, obstacle)
         self._wraps = {k: self._wraps[k] for k in self._used}
+        self._bodies = {k[:2]: self._bodies[k[:2]] for k in self._used}
         painter.save()
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
