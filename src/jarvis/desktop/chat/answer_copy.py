@@ -148,6 +148,11 @@ class AnswerActions(QObject):
         w = self.w
         owner = getattr(w.local_drafts, "answers", None)
         origin, key = _origin(w), _live_key(w)
+        if origin and key and self._attempt and self._attempt[0] == origin and self._attempt[1] != key:
+            # A higher-priority question can arrive and be answered elsewhere
+            # while this window is inactive. Reconsider the covered form on
+            # return. _present still respects an explicit local dismissal.
+            self._attempt = None
         count = len(w.s.data["question"]["questions"]) if key else 0
         saved = owner and key in owner.records
         title = tr("继续回答") if saved else tr("回答问题")
