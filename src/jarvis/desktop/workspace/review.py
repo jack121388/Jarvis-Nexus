@@ -84,7 +84,7 @@ class Review(QWidget):
         self._origin = self._context = None
         self._held = self._key = self._file = None
         self._locate = None
-        self._turn_ids = ()
+        self._turn_labels = None
         self._places = {}
         self._documents = {}
         self._reader = None
@@ -379,11 +379,12 @@ class Review(QWidget):
                 self._locate = None
             number = ids.index(tid) + 1 if tid else 0
             with QSignalBlocker(self.turns):
-                if self._turn_ids != tuple(ids):
-                    self._turn_ids = tuple(ids)
+                labels_key = tuple(ids), tr("第 {} 轮")
+                if self._turn_labels != labels_key:
+                    self._turn_labels = labels_key
                     self.turns.clear()
                     for n in range(len(ids), 0, -1):
-                        self.turns.addItem(tr("第 ") + str(n) + tr(" 轮"), ids[n - 1])
+                        self.turns.addItem(tr("第 {} 轮", n), ids[n - 1])
                 self.turns.setCurrentIndex(len(ids) - number if number else -1)
             if getattr(self, "_requested_turn", None) != tid:
                 self._requested_turn = tid

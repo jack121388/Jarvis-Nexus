@@ -4,9 +4,9 @@ import re
 from collections import Counter
 from datetime import datetime
 from html import escape
-from time import time
+from time import monotonic, time
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QTextCursor, QTextOption
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QFrame, QGraphicsDropShadowEffect, QLabel, QListWidget,
@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..i18n import bind, labeled, labels, tr
-from ..design import color, icon, tool
+from ..design import color, icon, motion_enabled, on_motion_disabled, tool
 from ..services.agents import AgentFeed
 
 
@@ -30,21 +30,46 @@ _KEY = Qt.ItemDataRole.UserRole
 _ROW = _KEY + 1
 _COLORS = ("#e8ad24", "#e974aa", "#f09548", "#5396e7", "#9f7ae6", "#35ae9b")
 _GENERIC_ROLES = {"default", "worker", "explorer", "agent", "subagent", "assistant", "子智能体", "子 agent"}
+_ACTIVITIES = {
+    "正在启动", "正在执行", "等待输入或批准", "已完成", "执行失败", "已停止", "状态未知",
+    "运行命令", "编辑文件", "搜索网页", "调用工具", "查看图片", "生成图片", "压缩上下文",
+    "读取文件", "搜索内容", "列出目录", "主任务已停止", "服务已重启，跟踪已停止", "主任务已结束，结果未确认",
+}
+
+
+def _activity_label(text):
+    # Older servers send generated UI labels and user prose in the same
+    # summary field. Translate only the known status and operation vocabulary.
+    if text in _ACTIVITIES:
+        return tr(text)
+    if count := re.fullmatch(r"编辑 ([0-9]+) 个文件", text):
+        return tr("编辑 {} 个文件", count[1])
+    return text
 
 
 def _line(text):
     return " ".join(text.split())
 
 
+def _role(a):
+    role = _line(a["role"])
+    return "" if role.casefold() in _GENERIC_ROLES else role
+
+
+def _task(a):
+    text = a["task"]
+    return tr("含敏感信息，已隐藏") if text == "含敏感信息，已隐藏" else text
+
+
 def _name(a):
-    return _line(a["name"]) or _line(a["role"]) or tr("子 Agent")
+    if a.get("id") and a["name"] == "子 Agent " + a["id"][:6]:
+        return tr("子 Agent") + " " + a["id"][:6]
+    return _line(a["name"]) or _role(a) or tr("子 Agent")
 
 
 def _work(a):
-    task = _line(a["task"]).rstrip("。.!！")
-    role = _line(a["role"])
-    if role.casefold() in _GENERIC_ROLES:
-        role = ""
+    task = _line(_task(a)).rstrip("。.!！")
+    role = _role(a)
     # Prefer a short assignment. For long instructions, use an explicit
     # responsibility or the named task instead of a generic worker label.
     title = re.sub(r"^(?:请你负责|你负责|请负责|请你|任务[：:])\s*", "", task) or task
@@ -61,7 +86,7 @@ def _work(a):
 
 
 def _activity(a, title):
-    current = _line(a["activity"]).rstrip("。")
+    current = _activity_label(_line(a["activity"]).rstrip("。"))
     if current in (tr("正在启动"), tr("正在执行"), tr("已完成"), tr("执行失败"), tr("已停止"),
                    tr("状态未知"), _STATUS[a["status"]][0], title):
         return ""
@@ -111,12 +136,13 @@ def _fit(metrics, text, width):
     return ""
 
 
-def _mark(painter, x, y, ident):
+def _mark(painter, x, y, ident, rotation=0):
     # Use the worker's ID so that changing status or sort order keeps its symbol.
     seed = int(ident[-6:], 16)
     petals = (6, 8, 5, 7)[seed % 4]
     painter.save()
     painter.translate(x, y)
+    painter.rotate(rotation)
     painter.setPen(Qt.NoPen)
     painter.setBrush(QColor(_COLORS[seed % len(_COLORS)]))
     for i in range(petals):
@@ -160,9 +186,12 @@ class _Row(QStyledItemDelegate):
             painter.setFont(face)
             painter.setPen(QColor(color(ink)))
             metrics = QFontMetrics(face)
-            painter.drawText(area, align, _fit(metrics, text, area.width() - 1))
+            painter.drawText(QStyle.visualRect(option.direction, rect, area), align,
+                             _fit(metrics, text, area.width() - 1))
 
-        _mark(painter, x + 9, y + line + 1, index.data(_KEY)[1])
+        marker = QStyle.visualPos(option.direction, rect, QPoint(x + 9, y + line + 1))
+        _mark(painter, marker.x(), marker.y(), index.data(_KEY)[1],
+              view.rotation if status in ("running", "pending") else 0)
         x, width = x + 26, width - 26
         half = min(center - x, x + width - center)
         label(title, QRect(center - half, y, 2 * half, line), "fg", font, Qt.AlignCenter)
@@ -195,16 +224,35 @@ class _Overview(QListWidget):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._order = []
         self._active = None
+        self.rotation = 0
+        self._working = False
         self._clock = QTimer(self, interval=1000)
-        self._clock.timeout.connect(self.viewport().update)
+        self._clock.timeout.connect(self._tick)
+        on_motion_disabled(self._tick)
+
+    def _tick(self):
+        # One timer for the visible rows. Background windows and reduced
+        # motion still update elapsed times, without continuous repainting.
+        moving = self._working and self.isActiveWindow() and motion_enabled()
+        interval = 80 if moving else 1000
+        if self._clock.interval() != interval:
+            self._clock.setInterval(interval)
+        self.rotation = (monotonic() % 4) * 90 if moving else 0
+        self.viewport().update()
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._tick()
         self._clock.start()
 
     def hideEvent(self, event):
         self._clock.stop()
         super().hideEvent(event)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.ActivationChange and hasattr(self, "_clock"):
+            self._tick()
 
     def _select_row(self, row):
         item = self.item(row)
@@ -244,6 +292,7 @@ class _Overview(QListWidget):
         # Server order follows activity. Keep existing rows in place and
         # append new workers in launch order, independent of tool updates.
         rank = {key: i for i, key in enumerate(self._order)}
+        self._working = any(a["status"] in ("running", "pending") for a in agents)
 
         def position(a):
             return rank.get((a["chat"], a["id"]), len(rank)), a.get("started") or a["updated"]
@@ -261,8 +310,7 @@ class _Overview(QListWidget):
                 alias = a["id"][:6] if names[title, name] > 1 or name == title or len(name) > 12 else name
                 title = alias + " · " + title
             row = (title, activity, status, a.get("started"), a["updated"])
-            fields = (title, name, _line(a["role"]), _STATUS[status][0], a["activity"], source,
-                      _stamp(a["updated"]), a["task"])
+            fields = (title, name, _role(a), _STATUS[status][0], activity, source, _stamp(a["updated"]), _task(a))
             summary = "  ·  ".join(dict.fromkeys(filter(None, fields)))
             records.append((key, row, summary))
 
@@ -300,6 +348,7 @@ class _Overview(QListWidget):
                 rect = self.visualItemRect(self.item(order.index(anchor)))
                 scroll = bar.value() + rect.top() - offset
             bar.setValue(scroll)
+        self._tick()
 
 
 def _document(a, source, parent):
@@ -311,17 +360,21 @@ def _document(a, source, parent):
                  f"margin: {gap}px 0 0 0;white-space:pre-wrap;line-height:140%")
         return f'<p style="{style}">{escape(text)}</p>'
 
-    meta = "  ·  ".join(filter(None, (a["role"], a["model"], _stamp(a["updated"]))))
+    meta = "  ·  ".join(filter(None, (_role(a), a["model"], _stamp(a["updated"]))))
     body = [block(_name(a), size=17, bold=True, gap=0),
             block("  ·  ".join(filter(None, (state, meta))), tone, size=13, gap=3),
             block(source, "muted", size=13, gap=3)]
     if parent:
         body.append(block(tr("上级  ") + parent, "muted", size=13, gap=3))
     if a["task"]:
-        body.extend((block(tr("任务"), bold=True, gap=20), block(a["task"])))
-    steps = []
+        body.extend((block(tr("任务"), bold=True, gap=20), block(_task(a))))
+    steps, last_activity = [], ""
     for event in a["events"]:
         text = event["text"]
+        if event["kind"] in ("status", "tool", "message"):
+            last_activity = text
+        if event["kind"] in ("status", "tool"):
+            text = _activity_label(text)
         # The activity log clips long results earlier than the detail response.
         if event["kind"] == "result" and a["result"].startswith(text):
             continue
@@ -329,8 +382,8 @@ def _document(a, source, parent):
             continue
         steps.append((text, event["status"]))
     activity = a["activity"]
-    if activity and activity not in (a["result"], a["task"]) and (not steps or activity != steps[-1][0]):
-        steps.append((activity, a["status"]))
+    if activity and activity not in (a["result"], a["task"]) and not last_activity.startswith(activity):
+        steps.append((_activity_label(activity), a["status"]))
     if steps:
         body.append(block(tr("活动"), bold=True, gap=20))
         for i, (text, status) in enumerate(steps):
@@ -362,13 +415,14 @@ class _Detail(QTextBrowser):
     def render(self, body, restore=None):
         if self._body == body:
             return
+        updating = bool(self._body)
         self._body = body
         if not body:
             self.clear()
             return
         bar = self.verticalScrollBar()
         scroll, anchor, pos, selected, y = restore or self.position()
-        follow = not restore and anchor == pos and scroll > 0 and scroll == bar.maximum()
+        follow = updating and not restore and anchor == pos and scroll == bar.maximum()
         self.setHtml(body)
         cursor = self.textCursor()
         end = self.document().characterCount() - 1
@@ -486,7 +540,7 @@ class _DetailPage(QWidget):
 
     def _set_title(self, a, source):
         name = _work(a)
-        tip = "\n".join(dict.fromkeys(filter(None, (name, _name(a), a["task"], source))))
+        tip = "\n".join(dict.fromkeys(filter(None, (name, _name(a), _task(a), source))))
         if (name, tip) != self._title:
             self._title = name, tip
             self.title_changed.emit(*self._key, name, tip)
@@ -619,10 +673,10 @@ class Agents(QWidget):
         feed = self.feed
         chats = {c["id"]: _line(c.get("title") or "") for c in self.s.data.get("chats", [])}
         active = () if feed.error else tuple(a for a in feed.agents if a["status"] in _ACTIVE)
-        overview = active, chats
+        overview = active, chats, tuple(_STATUS.values()), tr("子 Agent")
         if self._overview != overview:
             self._overview = overview
-            self.list.populate(*overview)
+            self.list.populate(active, chats)
         size = self.sizeHint()
         if self._size != size:
             self._size = size

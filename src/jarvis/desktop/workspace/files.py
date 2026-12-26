@@ -544,11 +544,15 @@ class Files(QWidget):
             self._stack.addWidget(self._views[pid])
         self.pane = self._views[pid]
         self._stack.setCurrentWidget(self.pane)
-        revision = self.w.s.project().get("fileRevision", 0)
-        if self.pane.revision != revision and self.w.s.online:
+        # Failed reads and unconfirmed saves may need verifying even if no
+        # project revision changed while the connection was down.
+        revision = self.w.s.project().get("fileRevision", 0), getattr(self.w.s, "connection_epoch", 0)
+        if not self.w.s.online:
+            self.pane.revision = None
+        elif self.pane.revision != revision:
             self.pane.revision = revision
             self.pane.reload()
-        elif self.pane._deferred and self.w.s.online:
+        elif self.pane._deferred:
             self.pane._filter()
 
     def activate(self, path=None, start=None, end=None, expected=None):

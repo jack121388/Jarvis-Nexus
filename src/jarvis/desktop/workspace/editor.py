@@ -376,7 +376,9 @@ class Editor(QWidget):
     def __init__(self, w, project_id, path):
         super().__init__()
         self.w, self.project_id, self.path = w, project_id, path
+        self._workspace = w.s.api, getattr(w.s, "_binding", None)
         self._base = self._incoming = self._version = self._annotation = None
+        self._unconfirmed = None
         self._disposed = self._reading = self._saving = self._again = False
         self._target = self._read_scope = None
         self._editing = False
@@ -523,7 +525,8 @@ class Editor(QWidget):
         s = self.w.s
         return (self._disposed or getattr(s, "authorization_lost", False) or getattr(self.w, "_closed", False)
                 or getattr(s, "_closed", False) or getattr(self.w, "_locked", False)
-                or getattr(s.api, "_closed", False))
+                or getattr(s.api, "_closed", False)
+                or self._workspace != (s.api, getattr(s, "_binding", None)))
 
     def _scope(self):
         s = self.w.s
@@ -536,6 +539,10 @@ class Editor(QWidget):
         if expected is not None:
             scope = self._scope()
             if scope is None or self.code.composing:
+                if not self.w.s.online:
+                    if self._base is None:
+                        bind(self.other, 'text', "连接恢复后可刷新文件")
+                    self.w.notify(tr("连接中断，请重新连接后再操作"))
                 return
             self._target = _Location(start, end, expected, scope)
             if self._modified() or self._annotation or self._saving:
@@ -581,6 +588,9 @@ class Editor(QWidget):
                 self.w.notify(tr("当前文件与审阅内容不一致，未定位到原行"))
                 return
         if text:
+            if max(start, end or start) > self.code.blockCount():
+                self.w.notify(tr("行号超出文件范围"))
+                return
             self.code.select_lines(start, end)
             self.code.centerCursor()
 
@@ -592,6 +602,10 @@ class Editor(QWidget):
             return
         if self._saving or self._reading:
             self._again = True
+            return
+        if not self.w.s.online:
+            if self._base is None:
+                bind(self.other, 'text', "连接恢复后可刷新文件")
             return
         self._reading = True
         if self._base is None:
@@ -621,14 +635,27 @@ class Editor(QWidget):
                 self.status.setText(error)
                 if self._base is None:
                     bind(self.other, 'text', "无法打开文件，请刷新重试")
-            elif hashlib.sha256(data).hexdigest() == self._version:
-                self._incoming = None
-                self.status.clear()
-                self._base = data
-            elif self._modified() or self._annotation or self.code.composing:
-                self._incoming = data
             else:
-                self._replace(data)
+                version = hashlib.sha256(data).hexdigest()
+                if self._unconfirmed == version:
+                    # A lost response can follow a successful write. Only a
+                    # byte-exact readback from the original workspace confirms
+                    # it. The user may already have edited or undone the draft.
+                    clean = _read_text(data) == _raw(self.code)
+                    self._rebase(data, clean)
+                    if clean and self.isVisible() and self._scope() is not None:
+                        self.w.notify(tr("文件已保存"))
+                elif version == self._version:
+                    # A read may have raced the final rename. Keep the pending
+                    # digest until the file changes or the user saves again.
+                    self._incoming = None
+                    self.status.clear()
+                    self._base = data
+                elif self._modified() or self._annotation or self.code.composing:
+                    self._unconfirmed = None
+                    self._incoming = data
+                else:
+                    self._replace(data)
             self._locate()
             self._update()
             if self._again:
@@ -638,7 +665,22 @@ class Editor(QWidget):
         self.w.s.api.get("artifact", {"project": self.project_id, "path": self.path}, done,
                          lambda error: done(error=error), raw=True)
 
+    def _rebase(self, data, clean):
+        """Move the server baseline without replacing the document or its undo stack."""
+        self._unconfirmed = None
+        self._base = data
+        self._version = hashlib.sha256(data).hexdigest()
+        self._incoming = None
+        self.status.clear()
+        document = self.code.document()
+        with QSignalBlocker(document):
+            document.setModified(False)
+            if not clean:
+                # The previous clean point belongs to an older server version.
+                document.setModified(True)
+
     def _replace(self, data):
+        self._unconfirmed = None
         self._base = data
         self._version = hashlib.sha256(data).hexdigest()
         self._incoming = None
@@ -678,30 +720,28 @@ class Editor(QWidget):
             self.w.notify(tr("连接中断，请重新连接后再操作") if not self.w.s.online
                           else tr("当前项目已变化，请刷新后核对"))
             return True
-        value = _raw(self.code)
-        if len(value.encode()) > _MIB or _NO_TEXT.search(value):
-            self.w.notify(tr("只能保存不超过 1 MiB 的 UTF-8 文本"))
-            return True
         if self._reading:
             self.w.notify(tr("正在检查文件更新，请稍候再保存"))
             return True
+        value = _raw(self.code)
+        payload = _encode(self._base, value) if len(value) <= _MIB else None
+        if payload is None or len(payload) > _MIB or _NO_TEXT.search(value):
+            self.w.notify(tr("只能保存不超过 1 MiB 的 UTF-8 文本"))
+            return True
         self._saving = True
+        self._unconfirmed = None
+        version = hashlib.sha256(payload).hexdigest()
         self._update()
 
         def saved(result):
             if self._disposed:
                 return
-            payload = _encode(self._base, value)
-            version = hashlib.sha256(payload).hexdigest()
-            if not isinstance(result, dict) or result.get("version") != version:
+            if self._unavailable() or not isinstance(result, dict) or result.get("version") != version:
                 # A malformed or stale acknowledgement cannot mark this draft clean.
                 failed(tr("操作结果未确认，请刷新后核对"))
                 return
             self._saving = False
-            self._version = version
-            self._base = payload
-            self.code.document().setModified(False)
-            self.status.clear()
+            self._rebase(payload, _raw(self.code) == value)
             self._update()
             self.w.notify(tr("文件已保存"))
             self.w.s.refresh()
@@ -714,6 +754,7 @@ class Editor(QWidget):
                 return
             self._saving = False
             self._again = False
+            self._unconfirmed = version
             self.w.notify(message)
             self._update()
             self.reload()
@@ -774,19 +815,10 @@ class Editor(QWidget):
         if incoming != self._incoming:
             self.w.notify(tr("服务器版本再次变动，请重新核对"))
             return
-        if action == 2 or text == _raw(self.code):
+        if action == 2:
             self._replace(incoming)
         else:
-            self._base = incoming
-            self._version = hashlib.sha256(incoming).hexdigest()
-            self._incoming = None
-            self.status.clear()
-            # The undo stack's previous clean point belongs to the old server
-            # version. Force Qt to invalidate it without discarding undo history.
-            document = self.code.document()
-            with QSignalBlocker(document):
-                document.setModified(False)
-                document.setModified(True)
+            self._rebase(incoming, text == _raw(self.code))
         self._update()
 
     def find_in_panel(self):
