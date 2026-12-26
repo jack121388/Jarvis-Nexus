@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, field
+from time import monotonic
 from uuid import uuid4
 
 from PySide6.QtCore import QTimer
@@ -36,6 +37,8 @@ class _Pending:
     paste_issue: str = ""
     flipped: bool = False
     notice: object | None = field(default=None, repr=False, compare=False)
+    receipt_scope: tuple | None = field(default=None, repr=False, compare=False)
+    last_check: float = field(default=0.0, compare=False)
 
     @property
     def key(self):
@@ -61,6 +64,9 @@ class Delivery:
         self._timer = QTimer(composer)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._resume)
+        self._background = QTimer(composer)
+        self._background.timeout.connect(self._poll_background)
+        self._background_read = None
 
     def _current(self):
         return self._outbox.get((self.session.pid, self.session.cid))
@@ -98,6 +104,8 @@ class Delivery:
     def rebind(self):
         # Pending request IDs and callbacks belong to the previous session.
         self._timer.stop()
+        self._background.stop()
+        self._background_read = None
         self._dismiss_update()
         for item in self._outbox.values():
             self._dismiss_wait(item)
@@ -230,6 +238,9 @@ class Delivery:
             self._timer.stop()
         elif not self._timer.isActive():
             self._timer.start(3000)
+        if not self._background.isActive() and any(
+                other is not item and other.phase == "unknown" for other in self._outbox.values()):
+            self._background.start(5000)
         show = getattr(getattr(self.window, "conversation", None), "preview_first", None)
         if show:
             show(self._first_prompt())
@@ -247,6 +258,34 @@ class Delivery:
             self._finish(item)
         elif item and item.phase == "unknown" and self._ready():
             self._query("auto")
+
+    def _receipt_scope(self, *, background=False):
+        s = self.session
+        # Sending can use the last confirmed profile. For an unattended
+        # lookup, wait for the reconnect and any navigation to finish.
+        if background and (s.loading or s.switching_editor or s.profile_unavailable):
+            return None
+        account = s.profile.get("account")
+        if (s is self.window.s and not self.window._closed and not self.window._locked
+                and s.online and not s._closed and not s.api._closed and not s.authorization_lost
+                and s._binding and s._binding == s._identity(s.data)
+                and isinstance(account, dict) and account.get("loggedIn") is True):
+            return s.api, s._binding, dict(account)
+
+    def _poll_background(self):
+        # One lookup per tick across the window. A missing receipt must not
+        # starve a later submission or borrow the active chat's controls.
+        if self._background_read is not None:
+            return
+        scope = self._receipt_scope(background=True)
+        current = self._current()
+        item = min((other for other in self._outbox.values()
+                    if other is not current and other.phase == "unknown" and other.receipt_scope == scope),
+                   key=lambda other: other.last_check, default=None)
+        if not scope or not item:
+            self._background.stop()
+            return
+        self._query("auto", background=item)
 
     def _build(self, mode, proposal, original=None):
         s = self.session
@@ -328,7 +367,7 @@ class Delivery:
             self.window.notify(str(exc))
             return False
         body["requestId"] = uuid4().hex
-        item = _Pending(body, self._origin())
+        item = _Pending(body, self._origin(), receipt_scope=self._receipt_scope())
         if proposal is None and (self._editing() or self.editor._key != item.key):
             return False
         view = getattr(self.window, "conversation", None)
@@ -401,33 +440,52 @@ class Delivery:
     def discard(self):
         return self._query("discard")
 
-    def _query(self, action):
-        item = self._current()
-        if (not item or item.phase != "unknown" or not self._ready()
-                or action in ("discard", "retry") and self._editing()):
+    def _query(self, action, *, background=None):
+        item = background if background is not None else self._current()
+        if background is not None:
+            if action != "auto":
+                return False
+            self._background_read = item
+            epoch = self.session.connection_epoch
+        elif (not item or item.phase != "unknown" or not self._ready()
+              or action in ("discard", "retry") and self._editing()):
             if action != "auto" and not (item and item.accepted):
                 self._waiting_notice(item, tr("暂时无法核对回执，请稍后重试"))
             return False
         click = self._draft_state() if action in ("discard", "retry") else None
         item.phase = "checking"
+        item.last_check = monotonic()
         origin = self._origin()
-        self.editor.refresh()
+        if background is None:
+            self.editor.refresh()
 
         def waiting(reason=""):
-            if self._outbox.get(item.key) is not item:
-                return
             item.phase = "unknown"
-            self.editor.refresh()
+            if background is None or self._current() is item:
+                self.editor.refresh()
             if action != "auto" and self._current() is item:
                 self._waiting_notice(item, str(reason) or tr("暂未找到回执，可以按原内容重试"))
 
-        def received(result):
+        def received(result=None, error=None):
+            if self._background_read is item:
+                self._background_read = None
             if self._outbox.get(item.key) is not item:
                 return
+            if error is not None:
+                return waiting(error)
+            if background is not None and (epoch != self.session.connection_epoch
+                                           or item.receipt_scope != self._receipt_scope(background=True)):
+                return waiting()
             cid = result.get("id") if isinstance(result, dict) else None
             if self._valid_receipt(item, cid):
+                if background is not None:
+                    # A return to the same editor while the GET was in flight
+                    # cannot turn a background receipt into a navigation.
+                    item.origin = ()
                 self._accept(item, cid)
                 return
+            if action == "auto":
+                return waiting()
             if (cid != "" or not self._ready() or self._current() is not item
                     or origin != self._origin() or click and (self._editing() or click != self._draft_state())):
                 waiting(tr("请重新核对发送结果"))
@@ -449,7 +507,8 @@ class Delivery:
             else:
                 waiting()
 
-        self.session.api.get("receipt", {"id": item.body["requestId"]}, received, waiting)
+        self.session.api.get("receipt", {"id": item.body["requestId"]}, received,
+                             lambda error: received(error=error))
         return True
 
     def _draft_state(self):
