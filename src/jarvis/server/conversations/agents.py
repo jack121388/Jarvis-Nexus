@@ -1,5 +1,6 @@
 """Latest public state of each worker, scoped to a local Jarvis chat."""
 from collections import Counter
+from itertools import count
 import json
 import re
 import time
@@ -19,6 +20,8 @@ _KEEP = ("parentId", "name", "role", "model", "task")
 _RECENT = 100
 _SIGNAL_TTL = 8
 _SIGNAL_LIMIT = 2048
+# Relative order only. Several lifecycle events can have the same timestamp.
+_ARRIVAL = count()
 
 
 def recover(db):
@@ -97,6 +100,13 @@ def _text(value, limit):
     return _tool_text(value, limit) if isinstance(value, str) and "\0" not in value else ""
 
 
+def _name_state(row):
+    # Waiting and tool progress keep the same reservation. Only an unknown
+    # status needs a timestamp to distinguish metadata from an ended task.
+    status = "running" if row["status"] in _ACTIVE else row["status"]
+    return status, row["name"], row["observed"], row["started"] if status == "unknown" else None
+
+
 def record(data, seen, pending):
     """Accept only bounded, public fields. Event histories are full snapshots."""
     if not isinstance(data, dict) or data.get("isSecret", False) is not False:
@@ -159,8 +169,15 @@ def record(data, seen, pending):
             row[field] = row[field] or previous[field]
         if row == previous:
             return False
-    # Replacing a snapshot must preserve the first appearance within a batch.
-    seen[key] = pending[key] = row
+    # Keep one full snapshot per worker. Only changes that affect name
+    # allocation need their order preserved across workers within this flush.
+    # Keep them out of seen, which survives a successful commit.
+    seen[key] = row
+    changes = pending[key].get("_changes", []) if key in pending else []
+    state = _name_state(row)
+    if not changes or changes[-1][1] != state:
+        changes.append((next(_ARRIVAL), state))
+    pending[key] = dict(row, _changes=changes)
     return True
 
 
@@ -178,10 +195,35 @@ def _joining(old, row):
             and not old["alias"] and row["status"] != "unknown")
 
 
+def _allocate(db, turn, prior, changes):
+    """Replay the batch against the live names in the parent write transaction."""
+    roster = None
+    occupied = Counter()
+    changes.sort()
+    for _, key, (status, name, observed, started) in changes:
+        old = prior[key]
+        row = dict(id=key, status=status, name=name or (old["name"] if old else ""),
+                   alias=old["alias"] if old else "", turn=turn, started=started)
+        if not observed and _joining(old, row):
+            if roster is None:
+                roster = [(name_key(n), n) for n in names(db)["names"]]
+                # Changes before the first arrival (including departures)
+                # already contributed their deltas to the counter.
+                occupied.update(name_key(_display_name(active)) for active in db.execute(
+                    f"SELECT id,alias,name FROM subagents WHERE {_LIVE}"))
+            if not row["alias"] or occupied[name_key(row["alias"])]:
+                row["alias"] = next((n for k, n in roster if not occupied[k]), "")
+        if old and old["status"] in _ACTIVE:
+            occupied[name_key(_display_name(old))] -= 1
+        if status in _ACTIVE:
+            occupied[name_key(_display_name(row))] += 1
+        prior[key] = row
+
+
 def write(db, chat, turn, pending, final):
     """Commit agent snapshots with the parent turn and retain them for retry on failure."""
     before = db.total_changes
-    roster = None
+    prior, changes, rows = {}, [], []
     for key, record in pending.items():
         # A follow-up can reference an existing worker with only its local ID.
         fields = "*" if record["observed"] else "id,parentId,name,alias,role,model,task,status,turn,started"
@@ -189,6 +231,7 @@ def write(db, chat, turn, pending, final):
                          (chat, key)).fetchone()
         row = dict(record, chat=chat, turn=turn, alias=old["alias"] if old else "")
         row.pop("_signal", None)
+        history = row.pop("_changes", None)
         observed = row.pop("observed")
         if old:
             for field in _KEEP:
@@ -201,23 +244,17 @@ def write(db, chat, turn, pending, final):
                            events=old["events"] if old["events"] != "[]" else row["events"])
                 if all(old[k] == v for k, v in row.items()):
                     continue
-        # Allocate under the parent write transaction across all chats. Replayed
-        # results and later metadata must never rename an existing worker.
-        joining = not observed and _joining(old, row)
-        if joining:
-            if roster is None:
-                roster = [(name_key(n), n) for n in names(db)["names"]]
-                occupied = Counter(name_key(_display_name(active)) for active in db.execute(
-                    f"SELECT id,alias,name FROM subagents WHERE {_LIVE}"))
-            # A resumed worker's old name may now belong to another live worker.
-            if not row["alias"] or occupied[name_key(row["alias"])]:
-                row["alias"] = next((n for k, n in roster if not occupied[k]), "")
-        if roster is not None:
-            if old and old["status"] in _ACTIVE:
-                occupied[name_key(_display_name(old))] -= 1
-            # Even short tasks may finish in the same batch in which they started.
-            if joining or row["status"] in _ACTIVE:
-                occupied[name_key(_display_name(row))] += 1
+        # Do not hold all previous results and event histories while allocating.
+        prior[key] = {k: old[k] for k in ("id", "name", "alias", "status", "turn", "started")} if old else None
+        if history:
+            changes.extend((order, key, state) for order, state in history)
+        else:
+            # Older callers may pass a single snapshot without a change list.
+            changes.append((next(_ARRIVAL), key, _name_state(record)))
+        rows.append(row)
+    _allocate(db, turn, prior, changes)
+    for row in rows:
+        row["alias"] = prior[row["id"]]["alias"]
         row["updated"] = time.time()
         db.execute(f"""
             INSERT OR REPLACE INTO subagents({_SUMMARY},result,events)

@@ -2220,6 +2220,8 @@ class Store:
         # Nothing is consumed in memory and no engine is launched until commit.
         active.remote = active.remote_turn = None
         active.acks.clear()
+        # Publish the last snapshot only. Its ordered name changes must also
+        # survive a blocked write, and are discarded with the committed batch.
         agents.publish(self._agent_signals, cid, active.id, active.subagents)
         active.subagents.clear()
         if agents_changed:
