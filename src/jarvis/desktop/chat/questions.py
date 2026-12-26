@@ -680,7 +680,10 @@ class _Questions(Overlay):
 
     def _record(self):
         pages = [self.pages.widget(i).record() for i in range(self.pages.count())]
-        if any(p["choice"] >= 0 or p["text"] for p in pages):
+        # The write-in radio follows focus and has the index after the last
+        # suggestion. Selecting an empty editor alone must not create a draft.
+        if any(p["text"].strip() or 0 <= p["choice"] < len(self.pages.widget(i).choices)
+               for i, p in enumerate(pages)):
             return dict(index=self.pages.currentIndex(), pages=pages, uncertain=self.uncertain)
         return None
 
