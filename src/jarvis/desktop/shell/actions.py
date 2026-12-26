@@ -1,20 +1,18 @@
 """Commands shared by the native menu bar, sidebar and message editor."""
 import re
-from datetime import datetime
 from unicodedata import normalize
 from uuid import uuid4
 
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Slot
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import (
-    QApplication, QBoxLayout, QComboBox, QDialog, QFormLayout, QGridLayout, QHBoxLayout, QInputDialog,
-    QLabel, QLineEdit, QMessageBox, QProgressBar,
+    QBoxLayout, QDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QProgressBar,
     QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from ..i18n import selector, bind, labeled, labels, project_name, tr
-from ..design import apply_theme, color, icon, protect_ime
+from ..i18n import bind, labeled, project_name, tr
+from ..design import color, icon, protect_ime
 from ..services.changes import version
-from ..services.session import context_usage, quota_duration
+from ..services.session import context_usage
 from .chat_groups import attention, attention_rank, busy, project_chat
 from .project_picker import ProjectPicker
 from .stop_task import WrappedLabel
@@ -141,17 +139,8 @@ class _Panel(QDialog):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if hasattr(self, "form"):
-            policy = QFormLayout.WrapAllRows if event.size().width() < 500 else QFormLayout.WrapLongRows
-            self.form.setRowWrapPolicy(policy)
         if self.isVisible():
             _keep_visible(self)
-
-    def eventFilter(self, watched, event):
-        if event.type() == QEvent.Type.Wheel and isinstance(watched, QComboBox) and not watched.hasFocus():
-            event.ignore()
-            return True
-        return super().eventFilter(watched, event)
 
 
 def _footer(dialog, *buttons):
@@ -297,7 +286,7 @@ def _create_project(w):
             else:
                 # There is no project receipt endpoint. A matching name alone
                 # cannot prove which device created a project.
-                w.notify(tr("未确认是否创建“") + name + tr("”，请先核对项目列表"))
+                w.notify(tr("未确认是否创建“{}”，请先核对项目列表", name))
             w.s.refresh()
 
         def created(reply):
@@ -311,11 +300,12 @@ def _create_project(w):
             if (original == _project_context(w.s) and w.s.online and not w.s.loading
                     and not w.s.authorization_lost and not w._project_dialog
                     and not editor.composing and editor.document().revision() == revision):
+                w.reveal_chat()
                 w.s.new_chat(pid, created=True)
                 w.compose.focus_input()
             else:
                 w.s.refresh()
-            w.notify(tr("已创建项目“") + name + "”")
+            w.notify(tr("已创建项目“{}”", name))
 
         w.s.api.post("projects", {"name": name}, created, failed)
 
@@ -424,7 +414,8 @@ def _projects(w, anchor=None):
     if isinstance(active, ProjectPicker):
         active.close()
         if active.anchor is anchor:
-            w.compose.focus_input()
+            if w.compose.input.isVisible():
+                w.compose.focus_input()
             return
     elif active is not None:
         return _active(w, "_project_dialog")
@@ -432,6 +423,7 @@ def _projects(w, anchor=None):
     if not s.online or s.loading or s.authorization_lost:
         w.notify(tr("连接服务器后才能切换项目"))
         return
+    w.reveal_chat()
     original = _project_context(s)
     projects = s.data["projects"]
     current = dict(s.project())
@@ -475,10 +467,16 @@ def _projects(w, anchor=None):
         elif not any(p["id"] == pid and p["name"] == choices.get(pid)
                      and (p.get("unscoped") is True) == unscoped for p in s.data["projects"]):
             w.notify(tr("项目列表已变化，请重新选择"))
-        elif pid != s.pid:
-            s.new_chat(pid, reroll=bool(s.cid))
-            w.compose.focus_input()
         else:
+            # A resize while the menu was open can hide the entire editor.
+            w.reveal_chat()
+            if pid != s.pid:
+                s.new_chat(pid, reroll=bool(s.cid))
+            w.compose.focus_input()
+
+    def cancelled():
+        if (original == _project_context(s) and w.compose.input.isVisible()
+                and not s.loading and not s.authorization_lost):
             w.compose.focus_input()
 
     connection = s.changed.connect(recheck)
@@ -487,47 +485,29 @@ def _projects(w, anchor=None):
     if picker.remove:
         picker.remove.setEnabled(getattr(w, "_project_request", None) is None)
         picker.delete_current.connect(remove)
-    picker.cancelled.connect(w.compose.focus_input)
+    picker.cancelled.connect(cancelled)
     picker.open_at(anchor)
     return picker
 
 
-def _change_connection(w):
+def _change_connection(w, parent=None):
     from ..services.connection import save_server
     from .onboarding import setup
 
-    base = setup(w, w.s.api.base)
+    base = setup(parent or w, w.s.api.base)
     if not base:
         return
     try:
         save_server(base)
     except (OSError, ValueError):
-        w.notify(tr("未能保存连接，请检查本机配置目录"))
+        QMessageBox.warning(parent or w, tr("更改连接"), tr("未能保存连接，请检查本机配置目录"))
         return
     if base == w.s.api.base:
         w.s.refresh()
         w.s.recheck_account()
         w.notify(tr("已重新验证连接"))
     else:
-        QMessageBox.information(w, tr("服务器已更改"), tr("重启 Jarvis 后使用新地址。在此之前，消息仍会发往当前服务器。"))
-
-
-def _choice(key, options, callback):
-    menu = QComboBox()
-    menu.setObjectName(key)
-    menu.setSizeAdjustPolicy(QComboBox.AdjustToContents)
-    for value, text in options:
-        menu.addItem(tr(text), value)
-    menu.setCurrentIndex(max(0, menu.findData(QSettings().value(key))))
-    menu._option_labels = [text for _, text in options]
-
-    def change():
-        value = menu.currentData()
-        QSettings().setValue(key, value)
-        callback(value)
-
-    menu.currentIndexChanged.connect(change)
-    return menu
+        QMessageBox.information(parent or w, tr("服务器已更改"), tr("重启 Jarvis 后使用新地址。在此之前，消息仍会发往当前服务器。"))
 
 
 def _login_state(session, *, manual=False, details=False):
@@ -551,84 +531,12 @@ def _login_state(session, *, manual=False, details=False):
     return tr("正在确认登录状态"), tr("检查连接与登录")
 
 
-class _LoginStatus(QLabel):
-    """Keep the account label and connection action in sync while settings is open."""
-
-    def __init__(self, session, button):
-        super().__init__()
-        self.session = session
-        self.button = button
-        self.setWordWrap(True)
-        self._connections = [session.changed.connect(self.refresh)]
-        progress = getattr(session, "profileRefreshChanged", None)
-        if progress is not None:
-            self._connections.append(progress.connect(self.refresh))
-        self.refresh()
-
-    @Slot()
-    def detach(self):
-        for connection in self._connections:
-            QObject.disconnect(connection)
-        self._connections.clear()
-
-    @Slot()
-    def refresh(self):
-        status, action = _login_state(self.session)
-        self.setText(status)
-        self.button.setText(action)
-
-
-_CHANNEL_ACTIONS = labels({7: ("dingtalk", "钉钉"), 8: ("weixin", "微信")})
-
-
-def _channel_rows(dialog, layout, session):
-    from ..services.channels import status_kind, status_text
-
-    entries = {}
-    rows = QGridLayout()
-    rows.setHorizontalSpacing(12)
-    rows.setVerticalSpacing(8)
-    rows.setColumnStretch(1, 1)
-    for index, (result, (key, name)) in enumerate(_CHANNEL_ACTIONS.items()):
-        rows.addWidget(labeled(_label, "微信" if key == "weixin" else "钉钉", heading=True), index, 0)
-        status = _label("", muted=True)
-        status.setObjectName("status_" + key)
-        rows.addWidget(status, index, 1)
-        button = _button("", lambda result=result: dialog.done(result))
-        button.setObjectName("channel_" + key)
-        button.setMinimumWidth(108)
-        rows.addWidget(button, index, 2)
-        entries[key] = (name, status, button)
-    layout.addLayout(rows)
-
-    def update():
-        for key, (name, status, button) in entries.items():
-            name = tr("微信") if key == "weixin" else tr("钉钉")
-            kind = status_kind(session, key)
-            status.setText(status_text(session, key))
-            action = tr("添加") if kind == "idle" else tr("设置")
-            if kind == "pending":
-                info = session.data["channels"][key]
-                if info.get("state") == "connected" and info.get("paired") is False:
-                    action = tr("继续绑定")
-            caption = action + (" " if name.isascii() else "") + name
-            if button.text() != action or button.accessibleName() != caption:
-                button.setText(action)
-                button.setIcon(icon("plus" if action == tr("添加") else "gear", 16))
-                button.setAccessibleName(caption)
-
-    update()
-    connection = session.changed.connect(update)
-    dialog.finished.connect(lambda: QObject.disconnect(connection))
-    return update
-
-
-def _channel(w, key):
+def _channel(w, key, parent=None):
     from .channel_dialog import ChannelDialog
 
     if _active(w, "_channel_dialog") is not None:
         return
-    dialog = w._channel_dialog = ChannelDialog(w, key)
+    dialog = w._channel_dialog = ChannelDialog(w, key, parent=parent)
     try:
         dialog.exec()
     finally:
@@ -636,293 +544,15 @@ def _channel(w, key):
         dialog.deleteLater()
 
 
-def _agent_limit(dialog, form, session):
-    controls = QWidget()
-    row = QHBoxLayout(controls)
-    row.setContentsMargins(0, 0, 0, 0)
-    row.setSpacing(8)
-    field = QLineEdit()
-    field.setObjectName("agentLimit")
-    bind(field, 'accessibleName', "子 Agent 并行上限")
-    field.setFixedWidth(66)
-    field.setAlignment(Qt.AlignCenter)
-    field.setPlaceholderText("—")
-    tip = _label("", muted=True)
-    tip.setMinimumWidth(136)
-    row.addWidget(field)
-    row.addWidget(tip, 1)
-    save = labeled(_button, "保存", lambda: submit())
-    save.setObjectName("saveAgentLimit")
-    row.addWidget(save)
-    caption = labeled(QLabel, "子 Agent 并行上限")
-    caption.setBuddy(field)
-    form.addRow(caption, controls)
-    api = session.api
-    current = pending = None
-    notice = ()
-    closed = False
+def _settings(w, page=None):
+    from .settings import Settings
 
-    def valid(data):
-        return (isinstance(data, dict) and type(data.get("revision")) is int and 0 <= data["revision"] < 2**53
-                and type(data.get("maximum")) is int and type(data.get("value")) is int
-                and 1 <= data["value"] <= data["maximum"])
-
-    def render():
-        online = session.api is api and session.online and not session.authorization_lost
-        supported = current is not None and valid(session.data.get("agentLimit"))
-        enabled = online and supported and not pending
-        field.setEnabled(enabled)
-        text = field.text().strip()
-        allowed = (enabled and re.fullmatch(r"[1-9][0-9]{0,8}", text)
-                   and int(text) <= current["maximum"])
-        save.setEnabled(bool(allowed and int(text) != current["value"]))
-        invalid = enabled and not allowed
-        if bool(field.property("invalid")) != invalid:
-            field.setProperty("invalid", invalid)
-            field.setStyleSheet("border-color: " + color("error") + ";" if invalid else "")
-            tip.setStyleSheet("color: " + color("error") + ";" if invalid else "")
-        if not online:
-            message = tr("等待服务器连接")
-        elif pending:
-            message = tr("正在保存…")
-        elif not supported:
-            message = tr("请更新 Jarvis 服务器")
-        elif not allowed:
-            message = tr("请输入 1 到 {} 的整数", current['maximum'])
-        else:
-            message = tr(*notice) if notice else tr("每会话 1–{} 个", current['maximum'])
-        tip.setText(message)
-        # QFormLayout can measure the nested row at a wider width than it
-        # eventually gets. Reserve enough lines for the full validation range.
-        controls.setMinimumHeight(max(field.sizeHint().height(), save.sizeHint().height(),
-                                      tip.heightForWidth(tip.minimumWidth())))
-        field.setAccessibleDescription(tip.text())
-
-    def sync():
-        nonlocal current, pending, notice
-        if pending and pending["epoch"] != session.connection_epoch:
-            pending = None
-            notice = ("未能保存，请核对后重试",)
-        data = session.data.get("agentLimit")
-        if valid(data) and (current is None or data["revision"] > current["revision"]):
-            dirty = current is not None and field.text() != str(current["value"])
-            current = data
-            if dirty and field.text().strip() != str(data["value"]):
-                notice = ("已更新为 {}，请核对", data["value"])
-            else:
-                notice = ()
-                field.setText(str(data["value"]))
-        render()
-
-    def edited():
-        nonlocal notice
-        notice = ()
-        render()
-
-    def submit():
-        nonlocal pending, notice
-        if closed or pending:
-            return
-        # A watch can change the revision between editing and pressing Return.
-        previous = current
-        sync()
-        if previous is not current or not save.isEnabled():
-            return
-        notice = ()
-        pending = ticket = dict(epoch=session.connection_epoch)
-        body = dict(value=int(field.text().strip()), revision=current["revision"])
-        render()
-
-        def received(data):
-            nonlocal pending, current, notice
-            if closed or pending is not ticket:
-                return
-            pending = None
-            if session.api is not api or ticket["epoch"] != session.connection_epoch:
-                return sync()
-            if (valid(data) and data["value"] == body["value"] and data["revision"] > body["revision"]
-                    and data["revision"] >= current["revision"]):
-                current = data
-                field.setText(str(data["value"]))
-                notice = ("已保存，下一轮生效",)
-            elif not notice:
-                notice = ("未能保存，请核对后重试",)
-            render()
-            session.refresh()
-
-        api.post("agents/limit", body, received, lambda error: received(None))
-
-    def detach():
-        nonlocal closed
-        closed = True
-        QObject.disconnect(connection)
-
-    # A held Save must not adopt another device's revision on release.
-    NewChatGuard(save, lambda: (session.connection_epoch, current, field.text()))
-    field.textChanged.connect(edited)
-    field.returnPressed.connect(submit)
-    connection = session.changed.connect(sync)
-    dialog.finished.connect(detach)
-    sync()
-    return render
-
-
-def _settings(w):
-    active = _active(w, "_settings_dialog")
-    if active is not None:
-        return active
-
-    def change_theme(mode):
-        apply_theme(QApplication.instance(), mode)
-        w.refresh_theme()
-
-    dialog = _Panel(w, tr("设置"), 600)
-    layout = dialog.content
-    reconfigure = _button("", lambda: dialog.done(2))
-    status = _LoginStatus(w.s, reconfigure)
-    dialog.finished.connect(status.detach)
-    form = dialog.form = QFormLayout()
-
-    def language_changed():
-        # Relabel the existing controls in place, keeping unsaved input and
-        # the current conversation, watches and permissions intact.
-        dialog.setWindowTitle(tr("设置"))
-        for menu in dialog.findChildren(QComboBox):
-            for i, name in enumerate(getattr(menu, "_option_labels", ())):
-                menu.setItemText(i, tr(name))
-        status.refresh()
-        update_limit()
-        update_channels()
-        w.scene_sign.index = -1
-        w.refresh()
-        w.refresh_theme()
-        w._refresh_shortcuts()
-        w.sidebar.refresh_shortcuts()
-        dialog.fit()
-
-    form.setHorizontalSpacing(18)
-    form.setVerticalSpacing(6 if dialog.compact else 9)
-    form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
-    form.setRowWrapPolicy(QFormLayout.WrapLongRows)
-    language = selector(dialog, language_changed)
-
-    def add_menu(source, menu):
-        caption = labeled(QLabel, source)
-        caption.setBuddy(menu)
-        menu.setFocusPolicy(Qt.StrongFocus)
-        menu.installEventFilter(dialog)
-        menu.setCursor(Qt.PointingHandCursor)
-        form.addRow(caption, menu)
-
-    add_menu("语言", language)
-    add_menu("外观", _choice(
-        "theme", (("system", "跟随系统"), ("light", "浅色"), ("dark", "深色")), change_theme))
-    add_menu("任务运行时按 Enter", _choice(
-        "follow", (("queue", "加入队列"), ("steer", "引导当前任务")), w.compose.set_follow))
-    update_limit = _agent_limit(dialog, form, w.s)
-    address = WrappedLabel()
-    address.setTextFormat(Qt.PlainText)
-    address.setText(w.s.api.base)
-    address.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-    address.setWordWrap(True)
-    form.addRow(labeled(QLabel, "服务器"), address)
-    form.addRow("Codex", status)
-    layout.addLayout(form)
-    layout.addWidget(reconfigure)
-    update_channels = _channel_rows(dialog, layout, w.s)
-    layout.addWidget(labeled(_label, "并行上限和自定义指令跨设备同步，保存后从下一轮生效。", muted=True))
-    actions = (("设备与权限", "devices"), ("使用额度", "limits"), ("个性化", "personalization"))
-    row = _ActionRow()
-    for index, (label, _) in enumerate(actions):
-        button = labeled(_button, label, lambda index=index: dialog.done(3 + index))
-        row.row.addWidget(button)
-    layout.addWidget(row)
-    _footer(dialog, labeled(_button, "快捷键", lambda: dialog.done(6)))
-    dialog.fit()
-    language.setFocus()
-
-    def chosen(result):
-        if result == 2:
-            _change_connection(w)
-        elif result == 6:
-            w.run("shortcuts")
-        elif result in _CHANNEL_ACTIONS:
-            w.run("channel", _CHANNEL_ACTIONS[result][0])
-        elif 3 <= result < 3 + len(actions):
-            w.run(actions[result - 3][1])
-
-    return _present(w, "_settings_dialog", dialog, chosen)
-
-
-def _devices(w):
-    dialog = _Panel(w, tr("设备与权限"), 540)
-    layout = dialog.content
-    state = QFormLayout()
-    state.setRowWrapPolicy(QFormLayout.WrapLongRows)
-    state.setHorizontalSpacing(20)
-    state.setVerticalSpacing(8)
-    layout.addLayout(state)
-    labels = {}
-    for key, name in (("server", tr("服务器")), ("windows", "Windows"), ("mac", "Mac")):
-        labels[key] = _label("")
-        state.addRow(name, labels[key])
-    account = _label("")
-    state.addRow(tr("Codex 账号"), account)
-    manual = False
-
-    def refresh():
-        nonlocal manual
-        online = w.s.online
-        w.s.refresh()
-        recheck = getattr(w.s, "refresh_profile", None)
-        if online and w.s.online and callable(recheck):
-            manual = True
-            if not getattr(w.s, "profile_refreshing", False):
-                recheck()
-        update()
-
-    def update():
-        nonlocal manual
-        manual = manual and w.s.online and getattr(w.s, "profile_refreshing", False)
-        account.setText(_login_state(w.s, manual=manual, details=True)[0])
-        button.setEnabled(not manual)
-        button.setText(tr("刷新中…") if manual else tr("刷新"))
-        for key, label in labels.items():
-            if key == "server":
-                value = tr("已连接") if w.s.online else tr("连接中断")
-            elif not w.s.online:
-                value = tr("等待服务器连接")
-            else:
-                value = tr("私网在线") if w.s.data.get("online", {}).get(key) else tr("私网离线")
-            label.setText(value + (tr(" · 本机") if w.s.data.get("device") == key else ""))
-
-    _channel_rows(dialog, layout, w.s)
-    layout.addWidget(labeled(_label, "私网在线不代表能控制桌面。电脑需保持唤醒，远程连接和系统权限需在对应电脑上启用。", muted=True))
-    layout.addWidget(labeled(_label, "执行权限", heading=True))
-    layout.addWidget(labeled(_label, "服务器上的 Codex 可在运行账户的权限内直接执行命令和修改文件。"
-                            "指定其他电脑时，实际权限取决于该电脑的远程账户和系统授权。"))
-    button = labeled(_button, "刷新", refresh)
-    _footer(dialog, button)
-    update()
-    dialog.fit()
-    w.s.changed.connect(update)
-    progress = getattr(w.s, "profileRefreshChanged", None)
-    if progress is not None:
-        progress.connect(update)
-    try:
-        result = dialog.exec()
-    finally:
-        if progress is not None:
-            progress.disconnect(update)
-        w.s.changed.disconnect(update)
-        dialog.deleteLater()
-    if result in _CHANNEL_ACTIONS:
-        w.run("channel", _CHANNEL_ACTIONS[result][0])
-
-
-def _shortcuts(w):
-    from .shortcut_editor import show_shortcuts
-    return show_shortcuts(w)
+    dialog = _active(w, "_settings_dialog")
+    if dialog is not None:
+        if page:
+            dialog.select(page)
+        return dialog
+    return _present(w, "_settings_dialog", Settings(w, page or "general"), lambda _: None)
 
 
 def _compact(w):
@@ -962,7 +592,7 @@ def _compact(w):
     prompt = QMessageBox(w)
     bind(prompt, 'windowTitle', "压缩上下文")
     prompt.setTextFormat(Qt.TextFormat.PlainText)
-    prompt.setText(tr("压缩“") + chat["title"] + tr("”的上下文？"))
+    prompt.setText(tr("压缩“{}”的上下文？", chat["title"]))
     prompt.setInformativeText(
         tr("Codex 会将较早的上下文整理成摘要，可能遗漏细节。原消息和附件会保留。"
         "压缩会消耗账号额度。期间可以继续输入，暂时无法发送新消息。")
@@ -1065,49 +695,6 @@ def _context(w):
         _compact(w)
 
 
-def _limits(w):
-    dialog = _Panel(w, tr("使用额度"), 460)
-    s = w.s
-    limits = QVBoxLayout()
-    limits.setSpacing(18)
-    dialog.content.addLayout(limits)
-
-    def update():
-        while limits.count():
-            widget = limits.takeAt(0).widget()
-            widget.hide()
-            widget.deleteLater()
-        for item in s.quota_windows:
-            remaining = 100 - item["usedPercent"]
-            duration = quota_duration(item.get("windowDurationMins"))
-            reset = ""
-            if item.get("resetsAt"):
-                try:
-                    reset = datetime.fromtimestamp(item["resetsAt"]).strftime(tr("%m 月 %d 日 %H:%M 重置"))
-                except (OSError, OverflowError, ValueError):
-                    pass
-            display = _meter(limits)
-            display(remaining, tr("{}额度剩余 {}%", duration, remaining), reset)
-        if not s.quota_windows or s.quota_error:
-            message = tr("正在读取额度…") if s.quota_loading else tr(s.quota_error) or tr("Codex 暂未提供额度信息")
-            limits.addWidget(_label(message, muted=True))
-        if dialog.isVisible():
-            # Newly inserted meter groups receive their show events on the next turn.
-            QTimer.singleShot(0, dialog.fit)
-        else:
-            dialog.fit()
-
-    _footer(dialog)
-    s.refresh_quota()
-    connection = s.quotaChanged.connect(update)
-    try:
-        update()
-        dialog.exec()
-    finally:
-        QObject.disconnect(connection)
-        dialog.deleteLater()
-
-
 def _navigate(w, action, number=1):
     if action in ("previous", "next"):
         return w.sidebar.select_relative(-1 if action == "previous" else 1)
@@ -1145,22 +732,14 @@ def dispatch(w, action, *args):
         return _navigate(w, action, *args)
     if action == "settings":
         return _settings(w)
-    if action == "personalization":
-        from .personalization import Personalization
-        active = _active(w, "_personalization_dialog")
-        if active is not None:
-            return active
-        return _present(w, "_personalization_dialog", Personalization(w), lambda _: None)
+    if action in ("personalization", "shortcuts", "devices"):
+        return _settings(w, action)
     if action in ("login", "connection"):
-        return _change_connection(w)
-    if action == "shortcuts":
-        return _shortcuts(w)
-    if action == "devices":
-        return _devices(w)
+        return _change_connection(w, *args)
     if action == "channel":
         return _channel(w, *args)
     if action in ("limits", "usage"):
-        return _limits(w)
+        return _settings(w, "account")
     if action == "context":
         return _context(w)
     if action == "compact":

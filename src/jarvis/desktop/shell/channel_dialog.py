@@ -5,9 +5,9 @@ from time import monotonic
 from urllib.parse import parse_qsl, unquote, urlsplit
 from uuid import uuid4
 
-from PySide6.QtCore import QMimeData, QRegularExpression, QTimer, Qt
+from PySide6.QtCore import QMimeData, QRect, QRegularExpression, QTimer, Qt
 from PySide6.QtGui import QPainter, QRegularExpressionValidator
-from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
 from ..i18n import bind, labels, tr
@@ -34,6 +34,29 @@ _ERROR = labels({
 })
 _POLL = {"starting", "qr", "scanned", "pin_sent", "login", "creating", "pair", "saved"}
 _CLIP_TAG = "application/x-jarvis-pairing"
+
+
+class _Text(QLabel):
+    """Wrap long names and codes without inserting breaks in the original value."""
+
+    def __init__(self, *, muted=False, heading=False):
+        super().__init__()
+        self.setTextFormat(Qt.PlainText)
+        self.setWordWrap(True)
+        self.setProperty("muted", muted)
+        self.setProperty("heading", heading)
+
+    def heightForWidth(self, width):
+        if width <= 0 or self.minimumSizeHint().width() <= width:
+            return super().heightForWidth(width)
+        return self.fontMetrics().boundingRect(QRect(0, 0, width, 0), Qt.TextWrapAnywhere, self.text()).height()
+
+    def paintEvent(self, event):
+        if self.minimumSizeHint().width() <= self.width():
+            return super().paintEvent(event)
+        with QPainter(self) as painter:
+            painter.setPen(self.palette().windowText().color())
+            painter.drawText(self.contentsRect(), int(Qt.TextWrapAnywhere) | int(Qt.AlignVCenter), self.text())
 
 
 class _Code(QWidget):
@@ -84,8 +107,8 @@ def _valid_url(url, permission):
 
 
 class ChannelDialog(QDialog):
-    def __init__(self, w, channel):
-        super().__init__(w, Qt.Dialog | Qt.CustomizeWindowHint | Qt.WindowTitleHint)
+    def __init__(self, w, channel, *, parent=None):
+        super().__init__(parent or w, Qt.Dialog | Qt.CustomizeWindowHint | Qt.WindowTitleHint)
         self.w, self.s, self.channel = w, w.s, channel
         self.scope = self._scope()
         self.epoch = self.s.connection_epoch
@@ -93,6 +116,7 @@ class ChannelDialog(QDialog):
         self.closed = self.committed = False
         self.retries = 0
         self.saved_at = None
+        self.waiting_since = None
         self.pending = None
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -101,24 +125,29 @@ class ChannelDialog(QDialog):
         self.name = {"weixin": tr("微信 ClawBot"), "dingtalk": tr("钉钉")}[channel]
         self.setObjectName("channelDialog")
         self.setWindowTitle(self.name)
-        self.setMinimumSize(420, 208)
+        area = self.screen().availableGeometry()
+        self.setMinimumSize(min(420, area.width() - 12), 208)
         layout = QVBoxLayout(self)
-        compact = self.screen().availableGeometry().height() < 580
-        layout.setContentsMargins(22, 10 if compact else 16, 22, 10 if compact else 18)
-        layout.setSpacing(7 if compact else 12)
+        if area.width() < 470:
+            layout.setContentsMargins(10, 6, 10, 6)
+            layout.setSpacing(4)
+        else:
+            compact = area.height() < 580
+            layout.setContentsMargins(22, 10 if compact else 16, 22, 10 if compact else 18)
+            layout.setSpacing(7 if compact else 12)
         header = QHBoxLayout()
         header.addWidget(_label(self.name, heading=True), 1)
-        close = tool("close", tr("关闭") + self.name + tr("设置"), self.reject)
+        close = tool("close", tr("关闭"), self.reject)
         close.setObjectName("closeChannel")
         header.addWidget(close)
         layout.addLayout(header)
-        self.heading = _label("", heading=True)
+        self.heading = _Text(heading=True)
         self.heading.setObjectName("channelHeading")
         self.heading.setStyleSheet("font-size: 17px;")
-        self.detail = _label("", muted=True)
+        self.detail = _Text(muted=True)
         self.detail.setObjectName("channelDetail")
         self.qr = _Code()
-        self.value = _label("", heading=True)
+        self.value = _Text(heading=True)
         self.value.setObjectName("channelValue")
         self.value.setStyleSheet("font-size: 16px;")
         self.pin = QLineEdit()
@@ -239,10 +268,22 @@ class ChannelDialog(QDialog):
         # Use the widest individual action before splitting long captions
         # across rows. Keep the QR code centered as the connection progresses.
         available = self.screen().availableGeometry()
-        widest = max((b.sizeHint().width() for b in (self.primary, self.secondary)
-                      if not b.isHidden()), default=0)
-        width = min(available.width() - 32, max(456, widest + 44))
-        self._actions.arrange(width - 44)
+        limit = available.width() - (12 if available.width() < 470 else 32)
+        margins = self.layout().contentsMargins()
+        padding = margins.left() + margins.right()
+        actions = [b for b in (self.primary, self.secondary) if not b.isHidden()]
+        for button in actions:
+            text = button.text()
+            if button.sizeHint().width() > limit - padding and " " in text and "\n" not in text:
+                spaces = (i for i, char in enumerate(text) if char == " ")
+                split = min(spaces, key=lambda i: abs(i - len(text) // 2))
+                button.setText(text[:split] + "\n" + text[split + 1:])
+        widest = max((b.sizeHint().width() for b in actions), default=0)
+        width = min(limit, max(456, widest + padding))
+        for label in (self.heading, self.detail, self.value):
+            if not label.isHidden():
+                label.setMinimumHeight(label.heightForWidth(width - padding))
+        self._actions.arrange(width - padding)
         self.layout().activate()
         height = self.layout().totalHeightForWidth(width)
         if not self.isVisible():
@@ -317,6 +358,7 @@ class ChannelDialog(QDialog):
     def _end(self, cancel=False):
         self.timer.stop()
         self.saved_at = None
+        self.waiting_since = None
         self.pending = None
         flow, self.flow = self.flow, ""
         if not cancel and self.channel == "dingtalk":
@@ -340,6 +382,12 @@ class ChannelDialog(QDialog):
 
     def _occupied(self):
         self._end()
+        channels = self.s.data.get("channels")
+        info = channels.get(self.channel) if isinstance(channels, dict) else None
+        if isinstance(info, dict) and info.get("state") == "auth_error":
+            self._show("occupied", status_text(self.s, self.channel),
+                       tr("原绑定已保留。服务器会自动重试。此处只能刷新连接状态。"), tr("刷新"))
+            return
         self._show("occupied", status_text(self.s, self.channel), tr("已保留原配置。"), tr("重新检查"))
 
     def _request(self, action, **params):
@@ -347,6 +395,10 @@ class ChannelDialog(QDialog):
             return
         if not self._online() or self.epoch != self.s.connection_epoch:
             return self._sync()
+        if action == "poll" and self.waiting_since is not None:
+            # The previous login is closing. Retry this same start ID only.
+            # A poll cannot create the replacement flow once the old one exits.
+            action = "start"
         ticket = self.pending = object()
         if action == "confirm":
             self.s._ding_enrollment = self.scope[1:], self.flow
@@ -382,6 +434,15 @@ class ChannelDialog(QDialog):
 
     def _render(self, data):
         state = data.get("state")
+        if state == "starting" and data.get("retryStart") is True:
+            self.waiting_since = self.waiting_since or monotonic()
+            if monotonic() - self.waiting_since >= 60:
+                self._end()
+                self._show("timeout", tr("暂时无法确认接入进度"), tr("重新连接后可以继续检查。"), tr("重新检查"))
+                return
+            self._show("starting", tr("正在恢复连接…"))
+            return
+        self.waiting_since = None
         if state == "connected":
             self._connected()
             self.s.refresh()

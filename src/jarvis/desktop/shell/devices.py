@@ -16,11 +16,11 @@ from ..design import color
 _NAMES = labels({"server": "服务器", "windows": "Windows", "mac": "Mac"})
 
 
-def _name(session, key):
+def device_name(session, key):
     return _NAMES.get(key, key) + (tr(" · 本机") if session.data.get("device") == key else "")
 
 
-def _status(session, key):
+def device_status(session, key):
     # A disconnected Session keeps its last snapshot. Never show stale green
     # indicators or infer desktop permissions from a private-network heartbeat.
     if getattr(session, "authorization_lost", False) or getattr(session, "_closed", False):
@@ -114,8 +114,9 @@ class _Bubble(QWidget):
         height = name_metrics.height() + metrics.height() + 38
         below = round(plate.bottom()) + 2
         above = round(plate.top()) - 2
-        self._above = below + height > root.height() - 2 and above >= height + 2
-        y = above - height if self._above else min(below, root.height() - height - 2)
+        bottom = root.contentsRect().bottom() - 1
+        self._above = below + height > bottom and above >= height + 2
+        y = min(above - height if self._above else below, bottom - height)
         if avoid and y < avoid.bottom() and y + height > avoid.top():
             if avoid.center().x() < root.width() / 2:
                 start = max(start, round(avoid.right()) + 4)
@@ -164,7 +165,7 @@ class DevicePopup(_Bubble):
         self._geometry = None
 
     def description(self, key):
-        return f"{_name(self.session, key)}，{_status(self.session, key)[1]}"
+        return f"{device_name(self.session, key)}，{device_status(self.session, key)[1]}"
 
     def _viewport(self):
         office = self.parentWidget()
@@ -207,7 +208,7 @@ class DevicePopup(_Bubble):
         if visible.isEmpty() or getattr(self.session, "authorization_lost", False):
             self.dismiss()
             return
-        self.place_at(visible, _name(self.session, self.current), _status(self.session, self.current)[1], rail)
+        self.place_at(visible, device_name(self.session, self.current), device_status(self.session, self.current)[1], rail)
 
     def dismiss(self):
         if self.current:
@@ -264,8 +265,8 @@ class DeviceBar(QWidget):
         for key, button in self.buttons.items():
             if button.text() != _NAMES[key]:
                 button.setText(_NAMES[key])
-            healthy, message = _status(self.session, key)
-            name = _name(self.session, key)
+            healthy, message = device_status(self.session, key)
+            name = device_name(self.session, key)
             if button.healthy != healthy:
                 button.healthy = healthy
                 button.update()
