@@ -154,11 +154,15 @@ def _insert_file(cursor, prefix, path, *, menu=False):
     cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock, _KEEP)
     tail = cursor.selectedText()
     word = prefix.removeprefix('"')
+    rendered = json.dumps(path, ensure_ascii=False)
     quoted = prefix.startswith('"') and re.match(r'(?:\\.|[^"\\])*"', tail)
     if menu:
         # Everything beyond the menu's temporary marker predates the lookup.
         end = 0
-    elif quoted:
+    elif quoted and (quoted.end() == 1 or
+                     (word + quoted[0][:-1]).casefold() in rendered[1:-1].casefold()):
+        # A later quote can open unrelated prose. Consume it only when adjacent
+        # or when the whole fragment matches the selected path, including escapes.
         end = quoted.end()
     elif path.startswith(word) and tail.startswith(path[len(word):]):
         end = len(path) - len(word)
@@ -169,7 +173,7 @@ def _insert_file(cursor, prefix, path, *, menu=False):
     cursor.setPosition(pos - _units("@" + prefix))
     cursor.setPosition(pos + _units(tail[:end]), _KEEP)
     space = end == len(tail) or re.match(_FILE_WORD, tail[end:]).end() > 0
-    text = "@" + json.dumps(path, ensure_ascii=False) + (" " if space else "")
+    text = "@" + rendered + (" " if space else "")
     if menu:
         # One Undo removes the reference without reopening its lookup.
         cursor.joinPreviousEditBlock()
