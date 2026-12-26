@@ -249,7 +249,7 @@ class Devices(_Connections):
         show_settings = sys.platform == "darwin" and need in ("screen", "permission")
         self.permissions.setVisible(show_settings)
         if show_settings:
-            guidance = (tr("请在 Mac 的“屏幕与系统录音”中允许 Jarvis 录屏。若系统提示重新打开应用，请重启后重新连接。")
+            guidance = (reason("mac_recording")
                         if need == "screen" else tr("请在 Mac 的“辅助功能”中允许 Jarvis 控制键盘和鼠标。"))
             self.permissions.note.setText(guidance)
             self.permissions.control.setAccessibleDescription(guidance)

@@ -346,6 +346,14 @@ class DesktopSharing(QObject):
         stream, self._stream = self._stream, None
         if not stream and not self._opening_offer:
             return
+        # Only the Mac recording preflight can decline an offer with "screen".
+        # After ready, display changes and capture failures share that code.
+        # Keep the more precise explanation local to each UI.
+        display_code = code
+        if code == "screen":
+            if ((self._viewer and self._peer == "mac" and stream and stream.awaiting_host)
+                    or (not stream and self._opening_offer and self.s.data.get("device") == "mac")):
+                display_code = "mac_recording"
         if stream:
             stream.close(code)
         # Until the host socket joins, the caller is waiting on the offer.
@@ -370,9 +378,9 @@ class DesktopSharing(QObject):
             if not local:
                 self._previous = viewer
                 viewer.destroyed.connect(self._forget)
-                viewer.finish(code)
+                viewer.finish(display_code)
         elif not self._closed and not local:
-            self.window.notify(reason(code))
+            self.window.notify(reason(display_code))
         self._again()
 
     def _forget(self):

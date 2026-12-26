@@ -388,6 +388,13 @@ class Stream(QObject):
             self._used = True
             self._done.emit(self._session.reason)
 
+    @property
+    def awaiting_host(self):
+        # A quick end can clear a queued ready packet before Qt delivers it.
+        # A view-only grant (False) is still a completed handshake.
+        with self._session.cv:
+            return self._session.waiting and self._session.control is None
+
     @Slot()
     def _deliver(self):
         with self._session.cv:

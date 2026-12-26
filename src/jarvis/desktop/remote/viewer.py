@@ -26,6 +26,7 @@ def reason(code: str) -> str:
         "unsupported": tr("此设备不支持远程桌面。"),
         "locked": tr("设备已锁定或桌面暂不可用。"),
         "screen": tr("无法获取屏幕画面，请在共享设备上检查显示器和屏幕录制权限。"),
+        "mac_recording": tr("请在 Mac 的“屏幕与系统录音”中允许 Jarvis 录屏。若系统提示重新打开应用，请重启后重新连接。"),
         "permission": tr("无法控制键盘和鼠标，请在共享设备上检查系统权限。"),
         "network": tr("连接已中断，请检查私网连接后重试。"),
         "protocol": tr("远程桌面数据无效，连接已关闭。"),
