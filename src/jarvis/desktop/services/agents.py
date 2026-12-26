@@ -1,12 +1,15 @@
 """One watch-driven read for the visible agent list and its selected detail."""
 
 import re
+from contextlib import suppress
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from shiboken6 import isValid
 
-
+from ...agent_names import clean_name
 from ..i18n import tr
+
+
 _ID = re.compile("[0-9a-f]{32}")
 _STATES = ("pending", "running", "waiting", "done", "error", "stopped", "unknown")
 _KINDS = ("task", "message", "tool", "status", "result")
@@ -30,6 +33,12 @@ def _row(data):
             or not 0 <= timestamp <= 253402300799):
         raise ValueError
     row["updated"] = timestamp
+    # The server publishes roster names in the ordinary name field too, so
+    # older clients and the office always show the same worker identity.
+    alias = data.get("alias")
+    if alias and alias == row["name"]:
+        with suppress(ValueError):
+            row["alias"] = row["name"] = clean_name(alias)
     started = data.get("started")
     if type(started) in (float, int) and 0 < started <= timestamp:
         row["started"] = started

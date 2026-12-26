@@ -62,20 +62,27 @@ def _task(a):
 
 
 def _name(a):
+    if a.get("alias"):
+        return a["alias"]
     if a.get("id") and a["name"] == "子 Agent " + a["id"][:6]:
         return tr("子 Agent") + " " + a["id"][:6]
     return _line(a["name"]) or _role(a) or tr("子 Agent")
 
 
-def _work(a):
+def _assignment(a):
     task = _line(_task(a)).rstrip("。.!！")
-    role = _role(a)
-    # Prefer a short assignment. For long instructions, use an explicit
-    # responsibility or the named task instead of a generic worker label.
     title = re.sub(r"^(?:请你负责|你负责|请负责|请你|任务[：:])\s*", "", task) or task
     clause = re.split(r"[。；，,;！？]", title, 1)[0].strip()
-    if len(clause) >= 4:
-        title = clause
+    return clause if len(clause) >= 4 else title
+
+
+def _title(a):
+    if a.get("alias"):
+        return a["alias"]
+    # Prefer a short assignment. For long instructions, use an explicit
+    # responsibility or the named task instead of a generic worker label.
+    title = _assignment(a)
+    role = _role(a)
     if len(title) > 12:
         if role and len(role) <= 12:
             return role
@@ -165,7 +172,7 @@ class _Row(QStyledItemDelegate):
         center = view.width() // 2 - view.viewport().x()
         half = min(center - rect.x(), rect.x() + rect.width() - center)
         rect = QRect(center - half, rect.y(), 2 * half, rect.height())
-        title, activity, status, started, updated = index.data(_ROW)
+        title, assignment, activity, status, started, updated = index.data(_ROW)
         painter.save()
         painter.setRenderHint(painter.RenderHint.Antialiasing)
         if option.state & (QStyle.StateFlag.State_Selected | QStyle.StateFlag.State_MouseOver):
@@ -194,11 +201,27 @@ class _Row(QStyledItemDelegate):
               view.rotation if status in ("running", "pending") else 0)
         x, width = x + 26, width - 26
         half = min(center - x, x + width - center)
-        label(title, QRect(center - half, y, 2 * half, line), "fg", font, Qt.AlignCenter)
+        heading = QRect(center - half, y, 2 * half, line)
+        metrics = QFontMetrics(small)
+        if assignment:
+            # Keep the worker's name intact before spending any space on
+            # the task. Measure both scripts with their actual display fonts.
+            name_width = option.fontMetrics.horizontalAdvance(title) + 2
+            note = "·  " + assignment
+            natural = metrics.horizontalAdvance(note) + 2
+            available = min(natural, heading.width() - name_width - 6)
+            if available >= min(natural, 4 * small.pixelSize()):
+                left = center - (name_width + 6 + available) // 2
+                heading = QRect(left, y, name_width, line)
+                label(note, QRect(left + name_width + 6, y, available, line), "muted")
+                if activity == assignment:
+                    activity = ""
+            elif not activity:
+                activity = assignment
+        label(title, heading, "fg", font, Qt.AlignCenter)
         y += line + 2
         state, tone = _STATUS[status]
         stamp = _elapsed(status, started, updated, time())
-        metrics = QFontMetrics(small)
         start = metrics.horizontalAdvance(state) + 6
         when = min(metrics.horizontalAdvance(stamp) + 2, width - start)
         label(state, QRect(x, y, start, line), tone)
@@ -297,7 +320,7 @@ class _Overview(QListWidget):
         def position(a):
             return rank.get((a["chat"], a["id"]), len(rank)), a.get("started") or a["updated"]
 
-        entries = [(_work(a), _name(a), a) for a in sorted(agents, key=position)]
+        entries = [(_title(a), _name(a), a) for a in sorted(agents, key=position)]
         titles = Counter(title for title, _, _ in entries)
         names = Counter((title, name) for title, name, _ in entries)
         records = []
@@ -306,10 +329,12 @@ class _Overview(QListWidget):
             source = chats.get(a["chat"]) or tr("未命名对话")
             status = a["status"]
             activity = _activity(a, title)
-            if titles[title] > 1:
-                alias = a["id"][:6] if names[title, name] > 1 or name == title or len(name) > 12 else name
-                title = alias + " · " + title
-            row = (title, activity, status, a.get("started"), a["updated"])
+            assignment = _assignment(a) if a.get("alias") else ""
+            if titles[title] > 1 and not a.get("alias"):
+                prefix = a["id"][:6] if names[title, name] > 1 or name == title or len(name) > 12 else name
+                title = prefix + " · " + title
+            row = (title, assignment if assignment != title else "", activity, status,
+                   a.get("started"), a["updated"])
             fields = (title, name, _role(a), _STATUS[status][0], activity, source, _stamp(a["updated"]), _task(a))
             summary = "  ·  ".join(dict.fromkeys(filter(None, fields)))
             records.append((key, row, summary))
@@ -539,7 +564,7 @@ class _DetailPage(QWidget):
             self.rail.w.notify(tr("已复制"))
 
     def _set_title(self, a, source):
-        name = _work(a)
+        name = _title(a)
         tip = "\n".join(dict.fromkeys(filter(None, (name, _name(a), _task(a), source))))
         if (name, tip) != self._title:
             self._title = name, tip
