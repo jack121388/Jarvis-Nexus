@@ -402,17 +402,21 @@ class Bubbles:
         upper_right = min((c.box.left() - 5 for c in employees if c.speech.reporting),
                           default=area.right())
         width = upper_right - area.left()
+
+        def above_desk(card, bottom):
+            card.tip = QPointF(head.x(), head.y() - 2.5)
+            x = _clamp(head.x() - card.box.width() / 2, area.left(), upper_right - card.box.width())
+            card.box.moveBottomLeft(QPointF(x, bottom))
+            if card.rows > 1:
+                self._fit_aisle(card, area.left(), upper_right)
+            return area.contains(card.box) and self._clear_of_staff(card, employees, move_staff, phones)
+
         for count in range(rows, 0, -1):
             # Always try above the desk first. Keep the tip over the hair
             # and shift the text left to make room for the current report.
             if width >= 30 + 2 * pixels:
                 card = self._card(speech, pixels, min(width, pixels * 27), count)
-                card.tip = QPointF(head.x(), head.y() - 2.5)
-                x = _clamp(head.x() - card.box.width() / 2, area.left(), upper_right - card.box.width())
-                card.box.moveBottomLeft(QPointF(x, above))
-                if card.rows > 1:
-                    self._fit_aisle(card, area.left(), upper_right)
-                if area.contains(card.box) and self._clear_of_staff(card, employees, move_staff, phones):
+                if above_desk(card, above):
                     return card
             for side, space in sides:
                 if space < 30 + 2 * pixels:
@@ -434,6 +438,16 @@ class Bubbles:
                 card.box.moveTopLeft(QPointF(x, below))
                 if self._clear_of_staff(card, employees, move_staff, phones):
                     return card
+            # A passing face may only clip the edge of a wide update. Try
+            # to fit the whole message before resorting to a scrolling line.
+            if count == 2 and width >= 120 and len(speech.text) <= 120:
+                for size, columns in ((pixels, 19), (14, 21), (14, 15)):
+                    card = self._card(speech, size, min(width, size * columns + 30), min(rows, 3))
+                    if card.overflow:
+                        continue
+                    card.box.setHeight(card.rows * card.line + (6 if size == 14 else 10))
+                    if above_desk(card, min(head.y() - 6, self._phone_top)):
+                        return card
         if phones:
             # A walker directly above the desk can leave just a thin strip
             # between the phones. Use the compact line only as a fallback.
