@@ -25,10 +25,11 @@ _TIMEOUTS = {"watch": 30, "fork": 300, "profile": 120, "limits": 90, "export": 1
 class RequestError(str):
     """A UI message with enough information to check uncertain delivery."""
 
-    def __new__(cls, message, status, sent):
+    def __new__(cls, message, status, sent, *, transient=False):
         value = super().__new__(cls, message)
         value.status = status
         value.sent = sent
+        value.transient = transient or status in (408, 429, 500, 502, 503, 504)
         return value
 
 
@@ -83,6 +84,7 @@ class _Request:
         self.cancelled = threading.Event()
         self.sock = None
         self.sent = False
+        self.transient = False
 
     def cancel(self):
         self.cancelled.set()
@@ -154,9 +156,14 @@ class Api(QObject):
     def post(self, path, body, done, fail=None, raw=False):
         self._start(path, body, True, done, fail, bool(raw))
 
+    def invalidate_credentials(self):
+        self.token = ""
+        self.unauthorized.emit()
+
     def close(self):
         self._closed = True
-        self.token = ""
+        if self.token:
+            self.invalidate_credentials()
         for request in self._pending:
             request.cancel()
         self._pending.clear()
@@ -196,8 +203,11 @@ class Api(QObject):
             try:
                 status, result = request.exchange(*args)
             except (TimeoutError, socket.timeout):
+                request.transient = True
                 status, result = 0, tr("等待服务器响应超时")
-            except (OSError, http.client.HTTPException):
+            except (OSError, http.client.HTTPException) as exc:
+                # Status 0 also covers invalid replies and local validation failures.
+                request.transient = isinstance(exc, (OSError, http.client.IncompleteRead))
                 status, result = 0, tr("无法连接 Jarvis，请检查网络和设备连接")
             except (TypeError, ValueError, RecursionError, OverflowError):
                 status, result = 0, tr("无法处理服务器数据")
@@ -245,6 +255,8 @@ class Api(QObject):
         if status == 200 and path == "state":
             token = result.get("token") if isinstance(result, dict) else None
             if not isinstance(token, str) or not _TOKEN.fullmatch(token):
+                if self.token and version == self._credential_version:
+                    self.invalidate_credentials()
                 status, result = 0, tr("服务器没有返回有效的连接凭据")
             elif seq > self._credential_version:
                 self.token = token
@@ -260,7 +272,6 @@ class Api(QObject):
             result = tr("请先升级 Jarvis 服务器后重试。")
         # A delayed rejection must not disconnect an already refreshed session.
         if status == 403 and version == self._credential_version:
-            self.token = ""
-            self.unauthorized.emit()
+            self.invalidate_credentials()
         if not self._closed:
-            (fail or self.error.emit)(RequestError(result, status, request.sent))
+            (fail or self.error.emit)(RequestError(result, status, request.sent, transient=request.transient))

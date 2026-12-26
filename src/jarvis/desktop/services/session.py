@@ -229,6 +229,7 @@ class Session(QObject):
         self._focus_event = None
         self.online = self.loading = self.paging = False
         self.authorization_lost = False
+        self.transient_disconnect = False
         self.connection_issue = ""
         self._closed = False
         self._started = False
@@ -516,12 +517,11 @@ class Session(QObject):
 
         def received(result):
             if self._read is not ticket:
-                # A cancelled read can still update Api's token before its
-                # callback arrives. Reject foreign credentials without navigating.
+                # Reject any foreign credentials if a superseded callback still runs.
                 if (not self._closed and self._binding and isinstance(result, dict)
                         and self._identity(result) != self._binding and result.get("token")
                         and self.api.token == result["token"]):
-                    self.api.token = ""
+                    self.api.invalidate_credentials()
                     self.refresh()
                 return
             try:
@@ -537,8 +537,8 @@ class Session(QObject):
                 if binding and binding != identity:
                     # Api accepts refreshed credentials before delivering state.
                     # Never use a new workspace's token with the previous editors.
-                    self.api.token = ""
                     self.authorization_lost = True
+                    self.api.invalidate_credentials()
                     failed(tr("设备或工作区已变化，请重新连接原服务器，或重启 Jarvis 切换工作区"))
                     return
                 index = _validate_targets(snapshot)
@@ -578,6 +578,7 @@ class Session(QObject):
             self._read = self._cancel_read = self._destination = self._unread_match = None
             self._delay = 1000
             self.authorization_lost = False
+            self.transient_disconnect = False
             self.connection_issue = ""
             self.online, self.loading = True, False
             self._binding = identity
@@ -650,13 +651,16 @@ class Session(QObject):
                 self._cancel_read = cancel
 
     def _unauthorized(self):
+        self.transient_disconnect = False
+        if self._closed or self.api._closed or self.authorization_lost:
+            return
         # Only refresh credentials. A rejected or unconfirmed write belongs
         # to its initiating control and must never be replayed by this loop.
-        if self.online and self._read is None and not self._closed:
+        if self.online and self._read is None:
             self._disconnected(tr("设备授权已更新，正在重新连接"))
         else:
             self.connection_epoch += 1
-            if self.online and not self._closed:
+            if self.online:
                 self.profile_unavailable = True
                 self._renew.start(10000)
                 self._finish_profile()
@@ -665,6 +669,8 @@ class Session(QObject):
     def _disconnected(self, message):
         self.connection_epoch += 1
         self._focus_event = None
+        self.transient_disconnect = bool(getattr(message, "transient", False)
+                                         and self.api.token and not self.authorization_lost)
         self.connection_issue = str(message or tr("连接中断，正在重新连接"))
         self.online = self.loading = self._again = False
         if self.profile:
