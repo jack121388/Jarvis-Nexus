@@ -4,13 +4,13 @@ from weakref import WeakSet
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QSizePolicy, QWidget
+from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QSizePolicy, QStyle, QWidget
 from shiboken6 import isValid
 
 from ..i18n import bind, labeled, tr
 from ..design import color, icon, tool
 from .attachments import open_pictures
-from .media import pictures
+from .media import PreviewSkipped, pictures
 
 
 _PAGE = 8
@@ -105,10 +105,15 @@ class _Tile(QAbstractButton):
         self.setObjectName("pictureTile")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.setAccessibleName(tr("查看图片 {}/{}  {}", index+1, len(group.refs), self.ref.name))
+        self.refresh_language()
         self.setToolTip(self.ref.path or self.ref.name)
         self.pressed.connect(self._capture)
         self.clicked.connect(self._open)
+
+    def refresh_language(self):
+        self.setAccessibleName(tr("查看图片 {}/{}  {}", self.index + 1, len(self.group.refs), self.ref.name))
+        self.setAccessibleDescription(tr(self._hint))
+        self.update()
 
     def in_view(self):
         viewport = self.group.watch.viewport
@@ -140,8 +145,8 @@ class _Tile(QAbstractButton):
         self.image = image
         self._hint = ""
         if image is None and self in self.group.watch.active:
-            self._hint = tr("查看原图") if tr("查看原图") in error else tr("点击重试")
-        self.setAccessibleDescription(self._hint)
+            self._hint = "查看原图" if isinstance(error, PreviewSkipped) else "点击重试"
+        self.setAccessibleDescription(tr(self._hint))
         self.update()
 
     def release(self):
@@ -162,6 +167,14 @@ class _Tile(QAbstractButton):
     def mouseReleaseEvent(self, event):
         super().mouseReleaseEvent(event)
         self._held = None
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and not event.modifiers():
+            if not event.isAutoRepeat():
+                self.click()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def _capture(self):
         self._pressed = self._held or self._target()
@@ -198,7 +211,7 @@ class _Tile(QAbstractButton):
             p.drawImage(dest, self.image)
             p.restore()
         else:
-            hint = self._hint or self.ref.name
+            hint = tr(self._hint) if self._hint else self.ref.name
             symbol = "expand" if self._hint else "image"
             icon(symbol, 20, "muted").paint(p, self.width() // 2 - 10, self.height() // 2 - 22, 20, 20)
             text = self.fontMetrics().elidedText(hint, Qt.TextElideMode.ElideMiddle, self.width() - 12)
@@ -225,18 +238,30 @@ class Gallery(QWidget):
         if project:
             self.title = labeled(QLabel, "项目图片 · 当前版本", self)
             self.title.setProperty("muted", True)
+            self.title.setWordWrap(True)
             bind(self.title, 'toolTip', "显示项目中当前的文件，文件修改后图片也会更新")
             self.header = QWidget(self)
             row = QHBoxLayout(self.header)
             row.setContentsMargins(0, 0, 0, 0)
             row.setSpacing(6)
-            self.previous = tool("left", tr("上一组图片"), lambda: self._page(self.offset - _PAGE))
+            self.previous = tool("right" if self.isRightToLeft() else "left", tr("上一组图片"),
+                                 lambda: self._page(self.offset - _PAGE))
             self.counter = QLabel()
             self.counter.setProperty("muted", True)
             self.counter.setAlignment(_CENTER)
-            self.next = tool("right", tr("下一组图片"), lambda: self._page(self.offset + _PAGE))
+            self.next = tool("left" if self.isRightToLeft() else "right", tr("下一组图片"),
+                             lambda: self._page(self.offset + _PAGE))
             for widget in (self.previous, self.counter, self.next):
                 row.addWidget(widget)
+
+    def refresh_language(self):
+        if self.project:
+            self.previous.setIcon(icon("right" if self.isRightToLeft() else "left"))
+            self.next.setIcon(icon("left" if self.isRightToLeft() else "right"))
+        for tile in self.tiles:
+            tile.refresh_language()
+        self._arrange()
+        self.watch.schedule()
 
     def set_pictures(self, refs):
         refs = tuple(refs)
@@ -271,13 +296,18 @@ class Gallery(QWidget):
             return
         top = 0
         if self.project:
-            self.title.setGeometry(0, 0, self.width(), 30)
-            top = 34
+            title_width = self.width()
             if len(self.refs) > _PAGE:
                 width = self.header.sizeHint().width()
-                y = 26 if self.title.sizeHint().width() + width + _GAP > self.width() else 0
-                self.header.setGeometry(self.width() - width, y, width, 30)
-                top += y
+                if self.title.fontMetrics().horizontalAdvance(self.title.text()) + width + _GAP <= self.width():
+                    title_width -= width + _GAP
+            height = max(30, self.title.heightForWidth(max(1, title_width)))
+            self.title.setGeometry(self._visual(0, 0, title_width, height))
+            top = height + 4
+            if len(self.refs) > _PAGE:
+                y = height if title_width == self.width() else 0
+                self.header.setGeometry(self._visual(self.width() - width, y, width, 30))
+                top += 30 if y else 0
         available = max(1, self.width() if self.project else int(self.width() * .84))
         count = len(self.tiles)
         columns, width, height, total = _grid(available, count)
@@ -289,9 +319,13 @@ class Gallery(QWidget):
             row, col = divmod(i, columns)
             size = min(count - row * columns, columns)
             start = 0 if self.project else self.width() + _GAP - size * (width + _GAP)
-            tile.setGeometry(start + col * (width + _GAP), top + row * (height + _GAP), width, height)
+            tile.setGeometry(self._visual(start + col * (width + _GAP), top + row * (height + _GAP),
+                                          width, height))
         if self.minimumHeight() != top + total:
             self.setFixedHeight(top + total)
+
+    def _visual(self, x, y, width, height):
+        return QStyle.visualRect(self.layoutDirection(), self.rect(), QRect(x, y, width, height))
 
     def in_view(self):
         viewport = self.watch.viewport

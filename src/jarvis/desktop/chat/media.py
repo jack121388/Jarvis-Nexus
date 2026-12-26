@@ -37,6 +37,10 @@ class Picture:
     path: str = ""
 
 
+class PreviewSkipped(str):
+    """A thumbnail was intentionally skipped. Cached results can outlive the UI language."""
+
+
 def _name(value):
     source = value.strip() if isinstance(value, str) else ""
     name = unicodedata.normalize("NFC", source)
@@ -72,15 +76,20 @@ def artifact(path):
     return Picture(path.rsplit("/", 1)[-1], path=path)
 
 
-def _raster(data, *, thumb=False):
+def _image_format(data):
     # Select the decoder by signature. In particular, never dispatch SVG or HTML.
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        fmt = b"png"
-    elif data.startswith(b"\xff\xd8\xff"):
-        fmt = b"jpeg"
-    elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        fmt = b"webp"
-    else:
+        return b"png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return b"jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return b"webp"
+    return None
+
+
+def _raster(data, *, thumb=False):
+    fmt = _image_format(data)
+    if not fmt:
         return None
     # Keep a native QBuffer alive for the reader. A Python-created QBuffer can
     # re-enter Python under Qt's image plugin lock and deadlock parallel reads.
@@ -285,7 +294,7 @@ class _Pictures(QObject):
                     self._finish(job, error=self._failed[ref])
                     continue
                 if ref.size > _AUTO_LIMIT or self._remaining < max(1, ref.size) or self._issued >= _REQUESTS:
-                    self._finish(job, error=tr("点击查看原图"))
+                    self._finish(job, error=PreviewSkipped(tr("点击查看原图")))
                     continue
             # A running decoder keeps its slot after cancellation. Rapid scrolling
             # must not turn the thread pool into a backlog of large image buffers.
@@ -320,8 +329,10 @@ class _Pictures(QObject):
                 job.automatic = None
                 self._timer.start(0)
                 return
-            error = tr("文件较大，点击查看原图") if job.automatic else tr("文件过大，无法查看")
-        self._finish(job, error=str(error))
+            error = PreviewSkipped(tr("文件较大，点击查看原图")) if job.automatic else tr("文件过大，无法查看")
+        else:
+            error = str(error)
+        self._finish(job, error=error)
 
     def _received(self, job, data):
         if self._jobs.get(job.ref) is not job:
