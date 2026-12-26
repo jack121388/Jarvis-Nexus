@@ -9,9 +9,9 @@ from os.path import commonprefix
 
 from PySide6.QtCore import (QByteArray, QEasingCurve, QEvent, QObject, QPointF, QPropertyAnimation,
                             QRectF, QRegularExpression, QSize, Qt, QTimer, QVariantAnimation, Signal)
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QIconEngine, QPainter, QPalette, QPixmap, QTextCursor, QTextDocument, QTextDocumentFragment
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QIconEngine, QInputMethodEvent, QPainter, QPalette, QPixmap, QTextCursor, QTextDocument, QTextDocumentFragment
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QDialog, QLabel, QMenu,
+from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QDialog, QLabel, QLineEdit, QMenu,
                                QMessageBox, QPushButton, QTabBar, QToolButton, QToolTip, QWidget)
 from shiboken6 import isValid
 
@@ -25,7 +25,7 @@ _LIGHT = dict(
     hover="#f1f1f2", active="#eae9e9", pressed="#e2e1e1", editing="#ededed",
     primary_hover="#363636", primary_pressed="#494949", focus="#356aa6",
     accent="#245fa8", selection="#dceaff", ok="#16734d", error="#b93e34",
-    promptHint="#c6c6c7", placeholder="#747474", disabled="#888888", track="#babbbc",
+    placeholder="#747474", disabled="#888888", track="#babbbc",
 )
 _DARK = dict(
     bg="#212121", side="#191919", fg="#f2f2f2", muted="#b6b6b6",
@@ -35,7 +35,7 @@ _DARK = dict(
     hover="#303030", active="#3a3a3a", pressed="#444444", editing="#505050",
     primary_hover="#dbdbdb", primary_pressed="#c7c7c7", focus="#96c4f9",
     accent="#91c3ff", selection="#32496b", ok="#67d3a1", error="#ff978b",
-    promptHint="#969696", placeholder="#a4a4a4", disabled="#909090", track="#5a5a5a",
+    placeholder="#a4a4a4", disabled="#909090", track="#5a5a5a",
 )
 _colors = _LIGHT
 
@@ -49,11 +49,26 @@ def color(key):
 
 # Jarvis glyphs use a 24-unit grid with rounded caps and joins.
 _PATHS = {
+    "dingtalk": "M3 4l17 4-6 7h3l-8 7 2-6H8l4-4-5-1-2-2 8 1L5 7Z",
+    "weixin": (
+        "M11 16c-1 .25-2 .25-3.4-.2L4 17l1-3C-2 7 10-1 16 6q1 1 1 3"
+        "M20 18.3l.8 2.7-3.1-1.1c-8 1.4-10-9.1-1.7-9.6 5.3-.3 8 5 4 8Z"
+        "M7.4 8.2h.1m4.5 0h.1M14.5 14h.1m3.5 0h.1"
+    ),
+    "keyboard": (
+        "M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2Z"
+        "M5.5 9h.1m3.1 0h.1m3.1 0h.1m3.1 0h.1m3.1 0h.1"
+        "M5.5 12h.1m3.1 0h.1m3.1 0h.1m3.1 0h.1m3.1 0h.1M8 15.3h8"
+    ),
+    "account": "M16 7.5a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4.5 20q.3-5.5 7.5-5.5t7.5 5.5Z",
+    "mobile": "M8 2.5h8q2.5 0 2.5 2.5v14q0 2.5-2.5 2.5H8q-2.5 0-2.5-2.5V5Q5.5 2.5 8 2.5ZM10.5 18.5h3",
     "newTab": "M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5M14 4h6v6m0-6-10 10",
     "compact": "M4 12h16M12 2v7m-3.5-3.5L12 9l3.5-3.5M12 22v-7m-3.5 3.5L12 15l3.5 3.5",
     "quote": (
-        "M10 12H5.5q-1.25 0-1.25-1.25V7.5q0-1.25 1.25-1.25h3.25Q10 6.25 10 7.5V12q0 3.75-4.5 5.5M19.75 12h-4.5"
-        "Q14 12 14 10.75V7.5q0-1.25 1.25-1.25h3.25q1.25 0 1.25 1.25V12q0 3.75-4.5 5.5"
+        "M10.5 5C6 6 3.2 9.2 3.2 14v2.8c0 1 .8 1.8 1.8 1.8h3.7c1 0 1.8-.8 1.8-1.8"
+        "v-3.6c0-1-.8-1.8-1.8-1.8H6.9c.5-1.8 1.8-3.1 3.6-3.9Z"
+        "M20.8 5c-4.5 1-7.3 4.2-7.3 9v2.8c0 1 .8 1.8 1.8 1.8H19c1 0 1.8-.8 1.8-1.8"
+        "v-3.6c0-1-.8-1.8-1.8-1.8h-1.8c.5-1.8 1.8-3.1 3.6-3.9Z"
     ),
     "outline": (
         "M8.25 6.75a2.75 2.75 0 1 1-5.5 0 2.75 2.75 0 1 1 5.5 0ZM8.25 17.25"
@@ -185,7 +200,7 @@ def _glyph(name, ink, weight=1.575):
         return QSvgRenderer(QByteArray(image.encode("ascii")))
     path = _PATHS.get(name, _PATHS["chat"])
     fill = "none"
-    if name in ("dot", "stop"):
+    if name in ("dot", "stop", "quote"):
         fill = ink
         weight = 0
     elif name == "more":
@@ -272,6 +287,37 @@ def tool(name, tooltip, callback):
     if callback is not None:
         button.clicked.connect(lambda checked=False: callback())
     return button
+
+
+class MenuFilter(QLineEdit):
+    """Keep keyboard navigation in a searchable menu safe during IME composition."""
+
+    def __init__(self, items):
+        super().__init__()
+        self.items = items
+        protect_ime(self)
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        if key == Qt.Key_Escape and self._ime_guard.composing:
+            QApplication.inputMethod().reset()
+            QApplication.sendEvent(self, QInputMethodEvent())
+            return
+        if key in (Qt.Key_Up, Qt.Key_Down) and not event.modifiers():
+            if not self._ime_guard.composing:
+                step = 1 if key == Qt.Key_Down else -1
+                count = self.items.count()
+                start = self.items.currentRow()
+                if start == -1 and step < 0:
+                    start = 0
+                for offset in range(1, count + 1):
+                    item = self.items.item((start + step * offset) % count)
+                    if not item.isHidden() and item.flags() & Qt.ItemIsEnabled:
+                        self.items.setCurrentItem(item)
+                        self.items.scrollToItem(item)
+                        break
+            return
+        super().keyPressEvent(event)
 
 
 class ComposerMenu(QMenu):
@@ -419,7 +465,6 @@ QFrame#composerBox {
     border: 1px solid %(cardEdge)s; border-radius: 22px; background: %(bg)s;
 }
 QFrame#composerBox[editing=true] { border-color: %(editing)s; }
-QPlainTextEdit#prompt { placeholder-text-color: %(promptHint)s; }
 #prompt, QTextEdit#messageText, QTextBrowser, QScrollArea {
     background: transparent; border: none; padding: 0;
 }
@@ -473,25 +518,33 @@ class _ImeGuard(QObject):
         super().__init__(field)
         self.composing = False
         self.until = 0.0
+        self.direct = QTimer(self, singleShot=True)
 
     def eventFilter(self, field, event):
         kind = event.type()
         if kind == QEvent.Type.InputMethod:
             was_composing = self.composing
             self.composing = bool(event.preeditString())
+            self.direct.stop()
             if was_composing and not self.composing and event.commitString():
                 # Some IMEs forward the Return that just committed a candidate.
                 self.until = time.monotonic() + 0.05
             else:
                 self.until = 0.0
+                if event.commitString() and not self.composing:
+                    # A direct commit has no candidate UI. Guard only this
+                    # dispatch so an intentional subsequent Return still works.
+                    self.direct.start(0)
         elif kind == QEvent.Type.FocusOut:
             self.composing = False
             self.until = 0.0
+            self.direct.stop()
         elif kind in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
             if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                if self.composing or time.monotonic() < self.until:
+                if self.composing or self.direct.isActive() or time.monotonic() < self.until:
                     if kind == QEvent.Type.KeyPress:
                         self.until = 0.0
+                        self.direct.stop()
                     event.accept()
                     return True
         return False
@@ -805,6 +858,8 @@ class _WindowFade(QPropertyAnimation):
 class _ControlEvents(QObject):
     motion_disabled = Signal()
     _focus_events = (QEvent.Type.FocusIn, QEvent.Type.MouseButtonPress, QEvent.Type.KeyPress)
+    _observed = frozenset((*_focus_events, QEvent.Type.Leave, QEvent.Type.Show, QEvent.Type.Hide,
+                           QEvent.Type.DynamicPropertyChange, QEvent.Type.ToolTip))
 
     def __init__(self, app):
         super().__init__(app)
@@ -820,11 +875,35 @@ class _ControlEvents(QObject):
         if self.accessibility is None and app.platformName() == "cocoa":
             self.native_motion = _cocoa_motion_reader()
             app.applicationStateChanged.connect(self._motion_changed)
+        self._native_scheme = "system"
+        self._contrast = None
+        if app.platformName() == "windows" and hasattr(self.hints, "accessibility"):
+            access = self.hints.accessibility()
+            if hasattr(access, "contrastPreferenceChanged") and hasattr(Qt, "ContrastPreference"):
+                self._contrast = access
+                access.contrastPreferenceChanged.connect(self.sync_title_bars)
         self.fade_menus = app.platformName() == "windows" and app.isEffectEnabled(Qt.UIEffect.UI_AnimateMenu)
         self.fade_dialogs = app.platformName() in ("windows", "cocoa")
         if self.fade_menus:
             # Replace Qt's generic popup effect. Cocoa menus keep the system transition.
             app.setEffectEnabled(Qt.UIEffect.UI_AnimateMenu, False)
+
+    def sync_title_bars(self):
+        app = self.parent()
+        if app.platformName() not in ("cocoa", "windows"):
+            return
+        mode = getattr(app, "_jarvis_theme", "system")
+        if self._contrast and self._contrast.contrastPreference() == Qt.ContrastPreference.HighContrast:
+            mode = "system"
+        # Pin the user's choice even if it matches today's system appearance.
+        # Qt applies this to existing and future native windows in this process.
+        if mode == self._native_scheme:
+            return
+        self._native_scheme = mode
+        if mode == "system":
+            self.hints.unsetColorScheme()
+        else:
+            self.hints.setColorScheme(Qt.ColorScheme.Dark if mode == "dark" else Qt.ColorScheme.Light)
 
     def _motion_changed(self):
         if not motion_enabled():
@@ -832,6 +911,8 @@ class _ControlEvents(QObject):
 
     def eventFilter(self, widget, event):
         kind = event.type()
+        if kind not in self._observed:
+            return False
         if (kind == QEvent.Type.DynamicPropertyChange and widget is self.parent()
                 and event.propertyName() == b"reduceMotion"):
             self._motion_changed()
@@ -904,7 +985,10 @@ def apply_theme(app, mode="system"):
         app.styleHints().colorSchemeChanged.connect(lambda _: QTimer.singleShot(0, changed))
     else:
         app._jarvis_controls.motion_disabled.emit()
+    if mode not in ("light", "dark"):
+        mode = "system"
     app._jarvis_theme = mode
+    app._jarvis_controls.sync_title_bars()
     scheme = app.styleHints().colorScheme()
     dark = mode == "dark" or (
         mode == "system" and (scheme == Qt.ColorScheme.Dark or (

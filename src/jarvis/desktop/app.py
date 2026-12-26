@@ -7,6 +7,7 @@ import hashlib
 import ipaddress
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 from urllib.parse import urlsplit
@@ -89,7 +90,8 @@ def _installed_language(executable):
     return None
 
 
-def _run(server: str, check: bool, temporary: str = "", *, install_language=None) -> int:
+def _run(server: str, check: bool, temporary: str = "", *, install_language=None,
+         settings=False, chat="") -> int:
     from PySide6.QtCore import QSettings, QStandardPaths
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
@@ -108,6 +110,7 @@ def _run(server: str, check: bool, temporary: str = "", *, install_language=None
     app = QApplication(args)
     if temporary:
         app.setProperty("temporarySettings", temporary)
+        app.setProperty("initialChat", chat)
     app.setOrganizationName("Jarvis")
     app.setApplicationName("Jarvis")
     app.setApplicationDisplayName("Jarvis")
@@ -132,11 +135,11 @@ def _run(server: str, check: bool, temporary: str = "", *, install_language=None
             return 1
 
     with _gui_collection():
-        return _launch(app, server, check)
+        return _launch(app, server, check, settings=settings)
 
 
-def _launch(app, server, check):
-    from PySide6.QtCore import QSettings
+def _launch(app, server, check, *, settings=False):
+    from PySide6.QtCore import QSettings, QTimer
     from PySide6.QtWidgets import QMessageBox
 
     from .design import apply_theme
@@ -178,7 +181,9 @@ def _launch(app, server, check):
     app.aboutToQuit.connect(session.deleteLater)
     try:
         window.show()
-        session.start()
+        session.start(app.property("initialChat"))
+        if settings:
+            QTimer.singleShot(0, window, lambda: window.run("settings"))
         return app.exec()
     except BaseException:
         # aboutToQuit is not emitted if session startup fails.
@@ -189,14 +194,23 @@ def _launch(app, server, check):
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="Jarvis")
+    parser.add_argument("--server", type=_loopback, metavar="ADDRESS", help=tr("连接本机测试服务"))
     options = parser.add_mutually_exclusive_group()
-    options.add_argument("--server", type=_loopback, metavar="ADDRESS", help=tr("连接本机测试服务"))
+    options.add_argument("--chat", metavar="ID", help=argparse.SUPPRESS)
     options.add_argument("--check", action="store_true", help=tr("离线检查桌面组件"))
+    options.add_argument("--settings", action="store_true", help=tr("打开设置"))
     options.add_argument("--install-language", choices=tuple(LANGUAGES), help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    # An initial conversation is only available in the isolated loopback
+    # client. It never selects or marks a real user's conversation as read.
+    if args.chat is not None and (not args.server or not re.fullmatch(r"[0-9a-f]{32}", args.chat)):
+        parser.error("--server ADDRESS --chat ID")
+    if args.server and (args.check or args.install_language):
+        parser.error("--server ADDRESS [--settings | --chat ID]")
     if args.check:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
     if args.check or args.server:
         with tempfile.TemporaryDirectory(prefix="jarvis-check-") as temporary:
-            return _run(args.server or "http://127.0.0.1:1", args.check, temporary)
-    return _run("", False, install_language=args.install_language)
+            return _run(args.server or "http://127.0.0.1:1", args.check, temporary,
+                        settings=args.settings, chat=args.chat or "")
+    return _run("", False, install_language=args.install_language, settings=args.settings)
