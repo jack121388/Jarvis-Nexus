@@ -217,12 +217,21 @@ class Devices(_Connections):
             return
         remote = getattr(self.w, "remote", None)
         supported = getattr(remote, "sharing_supported", False)
-        self._sharing_rule.setVisible(supported)
-        self.sharing.setVisible(supported)
+        legacy = (not supported and self.s.online and self.s.data.get("device") in ("windows", "mac")
+                  and not self.s.data.get("desktopScope"))
+        self._sharing_rule.setVisible(supported or legacy)
+        self.sharing.setVisible(supported or legacy)
         if not supported:
             self._permission = None
             self._save_failed = False
             self.permissions.hide()
+            if legacy:
+                note = reason("unavailable") + " " + tr("请先核对服务器版本")
+                self.sharing.control.setChecked(False)
+                self.sharing.control.setEnabled(False)
+                self.sharing.control.setAccessibleDescription(note)
+                self.sharing.note.setStyleSheet("")
+                self.sharing.note.setText(note)
             return
         self.sharing.control.setChecked(remote.sharing_requested)
         self.sharing.control.setEnabled(remote.can_enable_sharing or remote.sharing_requested)
