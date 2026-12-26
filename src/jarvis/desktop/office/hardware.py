@@ -272,32 +272,49 @@ class _Surface(QRectF):
 
 
 def _nameplate(p, zone, box, active):
-    # Lay text out in screen pixels so fractional zoom stays legible.
-    font = p.font()
-    font.setFamilies(["Microsoft YaHei UI", "PingFang SC"])
-    font.setWeight(QFont.Weight.Bold)
-    font.setPixelSize(max(1, round(box.height() * .62)))
-    p.setFont(font)
-    metrics = QFontMetricsF(font)
     device = zone.device
     d = box.height() * .42
     light = QPoint(int(box.right() - d * 1.5), round(box.center().y() - 1))
+    radius = round(.72 * d)
     p.setPen(Qt.NoPen)
     if active:
         p.fillRect(QRectF(box.x() + 2, box.top() - 2, box.width() - 4, 2), QColor("#ffe598"))
     p.setRenderHint(QPainter.Antialiasing)
     p.setBrush(QColor("#181827"))
-    p.drawEllipse(light, round(.72 * d), round(.72 * d))
+    p.drawEllipse(light, radius, radius)
     p.setBrush(QColor("#57ef9e" if device.online else "#ff6866"))
     p.drawEllipse(light, round(.5 * d), round(.5 * d))
+    # Center the label between the grille and the actual rounded lamp rim.
+    # Neither the painted device nor its hit mask depends on the text width.
+    gap = max(1., box.height() * .18)
+    slot = box.translated(0, -1)
+    slot.setLeft(box.left() + 14 * box.height() / (_FLOOR - _LEDGE) + gap)
+    slot.setRight(light.x() - radius - gap)
+    if slot.isEmpty():
+        return
+    size = max(1, round(box.height() * .62))
+    small = max(1, round(size * .88))
+    font = p.font()
+    font.setFamilies(["Microsoft YaHei UI", "PingFang SC"])
+    font.setWeight(QFont.Weight.Bold)
     short = {"windows": "Win", "server": tr("服务器")}.get(device.key, device.name)
-    room = box.width() - 4.3 * d
-    for text in (f"{device.name} · {zone.count}", f"{short} · {zone.count}",
-                 f"{short} {zone.count}", short, short[:1]):
-        if metrics.horizontalAdvance(text) <= room:
-            p.setPen(QColor("#ffe598" if active else "#fcfaff"))
-            p.drawText(box.translated(0, -1), Qt.AlignCenter, text)
+    suffix = f" · {zone.count}"
+    for name, pixels in ((device.name, size), (device.name, small), (short, size), (short, small)):
+        font.setPixelSize(pixels)
+        metrics = QFontMetricsF(font, p.device())
+        text = name + suffix
+        if metrics.horizontalAdvance(text) <= slot.width():
             break
+    else:
+        room = slot.width() - metrics.horizontalAdvance(suffix)
+        name = metrics.elidedText(short, Qt.ElideRight, max(0., room))
+        text = name + suffix if name else str(zone.count)
+    p.save()
+    p.setClipRect(slot, Qt.IntersectClip)
+    p.setFont(font)
+    p.setPen(QColor("#ffe598" if active else "#fcfaff"))
+    p.drawText(slot, Qt.AlignCenter, text)
+    p.restore()
 
 
 def _draw(p, area, zone, kind, phase, center, unit, active):
