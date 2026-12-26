@@ -7,6 +7,9 @@ from ..i18n import tr
 from .model import Device, Snapshot, Worker
 
 
+_REPORT_X = 454
+
+
 @dataclass(frozen=True)
 class Zone:
     device: Device
@@ -99,7 +102,7 @@ def _layout(devices, workers, previous, busy):
     for worker in workers:
         groups[worker.device].append(worker)
     zones = []
-    desks = [Desk(360, 394, 1, 1, 454, "boss", 0, 0, "boss", busy)]
+    desks = [Desk(360, 394, 1, 1, _REPORT_X, "boss", 0, 0, "boss", busy)]
     for index, device in enumerate(devices):
         group = groups[device.key]
         width = 720 / len(devices)
@@ -264,6 +267,11 @@ def _pass_in_aisle(actors, dt):
     for p, _ in walkers:
         # A third walker between two others can stay in the middle.
         goal = towards_phones.get(p.key, 0.) - towards_desks.get(p.key, 0.)
+        # Bend the cross aisle toward the desks above the reporting spot.
+        # Both lanes follow the bend, so passing colleagues stay separated.
+        # Taper to zero before a chair or a visitor reaches its destination.
+        bend = max(0., min(1., (176 - abs(p.x - _REPORT_X)) / 64, 1 - abs(p.y - 318) / 36))
+        goal -= 12 * bend
         p.sidestep += max(-step, min(step, goal - p.sidestep))
 
 
@@ -511,7 +519,7 @@ class _Stage:
         if visit and visit.peer == "boss":
             place = plan.positions[person.key]
             if place == 0 and self._gap <= 0:
-                return ((454, 318), (454, 384)), "talk", .86
+                return ((_REPORT_X, 318), (_REPORT_X, 384)), "talk", .86
             # Only the front of a long line leaves their desks. There is no
             # cap on the number of reports retained behind these positions.
             slot = place if self._gap <= 0 else place + 1

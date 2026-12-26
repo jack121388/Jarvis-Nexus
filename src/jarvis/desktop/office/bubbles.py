@@ -272,6 +272,12 @@ class Bubbles:
                         self._fit_aisle(card, *lane)
                     if bounds.contains(card.box) and self._clear_of_staff(card):
                         return card
+                    if count == 2 and dense and card.rows == 2 and card.box.top() >= bounds.top():
+                        # Someone crossing directly above the speaker can
+                        # occupy the entire neck of a centred bubble. Keep
+                        # two lines on the free side, with the same tip.
+                        if self._beside_face(card, *lane):
+                            return card
             # Even with a head directly over the speaker there is often
             # room for the same short scrollable line as a passing walker.
             card = self._card(speech, 12, min(21 * 12, right - left), 1)
@@ -297,6 +303,13 @@ class Bubbles:
                             line.box.translated(right - line.box.right(), 0)), key=overlap)
             return min((card, line), key=lambda c: overlap(c.box))
         card = place(self._card(speech, pixels, min(21 * pixels, right - left), min(space, 4)), bottom)
+        if speech.moving and not speech.speaking:
+            # A passing greeting can yield for the few frames where two
+            # faces cross. Reports and conversations never use this path.
+            self._fit_aisle(card, left, right)
+            if self._clear_of_staff(card) and self._clear_tail(card):
+                return card
+            return card if self._beside_face(card, left, right) else None
         # Make a long update scroll within its own row before it obscures
         # the employee at the desk above. Keep its tip on the same head.
         extra = 28 if card.rows > 1 else 0
@@ -422,6 +435,26 @@ class Bubbles:
         box = card.box.adjusted(-margin, -margin, margin, 2)
         return any(key != card.speech.key and portrait.intersects(box)
                    for key, portrait in self._visitors.items())
+
+    def _clear_tail(self, card):
+        tail = card.tail()
+        return (not any(tail.intersects(face) for face in self._faces)
+                and not any(tail.intersects(face) for key, face in self._visitors.items()
+                            if key != card.speech.key))
+
+    def _beside_face(self, card, left, right):
+        """Try a short diagonal pointer before reducing a report to one line."""
+        box, anchor = card.box, card.tip.x()
+        original = box.left()
+        for gap in (22, 42):
+            for x in (anchor + gap, anchor - gap - box.width()):
+                if x < left or x + box.width() > right:
+                    continue
+                box.moveLeft(x)
+                if self._clear_of_staff(card) and self._clear_tail(card):
+                    return True
+        box.moveLeft(original)
+        return False
 
     def _clear_of_staff(self, card):
         if self._in_aisle(card):
