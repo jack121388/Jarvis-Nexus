@@ -427,11 +427,20 @@ class _Stage:
             # A follow-up may start and finish between two polls. Only a
             # start after the previous completion proves it is another job.
             job = self._finished.get(key)
-            if job and job.turn == worker.turn and worker.started <= job.updated:
-                self._result(actor, worker, job)
-                continue
-            if (worker.turn != snapshot.turn and worker.turn not in self._live_turns
+            same_job = job and job.turn == worker.turn and worker.started <= job.updated
+            if (not same_job and worker.turn != snapshot.turn and worker.turn not in self._live_turns
                     and not (actor and actor.worker.turn == worker.turn)):
+                continue
+            # A nickname can arrive with the result, or a resumed worker can
+            # finish under a new alias between polls. Keep the chair and visits.
+            if actor:
+                current = actor.worker
+                latest = job or current
+                if (worker.turn in (latest.turn, snapshot.turn) and worker.updated >= latest.updated
+                        and (worker.name != current.name or worker.assigned_name != current.assigned_name)):
+                    actor.worker = replace(current, name=worker.name, assigned_name=worker.assigned_name)
+            if same_job:
+                self._result(actor, worker, job)
                 continue
             self._finished[key] = _Completion(worker.turn, worker.updated, bool(worker.text))
             if not actor:

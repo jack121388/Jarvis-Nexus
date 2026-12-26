@@ -1,6 +1,5 @@
 """Paint a single conversation's live office behind the floating composer."""
 
-from html import escape
 from time import monotonic
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
@@ -307,7 +306,7 @@ class OfficeView(QWidget):
             if self._device_focus in keys:
                 self.setAccessibleDescription(self.device_popup.description(self._device_focus))
             if self._device_hover in keys:
-                self.setToolTip(escape(self.device_popup.description(self._device_hover)))
+                self.setToolTip(self.device_popup.description(self._device_hover))
         self.device_popup.refresh()
         phones = {key: (status_kind(self.s, key), status_text(self.s, key)) for key in PHONES}
         if phones != self._phones:
@@ -315,7 +314,7 @@ class OfficeView(QWidget):
             if self._phone_focus:
                 self.setAccessibleDescription(self._description("", "", self._phone_focus))
             if self._phone_hover:
-                self.setToolTip(escape(self._description("", "", self._phone_hover)))
+                self.setToolTip(self._description("", "", self._phone_hover))
             self.update()
         # An initial read or reconnect describes an existing group. Only
         # animate arrivals after that group has been seated at least once.
@@ -693,7 +692,7 @@ class OfficeView(QWidget):
         if self._focus:
             self.setAccessibleDescription(self._description(self._focus, "", ""))
         if self._hover:
-            self.setToolTip(escape(self._description(self._hover, "", "")))
+            self.setToolTip(self._description(self._hover, "", ""))
 
     def _description(self, key, device, phone):
         if phone:
@@ -705,7 +704,7 @@ class OfficeView(QWidget):
     def _highlight(self, key, device="", phone=""):
         if (key, device, phone) != (self._hover, self._device_hover, self._phone_hover):
             self._hover, self._device_hover, self._phone_hover = key, device, phone
-            self.setToolTip(escape(self._description(key, device, phone)))
+            self.setToolTip(self._description(key, device, phone))
             if not self.camera.dragging:
                 self.setCursor(Qt.PointingHandCursor if key or device or phone else Qt.ArrowCursor)
             self.update()
