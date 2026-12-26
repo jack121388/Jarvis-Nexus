@@ -6,17 +6,18 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QIODevice, QSaveFile, QSize, Qt, QTimer
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QHBoxLayout, QLabel, QMenu, QMessageBox, QSizePolicy,
+    QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QMenu, QMessageBox, QSizePolicy,
     QStackedLayout, QTabBar, QTabWidget, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
 
 from ..i18n import bind, labeled, tr
-from ..design import icon, tool
+from ..design import confirm_action, icon, tool
 from . import SearchField
 from .editor import Editor, _raw
+from .transfer import _destination
 
 
 _POSITION = re.compile(r":([1-9]\d{0,8})(?:[-–]([1-9]\d{0,8}))?$")
@@ -463,6 +464,7 @@ class Files(QWidget):
         self.w = w
         self._views = {}
         self._unclaimed = []
+        self.recovery_revision = 0
         self._prompt = None
         self.pane = None
         self._stack = QStackedLayout(self)
@@ -472,6 +474,7 @@ class Files(QWidget):
         self._empty.setProperty("muted", True)
         self._stack.addWidget(self._empty)
         w.s.projects_removed.connect(self._projects_removed)
+        w.s.changed.connect(self._protect_recovery)
 
     def has_edits(self, pid):
         pane = self._views.get(pid)
@@ -503,35 +506,94 @@ class Files(QWidget):
             pos = len(cursor.selectedText())
             text = text[:pos] + pending + text[pos:]
         self._unclaimed.append((label, text))
+        self.recovery_revision += 1
         QTimer.singleShot(0, self, self._recover)
 
-    def _recover(self):
-        if not self._unclaimed or self._prompt or getattr(self.w, "_locked", False):
-            return
-        label, text = self._unclaimed[0]
+    def recovery_locked(self):
+        return getattr(self.w, "_locked", False) or getattr(self.w.s, "authorization_lost", False)
+
+    def _protect_recovery(self):
+        # Dismiss the preview before the window covers existing dialogs.
+        if self._prompt and self.recovery_locked() and self._prompt.isVisible():
+            self._prompt.reject()
+
+    def _save_recovery(self, text):
+        name, _ = QFileDialog.getSaveFileName(self.w, tr("另存为文本…"), "Jarvis-Recovery.txt")
+        if not name or self.recovery_locked():
+            return False
+        try:
+            original = _destination(name)
+            data = text.encode("utf-8")
+            output = QSaveFile(name)
+            output.setDirectWriteFallback(False)
+            if output.open(QIODevice.OpenModeFlag.WriteOnly):
+                if output.write(data) != len(data) or _destination(name) != original or self.recovery_locked():
+                    output.cancelWriting()
+                elif output.commit():
+                    self.w.notify(tr("文件已保存"))
+                    return True
+        except (OSError, ValueError, MemoryError, OverflowError):
+            pass
+        self.w.notify(tr("未能安全写入，请检查目标位置和磁盘空间"))
+        return False
+
+    def _recover(self, *, exiting=False):
+        if not self._unclaimed or self._prompt or self.recovery_locked() or getattr(self.w, "_closed", False):
+            return False
+        if not exiting and getattr(getattr(self.w, "local_drafts", None), "closing", False):
+            return False
+        # Keep a fixed batch while another project may disappear in a nested file picker.
+        count = len(self._unclaimed)
+        text = self._unclaimed[0][1] if count == 1 else "\n\n".join(
+            f"===== {index} / {count} · {label} =====\n{body}"
+            for index, (label, body) in enumerate(self._unclaimed, 1))
         box = self._prompt = QMessageBox(self.w)
         bind(box, 'windowTitle', "项目已删除")
         box.setTextFormat(Qt.TextFormat.PlainText)
-        box.setText(tr("{}\n原项目已删除。这份未保存的内容仅保留在本机，退出前请复制。", label))
+        box.setText(tr("原项目已删除，{} 份修改尚未保存。可将全部内容另存为一个文本文件。", count))
+        if count == 1:
+            box.setInformativeText(self._unclaimed[0][0])
         box.setDetailedText(text)
-        copy = box.addButton(tr("复制并关闭"), QMessageBox.ButtonRole.AcceptRole)
-        discard = box.addButton(tr("放弃修改"), QMessageBox.ButtonRole.DestructiveRole)
-        later = box.addButton(tr("稍后处理"), QMessageBox.ButtonRole.RejectRole)
+        save = box.addButton(tr("另存为文本…"), QMessageBox.ButtonRole.AcceptRole)
+        copy = box.addButton(tr("复制全部") if count > 1 else tr("复制"), QMessageBox.ButtonRole.ActionRole)
+        discard = box.addButton(tr("放弃并退出") if exiting else tr("放弃修改"), QMessageBox.ButtonRole.DestructiveRole)
+        later = box.addButton(tr("取消") if exiting else tr("稍后处理"), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(later)
         box.setEscapeButton(later)
 
         def finish():
-            choice = box.clickedButton()
-            self._prompt = None
-            box.deleteLater()
-            if choice in (copy, discard):
-                if choice is copy:
+            try:
+                if self.recovery_locked() or getattr(self.w, "_closed", False):
+                    return False
+                choice = box.clickedButton()
+                if choice is copy:  # A clipboard write is not a durable save.
                     QApplication.clipboard().setText(text)
-                self._unclaimed.pop(0)
-                QTimer.singleShot(0, self, self._recover)
+                    self.w.notify(tr("已复制"))
+                    return False
+                if choice is discard:
+                    if exiting:
+                        # A later Git or answer prompt may still cancel the entire quit.
+                        return len(self._unclaimed) == count
+                    confirmed = confirm_action(self.w, tr("放弃修改"),
+                                               tr("放弃这 {} 份未保存的修改？此操作无法撤销。", count), tr("放弃修改"))
+                    if not confirmed or self.recovery_locked():
+                        return False
+                elif choice is not save or not self._save_recovery(text):
+                    return False
+                del self._unclaimed[:count]
+                if self._unclaimed:
+                    QTimer.singleShot(0, self, self._recover)
+                return not self._unclaimed
+            finally:
+                self._prompt = None
+                box.deleteLater()
 
+        if exiting:
+            box.exec()
+            return finish()
         box.finished.connect(finish)
         box.open()
+        return False
 
     def refresh(self):
         pid = self.w.s.pid
@@ -580,9 +642,28 @@ class Files(QWidget):
         self.activate(None, "search")
         return bool(self.pane)
 
-    def can_close(self):
-        if self._unclaimed:
-            self._recover()
+    def can_close(self, *, locked_comments=0):
+        if self._prompt:
             return False
-        closed = all(doc.can_close() for pane in list(self._views.values()) for doc in list(pane.docs.values()))
-        return closed and not self._unclaimed
+        revision = self.recovery_revision
+        if self.recovery_locked():
+            # Do not open editor prompts containing project names or paths while locked.
+            if any(doc._saving for pane in self._views.values() for doc in pane.docs.values()):
+                self.w.notify(tr("正在保存，请稍候"))
+                return False
+            count = len(self._unclaimed) + locked_comments
+            count += sum(1 for pane in self._views.values() for _ in pane.edits())
+            if not count:
+                return True
+            # Grant permission for this quit attempt only. Keep the queue until window destruction.
+            return (confirm_action(self.w, tr("退出 Jarvis"),
+                                   tr("工作区已锁定，无法查看或另存 {} 份未保存的修改。放弃这些修改并退出？", count),
+                                   tr("放弃并退出"))
+                    and self.recovery_locked() and self.recovery_revision == revision)
+        if self._unclaimed and not self._recover(exiting=True):
+            return False
+        for pane in list(self._views.values()):
+            for doc in list(pane.docs.values()):
+                if self.recovery_locked() or self.recovery_revision != revision or not doc.can_close():
+                    return False
+        return not self.recovery_locked() and self.recovery_revision == revision

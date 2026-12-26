@@ -356,6 +356,7 @@ class LocalDrafts:
             # Keep the existing explicit discard option for a blocked draft.
             edits = str(error), w.compose.input.document().revision()
         return (self.scope, self._identity(), w.s.navigation, self.snapshot, self.answers.revision,
+                getattr(getattr(w.workspace, "files", None), "recovery_revision", 0),
                 bool(self._pending()), edits, git.snapshot, git.changed_drafts(), frozenset(git.uncertain))
 
     def _settle_preedit(self):

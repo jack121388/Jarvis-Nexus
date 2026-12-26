@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 from ..i18n import bind, tr
 from ..design import icon, tool
 from .files import Files
-from .review import Review
+from .review import Review, _has_comment
 from .tasks import Tasks
 
 
@@ -216,4 +216,8 @@ class Workspace(QWidget):
         return self.isVisible() and self.mode == "files" and self.files.save_current()
 
     def can_close(self):
+        if self.files.recovery_locked():
+            # One count-only prompt also covers comments still attached to a live project.
+            comments = sum(_has_comment(view) for view, _ in self.review._documents.values())
+            return self.files.can_close(locked_comments=comments)
         return self.files.can_close() and self.review.can_close()
