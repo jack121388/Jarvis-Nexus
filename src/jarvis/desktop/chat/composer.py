@@ -1830,10 +1830,10 @@ class Composer(QWidget):
         c = self.s.chat()
         uncertain = self.delivery.uncertain
         picking = self._picking()
-        needs_login = not picking and self._signed_out()
+        account_issue = "" if picking else self.delivery.account_issue
         # A local suggestion can be accepted even on an empty draft. While
         # loading, neither a click nor Return may send the underlying draft.
-        ready = self._send_ready and not needs_login
+        ready = self._send_ready and not account_issue
         if picking:
             ready = (not self.input.composing and not self.input.isReadOnly() and not self.s.loading
                      and not self._archived() and (not self.suggestions.isHidden() or bool(self._lookup_issue)))
@@ -1845,8 +1845,8 @@ class Composer(QWidget):
             label = lookup
         elif picking:
             label = tr("选中当前建议")
-        elif needs_login:
-            label = tr("请先在设置中登录 Codex")
+        elif account_issue:
+            label = account_issue
         else:
             label = {"queue": tr("加入队列"), "steer": tr("立即引导")}.get(self._mode(), tr("发送"))
         glyph = "refresh" if self._lookup_issue else "check" if picking and not lookup else "send"
@@ -1984,8 +1984,8 @@ class Composer(QWidget):
                 self._accept()
             return False
         if not self.send_button.isEnabled():
-            if self._send_ready and self._signed_out():
-                self.w.notify(tr("请先在设置中登录 Codex"))
+            if self._send_ready and (issue := self.delivery.account_issue):
+                self.w.notify(issue)
             return False
         mode = self._mode()
         if alternate and self._running() and not self.s.data.get("question"):

@@ -502,6 +502,13 @@ class SetupDialog(QDialog):
         self.next_button.setEnabled(False)
 
         def failed(message):
+            # Only resume a saved workspace after /connect verified this device.
+            # Session obtains fresh credentials and retries the profile separately.
+            if (self._restoring and self._consent == self.base and getattr(message, "status", None) == 503
+                    and message == tr("暂时无法确认 Codex 登录状态，请稍后重新检查。")):
+                self._ready = True
+                self.accept()
+                return
             bind(self.account, 'text', "暂时无法确认登录状态")
             self._message(message, True)
             self.next_button.setEnabled(True)

@@ -123,6 +123,21 @@ class Delivery:
         return (self.session.online and not self.session.loading and not self.session.switching_editor
                 and not self.session.chat().get("archived"))
 
+    @property
+    def account_issue(self):
+        """Require one confirmed login before sending, including after a degraded startup."""
+        s = self.session
+        account = s.profile.get("account")
+        logged_in = account.get("loggedIn") if isinstance(account, dict) else None
+        # A failed background refresh preserves the last confirmed profile.
+        if not s.online or logged_in is True:
+            return ""
+        if getattr(s, "profile_unavailable", False):
+            return tr("暂时无法确认登录状态，请稍后重试")
+        if logged_in is False:
+            return tr("请先在设置中登录 Codex")
+        return tr("正在检查 Codex 登录状态…")
+
     def opening(self, key):
         """Keep the same editable document across this one confirmed navigation."""
         if self._opening is None:
@@ -246,10 +261,8 @@ class Delivery:
             raise ValueError(tr("对话已变更，请重新选择"))
         if chat.get("stopping") or chat.get("saving") or (chat.get("compact") or {}).get("state") == "running":
             raise ValueError(tr("请等当前操作完成后再发送"))
-        if (s.profile.get("account") or {}).get("loggedIn") is False:
-            if getattr(s, "profile_unavailable", False):
-                raise ValueError(tr("暂时无法确认登录状态，请稍后重试"))
-            raise ValueError(tr("请先在设置中登录 Codex"))
+        if issue := self.account_issue:
+            raise ValueError(issue)
         running = chat.get("status") == "running"
         if mode is None:
             mode = "queue" if running else "send"
