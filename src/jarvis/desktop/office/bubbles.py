@@ -236,10 +236,11 @@ class Bubbles:
 
     def _employee(self, speech, bounds, left, right):
         w, head = bounds.width(), speech.head
+        lane = left, right
         if speech.reporting:
-            # Leave room to the left for the answer and to the right for
-            # the first person waiting. The tip stays over the speaker.
-            half = _clamp(w * .11, 68, 136)
+            # Allow a short recommendation to fit on two lines. The lane
+            # limits still apply if the next person stands near the text.
+            half = _clamp(w * .13, 68, 136)
             left, right = max(left, head.x() - half), min(right, head.x() + half)
         compact = bounds.height() < 190
         pixels = 14 if compact or w < 610 else 15 if w < 870 else 16
@@ -267,6 +268,8 @@ class Bubbles:
                         # Reduce padding before taking away a line of text.
                         card.box.setHeight(card.line * card.rows + 4)
                     place(card, min(head.y() - 5 if dense else bottom, self._phone_top))
+                    if card.rows > 1:
+                        self._fit_aisle(card, *lane)
                     if bounds.contains(card.box) and self._clear_of_staff(card):
                         return card
             # Even with a head directly over the speaker there is often
@@ -407,6 +410,8 @@ class Bubbles:
                 card.tip = QPointF(head.x(), head.y() - 2.5)
                 x = _clamp(head.x() - card.box.width() / 2, area.left(), upper_right - card.box.width())
                 card.box.moveBottomLeft(QPointF(x, above))
+                if card.rows > 1:
+                    self._fit_aisle(card, area.left(), upper_right)
                 if area.contains(card.box) and self._clear_of_staff(card, employees, move_staff, phones):
                     return card
             for side, space in sides:
@@ -444,10 +449,34 @@ class Bubbles:
                     return card
         return None
 
-    def _in_aisle(self, card):
+    def _aisle_margin(self, card):
         # A little extra clearance before expanding keeps the card steady
         # as the edge of a walking portrait bobs past an available line.
-        margin = 10 if card.box.height() > self._limited_height.get(card.speech.key, float("inf")) else 3
+        return 10 if card.box.height() > self._limited_height.get(card.speech.key, float("inf")) else 3
+
+    def _fit_aisle(self, card, left, right):
+        """Slide the paper beside the queue before giving up a line."""
+        box, anchor = card.box, card.tip.x()
+        margin = self._aisle_margin(card)
+        # Leave the tail anchored to the same head. A card already tucked
+        # to one side of the desk must not slide past the other speaker.
+        left = max(left, anchor + 18 - box.width(), box.left() - 64)
+        right = min(right, anchor - 18 + box.width(), box.right() + 64)
+        for key, face in self._visitors.items():
+            if (key == card.speech.key or face.bottom() <= box.top() - margin
+                    or face.top() >= box.bottom() + 2):
+                continue
+            if face.right() <= anchor:
+                left = max(left, ceil(face.right() + margin))
+            elif face.left() >= anchor:
+                right = min(right, floor(face.left() - margin))
+            else:
+                return
+        if right - left >= box.width():
+            box.moveLeft(_clamp(box.left(), left, right - box.width()))
+
+    def _in_aisle(self, card):
+        margin = self._aisle_margin(card)
         box = card.box.adjusted(-margin, -margin, margin, 2)
         return any(key != card.speech.key and portrait.intersects(box)
                    for key, portrait in self._visitors.items())
