@@ -54,7 +54,17 @@ For an unknown SSH host, click **Copy verification command** and run it in the s
 
 If prompted to sign in, enable device code login under **Open security settings** if needed. Click **Sign in with ChatGPT** to open Chrome automatically. To return, click **Reopen authorization**. Enter the code only on the [OpenAI device authorization page](https://auth.openai.com/codex/device). Click **Open Jarvis** and check that **Server** shows a green dot.
 
-**Optional remote work** — A green computer indicator means it is online on the private network. To let the server work with local files, authorize SSH on each target computer separately. From the server account, verify that `sftp jarvis-w` (Windows) or `sftp jarvis-m` (Mac) opens the intended account using your SSH configuration.
+**Remote desktop (optional)** — Open Jarvis on both computers. Click the other device in Office or the chat header, select **Remote desktop**, then **View only** or **Remote control**. Accept on the other computer. On Mac, allow screen recording and, for control, Accessibility. Run Jarvis as a standard user on Windows.
+
+To enable **Server → Remote desktop**, run this once on Ubuntu as the Jarvis service user. Only enable it for trusted computers. The separate desktop can access this account’s files. Save your work before disconnecting.
+
+```sh
+sudo apt-get update &&
+sudo apt-get install -y --no-install-recommends xvfb xauth openbox pcmanfm xterm dbus-daemon python3-pil python3-xlib python3-tk fonts-noto-cjk &&
+install -m 600 /dev/null "$HOME/.config/jarvis/linux-desktop.enabled"
+```
+
+Keep the home, `~/.config` and `~/.config/jarvis` directories owned by this user and writable only by them. Delete `linux-desktop.enabled` to revoke access. To let Codex manage computer files separately, configure SSH on each computer and verify `sftp jarvis-w` or `sftp jarvis-m` from the server.
 
 > Both desktop installers include the [Linux server](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Server-Linux.tar.gz). Skip the [optional network guard](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Network-Linux.tar.gz) unless the server already has a separate Mihomo configuration.
 
@@ -101,7 +111,17 @@ If prompted to sign in, enable device code login under **Open security settings*
 
 如需登录且尚未启用设备码登录，先点「打开安全设置」开启。点「使用 ChatGPT 登录」，Chrome 会自动打开。需要时可点「重新打开授权页」。只在 [OpenAI 设备授权页](https://auth.openai.com/codex/device) 输入设备码。点「进入 Jarvis」，确认「服务器」旁显示绿点。
 
-**远程操作（可选）**　电脑的绿点表示私网在线。要让服务器操作电脑上的本地文件，需在每台目标电脑单独授权 SSH。配置好 SSH 别名后，用服务器运行 Jarvis 的账户执行 `sftp jarvis-w`（Windows）或 `sftp jarvis-m`（Mac），确认连接到了预期账户。
+**远程桌面（可选）**　两台电脑都打开 Jarvis。在办公室或对话顶栏点击另一台设备，选「远程桌面」，再选「仅查看」或「远程控制」，在对方电脑确认。Mac 需允许录屏，控制时还需开启辅助功能。Windows 用普通用户权限启动 Jarvis。
+
+如需启用「服务器 → 远程桌面」，用运行 Jarvis 的普通用户在 Ubuntu 执行一次下方命令。请只登记受信任的电脑。独立桌面能访问该账户的文件，断开前请先保存工作。
+
+```sh
+sudo apt-get update &&
+sudo apt-get install -y --no-install-recommends xvfb xauth openbox pcmanfm xterm dbus-daemon python3-pil python3-xlib python3-tk fonts-noto-cjk &&
+install -m 600 /dev/null "$HOME/.config/jarvis/linux-desktop.enabled"
+```
+
+主目录、`~/.config` 和 `~/.config/jarvis` 需归该用户所有，且仅限本人写入。删除 `linux-desktop.enabled` 可撤销访问。如需让 Codex 单独管理电脑文件，请在目标电脑授权 SSH，并从服务器验证 `sftp jarvis-w` 或 `sftp jarvis-m`。
 
 > 桌面安装包已内置 [Linux 服务端](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Server-Linux.tar.gz)。[网络守护包](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Network-Linux.tar.gz)仅供已单独配置 Mihomo 的服务器选用，首次部署可跳过。
 
