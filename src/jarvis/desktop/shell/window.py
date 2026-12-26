@@ -1223,14 +1223,24 @@ class Window(QMainWindow):
             return False
 
         held = owners.get(physical) or owners.get(logical)
-        if (not held and not physical and target is QApplication.focusWidget()
-                and 32 <= event.key() < Qt.Key_Escape):
-            # Without native codes a Shift release can change the Qt key.
-            # Infer a single match only at the focused widget. A release
-            # propagated to its parents must not clear a second held key.
-            keys = [v for k, v in owners.items() if 32 <= -k < Qt.Key_Escape and not v[2]]
-            if len(keys) == 1 and keys[0][1] != shifted:
-                held = keys[0]
+        if not held and not physical and 32 <= event.key() < Qt.Key_Escape:
+            # A popup can receive keys while focus stays in the old editor.
+            # Only infer a release at the first receiver, never its parents.
+            focus = QApplication.focusWidget()
+            popup = QApplication.activePopupWidget()
+            if popup and (not focus or focus.window() is not popup):
+                focus = popup
+            if target is focus:
+                # Releasing Shift can change the reported symbol. A repeat is
+                # safe here if any matching key came from this window.
+                candidates = [v for k, v in owners.items() if 32 <= -k < Qt.Key_Escape and v[1] != shifted]
+                if len(candidates) == 1 and (event.isAutoRepeat() or not candidates[0][2]):
+                    held = candidates[0]
+                    # Qt can probe a shortcut without sending the key.
+                    if event.isAutoRepeat() and kind == QEvent.KeyPress:
+                        owners[logical] = held
+                elif event.isAutoRepeat():
+                    return bool(candidates) and all(v[0]() is not target.window() for v in candidates)
         if event.isAutoRepeat():
             return held is not None and held[0]() is not target.window()
         if held:
