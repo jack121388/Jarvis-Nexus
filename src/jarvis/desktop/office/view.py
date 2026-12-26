@@ -97,6 +97,8 @@ def _tags(painter, area, projection, people, selected, hits, obstacles=(), items
         y = min(area.bottom() - height - 2, cy)
         tone = "#ffd575" if boss else _ACCENTS[(person.style - 1) % len(_ACCENTS)]
         limit = min(area.width() - size * 3, 390 if full else 156 * person.scale)
+        label_size, measure = size, metrics
+        padding = size * (3 if boss else 2.1)
         left, right = area.left() + 1, area.right() - 1
         if person.reporting:
             # Fit long names into the space between the boss and phone.
@@ -107,9 +109,22 @@ def _tags(painter, area, projection, people, selected, hits, obstacles=(), items
                         left = max(left, rect.right() + 3)
                     elif rect.left() > cx:
                         right = min(right, rect.left() - 3)
-            limit = min(limit, max(28, right - left - 2.1 * size))
-        label = metrics.elidedText(person.name, Qt.ElideRight, int(limit)) if full or not dense else ""
-        width = metrics.horizontalAdvance(label) + size * (3 if boss else 2.1)
+            # Fit a whole short name between the desk and phone before
+            # abbreviating it. Keep the same hit height as staff at desks.
+            gap = right - left
+            if metrics.horizontalAdvance(person.name) + padding > gap:
+                font = painter.font()
+                for label_size in range(size, 10, -1):
+                    font.setPixelSize(label_size)
+                    measure = QFontMetrics(font)
+                    padding = 1.9 * label_size
+                    if measure.horizontalAdvance(person.name) + padding <= gap:
+                        break
+            limit = min(limit, max(0, gap - padding))
+        # Role names often share a prefix and end in a distinguishing ID.
+        elide = Qt.ElideRight if boss else Qt.ElideMiddle
+        label = measure.elidedText(person.name, elide, int(limit)) if full or not dense else ""
+        width = measure.horizontalAdvance(label) + padding
         x = max(left, min(cx - width / 2, right - width))
         box = None
         if label:
@@ -127,21 +142,22 @@ def _tags(painter, area, projection, people, selected, hits, obstacles=(), items
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(tone))
         center = box.center().y()
-        left = box.left() + size * .65
+        left = box.left() + label_size * .65
         if boss and label:
             painter.drawPolygon(QPolygonF([QPointF(left + u * size, center + v * size)
                                            for u, v in ((0, -.28), (.29, -.04), (.5, -.42),
                                                         (.72, -.04), (1, -.28), (.86, .34), (.14, .34))]))
         else:
-            dot = QPointF(left + size * .25, center) if label else box.center()
-            r = size * .25 if label else 2.5
+            dot = QPointF(left + label_size * .25, center) if label else box.center()
+            r = label_size * .25 if label else 2.5
             painter.drawEllipse(dot, r, r)
         if label:
             painter.setPen(QColor("#fff0b0" if boss else "#fffdf6"))
-            if box.height() < height:
-                _font(painter, 11)
-            painter.drawText(box.adjusted(size * (1.35 if boss else .8), 0, 0, 0), Qt.AlignCenter, label)
-            if box.height() < height:
+            pixels = 11 if box.height() < height else label_size
+            if pixels != size:
+                _font(painter, pixels)
+            painter.drawText(box.adjusted(label_size * (1.35 if boss else .8), 0, 0, 0), Qt.AlignCenter, label)
+            if pixels != size:
                 _font(painter, size)
 
 
