@@ -26,6 +26,8 @@ _MD = QTextDocument.MarkdownFeature
 _PROP = QTextFormat.Property
 _ANCHOR = re.compile(r"(?:#L(\d+)(?:-L?(\d+))?|:(\d+)(?::\d+)?)$", re.I)
 _ITEM = r"(?:[*+-]|[0-9]{1,9}[.)])(?=[ \t])"
+_LIST_LINE = re.compile(rf"^[ \t>]*{_ITEM}", re.M)
+_HARD_BREAK = re.compile(r"(?:(?<! ) {2,}|(?<!\\)\\)(?=\r?\n)")
 _FENCE = re.compile(rf"^((?:[ \t]*(?:>|{_ITEM}))*[ \t]*)(`{{3,}}|~{{3,}})(.*)$")
 _QUOTE = re.compile(r"[ \t]*>[ \t]?")
 _COMPACT_CELL = re.compile(r"[0-9]{1,8}[年月日%]?")
@@ -67,10 +69,76 @@ def _image_fragments(doc, text):
         block = block.next()
 
 
-def _markdown(doc, text):
+def _list_runs(doc):
+    """Collect consecutive blocks in the same native list, excluding code and tables."""
+    runs = []
+    block = doc.begin()
+    previous = None
+    while block.isValid():
+        group = block.textList()
+        if (group and not block.blockFormat().hasProperty(_PROP.BlockCodeLanguage)
+                and not QTextCursor(block).currentTable()):
+            if group != previous:
+                runs.append([])
+            runs[-1].append(block)
+            previous = group
+        else:
+            previous = None
+        block = block.next()
+    return runs
+
+
+def _join_list_lines(doc, text):
+    # Qt can turn a Markdown hard break into a second numbered paragraph.
+    # Let the same parser identify the item boundaries with soft breaks.
+    # Only replace extra separators when all visible text is identical.
+    if not _HARD_BREAK.search(text) or not _LIST_LINE.search(text):
+        return
+    runs = _list_runs(doc)
+    if not any(len(run) > 1 for run in runs):
+        return
+    probe = _TextDocument()
+    probe.setUndoRedoEnabled(False)
+    probe.setLayoutEnabled(False)
+    probe.setMarkdown(_HARD_BREAK.sub("", text), _MD.MarkdownDialectGitHub | _MD.MarkdownNoHTML)
+    soft = _list_runs(probe)
+    if len(soft) != len(runs):
+        return
+
+    def boundaries(run):
+        offset, positions, words = 0, {}, []
+        for block in run:
+            line = block.text().strip()
+            positions[offset] = block.position()
+            words.append(line)
+            offset += len(line) + 1
+        return " ".join(words), positions
+
+    joins = []
+    for raw, expected in zip(runs, soft):
+        if len(raw) <= len(expected):
+            continue
+        actual, positions = boundaries(raw)
+        reference, keep = boundaries(expected)
+        if actual == reference and keep.keys() <= positions.keys():
+            joins.extend(pos for key, pos in positions.items() if key not in keep)
+    if joins:
+        cursor = QTextCursor(doc)
+        cursor.beginEditBlock()
+        for pos in reversed(joins):
+            cursor.setPosition(pos - 1)
+            cursor.setPosition(pos, QTextCursor.MoveMode.KeepAnchor)
+            cursor.insertText("\u2028", QTextCharFormat())
+        cursor.endEditBlock()
+
+
+def _markdown(doc, text, *, format_lists=False):
     # Batch replacements so image-heavy messages need only one layout update.
     images = [(frag.position(), frag.length(), fmt.stringProperty(_PROP.ImageAltText))
               for frag, fmt in _image_fragments(doc, text)]
+    if format_lists:
+        # Line and paragraph separators both occupy one UTF-16 unit.
+        _join_list_lines(doc, text)
     if not images:
         return
     cur = QTextCursor(doc)
@@ -134,7 +202,7 @@ def read_only_fragment(text):
     doc = _TextDocument()
     doc.setUndoRedoEnabled(False)
     doc.setLayoutEnabled(False)
-    _markdown(doc, text)
+    _markdown(doc, text, format_lists=True)
     if doc.isEmpty():
         return QTextDocumentFragment.fromPlainText(text)
     # Keep emphasis, lists and code. A detail panel cannot open even a link
@@ -668,7 +736,7 @@ class MessageText(QTextEdit):
 
     def _render(self, doc, text):
         self._image_cache = None
-        _markdown(doc, text)
+        _markdown(doc, text, format_lists=True)
         changes = QTextCursor(doc)
         changes.beginEditBlock()
         try:
