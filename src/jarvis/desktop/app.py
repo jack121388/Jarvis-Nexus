@@ -110,7 +110,6 @@ def _run(server: str, check: bool, temporary: str = "", *, install_language=None
     app = QApplication(args)
     if temporary:
         app.setProperty("temporarySettings", temporary)
-        app.setProperty("initialChat", chat)
     app.setOrganizationName("Jarvis")
     app.setApplicationName("Jarvis")
     app.setApplicationDisplayName("Jarvis")
@@ -135,10 +134,10 @@ def _run(server: str, check: bool, temporary: str = "", *, install_language=None
             return 1
 
     with _gui_collection():
-        return _launch(app, server, check, settings=settings)
+        return _launch(app, server, check, settings=settings, chat=chat)
 
 
-def _launch(app, server, check, *, settings=False):
+def _launch(app, server, check, *, settings=False, chat=""):
     from PySide6.QtCore import QSettings, QTimer
     from PySide6.QtWidgets import QMessageBox
 
@@ -156,6 +155,8 @@ def _launch(app, server, check, *, settings=False):
         if not server:
             return 0
         if server != previous:
+            # A conversation belongs to the paired workspace that launched us.
+            chat = ""
             try:
                 save_server(server)
             except (OSError, ValueError):
@@ -181,7 +182,7 @@ def _launch(app, server, check, *, settings=False):
     app.aboutToQuit.connect(session.deleteLater)
     try:
         window.show()
-        session.start(app.property("initialChat"))
+        session.start(chat)
         if settings:
             QTimer.singleShot(0, window, lambda: window.run("settings"))
         return app.exec()
@@ -193,16 +194,19 @@ def _launch(app, server, check, *, settings=False):
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="Jarvis")
+    parser = argparse.ArgumentParser(prog="Jarvis", allow_abbrev=False)
     parser.add_argument("--server", type=_loopback, metavar="ADDRESS", help=tr("连接本机测试服务"))
     options = parser.add_mutually_exclusive_group()
+    options.add_argument("--resume", metavar="CHAT_ID", help=tr("对话"))
     options.add_argument("--chat", metavar="ID", help=argparse.SUPPRESS)
     options.add_argument("--check", action="store_true", help=tr("离线检查桌面组件"))
     options.add_argument("--settings", action="store_true", help=tr("打开设置"))
     options.add_argument("--install-language", choices=tuple(LANGUAGES), help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    # An initial conversation is only available in the isolated loopback
-    # client. It never selects or marks a real user's conversation as read.
+    # A real conversation always uses normal pairing and startup. The isolated
+    # client has its own mutually exclusive option and cannot target a peer.
+    if args.resume is not None and (args.server or not re.fullmatch(r"[0-9a-f]{32}", args.resume)):
+        parser.error("--resume CHAT_ID")
     if args.chat is not None and (not args.server or not re.fullmatch(r"[0-9a-f]{32}", args.chat)):
         parser.error("--server ADDRESS --chat ID")
     if args.server and (args.check or args.install_language):
@@ -213,4 +217,5 @@ def main(argv=None) -> int:
         with tempfile.TemporaryDirectory(prefix="jarvis-check-") as temporary:
             return _run(args.server or "http://127.0.0.1:1", args.check, temporary,
                         settings=args.settings, chat=args.chat or "")
-    return _run("", False, install_language=args.install_language, settings=args.settings)
+    return _run("", False, install_language=args.install_language, settings=args.settings,
+                chat=args.resume or "")
