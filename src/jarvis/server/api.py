@@ -507,7 +507,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/connect":
                 # Device enrollment can be checked before opening the user's workspace.
                 require(self.path == path)
-                return self.respond({"device": device, "api": API_VERSION})
+                return self.respond({"device": device, "api": API_VERSION,
+                                     "desktopScope": gate.desktop_scope(device)})
             if path == "/api/personalization":
                 require(self.path == path)
                 return self.respond(store.personalization())
@@ -526,6 +527,7 @@ class Handler(BaseHTTPRequestHandler):
                 data = store.snapshot(q.get("chat", [None])[0], after=q.get("after", [None])[0], **options)
                 return self.respond(dict(**data, token=gate.token(device), device=device, online=gate.online(),
                                          remoteDesktop=1 if device in ("mac", "windows") else 0,
+                                         desktopScope=gate.desktop_scope(device),
                                          channels=self.server.channels.status()), build=True)
             if path == "/api/change-receipt":
                 receipt = re.fullmatch(r"/api/change-receipt\?id=([0-9a-f]{32})", self.path)

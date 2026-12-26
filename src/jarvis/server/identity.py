@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import secrets
@@ -140,6 +141,23 @@ class Gate:
         if device_id not in self._tokens:
             raise PermissionError
         return self._tokens[device_id]
+
+    def desktop_scope(self, device_id: str) -> str:
+        """A non-secret name for this device's approved management group.
+
+        A new registration under the same owner can be added after setup.
+        A different owner, a different local node or another server requires
+        its own local grant. The name is never accepted as authentication.
+        """
+        if self._dev:
+            return ""
+        local = next((p for p in self._peers.values() if p.id == device_id), None)
+        if local is None:
+            return ""
+        other_owners = sorted((p.id, p.node, p.user) for p in self._peers.values()
+                              if p.user != local.user)
+        group = ["Jarvis Desktop 1", self._host, local.id, local.node, local.user, other_owners]
+        return hashlib.sha256(json.dumps(group, separators=(",", ":")).encode()).hexdigest()
 
     def authorize(self, ip: str, headers: HTTPMessage, *, write: bool = False) -> str:
         if _one(headers, "Host") != self._host:

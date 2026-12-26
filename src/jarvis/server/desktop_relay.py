@@ -243,7 +243,9 @@ class DesktopHub:
             return {"linux": desktop_linux.status(), "active": active}
         with self.changed:
             if req.get("action") in ("check", "decline"):
-                require(len(req) == 2)
+                require(set(req) == {"action", "id"} or
+                        (req["action"] == "decline" and set(req) == {"action", "id", "reason"}
+                         and req["reason"] in ("locked", "screen", "permission", "unready", "declined")))
                 validate_request_id(req.get("id"))
                 current = bool(self._pending(device) and self.call.id == req["id"])
                 if req["action"] == "check":
@@ -251,7 +253,7 @@ class DesktopHub:
                         self.call.reoffer_at = time.monotonic() + _OFFER_LEASE
                     return {"pending": current}
                 if current:
-                    self.call.finish("declined")
+                    self.call.finish(req.get("reason", "declined"))
                     self.changed.notify_all()
                 return {}
             require(req == {"action": "listen"})
@@ -291,9 +293,19 @@ class DesktopHub:
                 and handler.headers.get_all("Connection", []) == ["Upgrade"]
                 and handler.headers.get_all("Upgrade", []) == ["Jarvis-Desktop/1"])
         ip = handler.client_address[0]
+        # A standing grant is local to one approved device registration. Check
+        # it against the current gate, including when enrollment changed while
+        # an old HTTP listener was waiting. Old interactive hosts omit scope.
+        scope = None
+        if "scope" in req:
+            require(req.get("role") == "host" and isinstance(req["scope"], str) and len(req["scope"]) == 64)
+            req = req.copy()
+            scope = req.pop("scope")
 
         def authorized():
-            return handler.server.gate.authorize(ip, handler.headers, write=True) == device
+            gate = handler.server.gate
+            return (gate.authorize(ip, handler.headers, write=True) == device
+                    and (scope is None or scope == gate.desktop_scope(device)))
 
         handler.close_connection = True
         handler._responding = True
@@ -307,6 +319,8 @@ class DesktopHub:
             handler.send_header("Upgrade", "Jarvis-Desktop/1")
             handler.end_headers()
             handler.wfile.flush()
+            if scope is not None and not authorized():
+                raise _Closed("denied")
             call = self._join(peer, req)
             if call.viewer is peer:
                 call.view()
