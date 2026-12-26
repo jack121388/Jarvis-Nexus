@@ -1020,6 +1020,20 @@ class Window(QMainWindow):
 
         self.submit_change(record, "archived", False, done, failed)
 
+    def refresh_language(self):
+        """Apply the same language change from Settings or the connection wizard."""
+        from ..chat.gallery import Gallery
+
+        self.scene_sign.index = -1
+        self.workspace.refresh_language()
+        self.refresh()
+        self.refresh_theme()
+        self.compose.attachments.refresh_language()
+        for gallery in self.conversation.findChildren(Gallery):
+            gallery.refresh_language()
+        self._refresh_shortcuts()
+        self.sidebar.refresh_shortcuts()
+
     def refresh_theme(self):
         self._motion.finish()
         self._departure.finish()

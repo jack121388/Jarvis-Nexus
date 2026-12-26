@@ -503,8 +503,7 @@ def _change_connection(w, parent=None):
         if settings is not None:
             settings.refresh_language()
         else:
-            w._refresh_shortcuts()
-            w.sidebar.refresh_shortcuts()
+            w.refresh_language()
     if not base:
         return
     if base == w.s.api.base:

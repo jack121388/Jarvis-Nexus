@@ -24,8 +24,6 @@ class Workspace(QWidget):
         self.w = w
         self.mode = "files"
         self._return_tool = None
-        self._labels = (tr("侧边栏"), tr("审阅"), tr("任务"))
-        self._label_width = 0
         self.tabs = QTabBar()
         bind(self.tabs, 'accessibleName', "工作区视图")
         self.tabs.setDocumentMode(True)
@@ -37,10 +35,9 @@ class Workspace(QWidget):
         self.tabs.setIconSize(QSize(16, 16))
         self.tabs.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.tabs.setCursor(Qt.CursorShape.PointingHandCursor)
-        for glyph, label in zip(("files", "diff", "terminal"), self._labels):
-            index = self.tabs.addTab(icon(glyph, 16), label)
-            self.tabs.setTabToolTip(index, label)
-            self.tabs.setAccessibleTabName(index, label)
+        for glyph in ("files", "diff", "terminal"):
+            self.tabs.addTab(icon(glyph, 16), "")
+        self._set_mode_labels()
         self.setFocusProxy(self.tabs)
 
         top = self._top = QHBoxLayout()
@@ -49,7 +46,9 @@ class Workspace(QWidget):
         top.addWidget(self.tabs)
         self.notice_slot = QWidget()
         top.addWidget(self.notice_slot, 1)
-        self._close = tool("x", tr("关闭项目工作区"), w.close_panel)
+        self._close = tool("x", "", w.close_panel)
+        bind(self._close, "toolTip", "关闭项目工作区")
+        bind(self._close, "accessibleName", "关闭项目工作区")
         top.addWidget(self._close)
 
         # Keep each page alive while hidden so switching views preserves drafts.
@@ -70,6 +69,28 @@ class Workspace(QWidget):
         super().resizeEvent(event)
         self._fit_tabs()
 
+    def _set_mode_labels(self):
+        # Measure the full labels again, even if the old language was icon-only.
+        self._label_width = 0
+        self._labels = (tr("侧边栏"), tr("审阅"), tr("任务"))
+        for index, label in enumerate(self._labels):
+            self.tabs.setTabText(index, label.replace("&", "&&"))
+            self.tabs.setTabToolTip(index, label)
+            self.tabs.setAccessibleTabName(index, label)
+
+    def refresh_language(self):
+        self._set_mode_labels()
+        for index in range(len(self._modes), self.tabs.count()):
+            # Only the loading placeholder belongs to the app. Preserve the
+            # full employee name and any disambiguating number on every tab.
+            name = self.tabs.accessibleTabName(index)
+            if name:
+                close = self.tabs.tabButton(index, QTabBar.RightSide)
+                close.setAccessibleName(tr("关闭 ") + name)
+            else:
+                self.tabs.setTabText(index, tr("子 Agent"))
+        self._fit_tabs()
+
     def _fit_tabs(self):
         # Reserve room for the workspace close button. Compact project tools
         # first, then scroll whole agent names instead of clipping every tab.
@@ -79,7 +100,7 @@ class Workspace(QWidget):
         compact = full > room
         if compact != bool(self._label_width):
             for i, label in enumerate(self._labels):
-                self.tabs.setTabText(i, "" if compact else label)
+                self.tabs.setTabText(i, "" if compact else label.replace("&", "&&"))
             self._label_width = full - self.tabs.sizeHint().width() if compact else 0
 
     def attach_agents(self, agents):
@@ -100,7 +121,9 @@ class Workspace(QWidget):
         if index < 0:
             index = self.tabs.addTab(tr("子 Agent"))
             self.tabs.setTabData(index, key)
-            close = tool("x", tr("关闭详情"), lambda: self._close_agent(self._agent_index(key)))
+            close = tool("x", "", lambda: self._close_agent(self._agent_index(key)))
+            bind(close, "toolTip", "关闭详情")
+            bind(close, "accessibleName", "关闭详情")
             close.setIcon(icon("x", 13, "muted"))
             close.setFixedSize(21, 21)
             self.tabs.setTabButton(index, QTabBar.RightSide, close)

@@ -393,6 +393,7 @@ class LanguageChoice(QComboBox):
             return
         menu = ComposerMenu(self)
         menu.setObjectName("languageMenu")
+        bind(menu, "accessibleName", "选择语言")
         menu.setAttribute(Qt.WA_DeleteOnClose)
         menu.setAttribute(Qt.WA_TranslucentBackground)
         body = QWidget()

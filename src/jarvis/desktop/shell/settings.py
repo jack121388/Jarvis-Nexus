@@ -249,16 +249,7 @@ class Settings(QDialog):
         return super().eventFilter(widget, event)
 
     def refresh_language(self):
-        from ..chat.gallery import Gallery
-
-        self.w.scene_sign.index = -1
-        self.w.refresh()
-        self.w.refresh_theme()
-        self.w.compose.attachments.refresh_language()
-        for gallery in self.w.conversation.findChildren(Gallery):
-            gallery.refresh_language()
-        self.w._refresh_shortcuts()
-        self.w.sidebar.refresh_shortcuts()
+        self.w.refresh_language()
         self.refresh_theme()
 
     def refresh_theme(self):
