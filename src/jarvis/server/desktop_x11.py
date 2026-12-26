@@ -152,7 +152,7 @@ class _Desktop:
         label("●  可控制   Control" if control else "●  仅查看   View only", "#7be4c1")
         self.file_button = button("文件   Files", self.files)
         button("终端   Terminal", self.terminal)
-        button("窗口   Windows", self.windows)
+        button("切换窗口   Switch window", self.windows)
         self.finish = button("结束会话   End", self.end, "right")
         self.confirm_at = 0
         panel.update()
@@ -236,7 +236,7 @@ class _Desktop:
             self.done = True
             return
         self.confirm_at = now + .4
-        self.finish.config(text="关闭桌面和程序？   Close desktop and apps?")
+        self.finish.config(text="再次点击关闭桌面和程序   Click again to close desktop and apps")
         self.panel.after(6400, lambda: self.finish.config(text="结束会话   End"))
 
     def close(self):
