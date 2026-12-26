@@ -98,6 +98,17 @@ class _Stop:
                 and (self.after is None or s.state_applied <= self.after))
 
 
+class _Read:
+    """Keep the cancellation handle on the same ticket checked by late callbacks."""
+
+    cancel = None
+
+    def release(self):
+        if self.cancel is not None:
+            self.cancel()
+            self.cancel = None
+
+
 def _empty():
     return dict(rev=-1, chats=[], projects=[], device="", online={}, channels={},
                 queue=[], question=None, turns=[], turnIds=[], earlier=[], latestDone="")
@@ -157,6 +168,13 @@ def project_ids(snapshot, index=None):
 def _history(snapshot, previous, after):
     """Keep ordinals through gaps. Only completed bodies can survive a resync."""
     tail = snapshot["turns"]
+    # A missing state would break the next incremental read before it can
+    # dispatch. Reject the whole response while the previous snapshot is intact.
+    for rows in (tail, snapshot.get("nearby", [])):
+        if not isinstance(rows, list) or any(
+                not isinstance(t, dict) or not isinstance(t.get("id"), str) or not t["id"]
+                or not isinstance(t.get("state"), str) or not t["state"] for t in rows):
+            raise ValueError
     ready = {t["id"]: t for t in previous["turns"] if t["state"] in _FINISHED}
     if after and snapshot.get("after") == after:
         # Everything after the anchor is replaced, including a streaming reply.
@@ -166,6 +184,8 @@ def _history(snapshot, previous, after):
                       previous["latestDone"])
     else:
         prefix = snapshot.get("earlier", [])
+        if not isinstance(prefix, list) or not all(isinstance(key, str) and key for key in prefix):
+            raise ValueError
         ready.update((t["id"], t) for t in snapshot.get("nearby", []))
         latest = snapshot.get("latestDone", "")
     ids = prefix + [t["id"] for t in tail]
@@ -224,6 +244,7 @@ class Session(QObject):
         self._delay = 1000
         self._retry = self._timer(self.refresh)
         self._poll = self._timer(self._listen)
+        self._watch_grace = self._timer(self._replace_watch)
         self._renew = self._timer(self.refresh_profile)
         self._quota_reset = self._timer(self.refresh_quota)
         self._quota_reset.setTimerType(Qt.TimerType.PreciseTimer)
@@ -262,8 +283,10 @@ class Session(QObject):
         def finish(error=None):
             if error is None or getattr(error, "uncertain", False):
                 # A state read issued before the write may still contain the project.
-                self._read = self._page = self._watch = None
-                self.paging = self._again = False
+                self._read = None
+                self._finish_page()
+                self._finish_watch()
+                self._again = False
             self.refresh()
             if error is None:
                 done()
@@ -338,10 +361,13 @@ class Session(QObject):
         self.changed.emit()
         return True
 
-    def start(self):
+    def start(self, chat=""):
         if not self._closed and not self._started:
             self._started = True
-            self.refresh()
+            if chat:
+                self.select(chat)
+            else:
+                self.refresh()
 
     def close(self):
         if self._closed:
@@ -350,7 +376,9 @@ class Session(QObject):
         self._deletions.close()
         self._pending_stops.clear()
         self._focus_event = None
-        self._read = self._watch = self._page = None
+        self._read = None
+        self._finish_watch()
+        self._finish_page()
         self._cancel_read = None
         self._retry.stop()
         self._poll.stop()
@@ -442,8 +470,9 @@ class Session(QObject):
         # Preserve the unread target on retry, never the search query.
         self._unread_match = match if match and match[0] == "unread" else None
         # A late reply cannot switch the editor to an earlier destination.
-        self._read = self._page = None
-        self.paging = self._again = False
+        self._read = None
+        self._finish_page()
+        self._again = False
         self._read_state(match)
 
     def refresh(self):
@@ -552,6 +581,12 @@ class Session(QObject):
             self.connection_issue = ""
             self.online, self.loading = True, False
             self._binding = identity
+            if (self._watch and snapshot["rev"] != self.data["rev"]
+                    and not self._watch_grace.isActive()):
+                # A healthy long poll should already be waking up. Let its
+                # queued reply arrive, but don't wait a socket timeout on an
+                # old link. Repeated state updates can't extend this deadline.
+                self._watch_grace.start(250)
             self.data = snapshot
             # Keep the last complete membership through partial/legacy reads.
             # No messages or draft content need to survive in this index.
@@ -569,8 +604,7 @@ class Session(QObject):
             self.missing_project = missing
             self._new_chat = False
             if not chat:
-                self._page = None
-                self.paging = False
+                self._finish_page()
             # A newer result or task can supersede the clicked inbox item in
             # transit. Open normally, preserving the user's reading position.
             expired = (match and match[0] == "unread" and chat
@@ -605,7 +639,7 @@ class Session(QObject):
             else:
                 self._listen()
 
-        if (target or not self._started or self.data["rev"] < 0) and not self.loading:
+        if (target or not self._started or self.data["rev"] < 0 or self.authorization_lost) and not self.loading:
             self.loading = True
             self.changed.emit()
         if self._read is ticket:
@@ -632,10 +666,11 @@ class Session(QObject):
         self.connection_epoch += 1
         self._focus_event = None
         self.connection_issue = str(message or tr("连接中断，正在重新连接"))
-        self.online = self.loading = self.paging = self._again = False
+        self.online = self.loading = self._again = False
         if self.profile:
             self.profile_unavailable = True
-        self._page = self._watch = None
+        self._finish_page()
+        self._finish_watch()
         self._poll.stop()
         self._renew.stop()
         self._retry.start(self._delay)
@@ -646,16 +681,26 @@ class Session(QObject):
             return
         self.changed.emit()
 
+    def _finish_watch(self):
+        self._watch_grace.stop()
+        ticket, self._watch = self._watch, None
+        if ticket:
+            ticket.release()
+
+    def _replace_watch(self):
+        self._finish_watch()
+        self._listen()
+
     def _listen(self):
         if self._closed or not self.online or self._watch or self._read:
             return
-        ticket = self._watch = object()
+        ticket = self._watch = _Read()
         revision = self.data["rev"]
         applied = self.state_applied
 
         def failed(message):
             if self._watch is ticket:
-                self._watch = None
+                self._finish_watch()
                 if self._read:
                     return
                 if self.state_applied != applied:
@@ -672,23 +717,26 @@ class Session(QObject):
             if not isinstance(result, dict) or type(result.get("rev")) is not int:
                 failed(tr("无法同步任务状态，正在重新连接"))
                 return
-            self._watch = None
+            self._finish_watch()
             if self.data["rev"] == revision:
                 # A server restart may reset the revision to a smaller number.
                 if result["rev"] != revision:
                     self.refresh()
                     return
-                # A newer state read may already include a later heartbeat
-                # even when the conversation revision has not changed.
-                if self.state_applied == applied:
-                    online, channels = _peers(result), channels_from(result)
-                    if online != self.data["online"] or channels != self.data.get("channels", {}):
+                online, channels = _peers(result), channels_from(result)
+                if online != self.data["online"] or channels != self.data.get("channels", {}):
+                    if self.state_applied == applied:
                         self.data = dict(self.data, online=online, channels=channels)
                         self.changed.emit()
-            if not self._closed:
+                    elif self._read is None:
+                        # Heartbeat changes don't advance the chat revision.
+                        # Confirm a conflicting poll instead of overwriting
+                        # newer state or waiting another full poll interval.
+                        self.refresh()
+            if self.online and not self._closed:
                 self._poll.start(50)
 
-        self.api.get("watch", {"rev": revision}, received, failed)
+        ticket.cancel = self.api.get("watch", {"rev": revision}, received, failed)
 
     @property
     def profile_refreshing(self):
@@ -696,7 +744,8 @@ class Session(QObject):
 
     def _finish_profile(self):
         if self.profile_refreshing:
-            self._profile = None
+            ticket, self._profile = self._profile, None
+            ticket.release()
             self.profileRefreshChanged.emit()
 
     def recheck_account(self):
@@ -710,7 +759,7 @@ class Session(QObject):
     def refresh_profile(self):
         if self._closed or self.profile_refreshing or not self.online:
             return
-        ticket = self._profile = object()
+        ticket = self._profile = _Read()
 
         def receive(result):
             if self._profile is not ticket:
@@ -735,7 +784,7 @@ class Session(QObject):
         # A slot may disconnect or close the session before dispatch.
         self.profileRefreshChanged.emit()
         if self._profile is ticket:
-            self.api.get("profile", {}, receive, lambda message: receive(None))
+            ticket.cancel = self.api.get("profile", {}, receive, lambda message: receive(None))
 
     @property
     def quota_loading(self):
@@ -804,6 +853,12 @@ class Session(QObject):
         if self._quota_read is ticket:
             self.api.get("limits", {}, receive, lambda _: receive(None))
 
+    def _finish_page(self):
+        ticket, self._page = self._page, None
+        self.paging = False
+        if ticket:
+            ticket.release()
+
     def load_older(self, turn_id=""):
         """Read a single missing run without overwriting newer live messages."""
         if (self._closed or self.paging or not self.online or self.loading
@@ -821,14 +876,13 @@ class Session(QObject):
         while end + 1 < len(ids) and end - start + 1 < _PAGE and ids[end + 1] in missing:
             end += 1
         wanted = ids[start:end + 1]
-        ticket = self._page = object()
+        ticket = self._page = _Read()
         self.paging = True
         self.changed.emit()
 
         def finish(error=""):
             if self._page is ticket:
-                self._page = None
-                self.paging = False
+                self._finish_page()
                 self.changed.emit()
                 if error:
                     self.notice.emit(error)
@@ -854,4 +908,4 @@ class Session(QObject):
             finish()
 
         if self._page is ticket:
-            self.api.get("turns", dict(chat=cid, first=wanted[0], last=wanted[-1]), receive, finish)
+            ticket.cancel = self.api.get("turns", dict(chat=cid, first=wanted[0], last=wanted[-1]), receive, finish)

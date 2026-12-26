@@ -94,6 +94,8 @@ class _Request:
                 pass
 
     def exchange(self, base, path, write, token, params, raw):
+        if self.cancelled.is_set():
+            return 0, ""
         host = base[len("http://"):]
         target = "/api/" + path
         headers = {"Host": host, "Accept-Encoding": "identity", "Connection": "close"}
@@ -146,7 +148,7 @@ class Api(QObject):
         self._finished.connect(self._deliver, Qt.ConnectionType.QueuedConnection)
 
     def get(self, path, params, done, fail=None, raw=False):
-        """Return a cancel callback for state and byte-capped downloads."""
+        """Session reads and byte-capped downloads may be cancelled by their owner."""
         return self._start(path, params, False, done, fail, raw)
 
     def post(self, path, body, done, fail=None, raw=False):
@@ -219,7 +221,7 @@ class Api(QObject):
             self._waiting_state[request] = start
         else:
             start()
-        if type(raw) is int or state:
+        if not write and (type(raw) is int or path in ("state", "watch", "profile", "turns")):
             def cancel():
                 if self._pending.pop(request, None) is not None:
                     self._waiting_state.pop(request, None)
