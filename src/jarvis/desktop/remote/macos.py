@@ -51,10 +51,11 @@ class _Quartz:
         self.session = _bind(cg, "CGSessionCopyCurrentDictionary", ptr)
         self.value = _bind(cf, "CFDictionaryGetValue", ptr, ptr, ptr)
         self.true = ptr.in_dll(cf, "kCFBooleanTrue").value
-        # CGSession.h declares these two public keys as CFSTR macros.
+        # CGSession.h spells these keys differently: only OnConsole has
+        # the additional S. Both must be true for the active user session.
         string = _bind(cf, "CFStringCreateWithCString", ptr, ptr, c_char_p, c_uint32)
         self.on_console = string(None, b"kCGSSessionOnConsoleKey", 0x08000100)
-        self.logged_in = string(None, b"kCGSSessionLoginDoneKey", 0x08000100)
+        self.logged_in = string(None, b"kCGSessionLoginDoneKey", 0x08000100)
         if not (self.true and self.on_console and self.logged_in):
             raise OSError("unsupported")
 
