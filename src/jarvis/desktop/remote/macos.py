@@ -14,6 +14,14 @@ from time import monotonic
 from jarvis.remote import validate_input
 
 
+# These remain protected even when Jarvis opened the permission pane itself.
+_PERMISSION_UI = {
+    b"com.apple.systempreferences", b"com.apple.systemsettings", b"com.apple.securityagent",
+    b"com.apple.coreauthui", b"com.apple.coreservicesuiagent", b"com.apple.usernotificationcenter",
+    b"com.apple.authorizationhost", b"com.apple.authenticationservicesagent",
+}
+
+
 class _Point(Structure):
     _fields_ = (("x", c_double), ("y", c_double))
 
@@ -90,6 +98,11 @@ class _Quartz:
         self.flags = _bind(cg, "CGEventSetFlags", None, ptr, c_uint64)
         self.post = _bind(cg, "CGEventPost", None, c_uint32, ptr)
 
+    def foreground_id(self) -> bytes:
+        app = self.send(self.workspace, self.foreground)
+        bundle = self.utf8(self.send(app, self.identifier), self.as_string)
+        return bundle.lower() if bundle else b""
+
     def visible_session(self) -> bool:
         # Console membership alone doesn't distinguish a user from the lock screen.
         # Require an awake display, a visible app and an ordinary foreground target.
@@ -107,14 +120,10 @@ class _Quartz:
                 return False
         finally:
             self.free(session)
-        app = self.send(self.workspace, self.foreground)
-        bundle = self.utf8(self.send(app, self.identifier), self.as_string)
-        return bool(bundle) and bundle.lower() not in {
+        bundle = self.foreground_id()
+        return bool(bundle) and bundle not in _PERMISSION_UI and bundle not in {
             b"com.apple.loginwindow", b"com.apple.screensaver.engine", b"com.apple.screensaver",
-            b"com.apple.securityagent", b"com.apple.coreauthui", b"com.apple.systempreferences",
-            b"com.apple.systemsettings", b"com.apple.coreservicesuiagent",
-            b"com.apple.usernotificationcenter", b"com.apple.authorizationhost",
-            b"com.apple.authenticationservicesagent", b"com.apple.passwords",
+            b"com.apple.passwords",
         }
 
 
@@ -136,11 +145,23 @@ def availability(control: bool) -> str:
         return "unsupported"
     if not api.visible_session():
         return "locked"
+    return _missing_permission(api, control)
+
+
+def _missing_permission(api, control: bool) -> str:
     if not api.screen():
         return "screen"
     if control and not (api.trusted(None) and api.can_post()):
         return "permission"
     return ""
+
+
+def permission_guidance(control: bool) -> str | None:
+    """Local settings guidance only. A permission pane never authorizes sharing."""
+    api = _api()
+    if api is None or api.foreground_id() not in _PERMISSION_UI:
+        return None
+    return _missing_permission(api, control)
 
 
 def request_permission(code: str) -> None:

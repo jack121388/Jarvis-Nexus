@@ -5,12 +5,13 @@ from contextlib import suppress
 import re
 
 from PySide6.QtCore import QObject, QTimer
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication
 
 from ... import remote
 from ..shell.devices import device_status
 from .capture import Capture
-from .sharing import Decision, SharingBar, platform
+from . import access
+from .sharing import SharingBar, platform
 from .stream import Stream
 from .viewer import Viewer, reason
 
@@ -30,39 +31,100 @@ class DesktopSharing(QObject):
         super().__init__(window)
         self.window, self.s = window, window.s
         self._closed = False
-        self._binding = self._listening = self._checking = None
-        self._dialog = self._stream = self._viewer = self._previous = None
+        self._binding = self._listening = None
+        self._stream = self._viewer = self._previous = None
         self._opening_offer = None
         self._bar = self._capture = self._controls = None
+        self._enabled = self._server_ready = False
+        self._local_grant = None
+        self._revocation_pending = False
         self._poll = QTimer(self)
         self._poll.setSingleShot(True)
         self._poll.timeout.connect(self._listen)
-        self._watch = QTimer(self)
-        self._watch.setInterval(1700)
-        self._watch.timeout.connect(self._check)
         self.s.changed.connect(self._refresh)
+        self.s.api.unauthorized.connect(self._refresh)
         QApplication.instance().aboutToQuit.connect(self.close)
         self._refresh()
 
     def _identity(self):
         s = self.s
-        if (self._closed or self.window._closed or not s.online or s.authorization_lost
+        if (self._closed or self.window._closed or s.authorization_lost
                 or s._closed or s.api._closed or not s.api.token or s.data.get("remoteDesktop") != 1
                 or s.data.get("device") not in _PEERS or not s.data.get("initialProject")):
             return None
-        return s.api, s.api.token, s.data["device"], s.data["initialProject"]
+        binding = (s.api, s.api.base, s.api.token, s.data["device"], s.data["initialProject"],
+                   access.scope_of(s.data))
+        # A lost chat poll must not destroy the running Linux applications.
+        # Its own authenticated connection, heartbeat and revocation checks
+        # remain authoritative. Never initiate or host while disconnected.
+        if not s.online and not (s.transient_disconnect and self._server_ready and self._stream
+                                 and self._viewer and binding == self._binding):
+            return None
+        return binding
 
     def _valid(self):
         return bool(self._binding and self._binding == self._identity())
+
+    @property
+    def sharing_supported(self):
+        return bool(not self._closed and self._local_grant and self._local_grant[0] == self.s.api.base)
+
+    @property
+    def can_enable_sharing(self):
+        return bool(self.sharing_supported and self.s.online and self._valid()
+                    and (self._binding[1], self._binding[-1]) == self._local_grant)
+
+    @property
+    def sharing_requested(self):
+        return self.sharing_supported and (self._enabled or self._revocation_pending)
+
+    @property
+    def revocation_pending(self):
+        return self._revocation_pending
+
+    @property
+    def sharing_enabled(self):
+        return self.can_enable_sharing and self._enabled
+
+    def reload_sharing(self, *, approved=False):
+        if not self._binding or not self._binding[-1]:
+            return
+        grant = (self._binding[1], self._binding[-1])
+        if grant != self._local_grant or approved:
+            self._local_grant = grant
+            self._revocation_pending = False
+        self._enabled = not self._revocation_pending and access.enabled(*grant)
+
+    def set_sharing_enabled(self, enabled):
+        if not self.sharing_supported or type(enabled) is not bool:
+            return False
+        if enabled and (not self.can_enable_sharing or self._revocation_pending):
+            return False
+        # Stop first, including when saving a local preference is not possible.
+        if not enabled:
+            self._enabled = False
+            if self._bar or self._opening_offer:
+                self._end("ended", local=True)
+        try:
+            access.save(*self._local_grant, enabled)
+        except (ValueError, OSError):
+            self._revocation_pending = not enabled
+            return False
+        self._revocation_pending = False
+        self._enabled = enabled
+        return True
 
     def _refresh(self):
         binding = self._identity()
         if binding != self._binding:
             self._binding = binding
+            if binding and not binding[-1]:
+                self._local_grant = None
+                self._enabled = self._revocation_pending = False
+            elif binding:
+                self.reload_sharing()
             self._poll.stop()
             self._listening = None
-            if self._dialog:
-                self._dismiss()
             self._end("updated" if binding else "network")
         if binding and not self._poll.isActive():
             self._listen()
@@ -79,11 +141,11 @@ class DesktopSharing(QObject):
             self._previous.close()
 
     def _again(self, ms=350):
-        if not (self._closed or self._stream or self._dialog or self._listening):
+        if not (self._closed or self._stream or self._opening_offer or self._listening):
             self._poll.start(ms)
 
     def _listen(self):
-        if self._listening or self._stream or self._dialog or not self._valid():
+        if self._listening or self._stream or self._opening_offer or not self._valid() or not self.s.online:
             return
         stamp = self._listening = object()
 
@@ -99,129 +161,89 @@ class DesktopSharing(QObject):
                     and type(req.get("remaining")) is int and 0 < req["remaining"] <= 45):
                 self._again(650 if req == {} else 4000)
                 return
-            if self._dialog or self._stream or QApplication.activeModalWidget():
-                self._decline(req)
-                self._again()
+            if (not self.sharing_enabled or not access.enabled(self.s.api.base, self._binding[-1])):
+                self._enabled = False
+                self._decline(req, "declined")
+            elif (self._stream or self._opening_offer or QApplication.activeModalWidget()
+                  or not QApplication.primaryScreen()):
+                self._decline(req, "unready")
+            else:
+                self._opening_offer = req
+                self._bar = SharingBar(self.window, req["from"])
+                self._bar.stopped.connect(self._local_end)
+                self._bar.blocked.connect(self._host_blocked)
+                self._bar.show()
+                # The local stop button must be visible before checking a
+                # minimized application or starting capture on either OS.
+                QTimer.singleShot(150, self, lambda: self._receive_call(req))
                 return
-            self._present(req["from"], req)
+            self._again()
 
         self.s.api.post("desktop", {"action": "listen"}, receive, lambda _: receive(None))
 
-    def _check(self):
-        """Withdraw the local prompt if the caller hangs up."""
-        dialog = self._dialog
-        if self._checking or not dialog or not dialog.offer or not self._valid():
-            return
-        self._checking = dialog
-
-        def reply(value):
-            if self._checking is dialog:
-                self._checking = None
-                if self._dialog is dialog and (not self._valid() or value != {"pending": True}):
-                    self._dismiss()
-
-        self.s.api.post("desktop", {"action": "check", "id": dialog.offer["id"]},
-                        reply, lambda _: reply(None))
-
-    def _decline(self, offer):
+    def _decline(self, offer, reason_code):
         if self._valid():
-            self.s.api.post("desktop", {"action": "decline", "id": offer["id"]}, None, lambda _: None)
+            body = {"action": "decline", "id": offer["id"]}
+            if self._binding[-1]:
+                body["reason"] = reason_code if reason_code in (
+                    "locked", "screen", "permission", "unready", "declined") else "declined"
+            self.s.api.post("desktop", body, None, lambda _: None)
+
+    def _receive_call(self, offer):
+        if self._opening_offer is not offer:
+            return
+        if not self.sharing_enabled or not self._bar or not self._bar.available():
+            self._end("unready")
+            return
+        try:
+            host = platform()
+            control = offer["control"]
+            code = host.availability(control)
+            if control and code == "permission":
+                control = False
+                code = host.availability(False)
+        except (OSError, RuntimeError):
+            code = "unready"
+        if code:
+            self._end(code)
+            return
+        request = {"role": "host", "id": offer["id"], "control": control, "scope": self._binding[-1]}
+        self._start(offer["from"], request)
 
     def open(self, key):
         if self._closed or key not in (*_PEERS, "server") or key == self.s.data.get("device"):
             return
-        for widget in (self._dialog, self._viewer, self._bar):
+        for widget in (self._viewer, self._bar):
             if widget:
                 _activated(widget)
                 return
-        if self._stream:
+        if self._stream or self._opening_offer:
             self.window.notify(reason("busy"))
             return
         if not device_status(self.s, key)[0]:
             self.window.notify(reason("offline"))
             return
-        self._present(key)
-
-    def _present(self, key, offer=None):
-        dialog = self._dialog = Decision(self.window, key, offer)
-        dialog.finished.connect(self._decided)
-        dialog.show()
-        if offer:
-            self._watch.start()
-            QApplication.alert(dialog, 4000)
+        if not self._valid() or not self.s.online:
+            self.window.notify(reason("unavailable"))
             return
-        if not self._valid():
-            dialog.presentation("unavailable")
-            return
+        if self._previous:
+            previous, self._previous = self._previous, None
+            previous.destroyed.disconnect(self._forget)
+            previous.close()
+        viewer = self._viewer = Viewer(key, True, self.window)
+        viewer.stopped.connect(self._local_end)
+        viewer.outgoing.connect(self._outgoing)
+        viewer.show()
+        _activated(viewer)
+        self._start(key, {"role": "viewer", "target": key, "control": True})
 
-        def status(value):
-            if dialog is not self._dialog or not self._valid():
-                return
-            code = ""
-            if not isinstance(value, dict) or not isinstance(value.get("active"), list):
-                code = "network"
-            elif key == "server":
-                code = value.get("linux")
-                if code not in ("ready", "disabled", "missing"):
-                    code = "unready"
-                if code == "ready":
-                    code = ""
-            elif key not in value["active"]:
-                code = "offline"
-            dialog.presentation(code)
-
-        self.s.api.post("desktop", {"action": "status"}, status, lambda _: status(None))
-
-    def _dismiss(self):
-        dialog, self._dialog = self._dialog, None
-        self._watch.stop()
-        self._checking = None
-        dialog.reject()
-        self._again()
-
-    def _decided(self, result):
-        dialog = self._dialog
-        if not dialog or dialog is not self.sender():
-            return
-        self._dialog = self._checking = None
-        self._watch.stop()
-        offer, control = dialog.offer, dialog.control
-        if (result != QDialog.Accepted or type(control) is not bool or not self._valid()
-                or self._stream or (offer and control and not offer["control"])):
-            if offer:
-                self._decline(offer)
-            self._again()
-            return
-        if offer:
-            request = {"role": "host", "id": offer["id"], "control": control}
-        else:
-            if self._previous:
-                previous, self._previous = self._previous, None
-                previous.destroyed.disconnect(self._forget)
-                previous.close()
-            request = {"role": "viewer", "target": dialog.key, "control": control}
-            viewer = self._viewer = Viewer(dialog.key, control, self.window)
-            viewer.stopped.connect(self._local_end)
-            viewer.outgoing.connect(self._outgoing)
-            viewer.show()
-            _activated(viewer)
+    def _start(self, key, request):
         stream = self._stream = Stream(self.s.api.base, self.s.api.token, request, self)
-        self._approved = control
-        self._peer = dialog.key
+        self._approved = request["control"]
+        self._peer = key
         stream.incoming.connect(self._incoming)
         stream.finished.connect(self._finished)
         stream.finished.connect(stream.deleteLater)
-        if offer:
-            self._opening_offer = offer
-            if not QApplication.primaryScreen() or QApplication.activeModalWidget():
-                self._end("unready")
-                return
-            self._bar = SharingBar(self.window, self._peer)
-            self._bar.stopped.connect(self._local_end)
-            self._bar.show()
-            if not self._bar or not self._bar.available():
-                self._end("unready")
-                return
         stream.start()
 
     def _finished(self, code):
@@ -238,6 +260,10 @@ class DesktopSharing(QObject):
     def _local_end(self):
         if self.sender() in (self._bar, self._viewer):
             self._end("ended", local=True)
+
+    def _host_blocked(self):
+        if self.sender() is self._bar:
+            self._end("unready")
 
     def _incoming(self, packet):
         if self.sender() is not self._stream:
@@ -256,6 +282,7 @@ class DesktopSharing(QObject):
                     raise ValueError
                 self._opening_offer = None
                 if self._viewer:
+                    self._server_ready = self._peer == "server"
                     self._viewer.ready(event["control"])
                 else:
                     self._share(event["control"])
@@ -285,7 +312,7 @@ class DesktopSharing(QObject):
             self._end("failed")
 
     def _share(self, control):
-        if self._capture or not self._bar:
+        if self._capture or not self._bar or not self.sharing_enabled:
             raise ValueError
         host = platform()
         code = host.availability(control)
@@ -315,15 +342,17 @@ class DesktopSharing(QObject):
                 self._end("ended")
 
     def _end(self, code, local=False):
+        self._server_ready = False
         stream, self._stream = self._stream, None
-        if not stream:
+        if not stream and not self._opening_offer:
             return
-        stream.close(code)
+        if stream:
+            stream.close(code)
         # Until the host socket joins, the caller is waiting on the offer.
         # Closing an unconnected socket cannot wake that caller.
         if self._opening_offer:
             offer, self._opening_offer = self._opening_offer, None
-            self._decline(offer)
+            self._decline(offer, code)
         if self._controls:
             with suppress(OSError):
                 self._controls.close()

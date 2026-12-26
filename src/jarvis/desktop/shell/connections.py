@@ -1,12 +1,18 @@
 """Live account, private network and mobile chat pages in Settings."""
 
 from datetime import datetime
+import sys
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QSizePolicy, QVBoxLayout
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QMessageBox, QSizePolicy, QVBoxLayout,
+)
+from shiboken6 import isValid
 
 from ..design import color, icon, tool
 from ..i18n import bind, tr
+from ..remote.sharing import platform
+from ..remote.viewer import reason
 from ..services.channels import status_kind, status_text
 from ..services.connection import read_server, save_server
 from ..services.session import quota_duration
@@ -148,6 +154,33 @@ class Devices(_Connections):
             row.note.show()
             row.title.setProperty("heading", True)
             self.devices[key] = row
+        self._sharing_rule = rule()
+        self._sharing_rule.hide()
+        self.content.addWidget(self._sharing_rule)
+        self._permission = None
+        self._asking = self._save_failed = False
+        title = "允许已配对设备远程控制本机"
+        toggle = QCheckBox()
+        toggle.setObjectName("allowRemoteControl")
+        toggle.setFocusPolicy(Qt.StrongFocus)
+        toggle.setCursor(Qt.PointingHandCursor)
+        toggle.setStyleSheet("QCheckBox::indicator { width: 18px; height: 18px; }")
+        bind(toggle, "accessibleName", title)
+        NewChatGuard(toggle, lambda: (self.s.connection_epoch, toggle.isChecked()))
+        # Refreshes can change the check mark. Only a click writes a local grant.
+        toggle.clicked.connect(self._set_sharing)
+        self.sharing = self.row(title, toggle, symbol="desktop", divider=False)
+        self.sharing.note.show()
+        self.sharing.hide()
+        bind(self.sharing, "toolTip", "共享时，屏幕上会显示停止按钮。请先关闭含有隐私信息的窗口。")
+        settings = _button("", self._request_permission)
+        settings.setObjectName("openSharingPermissions")
+        bind(settings, "text", "打开系统权限设置")
+        NewChatGuard(settings, lambda: (self.s.connection_epoch, self._permission))
+        self.permissions = self.row("权限", settings, symbol="gear", divider=False)
+        self.permissions.note.show()
+        self.permissions.hide()
+        QApplication.instance().applicationStateChanged.connect(self._app_state)
         self.content.addWidget(rule())
         self.content.addSpacing(18)
         self.section("执行权限")
@@ -163,6 +196,91 @@ class Devices(_Connections):
     def showEvent(self, event):
         super().showEvent(event)
         self.refresh_pending()
+        self._refresh_sharing(check=True)
+
+    def refresh(self):
+        self._permission = None
+        super().refresh()
+
+    def _app_state(self, state):
+        if state == Qt.ApplicationActive and self.isVisible():
+            # Let macOS finish transferring focus out of System Settings.
+            QTimer.singleShot(150, self, lambda: self._refresh_sharing(check=True))
+
+    def _set_sharing(self, enabled):
+        if self.sharing.isVisible() and self.w.remote.sharing_supported:
+            self._save_failed = not self.w.remote.set_sharing_enabled(enabled)
+        self._refresh_sharing(check=True)
+
+    def _refresh_sharing(self, *, check=False):
+        if not self.isVisible():
+            return
+        remote = getattr(self.w, "remote", None)
+        supported = getattr(remote, "sharing_supported", False)
+        self._sharing_rule.setVisible(supported)
+        self.sharing.setVisible(supported)
+        if not supported:
+            self._permission = None
+            self._save_failed = False
+            self.permissions.hide()
+            return
+        self.sharing.control.setChecked(remote.sharing_requested)
+        self.sharing.control.setEnabled(remote.can_enable_sharing or remote.sharing_requested)
+        if self._asking:
+            return
+        if check or self._permission is None:
+            try:
+                host = platform()
+                self._permission = host.availability(True)
+                if self._permission == "locked" and sys.platform == "darwin":
+                    self._permission = host.permission_guidance(True) or "locked"
+            except (OSError, RuntimeError):
+                self._permission = "unsupported"
+        need = self._permission
+        show_settings = sys.platform == "darwin" and need in ("screen", "permission")
+        self.permissions.setVisible(show_settings)
+        if show_settings:
+            guidance = (tr("请在 Mac 的“屏幕与系统录音”中允许 Jarvis 录屏。若系统提示重新打开应用，请重启后重新连接。")
+                        if need == "screen" else tr("请在 Mac 的“辅助功能”中允许 Jarvis 控制键盘和鼠标。"))
+            self.permissions.note.setText(guidance)
+            self.permissions.control.setAccessibleDescription(guidance)
+        note = tr("连接时会共享主屏幕，可随时停止共享。")
+        if need == "permission":
+            note += "\n" + tr("仅查看")
+            if sys.platform == "win32":
+                note += " · " + tr("请以普通用户身份运行 Jarvis 以允许键鼠控制。")
+        elif need and not show_settings:
+            note += "\n" + reason(need)
+        failed = self._save_failed or remote.revocation_pending
+        if failed:
+            note = tr("未能保存，请核对后重试") + "\n" + note
+        style = "color: " + color("error") + ";" if failed else ""
+        if self.sharing.note.styleSheet() != style:
+            self.sharing.note.setStyleSheet(style)
+        self.sharing.note.setText(note)
+        self.sharing.control.setAccessibleDescription(note + "\n" + self.sharing.toolTip())
+
+    def _request_permission(self):
+        if sys.platform != "darwin" or not self.permissions.isVisible() or self._asking:
+            return
+        need = self._permission
+        self._refresh_sharing(check=True)
+        if need not in ("screen", "permission") or need != self._permission:
+            return
+        # A native permission sheet can run a nested event loop.
+        self._asking = True
+        self.permissions.control.setEnabled(False)
+        try:
+            platform().request_permission(need)
+        except (OSError, RuntimeError):
+            self._permission = "unsupported"
+        finally:
+            self._asking = False
+            if isValid(self):
+                self.permissions.control.setEnabled(True)
+                # A foreground System Settings pane intentionally reports a locked desktop.
+                if QApplication.applicationState() == Qt.ApplicationActive:
+                    self._refresh_sharing(check=self._permission == need)
 
     def refresh_pending(self):
         # Check disk on entry and after a switch, not on each live session update.
@@ -202,6 +320,7 @@ class Devices(_Connections):
         if self.address.text() != self.s.api.base:
             self.address.setText(self.s.api.base)
             self._reset_copy()
+        self._refresh_sharing()
         self.configure_button.setText(_login_state(self.s)[1])
         for key, row in self.devices.items():
             row.title.setText(device_name(self.s, key))

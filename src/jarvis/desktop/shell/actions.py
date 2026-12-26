@@ -509,6 +509,9 @@ def _change_connection(w, parent=None):
         return
     if base == w.s.api.base:
         # Rechecking this session must preserve a different next-launch address.
+        w.remote.reload_sharing(approved=True)
+        if settings is not None and "devices" in settings.pages:
+            settings.pages["devices"].refresh_ui()
         w.s.refresh()
         w.s.recheck_account()
         w.notify(tr("已重新验证连接"))
