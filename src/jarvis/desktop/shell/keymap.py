@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 from PySide6.QtCore import QEvent, QKeyCombination, QObject, QSettings, Qt, Signal
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QTextEdit
+from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox, QPlainTextEdit, QTextEdit
 
 
 from ..i18n import tr
@@ -168,10 +168,29 @@ class Keymap(QObject):
             quit_action = self._quit = QAction(tr("退出 Jarvis"), window)
             quit_action.setMenuRole(QAction.MenuRole.QuitRole)
             quit_action.setShortcut(QKeySequence.StandardKey.Quit)
-            quit_action.triggered.connect(window.close)
+            quit_action.setAutoRepeat(False)
+            quit_action.triggered.connect(self._request_quit)
             menu.addAction(quit_action)
+            QApplication.instance().commitDataRequest.connect(self._session_quit)
         window.installEventFilter(self)
         self._bind()
+
+    def _confirming_quit(self):
+        # Re-entering closeAllWindows can skip a window already handling Close.
+        return isinstance(QApplication.activeModalWidget(), QMessageBox) or self.w.local_drafts.closing
+
+    def _session_quit(self, manager):
+        # Cocoa asks about the session before sending the application Quit event.
+        if self._confirming_quit():
+            manager.cancel()
+
+    def _request_quit(self, checked=False):
+        if self._confirming_quit():
+            return
+        if self.w._active_overlay:
+            self.w.close()
+        else:
+            QApplication.closeAllWindows()
 
     def refresh_labels(self):
         # The command palette and shortcut editor share these translated rows.
@@ -262,7 +281,7 @@ class Keymap(QObject):
 
     def invoke(self, name):
         w = self.w
-        if (name not in self._actions or w._locked or getattr(w.s, "authorization_lost", False)
+        if (name not in self._actions or w._locked or w._active_overlay or getattr(w.s, "authorization_lost", False)
                 or QApplication.activeModalWidget() or QApplication.activePopupWidget()
                 or getattr(w.compose.input, "composing", False)):
             return

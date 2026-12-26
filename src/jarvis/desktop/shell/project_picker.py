@@ -1,14 +1,14 @@
 """The project menu shared by the composer and the new conversation heading."""
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QInputMethodEvent, QPainter
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
     QStyle, QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from ..i18n import bind, project_name, labeled, tr
-from ..design import ComposerMenu, ProjectLabels, color, icon, project_text, protect_ime
+from ..design import ComposerMenu, MenuFilter, ProjectLabels, color, icon, project_text
 
 
 _ROW = 34
@@ -64,35 +64,6 @@ class _List(QListWidget):
         super().keyPressEvent(event)
 
 
-class _Filter(QLineEdit):
-    def __init__(self, items):
-        super().__init__()
-        self.items = items
-        protect_ime(self)
-
-    def keyPressEvent(self, event):
-        key = event.key()
-        if key == Qt.Key_Escape and self._ime_guard.composing:
-            QApplication.inputMethod().reset()
-            QApplication.sendEvent(self, QInputMethodEvent())
-            return
-        if key in (Qt.Key_Up, Qt.Key_Down) and not event.modifiers():
-            if not self._ime_guard.composing:
-                step = 1 if key == Qt.Key_Down else -1
-                count = self.items.count()
-                start = self.items.currentRow()
-                if start == -1 and step < 0:
-                    start = 0
-                for offset in range(1, count + 1):
-                    item = self.items.item((start + step * offset) % count)
-                    if not item.isHidden() and item.flags() & Qt.ItemIsEnabled:
-                        self.items.setCurrentItem(item)
-                        self.items.scrollToItem(item)
-                        break
-            return
-        super().keyPressEvent(event)
-
-
 class ProjectPicker(ComposerMenu):
     chosen = Signal(str, bool)
     delete_current = Signal()
@@ -109,7 +80,7 @@ class ProjectPicker(ComposerMenu):
         layout.setSpacing(2)
 
         items = self.items = _List()
-        query = self.query = _Filter(items)
+        query = self.query = MenuFilter(items)
         query.setObjectName("projectFilter")
         bind(query, 'accessibleName', "搜索项目")
         bind(query, 'placeholderText', "搜索项目")
@@ -172,7 +143,7 @@ class ProjectPicker(ComposerMenu):
         if active:
             remove = self.remove = QPushButton(icon("trash", 16, "error"), tr(" 删除当前项目"))
             remove.setObjectName("deleteCurrentProject")
-            remove.setToolTip(tr("删除当前项目“") + project_name(active, parent.s) + "”")
+            remove.setToolTip(tr("删除当前项目“{}”", project_name(active, parent.s)))
             remove.setAccessibleName(remove.toolTip())
             remove.setFixedHeight(_ROW)
             remove.setProperty("flat", True)

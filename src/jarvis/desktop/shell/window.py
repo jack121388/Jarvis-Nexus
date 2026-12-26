@@ -1,14 +1,15 @@
 from functools import partial
 from math import cos, exp, sin, sqrt
 from time import monotonic
+from weakref import ref
 
 from shiboken6 import isValid
-from PySide6.QtCore import (QByteArray, QEasingCurve, QEvent, QPoint, QRect, QSettings, QSize, Qt,
+from PySide6.QtCore import (QByteArray, QEasingCurve, QEvent, QObject, QPoint, QRect, QSettings, QSize, Qt,
                             QTimer, QVariantAnimation)
 from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QPainter, QPalette
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
-    QPushButton, QSizePolicy, QSplitter, QTextEdit, QVBoxLayout, QWidget,
+    QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
+    QPlainTextEdit, QPushButton, QSizePolicy, QSplitter, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from ..i18n import labeled, tr, translated
@@ -27,6 +28,18 @@ from .local_drafts import LocalDrafts
 from .sidebar import Sidebar
 from ..workspace.agents import Agents
 from ..workspace.panel import Workspace
+
+
+# Qt sends every palette update, polish and paint here, including
+# those of children that are never targets of window gestures.
+_WINDOW_EVENTS = frozenset((
+    QEvent.DragEnter, QEvent.FocusIn, QEvent.FocusOut, QEvent.Hide, QEvent.InputMethod,
+    QEvent.KeyPress, QEvent.LayoutDirectionChange, QEvent.LayoutRequest, QEvent.MouseButtonDblClick,
+    QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseMove, QEvent.Move, QEvent.NativeGesture,
+    QEvent.Quit, QEvent.Resize, QEvent.Shortcut, QEvent.Show, QEvent.TouchBegin, QEvent.TouchCancel,
+    QEvent.TouchEnd, QEvent.UngrabMouse, QEvent.Wheel, QEvent.WindowDeactivate,
+    QEvent.WindowActivate, QEvent.ApplicationStateChange, QEvent.ShortcutOverride, QEvent.KeyRelease,
+))
 
 
 def _inside(parent):
@@ -122,15 +135,16 @@ class _Departure(QWidget):
         self.motion.finished.connect(self.finish)
         on_motion_disabled(self.finish)
 
-    def leave(self, source, dx=0, dy=0):
+    def leave(self, source, dx=0, dy=0, *, bounds=None):
         self.finish()
         if not source.isVisible() or not motion_enabled() or self.window().isMinimized():
             return
         # A single frame, never the screen. Skip huge surfaces on HiDPI displays.
-        if source.width() * source.height() * source.devicePixelRatioF() ** 2 > 6_000_000:
+        bounds = source.rect() if bounds is None else bounds
+        if bounds.isEmpty() or bounds.width() * bounds.height() * source.devicePixelRatioF() ** 2 > 6_000_000:
             return
-        self.setGeometry(QRect(source.mapTo(self.parentWidget(), QPoint()), source.size()))
-        self.frame = source.grab()
+        self.setGeometry(QRect(source.mapTo(self.parentWidget(), bounds.topLeft()), bounds.size()))
+        self.frame = source.grab(bounds)
         self.delta = QPoint(dx, dy)
         self.progress = 0.
         self.show()
@@ -242,22 +256,27 @@ class _Reconnect(QWidget):
         self.setAutoFillBackground(True)
         layout = QVBoxLayout(self)
         layout.addStretch()
-        label = labeled(QLabel, "设备授权已失效，请重新验证")
-        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        label.setProperty("heading", True)
-        layout.addWidget(label)
-        row = QHBoxLayout()
+        self._session = window.s
+        self._reason = labeled(QLabel, "设备授权已失效，请重新验证")
+        self._reason.setTextFormat(Qt.PlainText)
+        self._reason.setWordWrap(True)
+        self._reason.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._reason.setProperty("heading", True)
+        layout.addWidget(self._reason)
+        row = self._buttons = QHBoxLayout()
         row.addStretch()
         self.retry = labeled(QPushButton, "重新验证")
         self.retry.setProperty("primary", True)
         self.retry.clicked.connect(window.s.refresh)
-        row.addWidget(self.retry)
-        setup = labeled(QPushButton, "更改连接")
-        setup.clicked.connect(lambda: window.run("connection"))
-        row.addWidget(setup)
+        row.addWidget(self.retry, 0, Qt.AlignHCenter)
+        self._setup = labeled(QPushButton, "更改连接")
+        self._setup.clicked.connect(lambda: window.run("connection", dialog))
+        row.addWidget(self._setup, 0, Qt.AlignHCenter)
         row.addStretch()
         layout.addLayout(row)
         layout.addStretch()
+        self._session.changed.connect(self._refresh)
+        self._refresh()
         if dialog:
             self._title = dialog.windowTitle()
             dialog.setWindowTitle("Jarvis")
@@ -266,6 +285,36 @@ class _Reconnect(QWidget):
             self.show()
             self.raise_()
             self.retry.setFocus()
+
+    def _refresh(self):
+        if not getattr(self._session, "authorization_lost", False):
+            return
+        # Keep the workspace protected across retries, including a timeout
+        # after a credential failure. Show the reason for the current failure.
+        issue = getattr(self._session, "connection_issue", "") or tr("设备授权已失效，请重新验证")
+        self._reason.setText(" ".join(issue.split())[:300])
+        self.retry.setText(tr("正在重新连接") if self._session.loading else tr("重新验证"))
+        # A repeated key press during retry must not open connection setup.
+        if self._session.loading and self.retry.hasFocus():
+            self._reason.setFocus()
+        self.retry.setEnabled(not self._session.loading)
+        if not self._session.loading and self._reason.hasFocus():
+            self.retry.setFocus()
+        self._fit_buttons()
+
+    def _fit_buttons(self):
+        # Reserve both captions so a retry doesn't move the action under the pointer.
+        measure = self.retry.fontMetrics().horizontalAdvance
+        caption = max(measure(tr("正在重新连接")), measure(tr("重新验证")))
+        width = self.retry.sizeHint().width() + caption - measure(self.retry.text())
+        self.retry.setMinimumWidth(width)
+        needed = width + self._setup.sizeHint().width() + self._buttons.spacing()
+        vertical = self.contentsRect().marginsRemoved(self.layout().contentsMargins()).width() < needed
+        self._buttons.setDirection(QHBoxLayout.TopToBottom if vertical else QHBoxLayout.LeftToRight)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_buttons()
 
     def eventFilter(self, target, event):
         if event.type() == QEvent.Type.Resize:
@@ -293,8 +342,9 @@ class Window(QMainWindow):
         super().__init__()
         self.s = session
         self.setWindowTitle("Jarvis")
-        self.setMinimumSize(520, 470)
-        available = self.screen().availableGeometry().size() - QSize(32, 56)
+        self._screen_signal = self._area_signal = None
+        available = self._usable_size(self.screen().availableGeometry())
+        self.setMinimumSize(520, min(470, available.height()))
         self.resize(QSize(1240, 800).boundedTo(available))
         prefs = QSettings()
         self._prefer_side = prefs.value("window/sidebar", True, type=bool)
@@ -308,8 +358,16 @@ class Window(QMainWindow):
         self._panel_find = None
         self._find_revision = 0
         self._closed = False
+        self._active_overlay = None
+        self._sheet = self._sheet_scope = self._sheet_return = None
+        self._sheet_wait = False
+        self._repeat_owners = {}
+        if QApplication.platformName() == "cocoa":
+            self._sheet_return = QTimer(self, singleShot=True)
+            self._sheet_return.timeout.connect(self._resume_from_sheet)
         self._action_notice = self._archive_row = self._resume = None
         self._place = None
+        self._opened_navigation = 0
         self._trail = []
         self._position = -1
         self._jump = None
@@ -376,7 +434,12 @@ class Window(QMainWindow):
         self._chat = QVBoxLayout()
         self._chat.setSpacing(0)
         layout.addLayout(self._chat, 1)
-        self._chat.addWidget(self.conversation, 1)
+        # The scene spans the open floor, pending messages and the editor.
+        # Empty layout space beside the editor passes input to the room.
+        self._stage = QGridLayout()
+        self._stage.setSpacing(0)
+        self._chat.addLayout(self._stage, 1)
+        self._stage.addWidget(self.conversation, 1, 0)
         self._dock = QHBoxLayout()
         # Six pixels inside the composer on each side are reserved for shadow.
         self._dock.setContentsMargins(26, 0, 26, 9)
@@ -384,7 +447,7 @@ class Window(QMainWindow):
         self._dock.addStretch()
         self._dock.addWidget(self.compose, 1)
         self._dock.addStretch()
-        self._chat.addLayout(self._dock)
+        self._stage.addLayout(self._dock, 2, 0)
         self.workspace = Workspace(self)
         self._workspace_spacing = self.workspace.layout().spacing()
         self.agents = Agents(self)
@@ -393,9 +456,10 @@ class Window(QMainWindow):
         self.agents.geometry_changed.connect(self._place_agents)
         self.workspace.attach_agents(self.agents)
         self._office = False
-        self.office = OfficeView(session, self.agents.feed, self.conversation)
+        self.office = OfficeView(session, self.agents.feed, self.center)
         self.office.hide()
-        self.conversation.views.addWidget(self.office, 1)
+        self._stage.addWidget(self.office, 0, 0, 3, 1)
+        self.office.lower()
         self.office.agentRequested.connect(partial(self.show_panel, "agents"))
         self.office.channelRequested.connect(partial(self.run, "channel"))
         self.office.conversationRequested.connect(partial(self.set_office, False))
@@ -428,7 +492,11 @@ class Window(QMainWindow):
             return
         self._motion.finish()
         c = self.conversation
-        self._departure.leave(c.reader if enabled else self.office, dy=-8 if enabled else 8)
+        if enabled:
+            self._departure.leave(c.reader, dy=-8)
+        else:
+            # Only fade the exposed room, never paint over the live draft.
+            self._departure.leave(self.office, dy=8, bounds=self.office.contentsRect())
         self._office = enabled
         self.view_rail.select(enabled)
         if (_inside(c.reader if enabled else self.office)
@@ -441,8 +509,12 @@ class Window(QMainWindow):
         if enabled:
             self._refresh_scene()
         self.scene_sign.setVisible(enabled)
+        self._stage.setRowStretch(0, int(enabled))
+        self._stage.setRowStretch(1, int(not enabled))
         c.reader.setVisible(not enabled)
         self.office.setVisible(enabled)
+        if not enabled and c._pending_rows:
+            c.refresh()
         self._fit_header()
         if enabled:
             self.view_rail.raise_()
@@ -451,11 +523,19 @@ class Window(QMainWindow):
             c._refresh_find()
             c._restore()
 
-    def _place_rail(self):
+    def _place_overlays(self):
         rail = self.view_rail
         # Stay by the splitter even when the agent card narrows the reader.
         # Lift the track out of the way of an expanded queue or tall draft.
-        bottom = self.conversation.y() + self.conversation.views.geometry().bottom()
+        bottom = self.conversation.y() - 1
+        if self._office:
+            # The editor can grow without resizing the full-bleed background.
+            # Keep the camera, speech and phone targets above the first overlay.
+            floor = max(0, self.office.geometry().bottom() - bottom)
+            if floor != self.office.contentsMargins().bottom():
+                self.office.setContentsMargins(0, 0, 0, floor)
+        else:
+            bottom += self.conversation.reader.height()
         middle = (self.center.height() - rail.height()) // 2
         x = self.center.width() - rail.width() - 4 if self.isRightToLeft() else 4
         rail.move(x, max(46, min(middle, bottom - rail.height() - 3)))
@@ -593,9 +673,19 @@ class Window(QMainWindow):
     def run(self, action, *args):
         if self._locked and action != "connection":
             return
+        if action in ("new", "recall", "plan", "default", "find", "outline"):
+            self.reveal_chat()
         if action in ("find", "outline") and self.s.cid:
             self.set_office(False)
         return actions.dispatch(self, action, *args)
+
+    def reveal_chat(self):
+        """Expose a requested conversation without closing a side-by-side workspace."""
+        self._dismiss_drawer()
+        # A same-project or same-chat selection won't trigger a location change.
+        # Never transfer keyboard focus to an editor behind a full-width panel.
+        if self._panel and self.center.isHidden():
+            self.close_panel(animate=False)
 
     def _change_api(self):
         if (self._closed or self._locked or not self.s.online or getattr(self.s, "authorization_lost", False)
@@ -708,7 +798,10 @@ class Window(QMainWindow):
                     cursor.setPosition(cursor.anchor())
                     avoid.append(end.united(text.cursorRect(cursor)).translated(text.viewport().mapTo(root, QPoint())))
 
-        column = bounds(self.conversation) if self.conversation.isVisible() else root.rect()
+        if self.office.isVisible():
+            column = self.office.contentsRect().translated(self.office.mapTo(root, QPoint()))
+        else:
+            column = bounds(self.conversation) if self.conversation.isVisible() else root.rect()
         if self.compose.isVisible():
             column.setBottom(min(column.bottom(), bounds(self.compose).top() - 1))
         if self.conversation.home.isVisible():
@@ -944,7 +1037,12 @@ class Window(QMainWindow):
             self._dismiss_drawer()
         self._archive_banner(self.s.chat())
         self._record_location(place)
-        if changed and self.center.isHidden() and not self.s.focus:
+        # Number and recent-chat shortcuts can explicitly reopen the same chat.
+        # Only a confirmed navigation may displace a full-width file panel.
+        opened = getattr(self.s, "opened_chat_navigation", 0)
+        reopened = self._opened_navigation != opened
+        self._opened_navigation = opened
+        if (changed or reopened) and self.center.isHidden() and not self.s.focus:
             self.close_panel(animate=False)
         self._fit_header()
         if unlocked:
@@ -976,6 +1074,54 @@ class Window(QMainWindow):
             parent = parent.parentWidget()
         return parent is self
 
+    def _track_sheet(self, target, event, kind):
+        if kind == QEvent.Hide and target is self._sheet:
+            self._sheet = None
+            if event.spontaneous():
+                self._sheet_scope = None
+            else:
+                self._sheet_wait = True
+                self._sheet_return.start(0)
+            return
+        if kind in (QEvent.WindowActivate, QEvent.Show):
+            if not isinstance(target, QWidget) or not target.isWindow():
+                return
+            if kind == QEvent.Show and not self._sheet_return.isActive():
+                return
+        elif kind == QEvent.ApplicationStateChange:
+            if QApplication.applicationState() == Qt.ApplicationActive:
+                return
+        elif target is not self:
+            return
+
+        self._sheet_return.stop()
+        self._sheet = self._sheet_scope = None
+        if (kind == QEvent.WindowActivate and isinstance(target, QDialog)
+                and target.windowModality() == Qt.WindowModal and target.parentWidget()
+                and target.parentWidget().window() is self):
+            self._sheet = target
+            self._sheet_scope = self._focus_context(), self.s.connection_epoch
+
+    def _resume_from_sheet(self):
+        # A visible window may have queued activation from a finished slot.
+        # Yield to that request even when a busy callback delayed this timer.
+        if self._sheet_wait:
+            self._sheet_wait = False
+            self._sheet_return.start(0)
+            return
+        # AppKit may detach a sheet and leave the app without a key window.
+        # Never redirect a key from a new window, conversation or connection.
+        scope, self._sheet_scope = self._sheet_scope, None
+        focus = QApplication.focusWindow()
+        if (not self._closed and not self._locked and not self.local_drafts.closing
+                and self.isVisible() and self.isEnabled() and not self.isMinimized()
+                and scope == (self._focus_context(), self.s.connection_epoch)
+                and self._active_overlay is None and QApplication.applicationState() == Qt.ApplicationActive
+                and QApplication.activeWindow() is None and QApplication.focusWidget() is None
+                and not (focus and focus.isVisible())
+                and not QApplication.activeModalWidget() and not QApplication.activePopupWidget()):
+            self.activateWindow()
+
     def _focus_context(self):
         return self.s, self.s.api, self.local_drafts.scope, self.s.pid, self.s.cid, self.s.navigation
 
@@ -994,12 +1140,24 @@ class Window(QMainWindow):
         self._focus = focus
         self._focus_state = owner, self._focus_context(), selection
 
-    def _restore_focus(self):
-        focus, state = self._focus, self._focus_state
-        self._focus = self._focus_state = None
+    def _restore_focus(self, deferred=None):
+        if deferred is None:
+            focus, state = self._focus, self._focus_state
+            self._focus = self._focus_state = None
+        else:
+            focus, state, epoch = deferred
+            if epoch != self.s.connection_epoch or QApplication.focusWidget() is not None:
+                return
         if state is None or not isValid(focus):
             return
         owner, context, selection = state
+        # Settings re-enable their editors later in the same session signal.
+        # Retry once after those slots, without taking over a new focus.
+        if (deferred is None and owner is not self and isinstance(focus, (QLineEdit, QPlainTextEdit))
+                and (not focus.isEnabled() or not focus.isVisible())):
+            pending = focus, state, self.s.connection_epoch
+            QTimer.singleShot(0, self, partial(self._restore_focus, pending))
+            return
         active = QApplication.activeWindow()
         if (context != self._focus_context() or self._change_api() is None or not self.local_drafts._online()
                 or self.s.switching_editor or focus.window() is not owner or not focus.isEnabled()
@@ -1051,8 +1209,55 @@ class Window(QMainWindow):
             self._arrange()
         self.agents.sync_views()
 
+    def _redirected_repeat(self, target, event, kind):
+        # A shortcut may consume the press after a scanless ShortcutOverride.
+        # Remember both the native and Qt keys, never the text or the widget.
+        owners = self._repeat_owners
+        logical = -event.key()
+        physical = event.nativeScanCode() or event.nativeVirtualKey()
+        shifted = bool(event.modifiers() & Qt.ShiftModifier)
+        if not event.isAutoRepeat() and kind != QEvent.KeyRelease:
+            owners[logical] = ref(target.window()), shifted, physical
+            if physical:
+                owners[physical] = owners[logical]
+            return False
+
+        held = owners.get(physical) or owners.get(logical)
+        if (not held and not physical and target is QApplication.focusWidget()
+                and 32 <= event.key() < Qt.Key_Escape):
+            # Without native codes a Shift release can change the Qt key.
+            # Infer a single match only at the focused widget. A release
+            # propagated to its parents must not clear a second held key.
+            keys = [v for k, v in owners.items() if 32 <= -k < Qt.Key_Escape and not v[2]]
+            if len(keys) == 1 and keys[0][1] != shifted:
+                held = keys[0]
+        if event.isAutoRepeat():
+            return held is not None and held[0]() is not target.window()
+        if held:
+            for key, value in tuple(owners.items()):
+                if value is held:
+                    del owners[key]
+        return False
+
     def eventFilter(self, target, event):
         kind = event.type()
+        if kind not in _WINDOW_EVENTS:
+            return super().eventFilter(target, event)
+        if kind in (QEvent.KeyPress, QEvent.ShortcutOverride, QEvent.KeyRelease) and isinstance(target, QWidget):
+            if self._redirected_repeat(target, event, kind):
+                event.accept()
+                return True
+        elif kind == QEvent.ApplicationStateChange and QApplication.applicationState() != Qt.ApplicationActive:
+            self._repeat_owners.clear()
+        if self._sheet_return is not None and kind in (
+                QEvent.Hide, QEvent.Show, QEvent.WindowActivate, QEvent.ApplicationStateChange):
+            self._track_sheet(target, event, kind)
+        if kind == QEvent.Quit and self._active_overlay and target is QApplication.instance():
+            # Ask about edits before Qt closes the topmost dialog and clears
+            # its input-method composition. A cancelled quit leaves it open.
+            if self.keys._confirming_quit() or not self.close():
+                event.ignore()
+                return True
         if self._departure.frame is not None and kind in (
                 QEvent.MouseButtonPress, QEvent.KeyPress, QEvent.Wheel, QEvent.TouchBegin,
                 QEvent.WindowDeactivate, QEvent.InputMethod, QEvent.NativeGesture, QEvent.DragEnter):
@@ -1062,6 +1267,13 @@ class Window(QMainWindow):
             self._arrange()
         if target is self and kind == QEvent.WindowDeactivate:
             self.view_rail.finish()
+        if (kind == QEvent.FocusIn and self._panel and self.center.isHidden()
+                and self.workspace.isVisible() and isinstance(target, QWidget)
+                and target.window() is self and self.center.isAncestorOf(target)):
+            # A popup can outlive a resize. Qt restores its former focus even
+            # if the conversation was hidden while the menu had the keyboard.
+            self.workspace.setFocus()
+            return True
         if kind == QEvent.KeyPress and self.view_rail.dragging and event.key() == Qt.Key_Escape:
             self.view_rail.finish()
             return True
@@ -1075,7 +1287,7 @@ class Window(QMainWindow):
             return True
         if (kind in (QEvent.Move, QEvent.Resize, QEvent.Show)
                 and target in (self.center, self.conversation, self.conversation.reader, self.office)):
-            self._place_rail()
+            self._place_overlays()
         if target is self.view_rail and self._office and kind in (QEvent.Move, QEvent.Show, QEvent.Hide):
             # Scene labels avoid just the visible switch, even with motion disabled.
             self.office.update()
@@ -1174,7 +1386,7 @@ class Window(QMainWindow):
     def _fit_header(self):
         width = self.center.width()
         self._place_agents()
-        self._place_rail()
+        self._place_overlays()
         compact = width < 590
         spacing = 1 if compact else 4
         if self._header_left.spacing() != spacing:
@@ -1263,15 +1475,25 @@ class Window(QMainWindow):
             left, right = right, left
         if self._chat.getContentsMargins() != (left, top, right, 0):
             self._chat.setContentsMargins(left, top, right, 0)
-        surface = self.office if self._office else self.conversation.reader
         minimum = max(0, min(148, budget - top))
-        if surface.minimumHeight() != minimum:
-            surface.setMinimumHeight(minimum)
+        floor = minimum if self._office else 0
+        if self._stage.rowMinimumHeight(0) != floor:
+            self._stage.setRowMinimumHeight(0, floor)
+        if not self._office and self.conversation.reader.minimumHeight() != minimum:
+            self.conversation.reader.setMinimumHeight(minimum)
         # Grow the editor gutters only as its available width increases.
         inset = min(52, max(20, 38 + (room - left - right - 778) // 2))
+        before, after = inset // 2, (inset + 1) // 2
+        if self.center.height() < 470 and minimum < self.view_rail.height() + 5:
+            # On a short display the rail and composer can share the last
+            # few rows. Keep the device selector and caret out of its hit area.
+            if self.isRightToLeft():
+                after = ViewRail.gutter
+            else:
+                before = ViewRail.gutter
         margins = self._dock.contentsMargins()
-        if margins.left() + margins.right() != inset:
-            self._dock.setContentsMargins(inset // 2, 0, (inset + 1) // 2, 9)
+        if (margins.left(), margins.right()) != (before, after):
+            self._dock.setContentsMargins(before, 0, after, 9)
 
     def _focus_after_agent(self):
         if self.center.isHidden():
@@ -1366,8 +1588,42 @@ class Window(QMainWindow):
             self._departure.finish()
             self._arrange()
 
+    @staticmethod
+    def _usable_size(area):
+        # Reserve space for the native window frame in logical pixels.
+        return (area.size() - QSize(32, 56)).expandedTo(QSize(520, 280))
+
+    def _fit_screen(self, area):
+        if area.isEmpty():
+            return
+        height = self._usable_size(area).height()
+        self.setMinimumHeight(min(470, height))
+        if (height >= 470 or self.isMaximized() or self.isFullScreen() or self.isMinimized()
+                or not self.isVisible()):
+            return
+        # Keep manual placement and windows deliberately spanning two screens.
+        # A wide frame extending past every display can put Send out of reach.
+        frame = self.frameGeometry()
+        desktop = self.screen().availableVirtualGeometry()
+        offscreen = frame.left() < desktop.left() or frame.right() > desktop.right()
+        dx = max(0, frame.width() - area.width()) if offscreen else 0
+        dy = max(0, frame.height() - area.height())
+        if dx or dy:
+            self.resize(self.width() - dx, self.height() - dy)
+
+    def _watch_screen(self, screen):
+        if self._area_signal is not None:
+            QObject.disconnect(self._area_signal)
+            self._area_signal = None
+        if screen is not None:
+            self._area_signal = screen.availableGeometryChanged.connect(self._fit_screen)
+            self._fit_screen(screen.availableGeometry())
+
     def showEvent(self, event):
         super().showEvent(event)
+        if self._screen_signal is None and self.windowHandle():
+            self._screen_signal = self.windowHandle().screenChanged.connect(self._watch_screen)
+            self._watch_screen(self.screen())
         # Item views can consume mouse side buttons before they reach the window.
         QApplication.instance().installEventFilter(self)
         self._arrange()
@@ -1379,9 +1635,16 @@ class Window(QMainWindow):
                 self.compose.focus_input()
 
     def hideEvent(self, event):
+        if self._screen_signal is not None:
+            QObject.disconnect(self._screen_signal)
+            self._screen_signal = None
+            self._watch_screen(None)
         self._motion.finish()
         self._departure.finish()
-        QApplication.instance().removeEventFilter(self)
+        # Minimizing also hides the window. Intercept Quit before Qt can
+        # close a pending answer and discard its input-method composition.
+        if self._closed or not self._active_overlay:
+            QApplication.instance().removeEventFilter(self)
         super().hideEvent(event)
         self.agents.sync_views()
 
@@ -1571,9 +1834,26 @@ class Window(QMainWindow):
             return event.accept()
         super().keyPressEvent(event)
 
+    def _confirm_close(self):
+        # Modeless macOS preferences can still have unsaved edits.
+        dialog = getattr(self, "_settings_dialog", None)
+        if dialog and dialog.isVisible() and not dialog.isModal():
+            if QApplication.activeModalWidget() or not dialog.close():
+                return False
+        return self.local_drafts.can_close()
+
     def closeEvent(self, event):
-        if not self.local_drafts.can_close():
+        overlay = self._active_overlay
+        if overlay and (QApplication.activeModalWidget() or not overlay.can_quit()):
             event.ignore()
+            return
+        focus = overlay.focusWidget() if overlay else None
+        if not self._confirm_close():
+            event.ignore()
+            # If settings cancelled the quit, leave focus on its unsaved edit.
+            settings = getattr(self, "_settings_dialog", None)
+            if overlay and overlay is self._active_overlay and not (settings and settings.isVisible()):
+                overlay.resume_editing(focus)
             return
         prefs = QSettings()
         prefs.setValue("window/geometry", self.saveGeometry())
@@ -1583,6 +1863,8 @@ class Window(QMainWindow):
         if not prefs.contains("window/layoutVersion"):
             prefs.setValue("window/layoutVersion", 1)
         self._closed = True
+        if overlay and overlay is self._active_overlay:
+            overlay.reject()
         self._clear_notice()
         self.changes.close()
         self._dismiss_action()

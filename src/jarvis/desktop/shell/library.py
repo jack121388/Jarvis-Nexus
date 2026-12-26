@@ -1,15 +1,17 @@
 """Native conversation search and archive."""
+from copy import deepcopy
 from datetime import datetime
 import re
 
 from PySide6.QtCore import QEvent, QItemSelectionModel, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QInputMethodEvent
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLayout, QLineEdit, QListWidget,
+    QApplication, QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QPushButton, QStyle, QStyledItemDelegate, QTabBar, QVBoxLayout,
 )
 
 from ..i18n import bind, labels, project_name, tr, translated
+from ..overlay import Overlay
 from ..services import changes
 from ..design import ProjectLabels, color, icon, project_text, protect_ime, tool
 from .chat_groups import chat_status, chat_title, project_chat
@@ -88,14 +90,9 @@ def _command_issue(w, origin, chat, action):
     if origin != (w.s.pid, w.s.cid) or w.s.loading:
         return tr("当前对话已变化，请重新打开命令菜单")
     if action in _CHAT_ACTIONS:
-        current = w.s.chat()
-        if not current or current.get("archived") or not w.s.online:
-            return tr("请确认对话仍可用且设备已连接")
-        field = {"rename": "title", "pin": "pinned", "archive_chat": "archived"}.get(action)
-        if field and changes.version(current, field) != changes.version(chat, field):
-            return tr("对话状态已改变，请重新核对后操作")
-        if action == "pin" and bool(current.get("pinned")) != bool(chat.get("pinned")):
-            return tr("置顶状态已变化，请重新打开命令菜单")
+        # Validate the observed turn and read stamp, just like the row menu.
+        # A fresh lookup at execution time would mark a later reply instead.
+        return w.sidebar._reason(action, chat)
     return ""
 
 
@@ -269,21 +266,18 @@ class _Results(QListWidget):
         return super().selectionCommand(index, event)
 
 
-class _Library(QDialog):
+class _Library(Overlay):
     def __init__(self, window, mode):
-        super().__init__(window)
         commands = mode == "commands"
         if commands:
             mode = "search"
+        super().__init__(window, mode, QSize(640, 530))
         self.w, self.s, self.mode = window, window.s, mode
         self.keys = getattr(window, "keys", None)
         self.origin = self.s.pid, self.s.cid
-        self.chat = dict(self.s.chat()) if self.s.cid else {}
+        self.chat = deepcopy(self.s.chat()) if self.s.cid else {}
         self.setWindowTitle({"archive": tr("已归档"), "search": tr("搜索")}[mode])
-        self.setObjectName(mode + "Dialog")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        available = self.screen().availableGeometry()
-        self.resize(min(640, available.width() - 40), min(530, available.height() - 80))
         self.closed = self.composing = self.pending = self.writing = False
         self._selected = self._press = self._held = self._visit = None
         self._archive_notice = ""
@@ -297,7 +291,7 @@ class _Library(QDialog):
         self.timer.timeout.connect(self._fetch)
         self.finished.connect(self._finish)
 
-        layout = self._archive_layout() if mode == "archive" else QVBoxLayout(self)
+        layout = self._overlay_layout()
         layout.setContentsMargins(18, 18, 18, 16)
         layout.setSpacing(10)
         self.input = QLineEdit()
@@ -379,63 +373,21 @@ class _Library(QDialog):
         self._reset()
         self.input.setFocus()
 
-    def _archive_layout(self):
-        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        # Paint the dimmer even on layered windows. Zero-alpha pixels pass clicks through.
-        self.setAttribute(Qt.WA_NoSystemBackground, False)
-        self.setAttribute(Qt.WA_StyledBackground)
-        self.setStyleSheet(
-            "QDialog#archiveDialog { background: rgba(0, 0, 0, 36); }"
-            "QFrame#archivePanel { background: palette(window); border: 1px solid palette(mid);"
-            " border-radius: 16px; }")
-        outer = QVBoxLayout(self)
-        # The overlay tracks its owner's bounds even before Qt processes
-        # the panel's queued layout request after a resize.
-        outer.setSizeConstraint(QLayout.SetNoConstraint)
-        outer.setContentsMargins(18, 18, 18, 18)
-        self.panel = QFrame()
-        self.panel.setObjectName("archivePanel")
-        self._panel_size = self.size()
-        self.panel.setFixedSize(self._panel_size.boundedTo(self.w.size() - QSize(36, 36)))
-        outer.addWidget(self.panel, 0, Qt.AlignCenter)
+    def _overlay_layout(self):
         layout = QVBoxLayout(self.panel)
         header = QHBoxLayout()
         title = QLabel(self.windowTitle())
         title.setProperty("heading", True)
+        self.windowTitleChanged.connect(title.setText)
         header.addWidget(title, 1)
-        close = tool("close", tr("关闭已归档"), self.reject)
-        close.setObjectName("archiveClose")
+        close = tool("close", tr("关闭已归档") if self.mode == "archive" else tr("关闭"), self.reject)
+        close.setObjectName(self.mode + "Close")
         header.addWidget(close)
         layout.addLayout(header)
         return layout
 
-    def _fit_archive(self):
-        self.panel.setFixedSize(self._panel_size.boundedTo(self.w.size() - QSize(36, 36)))
-        self.setGeometry(self.w.geometry())
-
-    def open(self):
-        if self.mode != "archive":
-            return super().open()
-        # QDialog.open() creates a native sheet without window controls on macOS.
-        self._fit_archive()
-        self.w.installEventFilter(self)
-        self.setModal(True)
-        self.show()
-
-    def mousePressEvent(self, event):
-        if (self.mode == "archive" and event.button() == Qt.LeftButton
-                and not self.panel.geometry().contains(event.position().toPoint())
-                and not QApplication.activePopupWidget()):
-            event.accept()
-            self.reject()
-            return
-        super().mousePressEvent(event)
-
     def _finish(self):
         self.closed = True
-        if self.mode == "archive":
-            self.w.removeEventFilter(self)
         self.ticket += 1
         self.timer.stop()
 
@@ -470,6 +422,7 @@ class _Library(QDialog):
             self.setWindowTitle(tr("命令") if commands else tr("搜索"))
             self.input.setPlaceholderText(tr("按名称或快捷键查找命令") if commands else tr("搜索对话、项目、消息或命令"))
             self.results.setAccessibleName(self.windowTitle() + tr("结果"))
+        self.input.setAccessibleName(self.input.placeholderText())
         self._restart_search(reset=True)
 
     def _restart_search(self, *, reset):
@@ -521,10 +474,19 @@ class _Library(QDialog):
         index = self.tabs.currentIndex()
         query, pid = self.query.casefold(), self.projects.currentData()
         scopes = self.s.data["projects"]
-        unscoped = next((p["id"] for p in scopes if p.get("unscoped")), None)
-        projects = {p["id"]: project_name(p, self.s) for p in scopes if p["id"] != unscoped}
+        unscoped = next((p["id"] for p in scopes if p.get("unscoped") is True), None)
+        all_projects = tr("全部") if unscoped else tr("全部项目")
+        outside = tr("不在项目中工作")
+        reserved = {all_projects, outside, tr("无项目")} if unscoped else {all_projects}
+        projects = {}
+        for project in scopes:
+            key = project["id"]
+            name = outside if key == unscoped else project_name(project, self.s)
+            if key != unscoped and name in reserved:
+                name += tr(" （项目）")
+            projects[key] = name
         self._labels.update({"name": name} for name in projects.values())
-        self.projects.setItemText(0, tr("全部") if unscoped else tr("全部项目"))
+        self.projects.setItemText(0, all_projects)
         # Projects created elsewhere may arrive while the filter is open.
         # Append without resetting the selected project or an in-flight search.
         for key, name in projects.items():
@@ -579,10 +541,13 @@ class _Library(QDialog):
             if index == 0:
                 for p in scopes:
                     key = p["id"]
-                    if key == unscoped:
-                        continue
                     name = projects[key]
-                    if (not pid or key == pid) and (query in name.casefold() or query in p["name"].casefold()):
+                    if pid and key != pid:
+                        continue
+                    if key == unscoped:
+                        if query in name.casefold() or query in tr("无项目").casefold():
+                            rows.append((("project", key), name, tr("新建无项目对话"), "chat", False))
+                    elif query in name.casefold() or query in p["name"].casefold():
                         rows.append((("project", key), name, tr("在此项目中新建对话"), "folder", False))
             if index == 3 or (index == 0 and not pid):
                 rows.extend(_commands(self.keys, query, self.chat, unscoped=bool(unscoped and self.s.pid == unscoped)))
@@ -726,7 +691,7 @@ class _Library(QDialog):
             QTimer.singleShot(0, w, execute)
         elif key[0] == "project":
             self.accept()
-            self.s.select(pid=key[1])
+            self.w.run("new", key[1])
         else:
             c = self._chat()
             if not c:
@@ -742,6 +707,7 @@ class _Library(QDialog):
                     self._draw()
             elif not c["archived"]:
                 self.accept()
+                self.w.reveal_chat()
                 self.s.select(**target)
 
     def _restore(self, record, target):
@@ -770,14 +736,12 @@ class _Library(QDialog):
                     or changes.version(current, "archived") not in (version, result.get("version"))):
                 return finish(tr("对话状态已变化，请重新核对"))
             self.accept()
+            self.w.reveal_chat()
             session.select(**target)
 
         self.w.submit_change(record, "archived", False, restored, lambda error: finish(str(error)))
 
     def eventFilter(self, obj, event):
-        if obj is self.w and event.type() in (QEvent.Move, QEvent.Resize):
-            self._fit_archive()
-            return False
         if obj is self.open_row:
             # Qt emits pressed() again if the held pointer leaves and re-enters.
             if (event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick)
@@ -826,5 +790,6 @@ def dispatch(w, action, *args):
         if action == "commands":
             height = dialog.results.sizeHintForRow(0)
             if height > 0:
-                dialog.resize(dialog.width(), dialog.height() - dialog.results.viewport().height() % height)
+                dialog._panel_size.setHeight(dialog._panel_size.height() - dialog.results.viewport().height() % height)
+                dialog._fit_overlay()
         return dialog
