@@ -1044,21 +1044,29 @@ class _Questions(Overlay):
                 self.error = str(error)
                 self.update_actions()
                 return
+        self.error = ""
         self.sending = True
         self.update_actions()
         replied = False
+        was_uncertain = self.uncertain
 
-        def finish(success):
+        def finish(success, error=None):
             nonlocal replied
             if replied:
                 return
             replied = True
             s = self.s
+            status = getattr(error, "status", 0)
+            rejected = (getattr(error, "sent", None) is False
+                        or (400 <= status < 500 and status not in (408, 499)))
             valid = (isValid(self.w) and not getattr(self.w, "_closed", False) and self.w.s is s
                      and self.connection == _connection(s))
             # Another device can end the question and retire its window first.
             # Settle the original draft exactly once, even after that window closes.
-            clean = self.drafts.finish(self.key, success and valid) if self.drafts else None
+            clean = None
+            if self.drafts:
+                clean = self.drafts.finish(self.key, success and valid,
+                                           rejected=valid and rejected and not was_uncertain)
             if not valid or self.retired or not isValid(self):
                 return
             self.sending = False
@@ -1067,6 +1075,10 @@ class _Questions(Overlay):
                 self.accept()
                 if clean is not False and self._current():
                     self.w.notify(tr("Jarvis 已收到回答"))
+            elif rejected:
+                # A failed retry does not resolve the first attempt's delivery.
+                self.error = str(error)
+                self.sync()
             else:
                 self.uncertain = True
                 self.check_after = getattr(s, "state_started", None)
@@ -1076,7 +1088,7 @@ class _Questions(Overlay):
         _, cid, _, group, _ = self.key
         self.s.api.post("answer", dict(chat=cid, id=group, answers=answers),
                         lambda reply: finish(isinstance(reply, dict) and reply.get("ok") is True),
-                        lambda _: finish(False))
+                        lambda error: finish(False, error))
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):

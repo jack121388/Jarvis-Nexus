@@ -174,13 +174,15 @@ class AnswerDrafts:
         self.pending.add(key)
         self._touch()
 
-    def finish(self, key, success):
+    def finish(self, key, success, *, rejected=False):
         ticket = self._sending.pop(key, None)
         if not ticket:
             return
         self.pending.remove(key)
         answer, snapshot = ticket
         clean = True
+        if rejected and self._bound() and self._records.get(key) is answer:
+            self._records[key] = dict(answer, uncertain=False)
         if success and self._bound() and self._records.get(key) is answer:
             # A late reply must not consume a newer save, even with identical text.
             try:
