@@ -1,9 +1,11 @@
 """Project the current conversation and the shared agent feed into one office."""
 
+import re
 from dataclasses import dataclass
 
-
 from ..i18n import labels, tr
+
+
 @dataclass(frozen=True)
 class Device:
     key: str
@@ -155,7 +157,9 @@ def snapshot(session, feed, receiving=False) -> Snapshot:
         elif status == "done":
             # Keep the public result even after the server's brief signal
             # expires. The stage decides which completions are new.
-            text = row.get("report", "")
+            # One speech bubble shows one excerpt. Keep numbering in the
+            # agent's full result, where the rest of the list is visible.
+            text = re.sub(r"^\d{1,9}[.)]\s+(?=\S)", "", row.get("report") or "", count=1)
             destination = reports
         else:
             continue
