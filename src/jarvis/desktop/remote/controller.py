@@ -32,6 +32,7 @@ class DesktopSharing(QObject):
         self._closed = False
         self._binding = self._listening = self._checking = None
         self._dialog = self._stream = self._viewer = self._previous = None
+        self._opening_offer = None
         self._bar = self._capture = self._controls = None
         self._poll = QTimer(self)
         self._poll.setSingleShot(True)
@@ -195,7 +196,9 @@ class DesktopSharing(QObject):
             request = {"role": "host", "id": offer["id"], "control": control}
         else:
             if self._previous:
-                self._previous.close()
+                previous, self._previous = self._previous, None
+                previous.destroyed.disconnect(self._forget)
+                previous.close()
             request = {"role": "viewer", "target": dialog.key, "control": control}
             viewer = self._viewer = Viewer(dialog.key, control, self.window)
             viewer.stopped.connect(self._local_end)
@@ -209,15 +212,14 @@ class DesktopSharing(QObject):
         stream.finished.connect(self._finished)
         stream.finished.connect(stream.deleteLater)
         if offer:
+            self._opening_offer = offer
             if not QApplication.primaryScreen() or QApplication.activeModalWidget():
-                self._decline(offer)
                 self._end("unready")
                 return
             self._bar = SharingBar(self.window, self._peer)
             self._bar.stopped.connect(self._local_end)
             self._bar.show()
             if not self._bar or not self._bar.available():
-                self._decline(offer)
                 self._end("unready")
                 return
         stream.start()
@@ -252,6 +254,7 @@ class DesktopSharing(QObject):
             if kind == "ready":
                 if event["control"] and not self._approved:
                     raise ValueError
+                self._opening_offer = None
                 if self._viewer:
                     self._viewer.ready(event["control"])
                 else:
@@ -316,6 +319,11 @@ class DesktopSharing(QObject):
         if not stream:
             return
         stream.close(code)
+        # Until the host socket joins, the caller is waiting on the offer.
+        # Closing an unconnected socket cannot wake that caller.
+        if self._opening_offer:
+            offer, self._opening_offer = self._opening_offer, None
+            self._decline(offer)
         if self._controls:
             with suppress(OSError):
                 self._controls.close()

@@ -335,8 +335,7 @@ class Viewer(QMainWindow):
         if self._end:
             return
         if self._ready or type(control) is not bool:
-            self.finish("protocol")
-            return
+            raise ValueError
         self._ready = True
         self._granted = self._requested and control
         self._mode.setChecked(self._granted)
@@ -347,13 +346,11 @@ class Viewer(QMainWindow):
         if self._end:
             return
         if not self._ready:
-            self.finish("protocol")
-            return
+            raise ValueError
         try:
             self._canvas.apply(packet)
-        except (ValueError, RuntimeError, MemoryError):
-            self.finish("protocol")
-            return
+        except (RuntimeError, MemoryError) as exc:
+            raise ValueError from exc
         self._stack.setCurrentWidget(self._canvas)
 
     @Slot()
@@ -374,12 +371,9 @@ class Viewer(QMainWindow):
     def cursor(self, x: float, y: float):
         if self._end:
             return
-        try:
-            if not self._ready:
-                raise ValueError
-            self._canvas.pointer(x, y)
-        except ValueError:
-            self.finish("protocol")
+        if not self._ready:
+            raise ValueError
+        self._canvas.pointer(x, y)
 
     def finish(self, code: str):
         if self._end:
