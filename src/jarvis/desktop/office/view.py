@@ -43,10 +43,25 @@ def _plate(painter, box, fill, stroke, radius):
     painter.drawRoundedRect(box, radius, radius)
 
 
-def _fit_tag(box, person, foot, scale, area, right, occupied):
+def _fit_tag(box, person, foot, scale, area, right, occupied, walkers):
     """Keep the name near the chair and off neighbouring faces and speech."""
+    # After two walkers pass, facing direction alone puts both names on
+    # the wrong side. Keep each label centre nearer its own feet along the
+    # row. A third walker can bound the available space on the other side.
+    lo, hi = area.left(), area.right()
+    if person.key in walkers:
+        anchor, _ = walkers[person.key]
+        for other, other_scale in walkers.values():
+            if abs(other.y() - anchor.y()) > max(14, 21 * min(scale, other_scale)):
+                continue
+            middle = (anchor.x() + other.x()) / 2
+            if other.x() < anchor.x():
+                lo = max(lo, middle)
+            elif other.x() > anchor.x():
+                hi = min(hi, middle)
+
     def clear(rect):
-        return not any(rect.intersects(other) for other in occupied)
+        return lo <= rect.center().x() <= hi and not any(rect.intersects(other) for other in occupied)
 
     if clear(box):
         return box
@@ -75,8 +90,16 @@ def _tags(painter, area, projection, people, selected, hits, obstacles=(), items
     metrics = _font(painter, size)
     height = metrics.height() + 5
     dense = len(people) > 19
-    visitor = next((p.key for p in people if p.pose in ("walk", "talk")
-                    and area.contains(projection.map(QPointF(p.x, p.y)))), "")
+    visitor = ""
+    walkers = {}
+    for p in people:
+        if p.pose not in ("walk", "talk", "stand"):
+            continue
+        anchor = projection.map(QPointF(p.x, p.y))
+        if area.contains(anchor):
+            walkers[p.key] = anchor, p.scale * scale
+            if not visitor and p.pose != "stand":
+                visitor = p.key
     occupied = list(obstacles)
     if selected or visitor or len(people) <= 25:
         occupied.extend(item.portrait for item in items)
@@ -129,7 +152,7 @@ def _tags(painter, area, projection, people, selected, hits, obstacles=(), items
         box = None
         if label:
             box = _fit_tag(QRectF(round(x), round(y), width, height), person, foot,
-                           person.scale * scale, area, right, occupied)
+                           person.scale * scale, area, right, occupied, walkers)
         if box is None:
             box = QRectF(cx - 5, y + 1, 10, 10)
             if any(rect.intersects(box) for rect in occupied):
