@@ -13,6 +13,9 @@ mac（使用端/AI执行端）
 消息统一由中继端转发，所有使用端都无需开VPN
 
 
+后续我的思路可能会是往现实交互方面走，通过摄像头做深度手势识别，来进一步完善Jarvis的概念。来获得一个真正自由的交互场景。再往后的畅想会是同步内容到全息投影上，来吧交互场景实体化。这具体看硬件的发展，首先在眼镜方面目前市面上的更多的是投射，而不是全息。难以支撑我所需的能力。目前能够支持的设备还是太大了。不太有便携性和隐藏性。期待硬件市场的后续发展
+
+
 This is a concept I envisioned in May 2026, based on my own ideas about Jarvis. The idea is to create an AI-based smart ecosystem. After all, I'm not smart, so AI needs to make all my devices smart.
 I've found that there are relatively few such tools on the market. Or perhaps they don't truly understand the users, or they require payment. So I plan to open-source my own Jarvis!
 I will try my best to update during my leisure time.
