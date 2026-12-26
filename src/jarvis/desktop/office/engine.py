@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field, replace
 from math import hypot
 
+from ...agent_names import name_key
 from ..i18n import tr
 from .model import Device, Snapshot, Worker
 
@@ -59,6 +60,7 @@ class Person:
     updated: float = 0.
     reporting: bool = False
     sidestep: float = 0.
+    marker: str = ""
 
     def sit(self, desk):
         desk.occupied = True
@@ -230,6 +232,29 @@ class _Actor:
             # reading time of a public result that just arrived.
             if visit is self.visits[0]:
                 self.hold = 0.
+
+
+def _mark_names(actors, boss):
+    """A name can be reassigned while its previous owner is still reporting."""
+    groups = {}
+    for actor in actors:
+        groups.setdefault(name_key(actor.person.name), []).append(actor)
+    # Reserve real names first, including literal suffixes such as "Alex #2".
+    boss_key = name_key(boss.name)
+    reserved = set(groups) | {boss_key}
+    for key, group in groups.items():
+        if key != boss_key:
+            primary = min(group, key=lambda a: (a.leaving, not a.worker.assigned_name, bool(a.person.marker)))
+            primary.person.marker = ""
+            group.remove(primary)
+        # Keep existing numbers stable as other workers walk off screen.
+        number = 2
+        for actor in sorted(group, key=lambda a: not a.person.marker):
+            person = actor.person
+            while not person.marker or name_key(person.name + person.marker) in reserved:
+                person.marker = f" #{number}"
+                number += 1
+            reserved.add(name_key(person.name + person.marker))
 
 
 def _pass_in_aisle(actors, dt):
@@ -467,6 +492,7 @@ class _Stage:
                 # devices should send them across the room.
                 person.sit(home)
                 actor.aisle = home.lane
+        _mark_names(self._actors.values(), boss)
         self._homes = homes
         if not fresh:
             self._advance(0.)

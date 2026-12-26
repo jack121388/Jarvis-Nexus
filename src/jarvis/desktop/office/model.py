@@ -26,6 +26,7 @@ class Worker:
     peer_at: float = 0.0
     turn: str = ""
     started: float = 0.
+    assigned_name: bool = False
 
 
 @dataclass(frozen=True)
@@ -176,7 +177,10 @@ def snapshot(session, feed, receiving=False) -> Snapshot:
         if not isinstance(device, str) or device not in keys:
             device = "server"
         name = row["name"] or row["role"] or tr("子 Agent")
+        assigned_name = bool(row.get("alias"))
+        if not assigned_name and name == "子 Agent " + key[:6]:
+            name = tr("子 Agent") + " " + key[:6]
         destination.append(Worker(key, name, device, status, text, row["updated"],
                                   peer, row.get("peerAt", 0.0) if peer else 0.0, row["turn"],
-                                  row.get("started") or 0.))
+                                  row.get("started") or 0., assigned_name))
     return Snapshot(chat, devices, tuple(workers), boss, tuple(reports), busy, turn, receiving, thinking)

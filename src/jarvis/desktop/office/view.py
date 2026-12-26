@@ -122,6 +122,7 @@ def _tags(painter, area, projection, people, selected, hits, obstacles=(), items
         limit = min(area.width() - size * 3, 390 if full else 156 * person.scale)
         label_size, measure = size, metrics
         padding = size * (3 if boss else 2.1)
+        name = person.name + person.marker
         left, right = area.left() + 1, area.right() - 1
         if person.reporting:
             # Fit long names into the space between the boss and phone.
@@ -135,18 +136,24 @@ def _tags(painter, area, projection, people, selected, hits, obstacles=(), items
             # Fit a whole short name between the desk and phone before
             # abbreviating it. Keep the same hit height as staff at desks.
             gap = right - left
-            if metrics.horizontalAdvance(person.name) + padding > gap:
+            if metrics.horizontalAdvance(name) + padding > gap:
                 font = painter.font()
                 for label_size in range(size, 10, -1):
                     font.setPixelSize(label_size)
                     measure = QFontMetrics(font)
                     padding = 1.9 * label_size
-                    if measure.horizontalAdvance(person.name) + padding <= gap:
+                    if measure.horizontalAdvance(name) + padding <= gap:
                         break
             limit = min(limit, max(0, gap - padding))
         # Role names often share a prefix and end in a distinguishing ID.
         elide = Qt.ElideRight if boss else Qt.ElideMiddle
-        label = measure.elidedText(person.name, elide, int(limit)) if full or not dense else ""
+        label = ""
+        if full or not dense:
+            # Reserve the entire temporary marker. Never parse the real name
+            # for trailing digits or render just one digit of a longer number.
+            room = int(limit) - measure.horizontalAdvance(person.marker)
+            if room >= 0:
+                label = measure.elidedText(person.name, elide, room) + person.marker
         width = measure.horizontalAdvance(label) + padding
         x = max(left, min(cx - width / 2, right - width))
         box = None
@@ -321,11 +328,7 @@ class OfficeView(QWidget):
             self._time = monotonic() - self._origin
             self._scene()
             self.engine.sync(state, self._time, animate=live)
-            # An agent's name may arrive after its first activity.
-            if self._focus:
-                self.setAccessibleDescription(self._description(self._focus, "", ""))
-            if self._hover:
-                self.setToolTip(escape(self._description(self._hover, "", "")))
+            self._refresh_names()
             self._live = live
             self.state = state
             self.update()
@@ -350,7 +353,10 @@ class OfficeView(QWidget):
             self.refresh()
             return
         self._time = monotonic() - self._origin
+        previous_count = len(self.engine.people)
         self.engine.step(self._time)
+        if len(self.engine.people) != previous_count:
+            self._refresh_names()
         interval = self._interval()
         if self.timer.interval() != interval:
             self.timer.setInterval(interval)
@@ -682,12 +688,19 @@ class OfficeView(QWidget):
                 self._zoom.setCurrentTime(16)
             self._moved(keep_hits=smooth)
 
+    def _refresh_names(self):
+        # A name can arrive late, or lose its temporary number when a visitor leaves.
+        if self._focus:
+            self.setAccessibleDescription(self._description(self._focus, "", ""))
+        if self._hover:
+            self.setToolTip(escape(self._description(self._hover, "", "")))
+
     def _description(self, key, device, phone):
         if phone:
             return tr("{}设置，{}", PHONES[phone], self._phones[phone][1])
         if device:
             return self.device_popup.description(device)
-        return next((p.name for p in self.engine.people if p.key == key), "")
+        return next((p.name + p.marker for p in self.engine.people if p.key == key), "")
 
     def _highlight(self, key, device="", phone=""):
         if (key, device, phone) != (self._hover, self._device_hover, self._phone_hover):
