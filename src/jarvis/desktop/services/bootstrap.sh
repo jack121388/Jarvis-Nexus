@@ -211,6 +211,8 @@ if [[ -e $runtime ]]; then
                 legacy_digest=30562f268838b1f37f14d43a8f4a29873bf4f1bac549633b5a2dbcfc5f7343f9 ;;
             81693e460c12d86211538b1ed45a98f2a4154ffb9d366277864dd419ca84ad94)
                 legacy_digest=72f10ef70e4ea6ea7aed11d40fafacf2ae684fbf563302e875542e47b03fc890 ;;
+            b4cfd7c145d28e198c414ff8b5af02f19f4e7e40e5dafc7980c6ff10b71e5972)
+                legacy_digest=e0aa9d3e1ddcd90956b5165e6be10015b1f75dc78894cd0f0a11579e6674507c ;;
             *) fail existing ;;
         esac
         error=existing
