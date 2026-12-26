@@ -17,3 +17,9 @@ In the 1.0.79 run the Windows composer, navigation, deferral, selection and subm
 Ask the model to offer “this computer” and “another computer” as draft locations and name the selected computer in its final answer. Respond from the opposite device. Repeat in reverse with a fresh conversation.
 
 In the live cross-device runs the paired service accepted both replies. The answer named Windows for the Windows-origin turn answered on the Mac and Mac for the Mac-origin turn answered on Windows. The Mac question window identified Windows as the original computer. The model had previously named the answering device in the first direction.
+
+## Restore a pending question after an upgrade
+
+Leave a live Mac question open on the service. Install both desktop updates and resume that conversation on each paired device. On Windows check the device hint, choose the local-computer option and submit. Confirm that the Mac dismisses the prompt on its own and the response names the original computer.
+
+On 1.0.81 both installed clients opened the same question with no option selected and a disabled submit button. The Windows hint named Mac. A single selection through Windows UI Automation enabled the button. Invoking it closed both dialogs. Both Office views displayed the same answer naming the Mac. The Mac window was observed without sending mouse or keyboard events.
