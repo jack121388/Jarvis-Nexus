@@ -577,6 +577,9 @@ class OfficeView(QWidget):
 
     def _moved(self, *, keep_hits=False):
         self.device_popup.dismiss()
+        # A wheel or pinch can reach fit while the right button is still down.
+        if not self.camera.dragging:
+            self.unsetCursor()
         if not keep_hits:
             self._hits.clear()
             self._label_scale = None
@@ -605,7 +608,8 @@ class OfficeView(QWidget):
             self._pressed = None
             self._highlight("")
             self.camera.begin(point)
-            self.setCursor(Qt.ClosedHandCursor)
+            if self.camera.dragging:
+                self.setCursor(Qt.ClosedHandCursor)
             event.accept()
         elif event.button() == Qt.LeftButton and not self.camera.dragging:
             self._pressed = self._device_at(point), self._phone_at(point), self._hit(point), point

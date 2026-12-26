@@ -6,9 +6,9 @@ from PySide6.QtGui import QTransform
 from .engine import Engine
 
 
-def _between(value, a, b):
-    # A large scene can be panned edge to edge. A smaller one stays in view.
-    return max(min(a, b), min(value, max(a, b)))
+def _zoom_factor(value):
+    # The viewport is already filled at 1x, regardless of the room's pixel scale.
+    return 1. if value < 1. + 1e-9 else min(6., value)
 
 
 class Camera:
@@ -72,8 +72,8 @@ class Camera:
 
     def _place(self, offset):
         edge = 1. - self._factor
-        self._offset = QPointF(_between(offset.x(), 0., edge),
-                               _between(offset.y(), 0., edge))
+        self._offset = QPointF(max(edge, min(0., offset.x())),
+                               max(edge, min(0., offset.y())))
 
     def wheel(self, point, angle, pixels=0, *, smooth=False):
         # Pixel deltas preserve fine trackpad motion. A wheel detent is 120.
@@ -83,14 +83,16 @@ class Camera:
     def zoom_by(self, point, ratio, *, smooth=False):
         if self._viewport.isEmpty() or ratio == 1.:
             return False
-        # Accumulate detents even if several arrive before the next paint.
-        base = self._target if self._target is not None else self._factor
+        # Accumulate wheel detents, but apply direct gestures to the visible frame.
+        base = self._target if smooth and self._target is not None else self._factor
         # A reversal must not keep moving towards an old, distant target.
         if (base * ratio - self._factor) * (ratio - 1.) < 0.:
             base = self._factor
-        factor = max(.2, min(6., base * ratio))
-        if abs(factor - 1.) < 1e-9:
-            factor = 1.
+        factor = _zoom_factor(base * ratio)
+        if factor == self._factor:
+            # A reversal at a limit can cancel a pending move before its first frame.
+            self.cancel_zoom()
+            return False
         if factor == base:
             return False
         # Both the cursor and its point in the room use fractional coordinates.
@@ -110,7 +112,9 @@ class Camera:
         if progress >= 1.:
             self._factor, self._target = self._target, None
         else:
-            self._factor = self._start * (self._target / self._start) ** progress
+            self._factor = _zoom_factor(self._start * (self._target / self._start) ** max(0., progress))
+        if self._factor == 1.:
+            self.end()
         # Derive every frame from the original anchor. A clamped frame at
         # the edge must not introduce drift into the remaining frames.
         self._place(self._cursor - self._anchor * self._factor)
@@ -120,7 +124,7 @@ class Camera:
         self._target = None
 
     def begin(self, point):
-        if not self._viewport.isEmpty():
+        if self._factor > 1. and not self._viewport.isEmpty():
             self.cancel_zoom()
             self._last = QPointF(point)
 
