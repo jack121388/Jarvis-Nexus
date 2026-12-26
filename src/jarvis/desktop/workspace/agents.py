@@ -7,7 +7,9 @@ from html import escape
 from time import monotonic, time
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QTextCursor, QTextOption
+from PySide6.QtGui import (
+    QColor, QFont, QFontMetrics, QPainter, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextOption,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QFrame, QGraphicsDropShadowEffect, QLabel, QListWidget,
     QListWidgetItem, QPushButton, QSizePolicy, QStyle, QStyledItemDelegate,
@@ -15,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import i18n
+from ..chat.markdown import read_only_fragment
 from ..i18n import bind, labeled, labels, tr
 from ..design import color, icon, motion_enabled, on_motion_disabled, tool
 from ..services.agents import AgentFeed
@@ -423,7 +426,7 @@ def _document(a, source, parent):
             ink = "error" if status == "error" else "fg" if i == len(steps) - 1 else "muted"
             body.append(block("·  " + _display_text(text), ink))
     if a["result"]:
-        body.extend((block(tr("结果"), bold=True, gap=20), block(_display_text(a["result"]))))
+        body.append(block(tr("结果"), bold=True, gap=20))
     return "".join(body)
 
 
@@ -434,9 +437,10 @@ class _Detail(QTextBrowser):
         bind(self, 'accessibleName', "子 Agent 详情")
         self.setOpenLinks(False)
         self.setOpenExternalLinks(False)
+        self.setTextInteractionFlags(Qt.TextSelectableByKeyboard | Qt.TextSelectableByMouse)
         self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         self.document().setDocumentMargin(8)
-        self._body = ""
+        self._body = None
 
     def position(self):
         bar = self.verticalScrollBar()
@@ -445,11 +449,12 @@ class _Detail(QTextBrowser):
         y = rect.top() if cursor.hasSelection() and self.viewport().rect().intersects(rect) else None
         return bar.value(), cursor.anchor(), cursor.position(), cursor.selectedText(), y
 
-    def render(self, body, restore=None):
-        if self._body == body:
+    def render(self, body, restore=None, *, result=""):
+        content = (body, result) if body else None
+        if self._body == content:
             return
         updating = bool(self._body)
-        self._body = body
+        self._body = content
         if not body:
             self.clear()
             return
@@ -458,6 +463,12 @@ class _Detail(QTextBrowser):
         follow = updating and not restore and anchor == pos and scroll == bar.maximum()
         self.setHtml(body)
         cursor = self.textCursor()
+        if result:
+            cursor.movePosition(QTextCursor.MoveOperation.End)
+            paragraph = QTextBlockFormat()
+            paragraph.setTopMargin(8)
+            cursor.insertBlock(paragraph, QTextCharFormat())
+            cursor.insertFragment(read_only_fragment(result))
         end = self.document().characterCount() - 1
         cursor.setPosition(min(anchor, end))
         cursor.setPosition(min(pos, end), QTextCursor.MoveMode.KeepAnchor)
@@ -599,7 +610,8 @@ class _DetailPage(QWidget):
         if a:
             parent = next((_name(p) for p in feed.agents
                            if p["id"] == a["parentId"] and p["chat"] == a["chat"]), "")
-            self.detail.render(_document(a, source, parent), self._positions.pop(key, None))
+            self.detail.render(_document(a, source, parent), self._positions.pop(key, None),
+                               result=_display_text(a["result"]))
         else:
             self.detail.render("")
             if feed.ready:

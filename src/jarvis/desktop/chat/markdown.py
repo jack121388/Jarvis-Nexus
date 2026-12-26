@@ -9,7 +9,7 @@ from PySide6.QtCore import QEvent, QPropertyAnimation, QSignalBlocker, Qt, QTime
 from PySide6.QtGui import (
     QColor, QFont, QFontDatabase, QFontInfo, QFontMetricsF, QIcon, QImage, QKeySequence, QPainter, QPixmap,
     QTextBlockFormat, QTextCharFormat,
-    QTextCursor, QTextDocument, QTextFormat, QTextFrameFormat, QTextLength, QTextListFormat,
+    QTextCursor, QTextDocument, QTextDocumentFragment, QTextFormat, QTextFrameFormat, QTextLength, QTextListFormat,
     QTextOption, QTextTable,
 )
 from PySide6.QtWidgets import (
@@ -127,6 +127,28 @@ def plain_text(text, *, plain=False):
     doc.setLayoutEnabled(False)
     _markdown(doc, text)
     return doc.toPlainText()
+
+
+def read_only_fragment(text):
+    """Format a result using chat Markdown without any interactive content."""
+    doc = _TextDocument()
+    doc.setUndoRedoEnabled(False)
+    doc.setLayoutEnabled(False)
+    _markdown(doc, text)
+    if doc.isEmpty():
+        return QTextDocumentFragment.fromPlainText(text)
+    # Keep emphasis, lists and code. A detail panel cannot open even a link
+    # to an otherwise valid project file, or dispatch an embedded resource.
+    fmt = QTextCharFormat()
+    fmt.setAnchor(False)
+    fmt.setAnchorHref("")
+    fmt.setAnchorNames([])
+    fmt.setForeground(QColor(color("fg")))
+    fmt.setFontUnderline(False)
+    cursor = QTextCursor(doc)
+    cursor.select(QTextCursor.SelectionType.Document)
+    cursor.mergeCharFormat(fmt)
+    return QTextDocumentFragment(doc)
 
 
 def _visible_span(source, text, query, plain):
