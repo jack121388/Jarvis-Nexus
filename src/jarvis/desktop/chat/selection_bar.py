@@ -75,9 +75,9 @@ def _obstacles(view, message, offset):
     viewport = view.scroll.viewport()
     if view.bottom.isVisible():
         yield view.bottom.geometry()
-    scroll = message.horizontalScrollBar()
-    if scroll.isVisible():
-        yield scroll.rect().translated(scroll.mapTo(viewport, QPoint()))
+    for scroll in (message.horizontalScrollBar(), *message.table_bars.values()):
+        if scroll.isVisible():
+            yield scroll.rect().translated(scroll.mapTo(viewport, QPoint()))
     # Include the turn's controls, such as the actions above a follow-up
     # prompt and the copy button in a code header.
     turn = message
@@ -164,6 +164,8 @@ class SelectionBar(QWidget):
             widget.horizontalScrollBar().valueChanged.connect(self._reposition),
             widget.destroyed.connect(self.hide),
         ]
+        self._connections.extend(bar.valueChanged.connect(self._reposition)
+                                 for bar in widget.table_bars.values())
         self._check = False
         QApplication.instance().installEventFilter(self)
         self._place()

@@ -2,9 +2,9 @@
 
 import time
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QInputMethodEvent
-from PySide6.QtWidgets import QPlainTextEdit
+from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QPlainTextEdit, QSizePolicy, QWidget
 
 
 class DraftTextEdit(QPlainTextEdit):
@@ -95,3 +95,103 @@ class PromptTextEdit(DraftTextEdit):
             if data.text() == text.replace("\u00a0", " "):
                 data.setText(text)
         return data
+
+
+class TextOnlyEdit(PromptTextEdit):
+    """Never replace selected text with the URI of a pasted or dropped file."""
+
+    fileRejected = Signal()
+    _rejected_revision = None
+
+    def __init__(self):
+        super().__init__()
+        self.commit_guard = QTimer(self, singleShot=True)
+
+    def editing_candidate(self):
+        return self.composing or self.commit_guard.isActive()
+
+    @staticmethod
+    def _local_files(mime):
+        return mime and mime.hasUrls() and any(url.isLocalFile() for url in mime.urls())
+
+    def canInsertFromMimeData(self, mime):
+        return not self._local_files(mime) and super().canInsertFromMimeData(mime)
+
+    def rejected_file(self):
+        return self._rejected_revision == self.document().revision()
+
+    def _reject_file(self):
+        self._rejected_revision = self.document().revision()
+        self.fileRejected.emit()
+
+    def viewportEvent(self, event):
+        if event.type() in (QEvent.DragEnter, QEvent.Drop) and self._local_files(event.mimeData()):
+            event.ignore()
+            if not self.isReadOnly():
+                self._reject_file()
+            return True
+        return super().viewportEvent(event)
+
+    def insertFromMimeData(self, mime):
+        if self._local_files(mime):
+            if not self.isReadOnly():
+                self._reject_file()
+            return
+        super().insertFromMimeData(mime)
+
+    def inputMethodEvent(self, event):
+        # Preedit and cancellation can advance Qt's revision without editing the text.
+        keep = self.rejected_file() and not (event.commitString() or event.replacementLength())
+        if not self.isReadOnly() and event.commitString():
+            # A direct commit may also forward Return in the same event loop.
+            self.commit_guard.start(0)
+        super().inputMethodEvent(event)
+        if keep:
+            self._reject_file()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and self.editing_candidate():
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+class EditorActions(QWidget):
+    """Keep every action legible even when labels change after a receipt."""
+
+    def __init__(self, *buttons):
+        super().__init__()
+        self.buttons = buttons
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        row.setSizeConstraint(QHBoxLayout.SetNoConstraint)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        # Keep the final pair together and at the trailing edge. If space
+        # runs out, move the other actions up instead of moving Send.
+        self.first = QHBoxLayout()
+        self.first.addWidget(buttons[0])
+        self.first.addStretch()
+        for button in buttons[1:-2]:
+            self.first.addWidget(button)
+        self.last = QHBoxLayout()
+        for button in buttons[-2:]:
+            self.last.addWidget(button)
+        row.addLayout(self.first, 1)
+        row.addLayout(self.last)
+
+    def event(self, event):
+        if event.type() in (QEvent.Resize, QEvent.LayoutRequest):
+            row = self.layout()
+            for group, buttons in ((self.first, self.buttons[:-2]), (self.last, self.buttons[-2:]),
+                                   (row, self.buttons)):
+                widths = [max(b.sizeHint().width(), b.minimumWidth()) for b in buttons if not b.isHidden()]
+                needed = sum(widths) + max(0, len(widths) - 1) * row.spacing()
+                wrap = needed > self.width()
+                direction = QBoxLayout.TopToBottom if wrap else QBoxLayout.LeftToRight
+                if group.direction() != direction:
+                    group.setDirection(direction)
+                    if group is row:
+                        row.setAlignment(self.last, Qt.AlignTrailing if wrap else Qt.Alignment())
+                    self.updateGeometry()
+        return super().event(event)

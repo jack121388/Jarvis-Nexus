@@ -7,17 +7,19 @@ from urllib.parse import unquote, urlsplit
 
 from PySide6.QtCore import QEvent, QPropertyAnimation, QSignalBlocker, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import (
-    QColor, QFont, QFontDatabase, QFontMetricsF, QIcon, QImage, QKeySequence, QPainter, QPixmap,
+    QColor, QFont, QFontDatabase, QFontInfo, QFontMetricsF, QIcon, QImage, QKeySequence, QPainter, QPixmap,
     QTextBlockFormat, QTextCharFormat,
     QTextCursor, QTextDocument, QTextFormat, QTextFrameFormat, QTextLength, QTextListFormat,
     QTextOption, QTextTable,
 )
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QMenu, QSizePolicy, QTextEdit, QToolButton,
+    QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QMenu, QScrollArea, QScrollBar, QSizePolicy,
+    QTextEdit, QToolButton,
 )
 
 from ..i18n import tr
 from ..design import color, icon, motion_curve, motion_enabled, on_motion_disabled, tool
+from .code_color import highlight, resume
 
 
 _MD = QTextDocument.MarkdownFeature
@@ -26,6 +28,7 @@ _ANCHOR = re.compile(r"(?:#L(\d+)(?:-L?(\d+))?|:(\d+)(?::\d+)?)$", re.I)
 _ITEM = r"(?:[*+-]|[0-9]{1,9}[.)])(?=[ \t])"
 _FENCE = re.compile(rf"^((?:[ \t]*(?:>|{_ITEM}))*[ \t]*)(`{{3,}}|~{{3,}})(.*)$")
 _QUOTE = re.compile(r"[ \t]*>[ \t]?")
+_COMPACT_CELL = re.compile(r"[0-9]{1,8}[年月日%]?")
 _HEADER = 33
 _BULLETS = {
     QTextListFormat.Style.ListDisc: "-",
@@ -274,7 +277,7 @@ def _snippet(groups, block, fence, lang):
             return len(lines), raw, closed
 
 
-def _style_table(table):
+def _style_table(table, pan=None):
     fmt = table.format()
     # Qt rounds individual columns. At 100% a short four-column table can
     # overflow by one pixel and give the whole message a scrollbar.
@@ -282,8 +285,12 @@ def _style_table(table):
     fmt.setCellPadding(6)
     fmt.setCellSpacing(0)
     fmt.setBorder(0)
+    if pan:
+        # Keep a scrolled table in place when streaming appends to the document.
+        _table_margins(fmt, pan)
     table.setFormat(fmt)
-    for col in range(table.columns()):
+    rows, columns = table.rows(), table.columns()
+    for col in range(columns):
         header = table.cellAt(0, col)
         start = header.firstCursorPosition()
         # Some Qt versions leave a phantom paragraph in the first header cell.
@@ -293,28 +300,69 @@ def _style_table(table):
         style = QTextCharFormat()
         style.setFontWeight(QFont.Weight.DemiBold)
         start.mergeCharFormat(style)
-        if table.rows() > 1:
-            align = table.cellAt(1, col).firstCursorPosition().blockFormat().alignment()
+        if rows > 1 or columns > 6:
             block = start.blockFormat()
-            block.setAlignment(align)
+            if rows > 1:
+                block.setAlignment(table.cellAt(1, col).firstCursorPosition().blockFormat().alignment())
+            if columns > 6 and len(start.block().text()) <= 12:
+                block.setNonBreakableLines(True)
             start.setBlockFormat(block)
-    for row in range(table.rows()):
-        for col in range(table.columns()):
+    formats = {}
+    for row in range(rows):
+        for col in range(columns):
             cell = table.cellAt(row, col)
-            fmt = cell.format().toTableCellFormat()
-            fmt.setBottomBorder(1)
-            fmt.setBottomBorderBrush(QColor(color("line")))
-            fmt.setBottomBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+            index = cell.tableCellFormatIndex()
+            fmt = formats.get(index)
+            if fmt is None:
+                fmt = cell.format().toTableCellFormat()
+                fmt.setBottomBorder(1)
+                fmt.setBottomBorderBrush(QColor(color("line")))
+                fmt.setBottomBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+                formats[index] = fmt
             cell.setFormat(fmt)
-            # Keep a short date or count together when Qt squeezes a wide
-            # table to a single character per column. Let prose wrap normally.
-            if table.columns() > 6:
-                cursor = cell.firstCursorPosition()
-                text = cursor.block().text()
-                if re.fullmatch(r"[0-9]{1,4}[年月日%]?", text):
-                    block = cursor.blockFormat()
-                    block.setNonBreakableLines(True)
-                    cursor.setBlockFormat(block)
+
+
+def _table_margins(fmt, bar):
+    # The table remains inside its original QTextDocument for hit testing,
+    # selection, TSV copying and quotes. Its intrinsic width extends past
+    # the left/right margins, leaving the surrounding paragraphs stationary.
+    span = bar.maximum()
+    x = span - bar.value() if bar.isRightToLeft() else bar.value()
+    fmt.setWidth(QTextLength(QTextLength.Type.FixedLength, 1))
+    fmt.setLeftMargin(-x)
+    fmt.setRightMargin(x - span)
+    fmt.setBottomMargin(bar.sizeHint().height() + 4)
+
+
+class _TableScroll(QScrollBar):
+    def __init__(self, message):
+        super().__init__(Qt.Orientation.Horizontal, message.viewport())
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setSingleStep(36)
+        self.valueChanged.connect(message._pan_table)
+        self.valueChanged.connect(message._panned)
+        actions = getattr(message, "quote_actions", None)
+        if actions:
+            self.actionTriggered.connect(actions.view._pan_message)
+        self.show()
+
+    def wheelEvent(self, event):
+        # Native sliders consume angle deltas. A trackpad can send only
+        # pixels, and diagonal vertical gestures belong to the conversation.
+        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        pixels, angles = event.pixelDelta(), event.angleDelta()
+        delta = pixels if not pixels.isNull() else angles
+        if not shift and abs(delta.x()) <= abs(delta.y()):
+            event.ignore()
+            return
+        if pixels.isNull() and not shift:
+            super().wheelEvent(event)
+            return
+        distance = delta.x() if abs(delta.x()) >= abs(delta.y()) else delta.y()
+        if pixels.isNull():
+            distance = round(distance * self.singleStep() * QApplication.wheelScrollLines() / 120)
+        self.setSliderPosition(self.value() + (distance if self.isRightToLeft() else -distance))
+        event.accept()
 
 
 def _selected_cells(table, row, height, col, width):
@@ -551,15 +599,22 @@ class _FirstFragment(QPropertyAnimation):
 class MessageText(QTextEdit):
     """Read-only message with selectable native text and no nested vertical scroll."""
 
-    def __init__(self, w, text):
-        super().__init__()
+    def __init__(self, w, text, parent=None):
+        super().__init__(parent)
         self.w = w
         self._headers = []
+        self._code_colors = {}
+        self._code_tail = None
+        self._tables = []
+        self.table_bars = {}
         self._indents = []
         self.anchor_ranges = []
+        self._links = {}
+        self._keyboard_link = None
         self._source = None
         self._mark = None
-        self._mark_x = self._find_x = None
+        self._mark_x = self._mark_bar = None
+        self._find_x = {}
         self._pressed = None
         self._drag_selection = None
         self._item_selection = None
@@ -592,7 +647,12 @@ class MessageText(QTextEdit):
     def _render(self, doc, text):
         self._image_cache = None
         _markdown(doc, text)
-        self._style(text)
+        changes = QTextCursor(doc)
+        changes.beginEditBlock()
+        try:
+            self._style(text)
+        finally:
+            changes.endEditBlock()
 
     def reveal_first(self):
         if self._revealed:
@@ -663,13 +723,18 @@ class MessageText(QTextEdit):
                 self._selection_cleared()
         self._fit()
         self._refresh_match()
+        if self._keyboard_link and not self._link_selected():
+            self._release_link()
 
     def _style(self, text):
         doc = self.document()
         self.anchor_ranges.clear()
+        self._links.clear()
         groups = _fences(text, doc)
         blocks = []
         mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        if not QFontInfo(mono).fixedPitch():
+            mono.setFamilies(["Consolas", "Menlo", mono.family()])
         mono.setPixelSize(max(12, self.fontMetrics().height() - 5))
         inline = QTextCharFormat()
         inline.setBackground(QColor(color("code")))
@@ -688,8 +753,10 @@ class MessageText(QTextEdit):
             fmt = block.blockFormat()
             cur = QTextCursor(block)
             is_code = fmt.hasProperty(_PROP.BlockCodeLanguage)
-            table = cur.currentTable()
-            fmt.setNonBreakableLines(False)
+            table = None if is_code else cur.currentTable()
+            # Avoid one digit per line in a wide report, but let prose wrap.
+            fmt.setNonBreakableLines(table is not None and table.columns() > 6
+                                     and bool(_COMPACT_CELL.fullmatch(block.text())))
             # Qt lays out tables against adjacent empty blocks as well.
             if is_code or table is not None or fmt.headingLevel() or block.length() == 1:
                 fmt.setLineHeight(135, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
@@ -712,8 +779,6 @@ class MessageText(QTextEdit):
                 fmt.setBottomMargin(0)
                 fmt.setLeftMargin(12)
                 fmt.setRightMargin(12)
-                cur.select(QTextCursor.SelectionType.BlockUnderCursor)
-                cur.mergeCharFormat(code)
             else:
                 previous = None
                 if table is not None:
@@ -737,13 +802,19 @@ class MessageText(QTextEdit):
                     cf = frag.charFormat()
                     if cf.isAnchor() or cf.fontFixedPitch():
                         if cf.isAnchor():
-                            self.anchor_ranges.append((frag.position(), frag.position() + frag.length()))
+                            start, href = frag.position(), cf.anchorHref()
+                            # Bold or italic text can split a single link into several runs.
+                            if (self.anchor_ranges and self.anchor_ranges[-1][1] == start
+                                    and self._links[self.anchor_ranges[-1][0]] == href):
+                                start = self.anchor_ranges.pop()[0]
+                            self.anchor_ranges.append((start, frag.position() + frag.length()))
+                            self._links[start] = href
                         piece = QTextCursor(doc)
                         piece.setPosition(frag.position())
                         piece.setPosition(frag.position() + frag.length(), QTextCursor.MoveMode.KeepAnchor)
                         piece.mergeCharFormat(link if cf.isAnchor() else inline)
-            group = block.textList()
-            if group and not is_code and table is None:
+            group = block.textList() if not is_code and table is None else None
+            if group:
                 style = group.format()
                 depth = style.indent()
                 margin = offsets.get(depth - 1, 0)
@@ -758,11 +829,11 @@ class MessageText(QTextEdit):
                         fmt.setRightMargin(fmt.rightMargin() + margin)
                     else:
                         fmt.setLeftMargin(fmt.leftMargin() + margin)
-            QTextCursor(block).setBlockFormat(fmt)
+            cur.setBlockFormat(fmt)
             block = block.next()
-        for frame in doc.rootFrame().childFrames():
-            if isinstance(frame, QTextTable):
-                _style_table(frame)
+        self._tables = [frame for frame in doc.rootFrame().childFrames() if isinstance(frame, QTextTable)]
+        for table in self._tables:
+            _style_table(table, self.table_bars.get(table.firstPosition()))
         blocks = [group for group in blocks if any(line.strip() for line in group[2])]
         root = doc.rootFrame()
         fmt = root.frameFormat()
@@ -774,6 +845,11 @@ class MessageText(QTextEdit):
             header.deleteLater()
         self._indents.clear()
         for i, (first, lang, lines, original, closed) in enumerate(blocks):
+            # One format change per fence, including very long pasted blocks.
+            last = doc.findBlockByNumber(first.blockNumber() + len(lines) - 1)
+            span = QTextCursor(first)
+            span.setPosition(last.position() + last.length() - 1, QTextCursor.MoveMode.KeepAnchor)
+            span.mergeCharFormat(code)
             # _snippet already matched every rendered line. Restore source
             # tabs only when the complete expanded indentation is selected.
             if original and "\t" in original:
@@ -812,6 +888,15 @@ class MessageText(QTextEdit):
             header.copy.setEnabled(bool(content.strip()))
             header.copy.setToolTip(tr("复制代码") if content else tr("无法确认代码范围，请选中文字复制"))
 
+        self._code_colors, self._code_tail = highlight(blocks, self._code_colors)
+
+    def refresh_labels(self):
+        for header, label, _, content in self._headers:
+            if not header.copy.target[1]:
+                label.setText(tr("代码"))
+            header.copy.setAccessibleName(tr("复制代码"))
+            header.copy.setToolTip(tr("复制代码") if content else tr("无法确认代码范围，请选中文字复制"))
+
     def eventFilter(self, obj, event):
         if isinstance(obj, QToolButton):
             # A held pointer can re-enter and emit pressed() a second time.
@@ -847,6 +932,82 @@ class MessageText(QTextEdit):
         if not self._updating:
             self._relayout.start(0)
 
+    def _pan_table(self):
+        bar = self.sender()
+        if self._updating or bar not in self.table_bars.values():
+            return
+        fmt = bar.table.format()
+        _table_margins(fmt, bar)
+        with QSignalBlocker(self):
+            bar.table.setFormat(fmt)
+        self._render_revision = self.document().revision()
+
+    def _fit_tables(self, width):
+        doc = self.document()
+        layout = doc.documentLayout()
+        keep = {}
+        for table in self._tables:
+            rect = layout.frameBoundingRect(table)
+            fmt = table.format()
+            extent = math.ceil(rect.width() - fmt.leftMargin() - fmt.rightMargin())
+            key = table.firstPosition()
+            if extent > width:
+                bar = self.table_bars.get(key) or _TableScroll(self)
+                keep[key] = bar
+                bar.table = table
+                with QSignalBlocker(bar):
+                    bar.setRange(0, extent - width)
+                    bar.setPageStep(width)
+                first = table.cellAt(0, 0).firstCursorPosition().block().text()
+                last = table.cellAt(0, table.columns() - 1).firstCursorPosition().block().text()
+                bar.setAccessibleName(f"{first} … {last}")
+                _table_margins(fmt, bar)
+            elif fmt.leftMargin() or fmt.rightMargin():
+                fmt.setWidth(QTextLength(QTextLength.Type.PercentageLength, 99))
+                fmt.setLeftMargin(0)
+                fmt.setRightMargin(0)
+                fmt.setBottomMargin(0)
+            else:
+                continue
+            if fmt != table.format():
+                with QSignalBlocker(self):
+                    table.setFormat(fmt)
+                self._render_revision = doc.revision()
+        for key in self.table_bars.keys() - keep.keys():
+            bar = self.table_bars[key]
+            self._find_x.pop(bar, None)
+            if self._mark_bar is bar:
+                self._mark_bar = None
+            bar.hide()
+            bar.deleteLater()
+        self.table_bars = keep
+        for bar in keep.values():
+            rect = layout.frameBoundingRect(bar.table)
+            height = bar.sizeHint().height()
+            bar.top = round(rect.top())
+            bar.bottom = round(rect.bottom()) - height - 7
+            bar.setGeometry(0, bar.bottom, width, height)
+
+    def _scroll_for(self, cursor):
+        table = cursor.currentTable()
+        return (self.table_bars.get(table.firstPosition()) if table else None) or self.horizontalScrollBar()
+
+    def _reveal_cell(self, cursor):
+        bar = self._scroll_for(cursor)
+        if isinstance(bar, _TableScroll):
+            x = self.cursorRect(cursor).x()
+            delta = x - max(12, min(x, self.viewport().width() - 12))
+            bar.setValue(bar.value() + (-delta if bar.isRightToLeft() else delta))
+
+    def wheelEvent(self, event):
+        if self.table_bars:
+            bar = self._scroll_for(self.cursorForPosition(event.position().toPoint()))
+            if isinstance(bar, _TableScroll):
+                bar.wheelEvent(event)
+                if event.isAccepted():
+                    return
+        super().wheelEvent(event)
+
     def _fit(self):
         if self._updating:
             return
@@ -854,6 +1015,8 @@ class MessageText(QTextEdit):
         width = max(1, self.viewport().width())
         if abs(doc.textWidth() - width) > 1:
             doc.setTextWidth(width)
+        if self.table_bars or (self._tables and doc.size().width() > width + .5):
+            self._fit_tables(width)
         size = doc.size()
         height = math.ceil(size.height()) + 2
         if size.width() > width + 0.5:
@@ -879,6 +1042,8 @@ class MessageText(QTextEdit):
     def showEvent(self, event):
         with self._keep_pan():
             super().showEvent(event)
+        if event.spontaneous() and self._code_tail is not None:
+            resume(self)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -886,6 +1051,15 @@ class MessageText(QTextEdit):
             self._schedule_fit()
 
     def paintEvent(self, event):
+        if self.table_bars:
+            # Keep the handle available even when the table spans several screens.
+            visible = self.visibleRegion().boundingRect()
+            for bar in self.table_bars.values():
+                y = visible.bottom() - bar.height() - 2
+                sticky = bar.top < visible.top() and visible.top() + 50 < y < bar.bottom
+                if sticky != bar.autoFillBackground():
+                    bar.setAutoFillBackground(sticky)
+                bar.move(0, y if sticky else bar.bottom)
         if self._headers:
             painter = QPainter(self.viewport())
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -898,9 +1072,13 @@ class MessageText(QTextEdit):
                 painter.drawRoundedRect(0, header.y(), header.width(), bottom - header.y(), 8, 8)
             painter.end()
         super().paintEvent(event)
+        if self._code_tail is not None:
+            resume(self)
 
     def changeEvent(self, event):
         super().changeEvent(event)
+        if event.type() == QEvent.Type.LayoutDirectionChange and getattr(self, "table_bars", None):
+            self._schedule_fit()
         if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.FontChange) and getattr(self, "_source", None):
             source, self._source = self._source, None
             # Rebuilding the same text briefly clears the cursor. Only real
@@ -959,14 +1137,16 @@ class MessageText(QTextEdit):
                 cursor = _range(self.document(), text, *match.span())
                 self.restore_selection(cursor, keep_pan=True)
                 if reveal:
-                    self._mark_x = self.horizontalScrollBar().value()
+                    self._mark_bar = self._scroll_for(cursor)
+                    self._mark_x = self._mark_bar.value()
                 return True
         return False
 
     def mark_match(self, query, *, plain=False):
         """Highlight a history result without disturbing selection or focus."""
         self._mark = (query, plain) if query else None
-        self._mark_x = self.horizontalScrollBar().value() if query else None
+        self._mark_bar = None
+        self._mark_x = 0 if query else None
         self.setExtraSelections([])
         return self._refresh_match()
 
@@ -981,6 +1161,9 @@ class MessageText(QTextEdit):
             return False
         hit = QTextEdit.ExtraSelection()
         hit.cursor = _range(self.document(), text, *span)
+        if self._mark_x is not None:
+            self._mark_bar = self._scroll_for(hit.cursor)
+            self._mark_x = self._mark_bar.value()
         hit.format.setForeground(QColor(color("bg")))
         hit.format.setBackground(QColor(color("accent")))
         self.setExtraSelections([hit])
@@ -989,16 +1172,21 @@ class MessageText(QTextEdit):
     def _panned(self, x):
         # A manual pan cancels auto-reveal until the next search. A smaller
         # scroll range after a resize can also clamp x without user input.
-        if self._mark_x is not None and not self._updating:
-            if x != min(self._mark_x, self.horizontalScrollBar().maximum()):
-                self._mark_x = self._find_x = None
+        bar = self.sender()
+        if not self._updating:
+            if self._mark_bar is bar and self._mark_x is not None:
+                if x == min(self._mark_x, bar.maximum()):
+                    return
+                self._mark_x = self._mark_bar = None
+            self._find_x.pop(bar, None)
 
     def finish_find(self, *, restore=True):
-        x, self._find_x = self._find_x, None
+        previous, self._find_x = self._find_x, {}
         if not self._mark:
-            self._mark_x = None
-        if restore and x is not None:
-            self.horizontalScrollBar().setValue(x)
+            self._mark_x = self._mark_bar = None
+        if restore:
+            for bar, x in previous.items():
+                bar.setValue(x)
 
     def match_y(self, cursor=None):
         """Return the first highlighted line after any reflow."""
@@ -1017,12 +1205,12 @@ class MessageText(QTextEdit):
         if right - left >= width:
             left = right = start.x()
         if self._mark_x is not None and (left < 0 or right >= width):
-            bar = self.horizontalScrollBar()
+            bar = self._mark_bar = self._scroll_for(cursor)
             shift = (left + right - width) // 2
             x = bar.value() - shift if self.isRightToLeft() else bar.value() + shift
             self._mark_x = max(0, min(x, bar.maximum()))
-            if not self._mark and self._find_x is None and self._mark_x != bar.value():
-                self._find_x = bar.value()
+            if not self._mark and self._mark_x != bar.value():
+                self._find_x.setdefault(bar, bar.value())
             bar.setValue(self._mark_x)
         return self.viewport().y() + start.y()
 
@@ -1149,16 +1337,78 @@ class MessageText(QTextEdit):
             self._finish_selection()
         return super().viewportEvent(event)
 
+    def _link_selected(self):
+        if self._keyboard_link is None:
+            return False
+        start, end, href = self._keyboard_link
+        return (self._selection_position() == (start, end) and self._links.get(start) == href
+                and (start, end) in self.anchor_ranges)
+
+    def _release_link(self):
+        if self._keyboard_link is not None:
+            selected = self._link_selected()
+            self._keyboard_link = None
+            self.setAccessibleDescription("")
+            if selected:
+                cursor = self.textCursor()
+                cursor.clearSelection()
+                self.restore_selection(cursor, keep_pan=True)
+
+    def focusNextPrevChild(self, forward):
+        if (self.hasFocus() and self.anchor_ranges and not self._pressed
+                and (not self.textCursor().hasSelection() or self._link_selected())):
+            index = 0 if forward else len(self.anchor_ranges) - 1
+            if self._link_selected():
+                index = self.anchor_ranges.index(self._keyboard_link[:2]) + (1 if forward else -1)
+            if 0 <= index < len(self.anchor_ranges):
+                start, end = self.anchor_ranges[index]
+                href = self._links[start]
+                self._keyboard_link = start, end, href
+                cursor = QTextCursor(self.document())
+                cursor.setPosition(start)
+                cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+                self.setTextCursor(cursor)
+                self._reveal_cell(cursor)
+                self.setAccessibleDescription(f"{cursor.selectedText()} · {href}")
+                parent = self.parentWidget()
+                while parent and not isinstance(parent, QScrollArea):
+                    parent = parent.parentWidget()
+                if parent and parent.widget() and parent.widget().isAncestorOf(self):
+                    point = self.viewport().mapTo(parent.widget(), self.cursorRect(cursor).center())
+                    parent.ensureVisible(point.x(), point.y(), 0, 32)
+                return True
+        self._release_link()
+        return super().focusNextPrevChild(forward)
+
+    def focusOutEvent(self, event):
+        self._release_link()
+        super().focusOutEvent(event)
+
     def keyPressEvent(self, event):
+        if self._keyboard_link:
+            if self._link_selected() and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                if (not event.isAutoRepeat()
+                        and not event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier):
+                    self._open(self._keyboard_link[2])
+                event.accept()
+                return
+            if event.key() == Qt.Key.Key_Escape:
+                self._release_link()
+                event.accept()
+                return
         if self._pressed and event.key() == Qt.Key.Key_Escape:
             self.cancel_press()
             event.accept()
             return
         before = self._selection_position()
+        position = self.textCursor().position() if self.table_bars else None
         super().keyPressEvent(event)
+        if position is not None and self.textCursor().position() != position:
+            self._reveal_cell(self.textCursor())
         if before and event.isAccepted() and event.matches(QKeySequence.StandardKey.Copy):
             self._finish_selection()
         if self._selection_position() != before:
+            self._release_link()
             self._present_selection()
 
     def _track_selection(self, handler, event):
@@ -1187,6 +1437,7 @@ class MessageText(QTextEdit):
         self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if anchor else Qt.CursorShape.IBeamCursor)
 
     def mousePressEvent(self, event):
+        self._release_link()
         pos = event.position().toPoint()
         self._pressed = (pos, self.anchorAt(pos), None) if event.button() == Qt.MouseButton.LeftButton else None
         self._drag_selection = None

@@ -1,9 +1,11 @@
 """Continue the current question or inspect an earlier answer in this conversation."""
 
-from PySide6.QtCore import QEvent, QMimeData, Qt
+import time
+
+from PySide6.QtCore import QEvent, QMimeData, QObject, Qt, QTimer
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit,
-    QPushButton, QVBoxLayout,
+    QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+    QPushButton, QTextEdit, QVBoxLayout,
 )
 
 from ..i18n import bind, labeled, tr
@@ -66,8 +68,9 @@ def _copies(owner):
             and (k != live or k in owner.conflicts)]
 
 
-class AnswerActions:
+class AnswerActions(QObject):
     def __init__(self, view):
+        super().__init__(view)
         self.w = view.w
         self.question = _Button("answerQuestion", tr("回答问题"), self._answer)
         self.copy = _Button("answerCopyOpen", tr("查看本机回答"), self._open)
@@ -76,18 +79,74 @@ class AnswerActions:
             button.setProperty("flat", True)
             button.setFocusPolicy(Qt.TabFocus)
         self.dialog = None
+        self._auto = QTimer(self, singleShot=True)
+        self._auto.timeout.connect(self._present)
+        self._attempt = None
+        self._typing_until = 0
+        self.w.installEventFilter(self)
+        self.question.installEventFilter(self)
+        self.w.compose.input.installEventFilter(self)
+        QApplication.instance().focusChanged.connect(self._focus_changed)
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.WindowActivate, QEvent.Show, QEvent.WindowStateChange):
+            self._schedule()
+        elif obj is self.w.compose.input and event.type() in (QEvent.KeyPress, QEvent.InputMethod):
+            # Typing can begin before the question arrives. Keep the end of
+            # the draft and the IME confirmation in the original editor.
+            self._typing_until = time.monotonic() + .8
+            if self._auto.isActive():
+                self._auto.start(800)
+        return False
+
+    def _focus_changed(self, previous, current):
+        if current is not None and current.window() is self.w:
+            self._schedule()
+
+    def _schedule(self):
+        if self.question.key and self._attempt != self.question.key and not self._auto.isActive():
+            self._auto.start(100)
+
+    def _present(self):
+        w, target = self.w, self.question.key
+        if (not target or target == self._attempt or target != (_origin(w), _live_key(w))
+                or not self.question.isVisible() or w.isMinimized()
+                or QApplication.activeWindow() is not w or QApplication.activeModalWidget()
+                or w._active_overlay or w.local_drafts.closing):
+            return
+        existing = getattr(w, "_question_dialogs", {}).get(target[1])
+        if existing and not existing.covered:
+            # An explicit dismissal is local to this question, even across
+            # a reconnect, tab change or a later server refresh.
+            self._attempt = target
+            return
+        focus = QApplication.focusWidget()
+        if (isinstance(focus, (QPlainTextEdit, QTextEdit, QLineEdit))
+                and focus is not w.compose.input and not focus.isReadOnly()):
+            return
+        if focus is w.compose.input and w.compose.text() and time.monotonic() < self._typing_until:
+            self._auto.start(max(30, int((self._typing_until - time.monotonic()) * 1000)))
+            return
+        if (QApplication.activePopupWidget() or QApplication.mouseButtons()
+                or QApplication.keyboardModifiers() or w.compose.input.composing
+                or w.compose.suggestions.isVisible()):
+            self._auto.start(250)
+            return
+        self._attempt = target
+        self._answer(target)
 
     def refresh(self):
         w = self.w
         owner = getattr(w.local_drafts, "answers", None)
         origin, key = _origin(w), _live_key(w)
-        count = len((w.s.data.get("question") or {}).get("questions") or [])
+        count = len(w.s.data["question"]["questions"]) if key else 0
         saved = owner and key in owner.records
         title = tr("继续回答") if saved else tr("回答问题")
         self.question.setText(f"{title}  ·  {count}")
         self.question.setVisible(bool(key))
         busy = owner and key in owner.pending
         self.question.bind((origin, key) if origin and key and not busy else None)
+        self._schedule()
         copies = _copies(owner) if origin else []
         self.copy.setVisible(bool(copies))
         self.copy.bind((origin, tuple(copies)) if copies and not owner.pending else None)
@@ -98,6 +157,7 @@ class AnswerActions:
     def _answer(self, target):
         self.refresh()
         if target == self.question.key and not QApplication.activeModalWidget():
+            self._attempt = target
             self.w.run("question", self.w.s.data["question"])
 
     def _open(self, target):

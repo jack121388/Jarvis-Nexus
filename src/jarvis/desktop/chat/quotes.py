@@ -100,7 +100,7 @@ class _Origin:
         name = _NAMES[self.source]
         if self.source in ("steer", "question", "reply"):
             name += f" {self.part + 1}"
-        return tr("第 {} 轮{}", self.ordinal, name) + (tr(" · 搜索片段") if self.query else "")
+        return tr("第 {} 轮", self.ordinal) + " · " + name + (tr(" · 搜索片段") if self.query else "")
 
     def matches(self, text):
         # New tokens may arrive while the menu is open. Never expand a quote.
@@ -320,6 +320,7 @@ class QuoteActions:
 
     def _reveal(self, origin):
         view, tid = self.view, origin.turn
+        view._ensure_target(tid)
         raw, steer = self._message(tid, origin.source, origin.part)
         if not raw or steer != origin.steer or not origin.matches(raw):
             view.w.notify(tr("原文已变化，无法准确定位"))

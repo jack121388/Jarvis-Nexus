@@ -27,6 +27,37 @@ def _corresponding(value, pos, source, target):
             result = b
 
 
+def _inline_sample(block, cursor, source):
+    # A visible paragraph such as "**Windows** is ready" does not occur
+    # verbatim in Markdown. Use the nearest distinct run of formatted text,
+    # staying in this block and counting cursor positions in UTF-16 units.
+    pos = cursor.position()
+    it = block.begin()
+    samples = []
+    while not it.atEnd():
+        run = it.fragment()
+        it += 1
+        start, end = run.position(), run.position() + run.length()
+        if start > pos + 96:
+            break
+        if end <= pos - 96 or run.length() > 192:
+            continue
+        text = run.text()
+        value = text.strip()
+        if len(value) < 2:
+            continue
+        start += _units(text[:text.index(value)])
+        end = start + _units(value)
+        samples.append((max(start - pos, pos - end, 0), -len(value), value, pos - start))
+    for _, _, value, offset in sorted(samples)[:6]:
+        index = source.find(value)
+        if index < 0 or source.find(value, index + 1) >= 0:
+            continue
+        raw = cursor.document().toRawText()
+        if raw.find(value) == raw.rfind(value) != -1:
+            return index, value, offset
+
+
 class _Fragment(NamedTuple):
     """Keep locations and a fingerprint, never the message or a Qt object."""
 
@@ -69,6 +100,11 @@ class _Fragment(NamedTuple):
             pos = source.find(value)
             if pos >= 0 and source.find(value, pos + 1) < 0:
                 return cls(hash(source), pos, pos - len(source), len(value), hash(value), point)
+        if context not in source:
+            run = _inline_sample(block, cursor, source)
+            if run:
+                pos, value, offset = run
+                return cls(hash(source), pos, pos - len(source), len(value), hash(value), offset)
         spans = spans or short
         if not spans or max(len(source), text.document().characterCount()) > _CONTEXT_LIMIT:
             return
@@ -86,6 +122,20 @@ class _Fragment(NamedTuple):
             if source.find(window) == source.rfind(window):
                 return cls(hash(source), pos, pos - len(source), len(value), hash(value), point,
                            (pos - lo, hi - pos, hash(window)))
+
+    def prepare(self, previous, incoming):
+        # A single snapshot can prepend a heading and append new paragraphs.
+        # Resolve that case while the old text is still available, without
+        # retaining it in a saved reading position.
+        if (self.context or self.source != hash(previous) or incoming.startswith(previous)
+                or max(len(previous), len(incoming)) > _CONTEXT_LIMIT):
+            return self
+        value = previous[self.start:self.start + self.length]
+        if hash(value) == self.fingerprint:
+            index = incoming.find(value)
+            if index >= 0 and incoming.find(value, index + 1) < 0:
+                return self._replace(start=index)
+        return self
 
     def _moved_prefix(self, source, index, progress):
         # A distinguishing heading can itself move into progress. Require the
@@ -149,7 +199,11 @@ class _Fragment(NamedTuple):
             raw = doc.toRawText()
             pos = raw.find(sample)
             if pos >= 0 and raw.find(sample, pos + 1) < 0:
-                return _units(raw[:pos]) + self.offset, index
+                base = _units(raw[:pos])
+                point = base + self.offset
+                if (0 <= point < doc.characterCount()
+                        and doc.findBlock(point) == doc.findBlock(base)):
+                    return point, index
             break
 
 
@@ -250,20 +304,27 @@ class Anchor(NamedTuple):
     reply: bool = False
     line: Optional[ReadingLine] = None
 
-    def prepare(self, row):
+    def prepare(self, row, incoming=None):
         # Only sample a live reply immediately before an update or unmount.
         # Scrolling and painting a settled message never inspect its body.
         line = self.line
-        if (not line or line.fragment or line.part >= 0 or row is None
+        if (not line or line.part >= 0 or row is None
                 or row.record.get("state") != "running"):
             return self
         text = line.widget(row)
         if text:
-            block = text.document().findBlockByNumber(line.block)
-            if block.isValid() and line.offset < block.length():
-                cursor = QTextCursor(block)
-                cursor.setPosition(block.position() + line.offset)
-                return self._replace(line=line._replace(fragment=_Fragment.capture(text, cursor)))
+            fragment = line.fragment
+            if not fragment:
+                block = text.document().findBlockByNumber(line.block)
+                if block.isValid() and line.offset < block.length():
+                    cursor = QTextCursor(block)
+                    cursor.setPosition(block.position() + line.offset)
+                    fragment = _Fragment.capture(text, cursor)
+            if fragment and incoming:
+                key = "answer" if line.part == -2 else "proposed"
+                fragment = fragment.prepare(text._source, incoming.get(key) or "")
+            if fragment is not line.fragment:
+                return self._replace(line=line._replace(fragment=fragment))
         return self
 
     @classmethod
