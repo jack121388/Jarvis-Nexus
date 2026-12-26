@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jarvis"
-version = "1.0.86"
+version = "1.0.87"
 description = "Native desktop clients and a shared Codex server"
 requires-python = ">=3.9"
 license = "MIT"
