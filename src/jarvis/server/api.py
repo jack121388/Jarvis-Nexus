@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from . import setup
 from .channels.enrollment import Enrollment
+from .desktop_relay import DesktopHub
 from .codex.engine import Engine, EngineError
 from .identity import Gate, UnknownPeer
 from .codex.login import DeviceLogin
@@ -35,7 +36,8 @@ from .values import clean, require, validate_request_id
 def _build_id():
     """Identify the loaded service release, including changes outside the HTTP handler."""
     root = Path(__file__).resolve().parent
-    files = ((path.relative_to(root).as_posix(), path) for path in root.rglob("*.py"))
+    files = [(path.relative_to(root).as_posix(), path) for path in root.rglob("*.py")]
+    files.append(("../remote.py", root.parent / "remote.py"))
     digest = hashlib.sha256()
     for name, path in sorted(files):
         digest.update(name.encode("utf-8") + b"\0" + hashlib.sha256(path.read_bytes()).digest())
@@ -197,6 +199,8 @@ class Server(ThreadingHTTPServer):
                 _claim(root, self._lease)
             self.store = Store(root, self.engine)
             self.channels = Enrollment(None, self.store.root)
+            self.desktops = DesktopHub()
+            self._cleanup.callback(self.desktops.close)
             prepare_search(self.store)
             self.login = DeviceLogin(self.invalidate_profile, enabled=engine is None and not dev)
             self._cleanup.callback(self.login.close)
@@ -414,11 +418,17 @@ class Handler(BaseHTTPRequestHandler):
                         0 < int(lengths[0]) <= LIMIT, "请求体过大或长度错误")
                 require(self.headers.get_content_type() == "application/json")
                 length = int(lengths[0])
-                if path == "/api/channels":
+                if path in ("/api/channels", "/api/desktop", "/api/desktop/stream"):
                     require(self.path == path and length <= 1024)
                 body = self.rfile.read(length)
                 unread = False
                 require(len(body) == length, "请求体不完整，请重试")
+                if path in ("/api/desktop", "/api/desktop/stream"):
+                    require(device in ("windows", "mac"))
+                    req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
+                    if path == "/api/desktop/stream":
+                        return self.server.desktops.stream(self, device, req)
+                    return self.respond(self.server.desktops.request(device, req))
                 if path == "/api/channels":
                     req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
                     return self.respond(self.server.channels.request(device, req))
@@ -515,6 +525,7 @@ class Handler(BaseHTTPRequestHandler):
                     options["focus"] = q.get("focus", [None])[0]
                 data = store.snapshot(q.get("chat", [None])[0], after=q.get("after", [None])[0], **options)
                 return self.respond(dict(**data, token=gate.token(device), device=device, online=gate.online(),
+                                         remoteDesktop=1 if device in ("mac", "windows") else 0,
                                          channels=self.server.channels.status()), build=True)
             if path == "/api/change-receipt":
                 receipt = re.fullmatch(r"/api/change-receipt\?id=([0-9a-f]{32})", self.path)
