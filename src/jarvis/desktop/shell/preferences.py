@@ -51,6 +51,7 @@ class _Limit(QWidget):
         super().__init__()
         self.s, self.api = session, session.api
         self.current = self.pending = None
+        self.edit_revision = self.recheck_after = None
         self.notice = ()
         self.closed = False
         bar = QHBoxLayout(self)
@@ -77,8 +78,6 @@ class _Limit(QWidget):
             step.addWidget(widget)
         bar.addWidget(self.stepper)
         self.undo = tool("restore", "", self._undo)
-        bind(self.undo, "accessibleName", "还原")
-        bind(self.undo, "toolTip", "还原")
         self.undo.setObjectName("resetAgentLimit")
         bar.addWidget(self.undo)
         self.save = labeled(_button, "保存", self._submit, True)
@@ -130,7 +129,10 @@ class _Limit(QWidget):
             self.field.setText(str(number + delta))
 
     def _undo(self):
-        if self.current and not self.pending:
+        self.sync()
+        if self.current and not self.closed and self.undo.isEnabled():
+            self.edit_revision = self.current["revision"]
+            self.notice = ()
             self.field.setText(str(self.current["value"]))
             self.field.focus_after_button()
 
@@ -147,9 +149,13 @@ class _Limit(QWidget):
         self.field.decrease.setEnabled(enabled and number is not None and number > 1)
         self.field.increase.setEnabled(enabled and number is not None and number < self.current["maximum"])
         self.save.setVisible(dirty or self.pending is not None)
-        self.save.setEnabled(online and enabled and number is not None and dirty)
+        self.save.setEnabled(online and enabled and number is not None and dirty and self.recheck_after is None)
         self.undo.setVisible(dirty and self.pending is None)
-        self.undo.setEnabled(self.pending is None)
+        self.undo.setEnabled(bound and self.pending is None and self.recheck_after is None)
+        restore = (tr("还原为服务器上的值（{}）", self.current["value"])
+                   if online and supported and self.recheck_after is None else tr("还原"))
+        self.undo.setToolTip(restore)
+        self.undo.setAccessibleName(restore)
         invalid = enabled and number is None
         if self.field.property("invalid") != invalid:
             self.field.setProperty("invalid", invalid)
@@ -162,6 +168,8 @@ class _Limit(QWidget):
             message = tr("正在保存…")
         elif not supported:
             message = tr("请更新 Jarvis 服务器")
+        elif self.recheck_after is not None:
+            message = tr("正在确认上一次操作")
         elif invalid:
             message = tr("请输入 1 到 {} 的整数", self.current["maximum"])
             tone = "error"
@@ -170,6 +178,12 @@ class _Limit(QWidget):
             tone = "ok" if self.notice[0] == "已保存，下一轮生效" else "permission"
         else:
             message = tr("每会话 1–{} 个", self.current["maximum"])
+        if (enabled and online and dirty and self.recheck_after is None
+                and self.edit_revision != self.current["revision"]):
+            update = tr("已更新为 {}，请核对", self.current["value"])
+            message = update + "\n" + message if invalid or self.notice else update
+            if not invalid:
+                tone = "permission"
         if getattr(self, "_tone", None) != color(tone):
             self._tone = color(tone)
             self.tip.setStyleSheet("color: " + self._tone + "; font-size: 13px;")
@@ -182,14 +196,18 @@ class _Limit(QWidget):
         if self.pending and self.pending["epoch"] != self.s.connection_epoch:
             self.pending = None
             self.notice = ("未能保存，请核对后重试",)
+        if self.recheck_after is not None and self.s.state_applied > self.recheck_after:
+            self.recheck_after = None
         data = self.s.data.get("agentLimit")
         if self._valid(data) and (self.current is None or data["revision"] > self.current["revision"]):
             dirty = self._dirty()
             self.current = data
-            if dirty and self._dirty():
-                self.notice = ("已更新为 {}，请核对", data["value"])
-            else:
-                self.notice = ()
+            self.recheck_after = None
+            self.notice = ()
+            # An intermediate digit can match the new value while the user
+            # is still typing. Only a previously clean field may auto-adopt it.
+            if not self.pending and not dirty:
+                self.edit_revision = data["revision"]
                 self.field.setText(str(data["value"]))
         self.render()
 
@@ -204,26 +222,54 @@ class _Limit(QWidget):
         self.sync()
         if previous is not self.current or not self.save.isEnabled():
             return
+        number, epoch = self._number(), self.s.connection_epoch
+        revision = self.edit_revision
+        if revision != previous["revision"]:
+            if not confirm_action(self.window(), tr("子 Agent 并行上限"),
+                                  tr("服务器上的并行上限已更新为 {}。要改为 {} 吗？", previous["value"], number),
+                                  tr("保存我的版本"), cancel=tr("继续编辑")):
+                return
+            # Confirmation runs a nested event loop. It applies only to the
+            # two displayed values and the exact version the user reviewed.
+            if not isValid(self) or self.closed or self.pending:
+                return
+            self.sync()
+            if (previous is not self.current or epoch != self.s.connection_epoch
+                    or number != self._number() or not self.save.isEnabled()):
+                return
+            revision = previous["revision"]
         self.notice = ()
-        self.pending = ticket = dict(epoch=self.s.connection_epoch)
-        body = dict(value=self._number(), revision=self.current["revision"])
+        self.pending = ticket = dict(epoch=epoch)
+        body = dict(value=number, revision=revision)
         focus = QApplication.focusWidget()
         editing = focus is not None and self.isAncestorOf(focus)
         self.render()
         fallback = QApplication.focusWidget()
 
-        def received(data):
+        def received(data, error=None):
             if not isValid(self) or self.closed or self.pending is not ticket:
                 return
             self.pending = None
             if self.s.api is not self.api or ticket["epoch"] != self.s.connection_epoch:
+                self.notice = ("未能保存，请核对后重试",)
                 return self.sync()
             if (self._valid(data) and data["value"] == body["value"] and data["revision"] > body["revision"]
                     and data["revision"] >= self.current["revision"]):
                 self.current = data
+                self.edit_revision = data["revision"]
                 self.field.setText(str(data["value"]))
                 self.notice = ("已保存，下一轮生效",)
-            elif not self.notice:
+            elif not self._dirty():
+                # State already confirms the requested value, even if the
+                # receipt was lost or another device saved the same limit.
+                self.edit_revision = self.current["revision"]
+                self.notice = ("已更新为 {}，请核对", self.current["value"])
+            elif self.current["revision"] == revision:
+                # A conflict or missing receipt can leave the previous value
+                # stale. Wait for a fresh snapshot before offering Restore.
+                status = getattr(error, "status", None)
+                if status == 409 or error is None or (not status and getattr(error, "sent", False)):
+                    self.recheck_after = self.s.state_started
                 self.notice = ("未能保存，请核对后重试",)
             self.render()
             if (editing and self.isVisible() and self.field.isEnabled()
@@ -231,14 +277,15 @@ class _Limit(QWidget):
                 self.field.setFocus(Qt.OtherFocusReason)
             self.s.refresh()
 
-        self.api.post("agents/limit", body, received, lambda error: received(None))
+        self.api.post("agents/limit", body, received, lambda error: received(None, error))
 
     def can_close(self):
         if not self._dirty():
             return True
-        note = tr("保存结果尚未确认，关闭后请重新打开核对。") if self.pending else tr("并行上限尚未保存。")
+        checking = self.pending or self.recheck_after is not None
+        note = tr("保存结果尚未确认，关闭后请重新打开核对。") if checking else tr("并行上限尚未保存。")
         return confirm_action(self.window(), tr("子 Agent 并行上限"), note,
-                              tr("关闭") if self.pending else tr("放弃更改"), cancel=tr("继续编辑"))
+                              tr("关闭") if checking else tr("放弃更改"), cancel=tr("继续编辑"))
 
     def detach(self):
         self.closed = True
