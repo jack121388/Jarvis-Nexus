@@ -32,7 +32,7 @@ I primarily use Codex as my main tool. Therefore, currently, I have only impleme
 - **Computer** — Install Google Chrome. Use the system OpenSSH client on Windows or macOS and check `ssh -V` in a terminal.
 - **Server** — Use Ubuntu 22.04 or later with systemd, direct SSH access, an Ed25519 host key and access to Codex. Use a non-root account with SSH key access and passwordless `sudo -n` for dependencies and services. If your SSH key has a passphrase, unlock it in your SSH agent first.
 
-### 2. Install Jarvis 1.0.69
+### 2. Install Jarvis
 
 - [Windows x64](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Setup-Windows-x64.exe) — On Windows 10 build 17763 or later, run the installer, choose a language, confirm the folder and click **Install**.
 - [Apple Silicon Mac](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-macOS-arm64.dmg) — On macOS 15 or later, open the DMG, double-click **Install Jarvis** (安装 Jarvis), choose a language, click **Continue**, then **Install and open**.
@@ -56,7 +56,7 @@ If prompted to sign in, enable device code login under **Open security settings*
 
 **Optional remote work** — A green computer indicator means it is online on the private network. To let the server work with local files, authorize SSH on each target computer separately. From the server account, verify that `sftp jarvis-w` (Windows) or `sftp jarvis-m` (Mac) opens the intended account using your SSH configuration.
 
-> Both desktop installers include the [Linux server 1.0.69](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Server-Linux.tar.gz). Skip the [optional network guard](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Network-Linux.tar.gz) unless the server already has a separate Mihomo configuration.
+> Both desktop installers include the [Linux server](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Server-Linux.tar.gz). Skip the [optional network guard](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Network-Linux.tar.gz) unless the server already has a separate Mihomo configuration.
 
 ### 5. Connect DingTalk (optional)
 
@@ -79,7 +79,7 @@ If prompted to sign in, enable device code login under **Open security settings*
 - **电脑**　安装 Google Chrome，使用 Windows 或 macOS 系统的 OpenSSH 客户端，在终端运行 `ssh -V` 确认版本。
 - **服务器**　使用带 systemd 的 Ubuntu 22.04 或更高版本，确保能直连 SSH、已启用 Ed25519 主机密钥且服务器能访问 Codex。准备能用 SSH 密钥登录、能通过 `sudo -n` 免密安装依赖和配置服务的普通用户。私钥有口令时，先在 SSH 代理中解锁。
 
-### 2. 安装 Jarvis 1.0.69
+### 2. 安装 Jarvis
 
 - [Windows x64](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Setup-Windows-x64.exe)　需 Windows 10 内部版本 17763 或更高，运行安装程序，选择语言，确认安装目录后点「安装」。
 - [Apple Silicon Mac](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-macOS-arm64.dmg)　需 macOS 15 或更高，打开 DMG，双击「安装 Jarvis」（Install Jarvis），选择语言，点「继续」，再点「安装并打开」。
@@ -103,7 +103,7 @@ If prompted to sign in, enable device code login under **Open security settings*
 
 **远程操作（可选）**　电脑的绿点表示私网在线。要让服务器操作电脑上的本地文件，需在每台目标电脑单独授权 SSH。配置好 SSH 别名后，用服务器运行 Jarvis 的账户执行 `sftp jarvis-w`（Windows）或 `sftp jarvis-m`（Mac），确认连接到了预期账户。
 
-> 桌面安装包已内置 [Linux 服务端 1.0.69](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Server-Linux.tar.gz)。[网络守护包](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Network-Linux.tar.gz)仅供已单独配置 Mihomo 的服务器选用，首次部署可跳过。
+> 桌面安装包已内置 [Linux 服务端](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Server-Linux.tar.gz)。[网络守护包](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Network-Linux.tar.gz)仅供已单独配置 Mihomo 的服务器选用，首次部署可跳过。
 
 ### 5. 接入钉钉（可选）
 
