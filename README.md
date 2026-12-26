@@ -30,7 +30,7 @@ I primarily use Codex as my main tool. Therefore, currently, I have only impleme
 ### 1. Prepare your computer and server
 
 - **Computer** — Install Google Chrome. Use the system OpenSSH client on Windows or macOS and check `ssh -V` in a terminal.
-- **Server** — Use Ubuntu 22.04 or later with systemd, direct SSH access, an Ed25519 host key and access to Codex. Use a non-root account with SSH key access and passwordless `sudo -n` for dependencies and services. If your SSH key has a passphrase, unlock it in your SSH agent first.
+- **Server** — Use Ubuntu 22.04 or later with systemd, direct SSH access, an Ed25519 host key and access to Codex. Use a non-root account with SSH key access and passwordless sudo for setup. Check that `sudo -n true` succeeds on the server. If your SSH key has a passphrase, unlock it in your SSH agent first.
 
 ### 2. Install Jarvis
 
@@ -54,13 +54,13 @@ For an unknown SSH host, click **Copy verification command** and run it in the s
 
 If prompted to sign in, enable device code login under **Open security settings** if needed. Click **Sign in with ChatGPT** to open Chrome automatically. To return, click **Reopen authorization**. Enter the code only on the [OpenAI device authorization page](https://auth.openai.com/codex/device). Click **Open Jarvis** and check that **Server** shows a green dot.
 
-**Windows ↔ Mac (optional)** — Keep both computers unlocked and connected to the same Jarvis server. Check **Settings → Devices and permissions** on the computer you want to control. On Mac, grant Screen Recording and Accessibility to `~/Applications/Jarvis.app`. On Windows, run Jarvis without administrator privileges. In **Office** or the chat header, select the other computer and click **Remote desktop**. The host can click **Stop sharing** at any time.
+**Windows ↔ Mac (optional)** — Keep both computers unlocked and connected to the same Jarvis server. Check **Settings → Devices and permissions** on the computer you want to control. On Mac, grant Screen Recording and Accessibility to `~/Applications/Jarvis.app`, reopen Jarvis if prompted, then return to its main window. On Windows, run Jarvis without administrator privileges. In **Office** or the chat header, select the other computer and click **Remote desktop**. The host can click **Stop sharing** at any time.
 
 **Linux virtual desktop (optional)** — After deployment, SSH into Ubuntu with the account from step 3. Only this account should own and have write access to `~`, `~/.config` and `~/.config/jarvis`. Run once to grant registered computers access.
 
 ```sh
 sudo apt-get update &&
-sudo apt-get install -y --no-install-recommends xvfb xauth openbox pcmanfm xterm dbus-daemon python3-pil python3-xlib python3-tk fonts-noto-cjk &&
+sudo apt-get install -y --no-install-recommends xvfb xauth openbox pcmanfm xterm dbus python3-pil python3-xlib python3-tk fonts-noto-cjk &&
 install -m 600 /dev/null "$HOME/.config/jarvis/linux-desktop.enabled"
 ```
 
@@ -89,7 +89,7 @@ For Codex file access, enable SSH on the target computer and authorize the serve
 ### 1. 准备电脑和服务器
 
 - **电脑**　安装 Google Chrome，使用 Windows 或 macOS 系统的 OpenSSH 客户端，在终端运行 `ssh -V` 确认版本。
-- **服务器**　使用带 systemd 的 Ubuntu 22.04 或更高版本，确保能直连 SSH、已启用 Ed25519 主机密钥且服务器能访问 Codex。准备能用 SSH 密钥登录、能通过 `sudo -n` 免密安装依赖和配置服务的普通用户。私钥有口令时，先在 SSH 代理中解锁。
+- **服务器**　使用带 systemd 的 Ubuntu 22.04 或更高版本，确保能直连 SSH、已启用 Ed25519 主机密钥且服务器能访问 Codex。使用能通过 SSH 密钥登录、能免密安装依赖和配置服务的普通用户，在服务器上确认 `sudo -n true` 执行成功。私钥有口令时，先在 SSH 代理中解锁。
 
 ### 2. 安装 Jarvis
 
@@ -113,13 +113,13 @@ For Codex file access, enable SSH on the target computer and authorize the serve
 
 如需登录且尚未启用设备码登录，先点「打开安全设置」开启。点「使用 ChatGPT 登录」，Chrome 会自动打开。需要时可点「重新打开授权页」。只在 [OpenAI 设备授权页](https://auth.openai.com/codex/device) 输入设备码。点「进入 Jarvis」，确认「服务器」旁显示绿点。
 
-**Windows 与 Mac 互连（可选）**　两台电脑保持解锁并连接同一台 Jarvis 服务器。在被控端「设置 → 设备与权限」中确认已允许远程控制。Mac 需为 `~/Applications/Jarvis.app` 开启录屏和「辅助功能」权限，Windows 需以普通权限运行 Jarvis。在「办公室」或对话顶栏选择另一台电脑，点「远程桌面」直接连接。被控端可随时点击「停止共享」。
+**Windows 与 Mac 互连（可选）**　两台电脑保持解锁并连接同一台 Jarvis 服务器。在被控端「设置 → 设备与权限」中确认已允许远程控制。Mac 请为 `~/Applications/Jarvis.app` 开启录屏和「辅助功能」权限，按系统提示重新打开应用，回到 Jarvis 主界面。Windows 请以普通权限运行 Jarvis。在「办公室」或对话顶栏选择另一台电脑，点「远程桌面」直接连接。被控端可随时点击「停止共享」。
 
 **Linux 虚拟桌面（可选）**　部署完成后，用第 3 步的 SSH 账户登录 Ubuntu。`~`、`~/.config` 和 `~/.config/jarvis` 必须归该账户所有，且仅限本人写入。执行一次下方命令，允许已登记的电脑访问。
 
 ```sh
 sudo apt-get update &&
-sudo apt-get install -y --no-install-recommends xvfb xauth openbox pcmanfm xterm dbus-daemon python3-pil python3-xlib python3-tk fonts-noto-cjk &&
+sudo apt-get install -y --no-install-recommends xvfb xauth openbox pcmanfm xterm dbus python3-pil python3-xlib python3-tk fonts-noto-cjk &&
 install -m 600 /dev/null "$HOME/.config/jarvis/linux-desktop.enabled"
 ```
 
