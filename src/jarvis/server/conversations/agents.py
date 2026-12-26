@@ -1,8 +1,10 @@
 """Latest public state of each worker, scoped to a local Jarvis chat."""
+from collections import Counter
 import json
 import re
 import time
 
+from ...agent_names import MAX_NAME_LENGTH, MAX_NAMES, clean_names, name_key
 from ..codex.engine import MAX_PARALLEL_AGENTS, _HIDDEN, _tool_text
 from ..values import require
 
@@ -11,7 +13,7 @@ _LIVE = "status IN ('pending','running','waiting')"
 _ACTIVE = ("pending", "running", "waiting")
 _STATES = _ACTIVE + ("done", "error", "stopped", "unknown")
 _EVENTS = ("task", "message", "tool", "status", "result")
-_SUMMARY = "chat,turn,id,parentId,name,role,model,task,status,activity,updated,started"
+_SUMMARY = "chat,turn,id,parentId,name,alias,role,model,task,status,activity,updated,started"
 _ID = re.compile("[0-9a-f]{32}")
 _KEEP = ("parentId", "name", "role", "model", "task")
 _RECENT = 100
@@ -29,17 +31,27 @@ def recover(db):
     """)
     db.execute("INSERT OR IGNORE INTO agent_settings(id,revision,parallel) VALUES(1,0,?)",
                (MAX_PARALLEL_AGENTS,))
+    # Editing the roster and changing the parallel limit are independent writes.
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS agent_names(
+          id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, names TEXT NOT NULL)
+    """)
+    db.execute("INSERT OR IGNORE INTO agent_names(id,revision,names) VALUES(1,0,'[]')")
     db.execute("""
         CREATE TABLE IF NOT EXISTS subagents(
           chat TEXT NOT NULL REFERENCES chats(id), turn TEXT NOT NULL REFERENCES turns(id),
           id TEXT NOT NULL, parentId TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL,
           model TEXT NOT NULL, task TEXT NOT NULL, status TEXT NOT NULL, activity TEXT NOT NULL,
           updated REAL NOT NULL, result TEXT NOT NULL, events TEXT NOT NULL, started REAL,
+          alias TEXT NOT NULL DEFAULT '',
           PRIMARY KEY(chat,id))
     """)
-    if not any(c[1] == "started" for c in db.execute("PRAGMA table_info(subagents)")):
+    columns = {c[1] for c in db.execute("PRAGMA table_info(subagents)")}
+    if "started" not in columns:
         # Earlier records have no reliable start time. Keep it unknown.
         db.execute("ALTER TABLE subagents ADD COLUMN started REAL")
+    if "alias" not in columns:
+        db.execute("ALTER TABLE subagents ADD COLUMN alias TEXT NOT NULL DEFAULT ''")
     db.execute(f"CREATE INDEX IF NOT EXISTS subagents_live ON subagents(updated) WHERE {_LIVE}")
     db.execute(f"CREATE INDEX IF NOT EXISTS subagents_recent ON subagents(updated) WHERE NOT ({_LIVE})")
     db.execute(f"UPDATE subagents SET status='stopped',activity=?,updated=? WHERE {_LIVE}",
@@ -60,6 +72,25 @@ def save_limit(db, req):
                   WHERE id=1 AND revision=:revision AND parallel<>:value""", req)
     current = limit(db)
     return current if current["value"] == req["value"] else None
+
+
+def names(db):
+    revision, value = db.execute("SELECT revision,names FROM agent_names WHERE id=1").fetchone()
+    return dict(revision=revision, names=json.loads(value), maximum=MAX_NAMES, maxLength=MAX_NAME_LENGTH)
+
+
+def save_names(db, req):
+    require(isinstance(req, dict) and set(req) == {"revision", "names"})
+    require(type(req["revision"]) is int and 0 <= req["revision"] < 2**53)
+    roster = clean_names(req["names"])
+    value = json.dumps(roster, ensure_ascii=False, separators=(",", ":"))
+    changed = db.execute("""UPDATE agent_names SET names=:names,revision=revision+1
+                            WHERE id=1 AND revision=:revision AND names<>:names""",
+                         {"names": value, "revision": req["revision"]}).rowcount
+    current = names(db)
+    if current["revision"] != req["revision"] + changed or current["names"] != roster:
+        return None
+    return current
 
 
 def _text(value, limit):
@@ -128,20 +159,35 @@ def record(data, seen, pending):
             row[field] = row[field] or previous[field]
         if row == previous:
             return False
-    pending.pop(key, None)
+    # Replacing a snapshot must preserve the first appearance within a batch.
     seen[key] = pending[key] = row
     return True
+
+
+def _display_name(row):
+    return row["alias"] or row["name"] or "子 Agent " + row["id"][:6]
+
+
+def _joining(old, row):
+    if old is None:
+        return True
+    if row["status"] in _ACTIVE:
+        return old["status"] not in _ACTIVE
+    # A metadata-only notification can precede a task completed in one flush.
+    return (old["status"] == "unknown" and old["turn"] == row["turn"] and old["started"] is None
+            and not old["alias"] and row["status"] != "unknown")
 
 
 def write(db, chat, turn, pending, final):
     """Commit agent snapshots with the parent turn and retain them for retry on failure."""
     before = db.total_changes
+    roster = None
     for key, record in pending.items():
         # A follow-up can reference an existing worker with only its local ID.
-        fields = "*" if record["observed"] else "parentId,name,role,model,task"
+        fields = "*" if record["observed"] else "id,parentId,name,alias,role,model,task,status,turn,started"
         old = db.execute(f"SELECT {fields} FROM subagents WHERE chat=? AND id=?",
                          (chat, key)).fetchone()
-        row = dict(record, chat=chat, turn=turn)
+        row = dict(record, chat=chat, turn=turn, alias=old["alias"] if old else "")
         row.pop("_signal", None)
         observed = row.pop("observed")
         if old:
@@ -155,10 +201,27 @@ def write(db, chat, turn, pending, final):
                            events=old["events"] if old["events"] != "[]" else row["events"])
                 if all(old[k] == v for k, v in row.items()):
                     continue
+        # Allocate under the parent write transaction across all chats. Replayed
+        # results and later metadata must never rename an existing worker.
+        joining = not observed and _joining(old, row)
+        if joining:
+            if roster is None:
+                roster = [(name_key(n), n) for n in names(db)["names"]]
+                occupied = Counter(name_key(_display_name(active)) for active in db.execute(
+                    f"SELECT id,alias,name FROM subagents WHERE {_LIVE}"))
+            # A resumed worker's old name may now belong to another live worker.
+            if not row["alias"] or occupied[name_key(row["alias"])]:
+                row["alias"] = next((n for k, n in roster if not occupied[k]), "")
+        if roster is not None:
+            if old and old["status"] in _ACTIVE:
+                occupied[name_key(_display_name(old))] -= 1
+            # Even short tasks may finish in the same batch in which they started.
+            if joining or row["status"] in _ACTIVE:
+                occupied[name_key(_display_name(row))] += 1
         row["updated"] = time.time()
         db.execute(f"""
             INSERT OR REPLACE INTO subagents({_SUMMARY},result,events)
-            VALUES(:chat,:turn,:id,:parentId,:name,:role,:model,:task,:status,:activity,:updated,
+            VALUES(:chat,:turn,:id,:parentId,:name,:alias,:role,:model,:task,:status,:activity,:updated,
                    :started,:result,:events)
         """, row)
     if final:
@@ -189,8 +252,7 @@ def _public(row, signals, now):
     item = dict(row)
     if type(item["started"]) not in (int, float) or not 0 < item["started"] <= item["updated"]:
         item["started"] = None
-    if not item["name"]:
-        item["name"] = "子 Agent " + item["id"][:6]
+    item["name"] = _display_name(item)
     if signals:
         latest = signals.get((item["chat"], item["id"]))
         if latest and latest[0] == item["turn"]:

@@ -37,7 +37,8 @@ def _build_id():
     """Identify the loaded service release, including changes outside the HTTP handler."""
     root = Path(__file__).resolve().parent
     files = [(path.relative_to(root).as_posix(), path) for path in root.rglob("*.py")]
-    files.append(("../remote.py", root.parent / "remote.py"))
+    for shared in ("agent_names.py", "remote.py"):
+        files.append(("../" + shared, root.parent / shared))
     digest = hashlib.sha256()
     for name, path in sorted(files):
         digest.update(name.encode("utf-8") + b"\0" + hashlib.sha256(path.read_bytes()).digest())
@@ -452,6 +453,9 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/api/agents/limit":
                     require(self.path == path)
                     return self.respond(store.save_agent_limit(req))
+                if path == "/api/agents/names":
+                    require(self.path == path)
+                    return self.respond(store.save_agent_names(req))
                 if path == "/api/export":
                     pid = req.get("project")
                     validate_request_id(pid)

@@ -486,6 +486,15 @@ class Store:
                 self.tick()
             return result
 
+    def save_agent_names(self, req):
+        with self.changed, self._interactive_write(reject=False):
+            result = agents.save_names(self.db, req)
+            if result is None:
+                raise ChangeConflict("其他设备已更新员工名单，请核对后再保存")
+            if result["revision"] != req["revision"]:
+                self.tick()
+            return result
+
     def files_changed(self, pid):
         with self.changed:
             self.file_versions[pid] = self.revision + 1
@@ -1053,6 +1062,7 @@ class Store:
             state = dict(rev=self.revision, promptTextVersion=1, sceneVersion=1,
                          personalizationRevision=personalization.revision(self.db),
                          agentLimit=agents.limit(self.db),
+                         agentNames=agents.names(self.db),
                          subagents=dict(active=agents.active_count(self.db), rev=self._agent_rev),
                          projects=projects, initialProject=self.initial_project, defaultProject=default_project,
                          chats=chats, turns=turns, queue=[],
