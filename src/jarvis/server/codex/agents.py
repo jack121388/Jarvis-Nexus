@@ -273,9 +273,19 @@ class _Child:
             if report:
                 self.contact(self.report_to)
                 self.record["report"] = report
-        if self.record != self.last:
+        record = self.record
+        # A top-level worker can finish before a delivery receipt exists.
+        # Offer only its verified final message as a temporary caption. A
+        # wait/list observation, a nested task or a private item is not one.
+        if (self.verified and self.result_source is not None and not self.private_result
+                and record["status"] == "done" and not record["parentId"]
+                and not record.get("peer") and not record.get("report")):
+            preview = _text(record["result"], 512, report=True)
+            if preview:
+                record = dict(record, completionPreview=preview)
+        if record != self.last:
             # Never mutate the events list that the store is serializing.
-            self.last = dict(self.record, events=[dict(e) for e in self.record["events"]])
+            self.last = dict(record, events=[dict(e) for e in record["events"]])
             emit("subagent", self.last)
 
 

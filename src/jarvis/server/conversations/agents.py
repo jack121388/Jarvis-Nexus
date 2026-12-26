@@ -3,7 +3,7 @@ import json
 import re
 import time
 
-from ..codex.engine import MAX_PARALLEL_AGENTS, _tool_text
+from ..codex.engine import MAX_PARALLEL_AGENTS, _HIDDEN, _tool_text
 from ..values import require
 
 
@@ -107,6 +107,13 @@ def record(data, seen, pending):
         report = _text(data.get("report"), 512)
         if report and row["status"] == "done" and row["result"].startswith(report.rstrip("…")):
             signal["report"] = report
+    elif row["status"] == "done" and not parent and not peer and row["result"] != _HIDDEN:
+        # A preview can only quote the public final answer of this worker.
+        # Keep it in the existing ephemeral channel, never in chat history.
+        preview = _text(data.get("completionPreview"), 512)
+        prefix = preview.removesuffix("…").strip()
+        if prefix and preview != _HIDDEN and row["result"].startswith(prefix):
+            signal["completionPreview"] = preview
     if signal:
         row["_signal"] = signal
     if type(started) not in (int, float) or not 0 < started <= now:
@@ -191,6 +198,9 @@ def _public(row, signals, now):
             at = signal.get("peerAt")
             if at and at <= item["updated"] and 0 <= now - at < _SIGNAL_TTL:
                 item.update(signal)
+            elif (not at and item["status"] == "done" and not item["parentId"]
+                  and "completionPreview" in signal and 0 <= now - item["updated"] < _SIGNAL_TTL):
+                item["completionPreview"] = signal["completionPreview"]
             elif "device" in signal and item["status"] in _ACTIVE:
                 item["device"] = signal["device"]
     return item
