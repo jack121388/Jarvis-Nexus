@@ -199,10 +199,13 @@ def _up(client: str, key: bytes) -> int:
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
 
 
-def connect_network(auth_key: str = "") -> Network:
+def connect_network(auth_key: str = "", *, cancel=None) -> Network:
     """On user request, resume a stopped profile or initiate one sign-in."""
     client = _client()
     before = _inspect(client)
+    # The user may have left the wizard during the status check.
+    if cancel is not None and cancel.is_set():
+        return before
     if before.state == "unavailable" and client == _MAC_CLI:
         try:
             subprocess.run(["/usr/bin/open", _MAC_APP], timeout=5, stdin=subprocess.DEVNULL,
@@ -216,11 +219,15 @@ def connect_network(auth_key: str = "") -> Network:
             return before
         if not isinstance(auth_key, str) or not re.fullmatch(r"tskey-auth-[A-Za-z0-9_-]{16,240}", auth_key):
             return Network("login", "请使用 Tailscale 设备授权密钥，或改用网页登录。")
+    if cancel is not None and cancel.is_set():
+        return before
     try:
         _up(client, auth_key.encode("ascii") if auth_key else b"")
     except (OSError, subprocess.SubprocessError):
         # The daemon keeps the authorization URL after the CLI stops waiting.
         pass
+    if cancel is not None and cancel.is_set():
+        return before
     after = _inspect(client)
     if after.state == "login" and auth_key:
         return Network("login", "密钥登录尚未完成。请检查密钥是否有效，或改用网页登录。")

@@ -1,6 +1,7 @@
 """First-run network access, server selection and background work."""
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 import sys
 import threading
@@ -362,10 +363,15 @@ class Connection(QWidget):
 
     def _run(self, operation, text):
         self.poll.stop()
-        if operation == tailscale.install_network:
-            self.job.run(lambda emit, cancel: operation(cancel=cancel), self._received)
-        else:
-            self.job.run(lambda emit, cancel: operation(), self._received, daemon=True)
+
+        def work(emit, cancel):
+            if cancel.is_set():
+                return None
+            if operation == tailscale.inspect_network:
+                return operation()
+            return operation(cancel=cancel)
+
+        self.job.run(work, self._received, daemon=operation != tailscale.install_network)
         if self.mode != "network" or not self.network:
             self.show_mode("network")
         self.refresh.setEnabled(False)
@@ -531,7 +537,7 @@ class Connection(QWidget):
             key = self.key.text().strip()
             self.key.setText("")
             self._open_login = False
-            self._run(lambda: tailscale.connect_network(key), "正在连接此设备…")
+            self._run(partial(tailscale.connect_network, key), "正在连接此设备…")
         else:
             state = self.network.state if self.network else ""
             self._open_login = False
