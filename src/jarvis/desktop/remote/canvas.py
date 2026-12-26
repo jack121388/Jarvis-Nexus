@@ -57,6 +57,7 @@ def _jpeg(data, width, height):
 class Canvas(QWidget):
     displayed = Signal()
     outgoing = Signal(dict)
+    input_rejected = Signal(bool)
     focus_changed = Signal()
     local = Signal()
     exit_fullscreen = Signal()
@@ -70,7 +71,9 @@ class Canvas(QWidget):
         self._pointer = None
         self._seq = self.displayed_seq = 0
         self._control = False
-        self._preedit = False
+        self._preedit = ""
+        self._ime_point = None
+        self._resetting_ime = False
         self._keys = {}
         self._buttons = set()
         self._motion = QTimer(self)
@@ -129,10 +132,12 @@ class Canvas(QWidget):
         pixel = 1 / self.devicePixelRatioF()
         return max(0., rect.width() - pixel), max(0., rect.height() - pixel)
 
-    def _hotspot(self, rect):
-        if self._pointer is None:
+    def _hotspot(self, rect, position=None):
+        if position is None:
+            position = self._pointer
+        if position is None:
             return rect.center()
-        x, y = self._pointer
+        x, y = position
         width, height = self._span(rect)
         return QPointF(rect.x() + x * width, rect.y() + y * height)
 
@@ -163,6 +168,8 @@ class Canvas(QWidget):
                     painter.drawEllipse(point, 5., 5.)
                 painter.restore()
             if self._active():
+                if self._preedit:
+                    self._draw_preedit(painter, rect)
                 painter.setPen(QPen(QColor(color("focus")), 2.))
                 painter.drawRect(QRectF(self.rect()).adjusted(1, 1, -1, -1))
         if self._seq > self.displayed_seq:
@@ -181,7 +188,7 @@ class Canvas(QWidget):
         self.update()
 
     def _available(self):
-        return (self._control and self.isVisible() and self.isActiveWindow()
+        return (self._control and self.isEnabled() and self.isVisible() and self.isActiveWindow()
                 and not self.window().isMinimized() and not QApplication.activePopupWidget()
                 and not QApplication.activeModalWidget())
 
@@ -189,12 +196,13 @@ class Canvas(QWidget):
         return self.hasFocus() and self._available()
 
     def release_input(self):
+        self._cancel_preedit()
+        self._ime_point = None
         self._motion.stop()
         self._move = None
         held = bool(self._buttons) or any(self._keys.values())
         self._buttons.clear()
         self._keys.clear()
-        self._preedit = False
         if held:
             self.outgoing.emit({"type": "release"})
 
@@ -211,7 +219,9 @@ class Canvas(QWidget):
 
     def event(self, event):
         kind = event.type()
-        if kind in (QEvent.WindowDeactivate, QEvent.Hide) or kind == QEvent.UngrabMouse and self._buttons:
+        if (kind in (QEvent.WindowDeactivate, QEvent.Hide)
+                or kind == QEvent.EnabledChange and not self.isEnabled()
+                or kind == QEvent.UngrabMouse and self._buttons):
             self.release_input()
         elif kind in (QEvent.ShortcutOverride, QEvent.KeyPress, QEvent.KeyRelease) and self._active():
             # QWidget normally moves focus before keyPressEvent for Tab.
@@ -249,13 +259,18 @@ class Canvas(QWidget):
             return
         pos = self._position(event.position())
         if not pos:
+            # clearFocus() can commit the native composition before focusOutEvent.
+            self.release_input()
             self.clearFocus()
             return
         self.setFocus(Qt.MouseFocusReason)
+        self._cancel_preedit()
         if self._active():
             self._move = None
+            self._ime_point = pos["x"], pos["y"]
             self._buttons.add(button)
             self.outgoing.emit(dict(type="button", button=button, down=True, **pos))
+            self._update_ime()
 
     def mouseDoubleClickEvent(self, event):
         self.mousePressEvent(event)
@@ -291,6 +306,13 @@ class Canvas(QWidget):
         event.accept()
 
     def _token(self, key):
+        # A terminal needs the physical Control key, including on macOS
+        # where Qt reports it as Meta. Do not turn Command into Ctrl+C.
+        if self._target == "server" and sys.platform == "darwin":
+            if key == _K.Key_Meta:
+                return "Ctrl"
+            if key == _K.Key_Control:
+                return "Meta"
         # The protocol names real Ctrl and Cmd/Win. Use the target's
         # conventional shortcut modifier for Qt's logical Control key.
         if key == _K.Key_Control:
@@ -317,10 +339,15 @@ class Canvas(QWidget):
             if mods & _LOCAL == _LOCAL:
                 self.local.emit()
                 return
-            if not mods and self.window().isFullScreen() and not self._preedit:
+            if self._preedit:
+                self._cancel_preedit()
+                return
+            if not mods and self.window().isFullScreen() and not event.isAutoRepeat():
                 self.exit_fullscreen.emit()
                 return
-        if event.isAutoRepeat() != (physical in self._keys):
+        # While composing, new keystrokes (including IME modifiers) belong
+        # to the local input method. Earlier remote presses still get key-up.
+        if self._preedit or event.isAutoRepeat() != (physical in self._keys):
             return
         token = self._token(key)
         modifier = token in ("Ctrl", "Alt", "Meta", "Shift")
@@ -328,7 +355,7 @@ class Canvas(QWidget):
         if {"Ctrl", "Alt", "Delete"} <= held | {token}:
             return
         if not modifier:
-            if self._preedit or mods & Qt.GroupSwitchModifier:
+            if mods & Qt.GroupSwitchModifier:
                 return
             # A shortcut held before focus arrived must not turn into a
             # different action on the remote desktop (e.g. Ctrl+S into S).
@@ -341,8 +368,8 @@ class Canvas(QWidget):
                 # ASCII as keystrokes there so shortcuts and terminal apps work.
                 if self._target == "server" and len(text) == 1 and " " <= text <= "~":
                     token = self._token(ord(text))
-                    shifted = text.isupper() or text in _SHIFTED
-                    if shifted != ("Shift" in self._keys.values()):
+                    needs_shift = text.isupper() or text in _SHIFTED
+                    if needs_shift != ("Shift" in held):
                         token = None
                 else:
                     token = None
@@ -352,6 +379,11 @@ class Canvas(QWidget):
                     self._keys[physical] = None
                     self._text(text)
                     return
+            # Text carries its own case. A key such as Backtab or Shift+Left
+            # needs the actual Shift press, which may predate canvas focus.
+            shifted = bool(mods & Qt.ShiftModifier) or key == _K.Key_Backtab
+            if shifted != ("Shift" in held):
+                return
         if token is None:
             return
         if physical in self._keys:
@@ -365,32 +397,119 @@ class Canvas(QWidget):
         self.outgoing.emit(dict(type="key", key=token, down=True))
 
     def _text(self, text):
-        for start in range(0, len(text), 64):
+        if not text or not self._active():
+            return
+        # A rejected IME commit must not leave its prefix in a remote
+        # prompt. Check the entire bounded commit before sending any of it.
+        try:
+            if len(text) > 4096:
+                raise ValueError
+            packets = [validate_input(dict(type="text", text=text[i:i + 64]))
+                       for i in range(0, len(text), 64)]
+        except ValueError:
+            self.input_rejected.emit(len(text) <= 4096)
+            return
+        for packet in packets:
             if not self._active():
-                return
-            try:
-                packet = validate_input(dict(type="text", text=text[start:start + 64]))
-            except ValueError:
                 return
             self.outgoing.emit(packet)
 
+    def _ime_box(self, rect):
+        # Anchor to the remote click, not the moving pointer. Keep both the
+        # preview and the native candidate panel's anchor in canvas coordinates.
+        point = self._hotspot(rect, self._ime_point)
+        area = rect.adjusted(4, 4, -4, -4)
+        metrics = self.fontMetrics()
+        height = metrics.height() + 10
+        room = min(320, int(area.width()) - 20)
+        if room < 1 or area.height() < height:
+            return QRectF(), ""
+        text = metrics.elidedText(self._preedit, Qt.ElideLeft, room)
+        width = min(room, metrics.horizontalAdvance(text)) + 20
+        x = max(area.left(), min(point.x() + 10, area.right() - width))
+        y = point.y() + 12
+        if y + height > area.bottom():
+            y = max(area.top(), point.y() - 12 - height)
+        return QRectF(x, y, width, height), text
+
+    def _draw_preedit(self, painter, rect):
+        # Paint after the remote image. Never put composition in its backing
+        # store or add a child that could take focus or intercept a drag.
+        box, text = self._ime_box(rect)
+        if not text:
+            return
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QColor("#a8c7fa"))
+        painter.setBrush(QColor("#142033"))
+        painter.drawRoundedRect(box, 7, 7)
+        painter.setPen(QColor("#ffffff"))
+        painter.drawText(box, Qt.AlignCenter, text)
+        painter.restore()
+
+    def _update_ime(self):
+        if self._active() and QApplication.focusObject() is self:
+            QApplication.inputMethod().update(Qt.ImCursorRectangle)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._preedit:
+            self._update_ime()
+
+    def _cancel_preedit(self):
+        if not self._preedit:
+            return
+        self._preedit = ""
+        self.update()
+        if QApplication.focusObject() is self:
+            # A native reset can synchronously deliver a final input event.
+            self._resetting_ime = True
+            try:
+                QApplication.inputMethod().reset()
+            finally:
+                self._resetting_ime = False
+
     def inputMethodEvent(self, event):
+        if self._resetting_ime:
+            event.accept()
+            return
         if not self._active():
+            if self._preedit:
+                self._preedit = ""
+                self.update()
             event.ignore()
             return
         text = event.commitString()
-        if text and any(self._keys.values()):
-            # Candidate selection and IME switching can commit while a
-            # modifier is down. Never interpret the commit as a shortcut.
-            self.release_input()
-        self._preedit = bool(event.preeditString())
-        self._text(text)
+        replacing = bool(event.replacementStart() or event.replacementLength())
+        if (text or replacing) and any(self._keys.values()):
+            # Release shortcut modifiers without resetting the native IME
+            # mid-commit or dropping an unrelated held mouse button.
+            held, self._keys = self._keys, {}
+            for token in dict.fromkeys(reversed(held.values())):
+                if token:
+                    self.outgoing.emit(dict(type="key", key=token, down=False))
+        self._preedit = event.preeditString().replace("\n", " ").replace("\r", " ")
+        if replacing:
+            # The protocol cannot edit surrounding text. Appending the commit
+            # instead would silently change a replacement into an insertion.
+            self._cancel_preedit()
+            self.input_rejected.emit(False)
+        else:
+            if self._preedit and self._ime_point is None:
+                self._ime_point = self._pointer or (.5, .5)
+            self._text(text)
+        self.update()
+        self._update_ime()
         event.accept()
 
     def inputMethodQuery(self, query):
         if query == Qt.ImCursorRectangle:
-            point = self._hotspot(self._fit())
-            return QRectF(point.x(), point.y(), 1, self.fontMetrics().height())
+            if not self._active():
+                return QRectF()
+            box, _ = self._ime_box(self._fit())
+            if box.isEmpty():
+                return QRectF()
+            return QRectF(box.right() - 10, box.top(), 1, box.height())
         if query in (Qt.ImSurroundingText, Qt.ImCurrentSelection):
             return ""
         return super().inputMethodQuery(query)
