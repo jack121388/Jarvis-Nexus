@@ -49,7 +49,7 @@ def _config(git):
     # --local excludes the service account and our command-line Git overrides.
     raw = git("config", "--local", "--no-includes", "--null", "--get-regexp",
               r"^(user\.(name|email)|commit\.gpgsign|include(if)?\.|"
-              r"extensions\.|core\.(hookspath|filemode|autocrlf|bare|"
+              r"extensions\.|core\.(hookspath|filemode|autocrlf|safecrlf|eol|bare|"
               r"sparsecheckout|splitindex|attributesfile|worktree))", missing=True, limit=65536)
     return {k.decode().lower(): v.decode() if sep else "true"
             for entry in raw.split(b"\0") if entry
@@ -183,17 +183,53 @@ def _attributes(git, names):
     return attrs
 
 
+def _checkout_eol(attrs, cfg):
+    """Resolve Git's checkout rule without invoking a repository filter."""
+    if attrs.get(b"text") == b"unset":
+        return None
+    eol = attrs.get(b"eol")
+    if eol in (b"lf", b"crlf"):
+        return b"\n" if eol == b"lf" else b"\r\n"
+    if _enabled(cfg, "core.autocrlf"):
+        return b"\n" if cfg["core.autocrlf"].lower() == "input" else b"\r\n"
+    if attrs.get(b"text") in (b"set", b"auto"):
+        native = b"\r\n" if os.name == "nt" else b"\n"
+        return {"crlf": b"\r\n", "lf": b"\n"}.get(cfg.get("core.eol", "").lower(), native)
+    return None
+
+
+_AUTO_CONTROLS = bytes(i for i in range(32) if i not in (8, 9, 10, 12, 13, 27)) + b"\x7f"
+
+
+def _auto_binary(normalized):
+    # Automatic text conversion leaves bare CR and control-heavy content
+    # alone. Count bytes, ignoring LF and a single DOS end-of-file marker.
+    if b"\r" in normalized:
+        return True
+    count = len(normalized) - len(normalized.translate(None, _AUTO_CONTROLS))
+    if not count:
+        return False
+    printable = len(normalized) - count - normalized.count(b"\n")
+    if normalized.endswith(b"\x1a"):
+        count -= 1
+    return count * 128 > printable
+
+
 def _clean(body, attrs, cfg):
     if (b"filter" in attrs or b"working-tree-encoding" in attrs or
             attrs.get(b"ident", b"unset") != b"unset" or b"crlf" in attrs):
         return body, _CONVERSION
-    text = attrs.get(b"text")
-    if text == b"unset" or b"\0" in body:
-        return body, ""
-    if text in (b"set", b"auto") or attrs.get(b"eol") in (b"lf", b"crlf") or _enabled(cfg, "core.autocrlf"):
+    ending = _checkout_eol(attrs, cfg)
+    if ending and b"\0" not in body:
         normalized = body.replace(b"\r\n", b"\n")
-        if _auto_eol(attrs) and b"\r" in normalized:
+        if _auto_eol(attrs) and _auto_binary(normalized):
             return body, ""
+        # Our writer stages the reviewed bytes with --no-filters. Enforce the
+        # repository's safecrlf policy here, including LF-only inputs on a
+        # CRLF checkout. Keep the diff visible even when staging is blocked.
+        if (_enabled(cfg, "core.safecrlf") and cfg["core.safecrlf"].lower() != "warn"
+                and normalized.replace(b"\n", ending) != body):
+            return normalized, _CONVERSION
         return normalized, ""
     return body, ""
 
@@ -328,6 +364,10 @@ def _scan(root, result):
             # alone. Only explicit text/eol rules force their normalization.
             if auto_eol and new != raw and b"\r\n" in old:
                 new = raw
+                # Existing CRLF in the index suppressed the conversion. Other
+                # unsupported attributes always return raw bytes from _clean.
+                if reason == _CONVERSION:
+                    reason = ""
             status = "A" if not m else "D" if not n else "M"
             file = dict(path=path, status=status, patch="", additions=0, deletions=0,
                         binary=False, truncated=False, allowed=False, reason="",
