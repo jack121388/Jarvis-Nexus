@@ -225,6 +225,8 @@ if [[ -e $runtime ]]; then
                 legacy_digest=17dc655a8908774044ed48d66be8d29394bd06207f74929dd4e7840bf59663af ;;
             cb4dd7f10d50560bd1b867bcf45f74ce10fadecb73b5ed0b4bc3c0a1b2801072)
                 legacy_digest=8b9cf7946908afeae07e4355df6c1908cf0bafc61d24504ecde34ca97840da44 ;;
+            4db5219cde9b01144d3962a6a129273342a5a003154ee55ada5696ad7a952829)
+                legacy_digest=b07e4d5a97da24b64e9669868246f1af317bcd34bf4cce1bdeab9cf11b4f3c3d ;;
             *) fail existing ;;
         esac
         error=existing
@@ -344,8 +346,7 @@ fi
 
 stage server
 error=package
-# Server releases use only the standard library. Stage the exact checked
-# tree on the target filesystem, without fetching Python build dependencies.
+# Stage the checked runtime and optional video filters on the target filesystem.
 if [[ -e $runtime ]]; then error=existing; fi
 if (( resume )); then
     legacy_tree
@@ -357,13 +358,25 @@ import re, sys, tarfile, tempfile
 archive, target, digest, *options = sys.argv[1:]
 target = Path(target)
 with tempfile.TemporaryDirectory(dir=Path(target).parent) as tmp, tarfile.open(archive, 'r:gz') as src:
+    filters = {"Jarvis/jarvis/crossdesk/crossdesk-video-" + arch
+               for arch in ("x86_64", "aarch64")}
+    required = filters | {"Jarvis/jarvis/crossdesk/NOTICE.txt"}
+    total = 0
     for item in src:
-        if not item.isfile() or not re.fullmatch(r"Jarvis/(LICENSE|pyproject\.toml|jarvis/(?:\w+/)*\w+\.py)", item.name):
+        total += item.size
+        if (not item.isfile() or not 0 < item.size <= 8_000_000 or total > 32 << 20
+                or item.name not in required and not re.fullmatch(
+                    r"Jarvis/(LICENSE|pyproject\.toml|jarvis/(?:\w+/)*\w+\.py)", item.name)):
             raise ValueError
         out = Path(tmp, item.name)
         out.parent.mkdir(parents=True, exist_ok=True)
-        with out.open("xb") as stream:
-            stream.write(src.extractfile(item).read())
+        with out.open("xb") as stream, src.extractfile(item) as payload:
+            stream.write(payload.read())
+        if item.name in filters:
+            out.chmod(0o700)
+        required.discard(item.name)
+    if required:
+        raise ValueError
     tree = Path(tmp, "Jarvis")
     if not (tree / "jarvis/server/setup.py").is_file():
         raise ValueError
@@ -390,7 +403,7 @@ with tempfile.TemporaryDirectory(dir=Path(target).parent) as tmp, tarfile.open(a
                 if not path.is_dir():
                     if not path.is_file() or path.stat().st_size > 8_000_000:
                         raise ValueError
-                    contents[path.relative_to(root)] = path.read_bytes()
+                    contents[path.relative_to(root)] = path.read_bytes(), path.stat().st_mode & 0o111
             return contents
         if files(target) != files(tree):
             raise ValueError
