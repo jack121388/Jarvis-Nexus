@@ -15,6 +15,7 @@ import threading
 import time
 
 from jarvis import remote
+from jarvis.video import available
 
 
 _PYTHON = "/usr/bin/python3"
@@ -69,7 +70,11 @@ def status() -> str:
     return "ready" if _dependencies(int(time.monotonic() // 10)) else "missing"
 
 
-def _run(sock, control, stop, grant, folder):
+def video_available() -> bool:
+    return available()
+
+
+def _run(sock, control, stop, grant, folder, video):
     import pwd
 
     user = pwd.getpwuid(os.geteuid())
@@ -85,7 +90,8 @@ def _run(sock, control, stop, grant, folder):
                DBUS_SESSION_BUS_ADDRESS="unix:path=" + folder + "/bus")
     fd = sock.fileno()
     process = subprocess.Popen(
-        [_PYTHON, "-BEs", "-m", "jarvis.server.desktop_x11", str(fd), "1" if control else "0"],
+        [_PYTHON, "-BEs", "-m", "jarvis.server.desktop_x11", str(fd),
+         "1" if control else "0", "1" if video else "0"],
         cwd=Path(__file__).resolve().parents[2], env=env, pass_fds=(fd,), start_new_session=True,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, umask=0o077)
     try:
@@ -126,7 +132,7 @@ def _run(sock, control, stop, grant, folder):
     return _RESULTS[code] if 0 <= code < len(_RESULTS) else "failed"
 
 
-def serve(sock: socket.socket, control: bool, stop: threading.Event) -> None:
+def serve(sock: socket.socket, control: bool, stop: threading.Event, video: bool = False) -> None:
     """Called only after viewer authentication, consent and the ready packet."""
     code = "busy"
     if _SLOT.acquire(blocking=False):
@@ -135,7 +141,7 @@ def serve(sock: socket.socket, control: bool, stop: threading.Event) -> None:
             code = "disabled" if grant is None else status()
             if code == "ready" and not stop.is_set() and grant == _grant():
                 with tempfile.TemporaryDirectory(prefix="jarvis-desktop-", dir="/tmp") as folder:
-                    code = _run(sock, control is True, stop, grant, folder)
+                    code = _run(sock, control is True, stop, grant, folder, video is True)
             elif code == "ready":
                 code = "ended"
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):

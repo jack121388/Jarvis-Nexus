@@ -36,10 +36,11 @@ def _allowed(condition):
 class _Peer:
     """Only one reader. Serialize pongs, forwards and terminal messages."""
 
-    def __init__(self, sock, device, check):
+    def __init__(self, sock, device, check, *, video=False):
         self.sock = sock
         self.device = device
         self.check = check
+        self.video = video
         self.lock = threading.Lock()
         self.last_rx = self.last_ping = time.monotonic()
 
@@ -63,7 +64,7 @@ class _Peer:
             return None, None
         packet = remote.receive(self.sock)
         self.last_rx = time.monotonic()
-        if packet[:1] == b"F":
+        if packet.startswith((b"F", b"V")):
             return packet, None
         event = remote.parse(packet)
         kind = event["type"]
@@ -92,8 +93,7 @@ class _Call:
         self.stop = threading.Event()
         self.lock = threading.Lock()
         self.reason = "ended"
-        self.sent = self.ack = 0
-        self.shape = None
+        self.flow = remote.FrameFlow()
 
     def finish(self, code):
         with self.lock:
@@ -105,12 +105,8 @@ class _Call:
         """Apply consent and backpressure before forwarding any data."""
         if source is self.host:
             if event is None:
-                seq, cw, ch, x, y, w, h, _ = remote.unframe(packet)
                 with self.lock:
-                    _allowed(self.sent + 1 == seq and seq <= self.ack + 2)
-                    _allowed(self.shape == (cw, ch) or (x, y, w, h) == (0, 0, cw, ch))
-                    self.shape = cw, ch
-                    self.sent = seq
+                    self.flow.frame(packet)
             elif event["type"] == "cursor":
                 _allowed(len(event) == 3 and remote.coordinate(event.get("x"))
                          and remote.coordinate(event.get("y")))
@@ -120,15 +116,13 @@ class _Call:
             return
 
         _allowed(event is not None)
-        if event["type"] == "ack":
-            seq = event.get("seq")
+        if event["type"] in ("ack", "discard"):
             with self.lock:
-                _allowed(len(event) == 2 and type(seq) is int and self.ack < seq <= self.sent)
-                self.ack = seq
+                self.flow.feedback(event)
         elif event["type"] == "quality":
             _allowed(len(event) == 2 and event.get("value") in ("auto", "smooth", "sharp"))
         else:
-            _allowed(self.control and self.ack > 0)
+            _allowed(self.control and self.flow.ack > 0)
             remote.validate_input(event)
 
     def monitor(self):
@@ -151,6 +145,14 @@ class _Call:
                 self.validate(source, packet, event)
                 dest.write(packet)
 
+    def _grant(self, video):
+        # The viewer upgrades before the host joins. Select the codec here
+        # and leave the original two-field ready message intact for v1 peers.
+        if video:
+            self.flow = remote.FrameFlow(video=True)
+            return remote.message("ready", control=self.control, video="av1")
+        return remote.message("ready", control=self.control)
+
     def view(self):
         viewer = self.viewer
         viewer.write(remote.message("waiting"))
@@ -159,9 +161,10 @@ class _Call:
             status = desktop_linux.status()
             if status != "ready":
                 raise _Closed(status)
-            viewer.write(remote.message("ready", control=self.control))
+            video = viewer.video and desktop_linux.video_available()
+            viewer.write(self._grant(video))
             self.ready.set()
-            desktop_linux.serve(viewer.sock, self.control, self.stop)
+            desktop_linux.serve(viewer.sock, self.control, self.stop, video=video)
             return
         while self.host is None:
             if self.stop.is_set():
@@ -173,7 +176,7 @@ class _Call:
             _allowed(packet is None)
         if self.stop.is_set():
             return
-        grant = remote.message("ready", control=self.control)
+        grant = self._grant(viewer.video and self.host.video)
         viewer.write(grant)
         self.host.write(grant)
         self.ready.set()
@@ -314,7 +317,8 @@ class DesktopHub:
 
         handler.close_connection = True
         handler._responding = True
-        peer = _Peer(handler.connection, device, authorized)
+        video = handler.headers.get_all(remote.VIDEO_HEADER, []) == [remote.VIDEO_CAPABILITY]
+        peer = _Peer(handler.connection, device, authorized, video=video)
         call, code = None, "ended"
         try:
             peer.sock.settimeout(10)

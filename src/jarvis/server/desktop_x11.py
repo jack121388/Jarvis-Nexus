@@ -1,6 +1,7 @@
 """Private Linux desktop worker. Only desktop_linux.serve starts this process."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from io import BytesIO
 import os
@@ -21,11 +22,14 @@ from Xlib import X, XK, Xatom, display, error, protocol
 from Xlib.ext import xtest
 
 from jarvis import remote
+from jarvis.video import Encoder, VideoError
 from .desktop_linux import _grant, _RESULTS
 
 
 _WIDTH, _HEIGHT = 1920, 1200
-_MODES = {"smooth": (960, 600, 58), "auto": (1280, 800, 76), "sharp": (1920, 1200, 88)}
+# Canvas dimensions, JPEG quality and AV1 bitrate in bits per second.
+_MODES = {"smooth": (960, 600, 58, 2_000_000), "auto": (1280, 800, 76, 4_000_000),
+          "sharp": (1920, 1200, 88, 8_000_000)}
 _FILES = "/usr/bin/pcmanfm"
 
 
@@ -361,14 +365,25 @@ class _Input:
         self.x.flush()
 
 
+def _encode(encoder, image, bitrate, seq):
+    # libyuv ignores the fourth byte. Avoid a full RGBA copy on each update.
+    try:
+        pixels = image.tobytes("raw", "BGRX")
+    except ValueError:  # Older Pillow builds may lack the RGB to BGRX packer.
+        pixels = image.convert("RGBA").tobytes("raw", "BGRA")
+    data = encoder.encode(image.width, image.height, pixels, bitrate)
+    return remote.video_frame(seq, image.width, image.height, data)
+
+
 class _Video:
-    def __init__(self, x):
+    def __init__(self, x, video):
         self.x = x
         self.root = x.screen().root
         self.mode = "auto"
         self.previous = None
         self.pointer = None
-        self.sequence = self.acked = 0
+        self.flow = remote.FrameFlow(video)
+        self.encoder = self.worker = self.job = None
         self.pending = {}
         self.delay = 0.1
         self.rescan = 0
@@ -381,13 +396,50 @@ class _Video:
                 or x.display.info.image_byte_order != X.LSBFirst):
             raise RuntimeError
 
-    def ack(self, seq):
-        if type(seq) is not int or not self.acked < seq <= self.sequence:
-            raise ValueError
-        lag = min(1.0, monotonic() - self.pending[seq])
-        self.delay = 0.7 * self.delay + 0.3 * lag
+        if video:
+            with suppress(VideoError):
+                self.encoder = Encoder()
+                self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="JarvisVideo")
+
+    def close_encoder(self):
+        if self.encoder:
+            self.encoder.close()
+            self.worker.shutdown(wait=False, cancel_futures=True)
+            self.encoder = self.worker = self.job = None
+            # On downgrade, the first JPEG must replace the entire canvas.
+            self.previous = None
+
+    def feedback(self, event):
+        self.flow.feedback(event)
+        seq = event["seq"]
+        if event["type"] == "discard":
+            self.close_encoder()
+        else:
+            lag = min(1.0, monotonic() - self.pending[seq])
+            self.delay = 0.7 * self.delay + 0.3 * lag
         self.pending = {k: t for k, t in self.pending.items() if k > seq}
-        self.acked = seq
+
+    def _track(self, packet):
+        self.flow.frame(packet)
+        self.pending[self.flow.seq] = monotonic()
+        return packet
+
+    def poll(self):
+        if self.job is None or not self.job.done():
+            return
+        job, self.job = self.job, None
+        try:
+            packet = job.result()
+        except (VideoError, ValueError, OSError, RuntimeError):
+            self.close_encoder()
+            return
+        return self._track(packet)
+
+    def interval(self):
+        fps = 24 if self.encoder else 16
+        if self.delay > 0.22:
+            fps = 6 if self.delay > 0.45 else 10
+        return 1 / (fps if self.damage else min(fps, 6))
 
     def cursor(self):
         point = self.root.query_pointer()
@@ -424,7 +476,7 @@ class _Video:
                     min(_WIDTH, (x2 + 49) // 48 * 48), min(_HEIGHT, (y2 + 49) // 48 * 48))
 
     def picture(self):
-        if len(self.pending) >= 2:
+        if self.job is not None or len(self.pending) >= 2:
             return
         region = self._area()
         if not region:
@@ -433,7 +485,7 @@ class _Video:
         size = right - left, bottom - top
         data = self.root.get_image(left, top, *size, X.ZPixmap, 0xffffffff)
         tile = Image.frombytes("RGB", size, data.data, "raw", "BGRX")
-        cw, ch, quality = _MODES[self.mode]
+        cw, ch, quality, bitrate = _MODES[self.mode]
         x, y, x2, y2 = (n * cw // _WIDTH for n in region)
         if cw != _WIDTH:
             tile = tile.resize((x2 - x, y2 - y), getattr(Image, "Resampling", Image).BILINEAR)
@@ -445,27 +497,36 @@ class _Video:
             if not changed:
                 return
             self.previous.paste(tile, (x, y))
-            a, b, c, d = changed
-            a, b = a // 16 * 16, b // 16 * 16
-            tile = tile.crop((a, b, min(tile.width, (c + 15) // 16 * 16),
-                              min(tile.height, (d + 15) // 16 * 16)))
-            x, y = x + a, y + b
+            if self.encoder is None:
+                a, b, c, d = changed
+                a, b = a // 16 * 16, b // 16 * 16
+                tile = tile.crop((a, b, min(tile.width, (c + 15) // 16 * 16),
+                                  min(tile.height, (d + 15) // 16 * 16)))
+                x, y = x + a, y + b
+        if self.encoder:
+            # Only the normalized canvas reaches the encoder. No further
+            # edits are made until poll consumes the result. A quality
+            # change replaces the canvas without dropping a reference frame.
+            try:
+                self.job = self.worker.submit(_encode, self.encoder, self.previous, bitrate, self.flow.seq + 1)
+            except RuntimeError:
+                self.close_encoder()
+            return
         quality -= 18 if self.delay > 0.45 else 8 if self.delay > 0.22 else 0
         for level, subsampling in ((quality, 0 if quality >= 70 else 2), (42, 2)):
             buffer = BytesIO()
             tile.save(buffer, "JPEG", quality=level, subsampling=subsampling)
             jpeg = buffer.getvalue()
             if len(jpeg) <= remote.MAX_PACKET - 17:
-                self.sequence += 1
-                self.pending[self.sequence] = monotonic()
-                return remote.frame(self.sequence, cw, ch, x, y, tile.width, tile.height, jpeg)
+                return self._track(remote.frame(self.flow.seq + 1, cw, ch, x, y, tile.width, tile.height, jpeg))
         raise RuntimeError
 
 
 class _Session:
-    def __init__(self, sock, control):
+    def __init__(self, sock, control, video):
         self.sock = sock
         self.control = control
+        self.video = video
         self.inbox = queue.Queue(maxsize=96)
         self.send_lock = threading.Lock()
         self.last_seen = monotonic()
@@ -499,8 +560,8 @@ class _Session:
 
     def handle(self, event, video, controls):
         kind = event["type"]
-        if kind == "ack" and len(event) == 2:
-            video.ack(event.get("seq"))
+        if kind in ("ack", "discard"):
+            video.feedback(event)
         elif kind == "quality" and len(event) == 2:
             value = event.get("value")
             if not isinstance(value, str) or value not in _MODES:
@@ -508,7 +569,7 @@ class _Session:
             if value != video.mode:
                 video.mode, video.previous = value, None
         elif kind in remote.INPUT_TYPES:
-            if not controls or not video.acked:
+            if not controls or not video.flow.ack:
                 if event == {"type": "release"}:
                     return
                 raise PermissionError
@@ -518,13 +579,13 @@ class _Session:
 
     def run(self):
         desktop = _Desktop(lambda: self.failure or _stopped())
-        controls = None
+        controls = video = None
         self.sock.settimeout(12)
         threading.Thread(target=self.receive, daemon=True).start()
         try:
             self.send(remote.message("ping"))
             desktop.start(self.control)
-            video = _Video(desktop.x)
+            video = _Video(desktop.x, self.video)
             if self.control:
                 controls = _Input(desktop.x)
             tick = ping = picture = 0
@@ -556,10 +617,12 @@ class _Session:
                         self.handle(event, video, controls)
                 except queue.Empty:
                     pass
+                if self.failure or _stopped():
+                    return self.failure or "ended"
+                self.send(video.poll())
                 now = monotonic()
                 if now >= picture and not self.failure:
-                    fps = 6 if video.delay > 0.45 else 10 if video.delay > 0.22 else 16
-                    picture = now + 1 / (fps if video.damage else min(fps, 6))
+                    picture = now + video.interval()
                     self.send(video.picture())
                     self.send(video.cursor())
             return self.failure
@@ -567,17 +630,19 @@ class _Session:
             if controls:
                 with suppress(error.ConnectionClosedError, OSError):
                     controls.release()
+            if video:
+                video.close_encoder()
             desktop.close()
 
 
 def _main():
-    if (len(sys.argv) != 3 or sys.argv[2] not in ("0", "1") or _grant() is None
+    if (len(sys.argv) != 4 or any(flag not in ("0", "1") for flag in sys.argv[2:]) or _grant() is None
             or os.getsid(0) != os.getpid() or "DISPLAY" in os.environ):
         return "disabled"
     try:
         with socket.socket(fileno=int(sys.argv[1])) as sock:
             sock.set_inheritable(False)
-            return _Session(sock, sys.argv[2] == "1").run()
+            return _Session(sock, sys.argv[2] == "1", sys.argv[3] == "1").run()
     except PermissionError:
         return "denied"
     except TimeoutError:
