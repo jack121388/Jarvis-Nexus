@@ -86,6 +86,15 @@ class _Status(QLabel):
 
 
 class _Quality(QComboBox):
+    def sizeHint(self):
+        # The native macOS arrows can overlap the last glyph in a styled
+        # combo. Allow for both insets and the arrows, for every translation.
+        size = super().sizeHint()
+        metrics = self.fontMetrics()
+        widest = max((metrics.horizontalAdvance(self.itemText(i)) for i in range(self.count())), default=0)
+        size.setWidth(max(size.width(), widest + max(44, 3 * metrics.height())))
+        return size
+
     def showPopup(self):
         # The closed selector can shrink, but all three choices must be readable.
         self.view().setMinimumWidth(min(self.sizeHint().width(), self.screen().availableSize().width()))
