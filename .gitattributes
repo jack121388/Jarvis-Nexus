@@ -2,5 +2,6 @@
 *.exe binary
 *.dmg binary
 *.tar.gz binary
+*.tar.xz binary
 *.ico binary
 *.png binary
