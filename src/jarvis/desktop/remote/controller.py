@@ -272,7 +272,7 @@ class DesktopSharing(QObject):
             self._end("updated")
             return
         try:
-            if packet.startswith(b"F") and self._viewer:
+            if packet.startswith((b"F", b"V")) and self._viewer:
                 self._viewer.picture(packet)
                 return
             event = remote.parse(packet)
@@ -281,11 +281,12 @@ class DesktopSharing(QObject):
                 if event["control"] and not self._approved:
                     raise ValueError
                 self._opening_offer = None
+                video = event.get("video") == "av1"
                 if self._viewer:
                     self._server_ready = self._peer == "server"
-                    self._viewer.ready(event["control"])
+                    self._viewer.ready(event["control"], video=video)
                 else:
-                    self._share(event["control"])
+                    self._share(event["control"], video=video)
             elif self._viewer:
                 if kind == "cursor":
                     self._viewer.cursor(event["x"], event["y"])
@@ -297,6 +298,8 @@ class DesktopSharing(QObject):
                 self._end("unready")
             elif kind == "ack":
                 self._capture.ack(event["seq"])
+            elif kind == "discard":
+                self._capture.discard(event["seq"])
             elif kind == "quality":
                 self._capture.quality(event["value"])
             elif self._controls:
@@ -311,7 +314,7 @@ class DesktopSharing(QObject):
         except RuntimeError:
             self._end("failed")
 
-    def _share(self, control):
+    def _share(self, control, *, video=False):
         if self._capture or not self._bar or not self.sharing_enabled:
             raise ValueError
         host = platform()
@@ -328,7 +331,7 @@ class DesktopSharing(QObject):
         capture = self._capture = Capture(self)
         capture.failed.connect(self._capture_failed)
         capture.packet.connect(self._sending)
-        capture.start()
+        capture.start(video=video)
 
     def _capture_failed(self, code):
         if self.sender() is self._capture:

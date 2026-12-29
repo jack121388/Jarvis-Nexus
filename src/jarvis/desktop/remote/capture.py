@@ -7,7 +7,8 @@ from time import monotonic
 from PySide6.QtCore import QBuffer, QIODevice, QObject, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor, QGuiApplication, QImage
 
-from jarvis.remote import MAX_PACKET, frame, message
+from jarvis.remote import MAX_PACKET, frame, message, video_frame
+from jarvis.video import Encoder, VideoError
 
 
 # Maximum encoded width, height, resting JPEG quality, target bytes/second.
@@ -17,6 +18,8 @@ _PROFILES = {
     "smooth": (960, 600, 72, 448 * 1024),
 }
 _INTERVAL = 1 / 16
+_VIDEO_INTERVAL = 1 / 24
+_VIDEO_BITRATE = {"smooth": 2_000_000, "auto": 4_000_000, "sharp": 8_000_000}
 
 
 def _availability():
@@ -82,18 +85,38 @@ def _jpeg(patch, quality):
     return bytes(buffer.data())
 
 
-def _encode(image, previous, seq, mode, rtt, refine):
-    """Worker owns only images and scalars. No GUI or transport references."""
+def _encode(image, previous, seq, mode, rtt, refine, encoder=None):
+    """One serial worker owns the pixels and codec, never the GUI or transport."""
     width, height, quality, _ = _PROFILES[mode]
-    if image.width() > width or image.height() > height:
-        image = image.scaled(width, height, Qt.AspectRatioMode.KeepAspectRatio,
+    size = image.size()
+    if size.width() > width or size.height() > height:
+        size = size.scaled(width, height, Qt.AspectRatioMode.KeepAspectRatio)
+    if encoder is not None:
+        # Scale the entire display to even chroma dimensions without cropping
+        # the last column or row under the viewer's pointer.
+        if min(size.width(), size.height()) < 64:
+            raise ValueError("video")
+        size.setWidth(size.width() & ~1)
+        size.setHeight(size.height() & ~1)
+    if size != image.size():
+        image = image.scaled(size, Qt.AspectRatioMode.IgnoreAspectRatio,
                              Qt.TransformationMode.SmoothTransformation)
     image = image.convertToFormat(QImage.Format.Format_RGB32)
     if image.isNull():
         raise ValueError("screen")
     image.setDevicePixelRatio(1.)
-    rect = _changes(image, previous)
     cw, ch = image.width(), image.height()
+    if encoder is not None:
+        if previous is not None and image == previous:
+            return None
+        # RGB32 is BGRA on the supported little-endian desktops. A native
+        # screen buffer can include padding beyond the last pixel in a row.
+        if image.bytesPerLine() != cw * 4:
+            image = image.copy()
+        data = encoder.encode(cw, ch, image.constBits(), _VIDEO_BITRATE[mode])
+        return image, video_frame(seq, cw, ch, data), True, 0
+
+    rect = _changes(image, previous)
     penalty = 0
     if rect.isEmpty():
         if not refine:
@@ -126,11 +149,12 @@ class Capture(QObject):
         self._timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._timer.timeout.connect(self._tick)
         self._worker = None
+        self._encoder = None
         self._links = []
         self._mode = "auto"
         self._pending = {}
 
-    def start(self):
+    def start(self, video=False):
         if self._worker is not None:
             return
         self._source = QGuiApplication.primaryScreen()
@@ -140,11 +164,16 @@ class Capture(QObject):
         self._scale = self._source.devicePixelRatio()
         self._geometry = self._source.geometry()
         self._job = self._previous = self._cursor = None
-        self._seq = 0
+        self._seq = self._last_video = 0
         self._rtt = .08
         self._next_grab = self._next_send = self._next_check = 0.
         self._refine_at = None
-        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="JarvisJPEG")
+        if video:
+            try:
+                self._encoder = Encoder()
+            except VideoError:
+                self._encoder = None
+        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="JarvisCapture")
         app = QGuiApplication.instance()
         for signal in (app.screenAdded, app.screenRemoved, app.primaryScreenChanged):
             self._links.append(signal.connect(self._changed))
@@ -159,6 +188,7 @@ class Capture(QObject):
         for link in self._links:
             QObject.disconnect(link)
         self._links.clear()
+        self._stop_video()
         if self._worker is not None:
             self._worker.shutdown(wait=False, cancel_futures=True)
             self._worker = None
@@ -186,6 +216,29 @@ class Capture(QObject):
             elapsed = min(1., monotonic() - self._pending[seq])
             self._rtt = .75 * self._rtt + .25 * elapsed
             self._pending = {n: sent for n, sent in self._pending.items() if n > seq}
+
+    def discard(self, seq: int):
+        """Retire undecodable video cumulatively, including a second frame in flight."""
+        if self._worker is None:
+            return
+        if type(seq) is not int or not 1 <= seq <= self._last_video:
+            self._fail("protocol")
+            return
+        if seq in self._pending:
+            self.ack(seq)
+            self._stop_video()
+
+    def _stop_video(self):
+        encoder, self._encoder = self._encoder, None
+        if encoder is None:
+            return
+        # Retire any queued or running video job before allowing a full JPEG
+        # at the same unsent sequence. A late discard must not reset that JPEG.
+        if self._job is not None:
+            self._job.cancel()
+        self._job = self._previous = self._refine_at = None
+        self._next_grab = self._next_send = 0.
+        encoder.close()
 
     def quality(self, value: str):
         if not isinstance(value, str) or value not in _PROFILES:
@@ -235,35 +288,56 @@ class Capture(QObject):
             if image.isNull():
                 self._changed()
                 return
-            self._next_grab = now + _INTERVAL
+            self._next_grab = now + (_VIDEO_INTERVAL if self._encoder is not None else _INTERVAL)
             self._job_mode = self._mode
             refine = self._refine_at is not None and now >= self._refine_at and not self._pending
             self._job = worker.submit(_encode, image, self._previous, self._seq + 1,
-                                      self._mode, self._rtt, refine)
+                                      self._mode, self._rtt, refine, self._encoder)
         except Exception:
             if self._worker is worker:
                 self._fail("screen")
 
     def _deliver(self, now):
         job, self._job = self._job, None
-        if self._mode != self._job_mode:
+        video = self._encoder is not None
+        changed = self._mode != self._job_mode
+        if changed and not video:
             return
-        result = job.result()
+        try:
+            result = job.result()
+        except (VideoError, ValueError):
+            if not video:
+                raise
+            self._stop_video()
+            return
         if result is None:
-            if now - self._next_send > .65:
+            if not changed and now - self._next_send > .65:
                 self._next_grab = now + .13
             return
         self._previous, packet, full, penalty = result
+        if changed:
+            # A completed inter-frame encode may already be a reference for
+            # the next frame. Send it in order, then force the new profile.
+            self._previous = None
         if penalty:
             self._refine_at = now + .6
         elif full:
             self._refine_at = None
         # Limit both the number of outstanding updates and sustained traffic.
         # The cap on spacing keeps interaction responsive after a large frame.
-        budget = _PROFILES[self._mode][3]
+        budget = _PROFILES[self._job_mode][3]
         delay = min(.35, max(len(packet) / budget, self._rtt / 2))
-        self._next_grab = max(self._next_grab, now + delay)
-        self._next_send = now + _INTERVAL
+        if video:
+            # Overlap the next encode with pacing instead of adding the cost
+            # of capture and compression to every frame interval.
+            self._last_video = self._seq + 1
+            self._next_send = now + max(_VIDEO_INTERVAL, delay)
+            # Sample close to the next send. A large keyframe can otherwise
+            # leave a stale drag position sitting in the worker for 350 ms.
+            self._next_grab = max(self._next_grab, self._next_send - _VIDEO_INTERVAL)
+        else:
+            self._next_grab = max(self._next_grab, now + delay)
+            self._next_send = now + _INTERVAL
         self._seq += 1
         self._pending[self._seq] = now
         self.packet.emit(packet)

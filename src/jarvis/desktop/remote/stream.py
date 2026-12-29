@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import QObject, Qt, Signal, Slot
 
 from jarvis import remote
+from jarvis.video import available
 from ..services.transport import _NETWORKS, _TOKEN, normalize_base
 
 
@@ -42,16 +43,17 @@ def _body(request):
     return json.dumps(request, separators=(",", ":")).encode("ascii")
 
 
-def _upgrade(sock, origin, token, body):
+def _upgrade(sock, origin, token, body, *, video=False):
     # Guard against a CGNAT destination routed outside the tailnet before
     # sending any authentication material. The Gate also verifies the peer.
     local = ipaddress.ip_address(sock.getsockname()[0])
     if not any(local in net for net in _NETWORKS):
         return "denied"
+    capability = f"{remote.VIDEO_HEADER}: {remote.VIDEO_CAPABILITY}\r\n" if video else ""
     headers = (
         "POST /api/desktop/stream HTTP/1.1\r\n"
         f"Host: {origin.netloc}\r\nOrigin: {origin.geturl()}\r\n"
-        f"X-Jarvis-Token: {token}\r\n"
+        f"X-Jarvis-Token: {token}\r\n{capability}"
         "Connection: Upgrade\r\nUpgrade: Jarvis-Desktop/1\r\n"
         "Content-Type: application/json\r\n"
         f"Content-Length: {len(body)}\r\n\r\n"
@@ -112,8 +114,9 @@ class _Session:
         self.first = self.waiting = self.pong = self.writing = self.goodbye = False
         self.seen = self.setup_deadline = float("inf")  # Armed after the HTTP upgrade.
         self.control = None
-        self.size = None
-        self.seq = self.delivered = self.ack = 0
+        self.offered_video = False
+        self.flow = remote.FrameFlow()
+        self.delivered = 0
 
     def stop(self, code, *, local=False):
         with self.cv:
@@ -137,12 +140,9 @@ class _Session:
         """Check both directions before queuing. A view grant cannot acquire input later."""
         _require(isinstance(packet, bytes))
         from_host = incoming == self.viewer
-        if packet.startswith(b"F"):
+        if packet.startswith((b"F", b"V")):
             _require(from_host and self.control is not None)
-            seq, cw, ch, x, y, w, h, _ = remote.unframe(packet)
-            _require(seq == self.seq + 1 and seq <= self.ack + 2)
-            _require(self.size == (cw, ch) or (x, y, w, h) == (0, 0, cw, ch))
-            self.seq, self.size = seq, (cw, ch)
+            self.flow.frame(packet)
             return "frame"
 
         event = remote.parse(packet)
@@ -158,8 +158,12 @@ class _Session:
             _require(self.viewer and self.control is None and not self.waiting and len(event) == 1)
             self.waiting = True
         elif incoming and kind == "ready":
-            _require(self.control is None and len(event) == 2 and type(event.get("control")) is bool)
+            _require(self.control is None and type(event.get("control")) is bool)
+            video = "video" in event
+            _require(len(event) == (3 if video else 2))
+            _require(not video or (self.offered_video and event["video"] == "av1"))
             _require(not event["control"] or self.requested)
+            self.flow = remote.FrameFlow(video=video)
             self.control = event["control"]
             # Allow time to start the desktop, but heartbeats alone cannot
             # keep an empty viewer waiting forever.
@@ -173,14 +177,16 @@ class _Session:
             else:
                 _require(kind == "notice" and len(event) == 2
                          and event.get("code") in ("screen", "unready", "permission", "locked"))
-        elif kind == "ack":
-            n = event.get("seq")
-            _require(len(event) == 2 and type(n) is int and self.ack < n <= self.delivered)
-            self.ack = n
+        elif kind in ("ack", "discard"):
+            self.flow.feedback(event, delivered=self.delivered)
+            if kind == "discard" and not self.flow.ack:
+                # Allow a full JPEG to arrive even if the initial video
+                # decoder failed near the end of its startup budget.
+                self.setup_deadline = monotonic() + 2 * _IDLE
         elif kind == "quality":
             _require(len(event) == 2 and event.get("value") in ("auto", "sharp", "smooth"))
         else:
-            _require(self.control and self.ack)
+            _require(self.control and self.flow.ack)
             remote.validate_input(event)
         return kind
 
@@ -190,9 +196,9 @@ class _Session:
             deadline = min(deadline, self.inbox[0][2])
         if self.outbox:
             deadline = min(deadline, self.outbox[0][2])
-        # Once the first frame arrives, a static desktop or a minimized
-        # viewer may legitimately go without frames or ACKs.
-        if not self.seq:
+        # A minimized viewer can stop painting. Only bound the first image
+        # while there is nothing left for that viewer to display.
+        if not self.flow.ack and self.flow.consumed == self.flow.seq:
             deadline = min(deadline, self.setup_deadline)
         return deadline
 
@@ -289,6 +295,7 @@ class _Session:
         if not any(address in net for net in _NETWORKS):
             return "denied"
         body = _body(request)
+        self.offered_video = available()
         family = socket.AF_INET6 if address.version == 6 else socket.AF_INET
         self.sock = sock = socket.socket(family, socket.SOCK_STREAM)
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -308,7 +315,7 @@ class _Session:
                     if sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR):
                         raise OSError
                     break
-        return self.reason or _upgrade(sock, origin, token, body)
+        return self.reason or _upgrade(sock, origin, token, body, video=self.offered_video)
 
     def run(self, finished):
         writer = None

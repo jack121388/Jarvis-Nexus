@@ -1,4 +1,4 @@
-"""The remote screen, its bounded JPEG backing store and focused input."""
+"""The remote screen, its bounded RGB backing store and focused input."""
 
 import sys
 
@@ -35,7 +35,7 @@ _LOCAL = (Qt.MetaModifier if sys.platform == "darwin" else Qt.ControlModifier) |
 
 
 def _jpeg(data, width, height):
-    # The desktop protocol carries complete JPEGs only. Never probe for
+    # Each legacy full frame or tile is a complete JPEG. Never probe for
     # another image codec or allocate pixels from an unchecked JPEG header.
     buffer = QBuffer()
     buffer.setData(QByteArray(data))
@@ -82,12 +82,25 @@ class Canvas(QWidget):
         self._motion.timeout.connect(self._send_move)
         self._move = None
 
-    def apply(self, packet):
+    def video(self, seq, image):
+        # The decoder hands over an owned RGB32 image on the GUI thread.
+        if seq != self._seq + 1 or image.isNull():
+            raise ValueError
+        self._image = image
+        self._seq = seq
+        self.update()
+
+    def apply(self, packet, *, after_video=None):
         # unframe enforces the byte, canvas and tile bounds before decoding.
         seq, cw, ch, x, y, w, h, jpeg = unframe(packet)
-        if seq != self._seq + 1:
-            raise ValueError
         full = (x, y, w, h) == (0, 0, cw, ch)
+        if after_video is not None:
+            # A switch can overtake pending video decodes. Never patch an
+            # older video frame, even when its dimensions happen to match.
+            if not full or seq != after_video + 1:
+                raise ValueError
+        elif seq != self._seq + 1:
+            raise ValueError
         if not full and self._image.size() != QSize(cw, ch):
             raise ValueError
         image = _jpeg(jpeg, w, h)

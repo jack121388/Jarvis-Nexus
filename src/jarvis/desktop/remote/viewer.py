@@ -1,13 +1,17 @@
 """A disposable native window for one explicitly granted Jarvis desktop."""
 
+from concurrent.futures import ThreadPoolExecutor
 import sys
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QPainter
+from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QImage, QPainter
 from PySide6.QtWidgets import (
     QBoxLayout, QComboBox, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton, QScrollArea,
     QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
+
+from jarvis import remote
+from jarvis.video import Decoder, VideoError
 
 from ..design import confirm_action, icon
 from ..i18n import tr
@@ -92,9 +96,45 @@ class _Quality(QComboBox):
         event.ignore()
 
 
+class _VideoReceiver:
+    """One serial decoder per session. The worker never touches a widget."""
+
+    def __init__(self):
+        self._decoder = Decoder()
+        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="JarvisAV1")
+        self._failed = False
+
+    def submit(self, frame, notify):
+        self._worker.submit(self._decode, frame, notify)
+
+    def _decode(self, frame, notify):
+        if self._failed:
+            return
+        seq, width, height, data = frame
+        image = None
+        try:
+            pixels = self._decoder.decode(width, height, data)
+            if isinstance(pixels, bytes) and len(pixels) == width * height * 4:
+                # Detach from the temporary decoder buffer before handing the
+                # image across threads. The GUI only swaps the backing store.
+                image = QImage(pixels, width, height, width * 4, QImage.Format_RGB32).copy()
+        except (VideoError, MemoryError, RuntimeError, OSError, TypeError, ValueError, OverflowError):
+            pass
+        self._failed = image is None or image.isNull()
+        try:
+            notify((seq, None if self._failed else image))
+        except RuntimeError:
+            pass  # The window was destroyed while the codec was stopping.
+
+    def close(self):
+        self._worker.shutdown(wait=False, cancel_futures=True)
+        self._decoder.close()
+
+
 class Viewer(QMainWindow):
     outgoing = Signal(dict)
     stopped = Signal()
+    _decoded = Signal(object)
 
     def __init__(self, target: str, control: bool, parent=None):
         super().__init__(parent, Qt.Window)
@@ -105,6 +145,10 @@ class Viewer(QMainWindow):
         self._ready = self._granted = self._maximized = False
         self._end = ""
         self._ack = 0
+        self._video = False
+        self._receiver = None
+        self._last_video = self._discarded = 0
+        self._decoded.connect(self._show_video, Qt.QueuedConnection)
         self._shortcut = "⌃⌥Esc" if sys.platform == "darwin" else "Ctrl+Alt+Esc"
 
         shell = QWidget()
@@ -226,7 +270,7 @@ class Viewer(QMainWindow):
         self._quality.setEnabled(live)
         self._quality.setVisible(live)
         can_control = live and self._granted
-        self._mode.setEnabled(can_control)
+        self._mode.setEnabled(can_control and self._discarded <= self._ack)
         self._mode.setVisible(can_control)
         label = action = ""
         if can_control:
@@ -294,23 +338,30 @@ class Viewer(QMainWindow):
     def _input_status(self):
         if self._end or not self._ack:
             return
+        if self._discarded > self._ack:
+            hint = tr("正在接收画面")
+            self._status.describe(hint)
+            self._canvas.setAccessibleDescription(hint)
+            return
+        codec = " · CrossDesk · AV1" if self._ack <= self._last_video else ""
         enabled = self._granted and self._mode.isChecked()
         if not enabled:
             description = (tr("仅查看") if self._granted else
                            tr("本次只能查看，请检查对方电脑的键鼠控制权限。") if self._requested else
                            tr("本次仅可查看屏幕。"))
-            self._status.describe(description, tr("仅查看"))
+            self._status.describe(description + codec, tr("仅查看"))
             self._canvas.setAccessibleDescription(description)
             return
         hint = tr("按 {} 返回本机工具栏", self._shortcut)
         self._canvas.setAccessibleDescription(hint)
         if self._canvas.hasFocus():
-            self._status.describe(hint, self._shortcut)
+            self._status.describe(hint + codec, self._shortcut)
         else:
-            self._status.describe(tr("点击画面即可控制"))
+            hint = tr("点击画面即可控制")
+            self._status.describe(hint + codec, hint)
 
     def _toggle_input(self, checked):
-        if not self._end and self._ack and self._granted:
+        if not self._end and self._ack and self._granted and self._discarded <= self._ack:
             self._canvas.allow_input(checked)
             self._refresh()
             self._announce(self._status.accessibleName())
@@ -429,12 +480,13 @@ class Viewer(QMainWindow):
             return
         super().keyPressEvent(event)
 
-    def ready(self, control: bool):
+    def ready(self, control: bool, video=False):
         if self._end:
             return
-        if self._ready or type(control) is not bool:
+        if self._ready or type(control) is not bool or type(video) is not bool:
             raise ValueError
         self._ready = True
+        self._video = video
         self._granted = self._requested and control
         self._mode.setChecked(self._granted)
         self._refresh()
@@ -443,28 +495,95 @@ class Viewer(QMainWindow):
     def picture(self, packet: bytes):
         if self._end:
             return
-        if not self._ready:
+        if not self._ready or not isinstance(packet, bytes):
             raise ValueError
+        if packet.startswith(b"V"):
+            self._queue_video(packet)
+            return
         try:
-            self._canvas.apply(packet)
+            self._canvas.apply(packet, after_video=self._last_video if self._video else None)
         except (RuntimeError, MemoryError) as exc:
             raise ValueError from exc
+        if self._video:
+            self._video = False
+            self._stop_video()
         self._stack.setCurrentWidget(self._canvas)
+
+    def _queue_video(self, packet):
+        if not self._video:
+            raise ValueError
+        frame = remote.unvideo(packet)
+        seq = frame[0]
+        # Freeze the video window at the last real ACK on decoder failure.
+        # A discard can open credit for JPEG recovery, never for more AV1.
+        if seq != self._last_video + 1 or seq > self._ack + 2:
+            raise ValueError
+        self._last_video = seq
+        if self._discarded:
+            # One more unit may have been in transit at the time of failure.
+            self._discard(seq)
+            return
+        try:
+            if self._receiver is None:
+                self._receiver = _VideoReceiver()
+                self.destroyed.connect(self._receiver.close)
+            self._receiver.submit(frame, self._decoded.emit)
+        except (VideoError, RuntimeError, MemoryError, OSError):
+            self._discard(seq)
+
+    def _stop_video(self):
+        receiver, self._receiver = self._receiver, None
+        if receiver is not None:
+            receiver.close()
+
+    def _discard(self, seq):
+        self._stop_video()
+        if not self._discarded and self._ack:
+            # The last painted image can no longer be trusted as a click
+            # target. Release any held keys before requesting a new picture.
+            self._discarded = seq
+            self._warning.stop()
+            self._canvas.allow_input(False)
+            self._refresh()
+        # Discards free transport credit only. A delayed paint notification
+        # must never turn a discarded sequence into an ACK or grant input.
+        for n in range(seq, self._last_video + 1):
+            if self._end:
+                return
+            self._discarded = n
+            self.outgoing.emit(dict(type="discard", seq=n))
+
+    @Slot(object)
+    def _show_video(self, result):
+        if self._end or self._receiver is None:
+            return  # A full JPEG can supersede queued decodes.
+        seq, image = result
+        if image is None:
+            self._discard(seq)
+            return
+        try:
+            self._canvas.video(seq, image)
+            self._stack.setCurrentWidget(self._canvas)
+        except (ValueError, RuntimeError, MemoryError):
+            self.finish("protocol")
 
     @Slot()
     def _displayed(self):
         # The queued signal runs outside paintEvent. Coalesce updates to
         # the last painted sequence, including after a minimized window opens.
         seq = self._canvas.displayed_seq
-        if self._end or seq <= self._ack:
+        if self._end or seq <= max(self._ack, self._discarded):
             return
         first = not self._ack
+        switched = self._ack <= self._last_video < seq
         self._ack = seq
         self.outgoing.emit(dict(type="ack", seq=seq))
-        if first and not self._end:
-            self._canvas.allow_input(self._granted)
+        if (first or (switched and self._discarded)) and not self._end:
+            self._canvas.allow_input(self._granted and self._mode.isChecked())
             self._refresh()
             self._announce(self._status.accessibleName())
+        elif switched and not self._warning.isActive():
+            self._input_status()
 
     def cursor(self, x: float, y: float):
         if self._end:
@@ -477,6 +596,7 @@ class Viewer(QMainWindow):
         if self._end:
             return
         self._end = code if type(code) is str and code else "failed"
+        self._stop_video()
         self._canvas.clear()
         self._granted = False
         self._mode.setChecked(False)
@@ -508,6 +628,7 @@ class Viewer(QMainWindow):
             return
         if not self._end:
             self._end = "ended" if self._ready else "cancelled"
+            self._stop_video()
             self._canvas.clear()
             self.stopped.emit()
         super().closeEvent(event)
