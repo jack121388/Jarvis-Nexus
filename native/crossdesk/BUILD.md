@@ -4,6 +4,8 @@ This stand-alone filter converts packed BGRA to AV1 in an IVF stream and back. I
 
 Use a C++17 compiler, CMake 3.20 or newer, Perl and NASM on x86. On Windows, use the x64 Native Tools command prompt. Build out of tree with Ninja or the default generator.
 
+For Windows release builds use MSVC 19.41 or later. The filter disables libaom's AVX2 kernels on earlier MSVC toolsets because the 19.38 compiler emitted AVX-512 instructions in an AVX2 routine. Use a clean build directory when changing toolsets.
+
 ```sh
 cmake -S . -B out -DCMAKE_BUILD_TYPE=Release
 cmake --build out --config Release --target crossdesk-video --parallel

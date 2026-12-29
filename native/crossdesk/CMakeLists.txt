@@ -27,6 +27,15 @@ set(CONFIG_REALTIME_ONLY 1 CACHE STRING "" FORCE)
 set(CONFIG_SIZE_LIMIT 1 CACHE STRING "" FORCE)
 set(DECODE_WIDTH_LIMIT 2560 CACHE STRING "" FORCE)
 set(DECODE_HEIGHT_LIMIT 1600 CACHE STRING "" FORCE)
+if(CMAKE_C_COMPILER_ID STREQUAL "MSVC")
+  # MSVC 19.38 emits unguarded EVEX instructions in libaom's AVX2
+  # variance and convolution routines. Disabling AVX-512 alone does
+  # not remove those instructions from the AVX2 translation units.
+  set(ENABLE_AVX512 OFF CACHE BOOL "" FORCE)
+  if(CMAKE_C_COMPILER_VERSION VERSION_LESS 19.41)
+    set(ENABLE_AVX2 OFF CACHE BOOL "" FORCE)
+  endif()
+endif()
 add_subdirectory("${deps}/aom" aom-build EXCLUDE_FROM_ALL)
 add_subdirectory("${deps}/libyuv" yuv-build EXCLUDE_FROM_ALL)
 
