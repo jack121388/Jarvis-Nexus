@@ -53,16 +53,23 @@ class _Peer:
         with suppress(OSError, ValueError):
             self.write(remote.message("end", code=code))
 
-    def read(self, delay):
-        now = time.monotonic()
-        if now - self.last_rx >= 12:
-            raise _Closed("timeout")
-        if now - self.last_ping >= 3:
-            self.write(remote.message("ping"))
-            self.last_ping = now
+    def read(self, delay, stop):
+        def check():
+            if stop.is_set():
+                # The caller preserves the first recorded terminal reason.
+                raise _Closed("ended")
+            now = time.monotonic()
+            if now - self.last_rx >= 12:
+                raise _Closed("timeout")
+            if now - self.last_ping >= 3:
+                self.write(remote.message("ping"))
+                self.last_ping = now
+
+        check()
         if not select.select([self.sock], [], [], delay)[0]:
             return None
-        packet = remote.receive(self.sock, deadline=self.last_rx + 12)
+        packet = remote.receive(self.sock, deadline=self.last_rx + 12, check=check)
+        check()
         self.last_rx = time.monotonic()
         if packet.startswith(b"S"):
             return packet
@@ -135,7 +142,7 @@ class _Call:
 
     def pump(self, source, dest):
         while not self.stop.is_set():
-            packet = source.read(0.25)
+            packet = source.read(0.25, self.stop)
             with self.lock:
                 if self.stop.is_set():
                     return
@@ -166,7 +173,7 @@ class _Call:
             remaining = self.deadline - time.monotonic()
             if remaining <= 0 or (self.id is None and remaining < _WAIT - 9):
                 raise _Closed("timeout" if self.id else "offline")
-            _allowed(viewer.read(0.15) is None)
+            _allowed(viewer.read(0.15, self.stop) is None)
         self._authorize()
         outgoing, incoming = _grants(viewer, self.host)
         self.flow = remote.SignalFlow(outgoing, viewer=True)

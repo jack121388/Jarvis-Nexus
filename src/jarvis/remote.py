@@ -232,16 +232,23 @@ def send(sock, packet: bytes):
     sock.sendall(_LENGTH.pack(len(packet)) + packet)
 
 
-def _read(sock, size, deadline):
+def _read(sock, size, deadline, check):
     data = bytearray(size)
     view = memoryview(data)
     while view:
         # A peer sending a partial frame must not reset the idle deadline
         # on every byte. The opposite direction may share this socket.
-        if deadline is not None:
-            remaining = deadline - monotonic()
-            if remaining <= 0 or not select.select([sock], [], [], remaining)[0]:
+        if check is not None:
+            check()
+        if deadline is not None or check is not None:
+            remaining = deadline - monotonic() if deadline is not None else float("inf")
+            if remaining <= 0:
                 raise TimeoutError
+            # During a partial packet the broker must still observe a stop
+            # and send heartbeats. Leave the socket's write side untouched.
+            wait = min(.1, remaining) if check is not None else remaining
+            if not select.select([sock], [], [], wait)[0]:
+                continue
         count = sock.recv_into(view)
         if not count:
             raise EOFError
@@ -249,9 +256,9 @@ def _read(sock, size, deadline):
     return bytes(data)
 
 
-def receive(sock, *, deadline=None) -> bytes:
-    size, = _LENGTH.unpack(_read(sock, _LENGTH.size, deadline))
+def receive(sock, *, deadline=None, check=None) -> bytes:
+    size, = _LENGTH.unpack(_read(sock, _LENGTH.size, deadline, check))
     _check(1 < size <= MAX_PACKET)
-    packet = _read(sock, size, deadline)
+    packet = _read(sock, size, deadline, check)
     _wire(packet)
     return packet
