@@ -29,10 +29,6 @@ bool matches(const char* data, std::size_t size, std::string_view expected) {
     return data && size == expected.size() && std::string_view(data, size) == expected;
 }
 
-bool input_stream(std::string_view stream) {
-    return stream == crossdesk::kMouseStream || stream == crossdesk::kKeyboardStream;
-}
-
 bool valid_picture(unsigned w, unsigned h, std::size_t size) {
     return w >= 2 && h >= 2 && w <= 2560 && h <= 1600 && !((w | h) & 1) &&
            size == std::size_t(w) * h * 3 / 2;
@@ -162,9 +158,7 @@ struct Callbacks {
             if (!matches(peer, peer_size, c.options.remote_id) || !label || label_size > 32 ||
                 !data || !size || size > kDataLimit) return c.fail("data");
             const std::string stream(label, label_size);
-            if (stream != crossdesk::kControlStream &&
-                (!input_stream(stream) || c.options.viewer || !c.options.control))
-                return c.fail("data_stream");
+            if (stream != crossdesk::kControlStream) return c.fail("data_stream");
             c.hooks.data(stream, std::string(data, size));
         });
     }
@@ -275,10 +269,9 @@ public:
         if (!peer_) throw std::runtime_error("peer");
         if (!o.viewer && MiniRtcAddVideoStream(peer_, kDisplay.c_str()))
             throw std::runtime_error("display");
-        for (const auto* stream : {crossdesk::kMouseStream, crossdesk::kKeyboardStream,
-                                   crossdesk::kControlStream}) {
-            if (MiniRtcAddDataStream(peer_, stream, true)) throw std::runtime_error("stream");
-        }
+        // Use one ordered stream for the paint barrier, input and releases.
+        if (MiniRtcAddDataStream(peer_, crossdesk::kControlStream, true))
+            throw std::runtime_error("stream");
         MiniRtcDirectOptions direct{};
         direct.struct_size = sizeof(direct);
         direct.version = 1;
@@ -321,8 +314,7 @@ public:
     bool send(const std::string& stream, const std::string& bytes) override {
         const auto& o = callbacks_.options;
         if (!callbacks_.connected || callbacks_.stopped || bytes.empty() || bytes.size() > kDataLimit ||
-            (stream != crossdesk::kControlStream &&
-             (!input_stream(stream) || !o.viewer || !o.control))) return false;
+            stream != crossdesk::kControlStream) return false;
         return MiniRtcSendReliableDataFrameToPeer(peer_, bytes.data(), bytes.size(), stream.c_str(),
                                                   o.remote_id.data(), o.remote_id.size()) == 0;
     }

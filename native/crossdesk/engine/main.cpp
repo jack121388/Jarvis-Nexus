@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "pipes.h"
 #include "inbox.h"
+#include "lease.h"
 #include <libyuv/convert_argb.h>
 #include <limits>
 #include <thread>
@@ -39,7 +40,7 @@ Options negotiate(Pipes &pipes) {
         std::this_thread::sleep_for(3ms);
     }
     auto start = parse(packet);
-    require(start.size() == 4 && start.at("type") == "start");
+    require(start.size() == 5 && start.at("type") == "start" && start.at("lease").is_number_unsigned());
     const auto &d = start.at("direct");
     require(d.is_object() && d.size() == 5);
     auto id = [&](const char *name) {
@@ -49,7 +50,8 @@ Options negotiate(Pipes &pipes) {
     };
     Options o{id("local_id"), id("remote_id"), id("session_id"),
               d.at("local_address"), d.at("remote_address"),
-              start.at("viewer").get<bool>(), start.at("control").get<bool>()};
+              start.at("viewer").get<bool>(), start.at("control").get<bool>(),
+              start.at("lease").get<std::uint64_t>()};
     require(o.local_id != o.remote_id && o.local_id != o.session_id && o.remote_id != o.session_id);
     require(tailnet(o.local_address) && tailnet(o.remote_address) && o.local_address != o.remote_address,
             "denied");
@@ -64,21 +66,74 @@ bool input(const std::string &type) {
 class Session {
     Pipes &pipes_;
     const Options options_;
+    Lease lease_;
     Inbox inbox_;
     std::unique_ptr<Wire> wire_;
     std::unique_ptr<Peer> peer_;
     std::unique_ptr<Desktop> desktop_;
     bool connected_ = false, painted_ = false, capture_ = false;
+    bool visible_ = true;
+    std::deque<bool> subscriptions_;
+    std::size_t retired_ = 0;
     std::uint32_t sent_ = 0, ack_ = 0;
     std::string quality_ = "auto";
     std::deque<std::pair<Json, Clock::time_point>> pending_;
     std::vector<std::uint8_t> pixels_;
     Point cursor_{-1, -1};
     Clock::time_point deadline_ = Clock::now() + 30s, refresh_{}, last_capture_{};
+    Clock::time_point next_subscription_{}, last_paint_{};
+
+    bool streaming() const { return visible_ && subscriptions_.empty(); }
+
+    void subscribe(const Json &j) {
+        const bool show = j.at("value").get<bool>();
+        require(show != visible_ && subscriptions_.size() < 32);
+        if (subscriptions_.empty()) next_subscription_ = Clock::now() + 15s;
+        subscriptions_.push_back(show);
+        visible_ = show;
+        painted_ = false;
+        ack_ = sent_;
+        send(j);
+    }
+
+    void subscription(const Json &j) {
+        const bool show = j.at("value").get<bool>();
+        const auto now = Clock::now();
+        if (options_.viewer) {
+            require(!subscriptions_.empty() && subscriptions_.front() == show);
+            subscriptions_.pop_front();
+            next_subscription_ = now + 15s;
+            // Flush cached decoder output before granting fresh credits. The
+            // first new frame must reach the canvas before input is restored.
+            inbox_.picture();
+            pipes_.event({{"type", "visible"}, {"value", show}, {"seq", sent_}});
+            if (streaming()) peer_->refresh();
+        } else {
+            require(show != visible_);
+            visible_ = show;
+            painted_ = false;
+            capture_ = false;
+            if (desktop_) {
+                desktop_->release();
+                desktop_.reset();
+            }
+            retired_ = pending_.size();
+            if (show) {
+                desktop_ = open_desktop(options_.control);
+                cursor_ = {-1, -1};
+                peer_->refresh();
+            }
+            send(j);
+        }
+        deadline_ = now + 20s;
+        refresh_ = now + 1s;
+    }
 
     void send(const Json &j) {
-        for (const auto &payload : wire_->encode(j))
+        for (const auto &payload : wire_->encode(j)) {
+            lease_.check();
             require(peer_->send(payload.stream, payload.bytes), "network");
+        }
     }
 
     void command(const std::string &packet) {
@@ -95,37 +150,58 @@ class Session {
         }
         require(connected_);
         if (options_.viewer) {
-            if (kind == "ack") {
+            if (kind == "visible") {
+                subscribe(j);
+            } else if (kind == "ack") {
+                require(streaming());
                 const auto &seq = j.at("seq");
                 require(j.size() == 2 && seq.is_number_unsigned() && seq > ack_ && seq <= sent_);
                 ack_ = seq.get<std::uint32_t>();
+                last_paint_ = Clock::now();
+                deadline_ = last_paint_ + 20s;
                 if (!painted_) {
                     send({{"type", "painted"}});
                     painted_ = true;
                 }
             } else {
-                require(kind == "quality" || (options_.control && painted_ && input(kind)));
+                if (kind == "quality") {
+                    send(j);
+                    return;
+                }
+                require(options_.control && input(kind));
+                // A release during a minimize race is already covered by
+                // the ordered pause message and destruction of the desktop.
+                if (!painted_ || !streaming()) return;
+                if (kind != "release" && Clock::now() - last_paint_ > 2500ms) return;
                 send(j);
             }
         } else if (kind == "capture") {
             require(j.size() == 1);
-            capture_ = true;  // coalesce repeated UI ticks without accumulating work
+            capture_ = visible_;  // one grant at most, never accumulate capture work
         } else {
-            require(kind == "apply" && j.size() == 2 && options_.control && painted_ &&
+            require(kind == "apply" && j.size() == 2 && options_.control &&
                     !pending_.empty() && pending_.front().first == j.at("event"), "denied");
             require(Clock::now() < pending_.front().second, "timeout");
-            desktop_->apply(pending_.front().first);
+            if (retired_) {
+                --retired_;
+            } else {
+                require(visible_ && painted_ && desktop_, "denied");
+                lease_.check();
+                desktop_->apply(pending_.front().first);
+            }
             pending_.pop_front();
         }
     }
 
     void action(const Json &j, Clock::time_point received) {
         const auto kind = j.at("type").get<std::string>();
-        if (options_.viewer) {
+        if (kind == "visible") {
+            subscription(j);
+        } else if (options_.viewer) {
             require(kind == "cursor");
-            pipes_.event(j);
+            if (streaming()) pipes_.event(j);
         } else if (kind == "painted") {
-            require(!painted_);
+            require(!painted_ && visible_);
             painted_ = true;
         } else if (kind == "quality") {
             quality_ = j.at("value").get<std::string>();
@@ -134,7 +210,7 @@ class Session {
             // A peer cannot issue a local grant. The host application checks
             // that sharing is still visible and that its stop controls are
             // protected before echoing this exact action on the private pipe.
-            require(painted_ && options_.control && input(kind), "denied");
+            require(visible_ && painted_ && options_.control && input(kind), "denied");
             require(pending_.size() < 192 && Clock::now() < received + 2s, "timeout");
             pending_.emplace_back(j, received + 2s);
             pipes_.event(j);
@@ -186,6 +262,7 @@ class Session {
         auto image = desktop_->grab(sharp ? 1920 : smooth ? 960 : 1280,
                                     sharp ? 1200 : smooth ? 600 : 800);
         if (image.bytes.empty()) return;
+        lease_.check();
         require(peer_->video(image), "video_send");
         const auto pos = desktop_->cursor();
         if (pos.x != cursor_.x || pos.y != cursor_.y) {
@@ -196,7 +273,7 @@ class Session {
 
 public:
     explicit Session(Pipes &pipes)
-        : pipes_(pipes), options_(negotiate(pipes)), wire_(open_wire()),
+        : pipes_(pipes), options_(negotiate(pipes)), lease_(options_.lease), wire_(open_wire()),
           peer_(open_peer(options_, inbox_.hooks())) {}
 
     ~Session() {
@@ -212,12 +289,17 @@ public:
             // app transitions have priority over the next capture or input.
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.001, false);
 #endif
+            lease_.check();
             for (int i = 0; i < 32 && pipes_.pop(packet); ++i) command(packet);
             for (int i = 0; i < 32 && inbox_.pop(item); ++i) consume(item);
             const auto now = Clock::now();
-            require(painted_ || now < deadline_, "timeout");
+            require(subscriptions_.empty() || now < next_subscription_, "timeout");
+            // A minimized viewer may remain connected indefinitely. A visible
+            // viewer must keep presenting fresh frames even if ICE stays up.
+            if (!connected_ || (streaming() && (options_.viewer || !painted_)))
+                require(now < deadline_, "timeout");
             require(pending_.empty() || now < pending_.front().second, "timeout");
-            const bool can_paint = connected_ && options_.viewer && sent_ - ack_ < 2;
+            const bool can_paint = connected_ && options_.viewer && streaming() && sent_ - ack_ < 2;
             if (can_paint) {
                 render();
                 if (now >= refresh_) {
@@ -225,7 +307,10 @@ public:
                     refresh_ = now + 2s;
                 }
             }
-            if (capture_ && now - last_capture_ >= 28ms) share();
+            if (capture_ && now - last_capture_ >= 28ms) {
+                lease_.check();
+                share();
+            }
             inbox_.wait(can_paint);
         }
     }

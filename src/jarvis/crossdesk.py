@@ -125,10 +125,11 @@ class Engine:
         self._reason = self._end = ""
         self._frame_count = 0
         self._capture = self._ping = None
+        self._lease = None
         self._owner = monotonic()
         self._stats = {}
-        self.send(remote.message("start", direct=direct, viewer=viewer, control=control))
-        threading.Thread(target=self._run, args=(path, environment),
+        start = dict(direct=dict(direct), viewer=viewer, control=control)
+        threading.Thread(target=self._run, args=(path, environment, start),
                          name="Jarvis CrossDesk", daemon=True).start()
 
     @property
@@ -140,6 +141,12 @@ class Engine:
         with self._cv:
             if not self._reason:
                 self._reason = self._end = reason if reason in _END else "failed"
+                # Revocation must bypass commands already in the stdin pipe.
+                # This descriptor is never written, so there is no flush.
+                lease, self._lease = self._lease, None
+                if lease is not None:
+                    with suppress(OSError):
+                        os.close(lease)
                 self._in.clear()
                 self._out.clear()
                 self._capture = None
@@ -153,6 +160,9 @@ class Engine:
                 (packet.startswith(b"J") and 1 < len(packet) <= remote.MAX_JSON) or
                 (packet.startswith(b"S") and 1 < len(packet) <= remote.MAX_PACKET)):
             raise ValueError
+        self._enqueue(packet)
+
+    def _enqueue(self, packet, *, first=False):
         with self._cv:
             if not self._reason:
                 if len(self._out) >= 256 or self._out_size + len(packet) > 1024 * 1024:
@@ -160,8 +170,9 @@ class Engine:
                     return
                 # The first startup may wait for the OS loader. Only actions
                 # and frame acknowledgements require an interactive deadline.
-                startup = packet.startswith((b"S", b'J{"type":"start",'))
-                self._out.append((packet, monotonic() + (10 if startup else 2)))
+                startup = first or packet.startswith(b"S")
+                append = self._out.appendleft if first else self._out.append
+                append((packet, monotonic() + (10 if startup else 2)))
                 self._out_size += len(packet)
                 self._cv.notify_all()
 
@@ -177,7 +188,7 @@ class Engine:
         with self._cv:
             self._owner = monotonic()
             if self._in:
-                packet, deadline = self._in.popleft()
+                packet, deadline, _ = self._in.popleft()
                 if self._owner >= deadline:
                     self._stop("timeout")
                 else:
@@ -191,6 +202,13 @@ class Engine:
                 return remote.message("end", code=code)
             return None
 
+    def _discard_pictures(self):
+        # A visibility change starts a new paint window. Keep all control and
+        # signaling messages in order, including earlier visibility events.
+        self._in = deque(item for item in self._in if not item[2])
+        self._frame_count = 0
+        self._in_size = sum(len(packet) for packet, _, _ in self._in)
+
     def _reader(self, stream):
         try:
             with stream:
@@ -199,6 +217,8 @@ class Engine:
                     with self._cv:
                         if self._reason:
                             return
+                        picture = packet.startswith(b"F")
+                        discardable = picture
                         if packet.startswith(b"J"):
                             event = remote.parse(packet)
                             if event["type"] == "end":
@@ -210,14 +230,20 @@ class Engine:
                             if event["type"] == "stats":
                                 self._stats = event
                                 continue
-                        if packet.startswith(b"F"):
+                            if event["type"] == "visible":
+                                if (not self._viewer or len(event) != 3 or type(event.get("value")) is not bool
+                                        or type(event.get("seq")) is not int or not 0 <= event["seq"] <= 0xffffffff):
+                                    raise ValueError
+                                self._discard_pictures()
+                            discardable = event["type"] == "cursor"
+                        if picture:
                             self._frame_count += 1
                         else:
                             self._in_size += len(packet)
                         if self._frame_count > 2 or len(self._in) >= 256 or self._in_size > 1024 * 1024:
                             self._stop("network")
                             return
-                        self._in.append((packet, monotonic() + 2))
+                        self._in.append((packet, monotonic() + 2, discardable))
         except (ValueError, TypeError, KeyError, OverflowError):
             self._stop("protocol")
         except (OSError, EOFError, MemoryError):
@@ -257,17 +283,54 @@ class Engine:
         except (OSError, ValueError):
             self._stop("failed")
 
-    def _run(self, path: Path, env: dict):
+    def _spawn(self, path, env, start):
+        # Both ends start non-inheritable. Only this peer receives a read
+        # end. The application retains the sole writer until _stop().
+        reader, writer = os.pipe()
+        try:
+            with self._cv:
+                if self._reason:
+                    os.close(writer)
+                    return None
+                self._lease = writer
+            if sys.platform == "win32":
+                import msvcrt
+
+                lease = msvcrt.get_osfhandle(reader)
+                info = subprocess.STARTUPINFO()
+                info.lpAttributeList = {"handle_list": [lease]}
+                options = dict(startupinfo=info, creationflags=subprocess.CREATE_NO_WINDOW)
+            else:
+                if reader <= 2:
+                    # A windowed launcher can have closed standard handles.
+                    import fcntl
+
+                    old = reader
+                    reader = fcntl.fcntl(old, fcntl.F_DUPFD_CLOEXEC, 3)
+                    os.close(old)
+                lease = reader
+                options = dict(pass_fds=(reader,))
+            # Incoming signaling may have queued while the worker started.
+            self._enqueue(remote.message("start", lease=lease, **start), first=True)
+            if self._reason:
+                return None
+            if sys.platform == "win32":
+                os.set_handle_inheritable(lease, True)
+            return subprocess.Popen([str(path)], cwd=path.parent, env=env, close_fds=True,
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, **options)
+        finally:
+            with suppress(OSError):
+                os.close(reader)
+
+    def _run(self, path: Path, env: dict, start: dict):
         proc = None
         try:
             if self._reason:
                 return
-            # Keep Linux in the lease owner's process group. EOF revokes
-            # the native peer even when its application exits unexpectedly.
-            proc = subprocess.Popen([str(path)], cwd=path.parent, env=env, close_fds=True,
-                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=subprocess.DEVNULL,
-                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            proc = self._spawn(path, env, start)
+            if proc is None:
+                return
             self._next_ping = monotonic() + 1
             threading.Thread(target=self._reader, args=(proc.stdout,),
                              name="CrossDesk read", daemon=True).start()

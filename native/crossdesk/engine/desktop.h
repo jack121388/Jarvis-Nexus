@@ -13,6 +13,7 @@ struct Options {
     std::string local_id, remote_id, session_id, local_address, remote_address;
     bool viewer = false;
     bool control = false;
+    std::uint64_t lease = 0;
 };
 struct Picture {
     int width = 0;

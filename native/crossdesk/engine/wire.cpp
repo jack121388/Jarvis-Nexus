@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "desktop.h"
 
+#include <preview_subscription.h>
 #include <remote_action.h>
 #include <stream_names.h>
 
@@ -152,6 +153,8 @@ Json mouse_event(const cd::RemoteAction &action) {
 class SessionWire final : public Wire {
     bool sent_paint_ = false, received_paint_ = false;
     std::uint32_t cursor_seq_ = 0, release_seq_ = 0, quality_seq_ = 0;
+    std::uint32_t preview_seq_ = 0;
+    int quality_ = 1;
 
 public:
     std::vector<Payload> encode(const Json &event) override try {
@@ -160,6 +163,16 @@ public:
             check(!sent_paint_ && event.size() == 1);
             sent_paint_ = true;
             return {{cd::kControlStream, painted}};
+        }
+        if (kind == "visible") {
+            // A window can be minimized before its first paint. Keep this
+            // subscription ordered after any release, independent of input.
+            check(event.size() == 2 && event.at("value").is_boolean());
+            sent_paint_ = false;
+            auto request = cd::PreviewSubscription::Interactive(quality_, 30, 0);
+            request.request_id = ++preview_seq_;
+            if (!event.at("value").get<bool>()) request.fps = 0;
+            return {{cd::kControlStream, request.ToJson().dump()}};
         }
         cd::RemoteAction action{};
         if (kind == "cursor") {
@@ -175,9 +188,9 @@ public:
             check(event.size() == 2);
             const auto &value = event.at("value");
             check(value == "auto" || value == "sharp" || value == "smooth");
-            const int quality = value == "smooth" ? 0 : value == "sharp" ? 2 : 1;
+            quality_ = value == "smooth" ? 0 : value == "sharp" ? 2 : 1;
             action.type = cd::video_settings;
-            action.vs = {quality, 30, 0, ++quality_seq_, false};
+            action.vs = {quality_, 30, 0, ++quality_seq_, false};
         } else if (kind == "release") {
             // An empty key snapshot releases all held keys and mouse buttons
             // for this session. Never synthesize a second batch of key ups.
@@ -219,6 +232,17 @@ public:
             if (value.is_number_float()) coordinate(value);
             return true;
         });
+        if (envelope.at("type") == "deskhub_preview") {
+            const auto request = cd::PreviewSubscription::Parse(envelope);
+            // Only pause and interactive resume are part of this channel.
+            // The upstream 60 sentinel selects interactive mode at 30 fps.
+            check(request && (request->fps == 0 || request->fps == 60) &&
+                  request->version == 1 && request->frame_rate == 30 &&
+                  !request->preference && !request->audio && !request->max_bitrate_bps &&
+                  request->ToJson().dump() == bytes);
+            received_paint_ = false;
+            return {Json{{"type", "visible"}, {"value", request->fps != 0}}};
+        }
         check(envelope.size() == 2);
         const int type = integer(envelope.at("type"), 0, cd::text_input);
         if (type == cd::keyboard) {
