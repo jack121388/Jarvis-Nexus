@@ -108,6 +108,12 @@ class SharingBar(QWidget):
         if (screen is None or not self.isVisible() or self.isMinimized() or QApplication.activeModalWidget()
                 or not self._notice.isVisible() or not self._stop.isVisible() or not self._stop.isEnabled()):
             return False
+        # On macOS a visible main window or menu bar item does not imply
+        # that this share's stop control is on the active Space.
+        if sys.platform == "darwin" and self._control is not None:
+            window = self.windowHandle()
+            if window is None or not window.isExposed():
+                return False
         area = screen.availableGeometry()
         if area != self._area or not area.contains(self.frameGeometry()):
             self._place()
