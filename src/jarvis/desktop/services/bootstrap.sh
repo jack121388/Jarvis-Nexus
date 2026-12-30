@@ -147,7 +147,7 @@ for path in [root, *sorted(root.rglob("*"), key=lambda p: p.relative_to(root).as
     manifest.update(path.relative_to(root).as_posix().encode("ascii") + b"\0")
     if stat.S_ISDIR(info.st_mode):
         manifest.update(b"D")
-    elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= 8_000_000:
+    elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= 24 << 20:
         manifest.update(b"F" + hashlib.sha256(path.read_bytes()).digest())
     else:
         raise ValueError
@@ -227,6 +227,8 @@ if [[ -e $runtime ]]; then
                 legacy_digest=8b9cf7946908afeae07e4355df6c1908cf0bafc61d24504ecde34ca97840da44 ;;
             4db5219cde9b01144d3962a6a129273342a5a003154ee55ada5696ad7a952829)
                 legacy_digest=b07e4d5a97da24b64e9669868246f1af317bcd34bf4cce1bdeab9cf11b4f3c3d ;;
+            469c4883582b1d8a4a2b479873c2ea38f4af3c49507d58b1d781c860c2d19aee)
+                legacy_digest=699fae71ecc753eda8304d8fccada7f61284f7b6203d1d31120b5be49a8c966c ;;
             *) fail existing ;;
         esac
         error=existing
@@ -346,7 +348,7 @@ fi
 
 stage server
 error=package
-# Stage the checked runtime and optional video filters on the target filesystem.
+# Stage the verified runtime and both native desktop peers on the target filesystem.
 if [[ -e $runtime ]]; then error=existing; fi
 if (( resume )); then
     legacy_tree
@@ -358,13 +360,14 @@ import re, sys, tarfile, tempfile
 archive, target, digest, *options = sys.argv[1:]
 target = Path(target)
 with tempfile.TemporaryDirectory(dir=Path(target).parent) as tmp, tarfile.open(archive, 'r:gz') as src:
-    filters = {"Jarvis/jarvis/crossdesk/crossdesk-video-" + arch
-               for arch in ("x86_64", "aarch64")}
-    required = filters | {"Jarvis/jarvis/crossdesk/NOTICE.txt"}
+    peers = {"Jarvis/jarvis/crossdesk/crossdesk-engine-" + arch
+             for arch in ("x86_64", "aarch64")}
+    required = peers | {"Jarvis/jarvis/crossdesk/NOTICE.txt"}
     total = 0
     for item in src:
         total += item.size
-        if (not item.isfile() or not 0 < item.size <= 8_000_000 or total > 32 << 20
+        limit = 24 << 20 if item.name in peers else 8_000_000
+        if (not item.isfile() or not 0 < item.size <= limit or total > 56 << 20
                 or item.name not in required and not re.fullmatch(
                     r"Jarvis/(LICENSE|pyproject\.toml|jarvis/(?:\w+/)*\w+\.py)", item.name)):
             raise ValueError
@@ -372,7 +375,7 @@ with tempfile.TemporaryDirectory(dir=Path(target).parent) as tmp, tarfile.open(a
         out.parent.mkdir(parents=True, exist_ok=True)
         with out.open("xb") as stream, src.extractfile(item) as payload:
             stream.write(payload.read())
-        if item.name in filters:
+        if item.name in peers:
             out.chmod(0o700)
         required.discard(item.name)
     if required:
@@ -401,7 +404,8 @@ with tempfile.TemporaryDirectory(dir=Path(target).parent) as tmp, tarfile.open(a
                 if path.is_symlink() or path.stat().st_mode & 0o022:
                     raise ValueError
                 if not path.is_dir():
-                    if not path.is_file() or path.stat().st_size > 8_000_000:
+                    limit = 24 << 20 if "Jarvis/" + path.relative_to(root).as_posix() in peers else 8_000_000
+                    if not path.is_file() or path.stat().st_size > limit:
                         raise ValueError
                     contents[path.relative_to(root)] = path.read_bytes(), path.stat().st_mode & 0o111
             return contents

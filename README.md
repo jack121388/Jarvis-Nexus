@@ -54,7 +54,7 @@ For an unknown SSH host, click **Copy verification command** and run it in the s
 
 If prompted to sign in, enable device code login under **Open security settings** if needed. Click **Sign in with ChatGPT** to open Chrome automatically. To return, click **Reopen authorization**. Enter the code only on the [OpenAI device authorization page](https://auth.openai.com/codex/device). Click **Open Jarvis** and check that **Server** shows a green dot.
 
-**Windows ↔ Mac (optional)** — Unlock both computers and connect them to the same Jarvis server.
+**Windows ↔ Mac (optional)** — Unlock both computers and connect them to the same Jarvis server. Allow UDP between the devices on your Tailscale network.
 
 1. On the computer you want to control, check **Jarvis → Settings → Devices and permissions**. Allow remote control by paired devices.
 2. On Mac, click **Open system permissions** if shown. Grant Screen Recording to Jarvis, then return to the same page for Accessibility. Reopen Jarvis if prompted. On Windows, run Jarvis without administrator privileges.
@@ -64,7 +64,7 @@ If prompted to sign in, enable device code login under **Open security settings*
 
 ```sh
 sudo apt-get update &&
-sudo apt-get install -y --no-install-recommends xvfb xauth openbox pcmanfm xterm dbus python3-pil python3-xlib python3-tk fonts-noto-cjk &&
+sudo apt-get install -y --no-install-recommends xvfb xauth openbox pcmanfm xterm dbus libxtst6 libxext6 python3-xlib python3-tk fonts-noto-cjk &&
 install -m 600 /dev/null "$HOME/.config/jarvis/linux-desktop.enabled"
 ```
 
@@ -117,7 +117,7 @@ For Codex file access, enable SSH on the target computer and authorize the serve
 
 如需登录且尚未启用设备码登录，先点「打开安全设置」开启。点「使用 ChatGPT 登录」，Chrome 会自动打开。需要时可点「重新打开授权页」。只在 [OpenAI 设备授权页](https://auth.openai.com/codex/device) 输入设备码。点「进入 Jarvis」，确认「服务器」旁显示绿点。
 
-**Windows 与 Mac 互连（可选）**　两台电脑保持解锁并连接同一台 Jarvis 服务器。
+**Windows 与 Mac 互连（可选）**　两台电脑保持解锁，连接同一台 Jarvis 服务器，并允许两台设备在 Tailscale 私网内通过 UDP 互通。
 
 1. 在被控电脑的 Jarvis 中打开「设置 → 设备与权限」，确认已允许配对设备远程控制本机。
 2. Mac 上若出现「打开系统权限设置」，点击后允许 Jarvis 录屏，再回到本页按提示开启「辅助功能」。如系统要求，请重新打开 Jarvis。Windows 请以普通权限运行 Jarvis。
@@ -127,7 +127,7 @@ For Codex file access, enable SSH on the target computer and authorize the serve
 
 ```sh
 sudo apt-get update &&
-sudo apt-get install -y --no-install-recommends xvfb xauth openbox pcmanfm xterm dbus python3-pil python3-xlib python3-tk fonts-noto-cjk &&
+sudo apt-get install -y --no-install-recommends xvfb xauth openbox pcmanfm xterm dbus libxtst6 libxext6 python3-xlib python3-tk fonts-noto-cjk &&
 install -m 600 /dev/null "$HOME/.config/jarvis/linux-desktop.enabled"
 ```
 
