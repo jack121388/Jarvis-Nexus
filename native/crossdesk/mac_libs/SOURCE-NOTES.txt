@@ -1,0 +1,29 @@
+Source materials for the RTC engine's GLib and libintl libraries
+
+glib-2.90.3.tar.xz and gettext-1.0.tar.gz contain the original upstream
+sources, copyright information and build instructions. Verify the SHA-256
+of each archive against the 'source' entry in macos15-arm64.lock.json.
+
+Formula/g/glib.rb and Formula/g/gettext.rb are the build recipes extracted
+from the same Homebrew arm64_sequoia bottles used in the package. The
+Homebrew licence is included in LICENSE.txt. Patches/glib/hardcoded-paths.diff
+is the Homebrew patch from the tap snapshot recorded in the lock file.
+When applying it manually, replace @@HOMEBREW_PREFIX@@ with the Homebrew
+prefix used for the build (/opt/homebrew for the arm64 bottles). The GLib
+recipe also removes the installation of the external GIO module directory.
+See the formulae for exact build options and staging instructions.
+
+The macOS bundle uses the following shared library names by default.
+
+  libglib-2.0.0.dylib       libgobject-2.0.0.dylib
+  libgio-2.0.0.dylib        libgmodule-2.0.0.dylib
+  libgthread-2.0.0.dylib    libintl.8.dylib
+
+The packaging step adjusts the LC_ID_DYLIB of each bundled library to
+@loader_path/<filename>. It also uses install_name_tool -change on each
+non-system LC_LOAD_DYLIB so the sibling libraries can be loaded from the
+same directory. These include the 8-bit PCRE2 library. System libraries
+are unchanged. No GLib or libintl source files are changed during this
+step. To use an ABI-compatible replacement, retain the same file names,
+adjust its install names and re-sign the changed library and enclosing
+bundle with a local signature suitable for the machine.

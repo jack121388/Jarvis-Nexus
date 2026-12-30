@@ -1,0 +1,42 @@
+Windows x64 networking libraries
+
+OpenSSL 3.5.10
+Copyright (c) 1998-2026 The OpenSSL Project Authors.
+Copyright (c) 1995-1998 Eric A. Young, Tim J. Hudson.
+The application uses OpenSSL's static libssl and libcrypto under the Apache
+License 2.0. See OpenSSL-LICENSE.txt.
+https://github.com/openssl/openssl/releases/tag/openssl-3.5.10
+
+GLib 2.90.3 and GNU gettext 0.21
+GLib, GObject, GModule, GThread and GIO are separate shared libraries.
+Copyright (C) 1995-1997 Peter Mattis, Spencer Kimball, Josh MacDonald and
+subsequent GLib contributors. GNU libintl (intl.dll) is the gettext runtime,
+copyright (C) Free Software Foundation, Inc. and contributors. These libraries
+are distributed under the GNU Lesser General Public License, version 2.1 or
+later, without warranty. See GLib-LGPL-2.1-or-later.txt and gettext-COPYING.LIB.
+The other GLib license files cover individual files in the GLib source tree.
+
+These DLLs may be replaced with modified, ABI-compatible versions. The LGPL
+permits modification and reverse engineering for debugging such modifications.
+The companion lgpl-sources.zip contains upstream sources, the Gvsbuild build
+recipes and Windows patches. It can be supplied separately alongside the
+application. See the individual sources for author and copyright details.
+https://download.gnome.org/sources/glib/2.90/glib-2.90.3.tar.xz
+https://ftp.gnu.org/gnu/gettext/gettext-0.21.tar.xz
+https://github.com/wingtk/gvsbuild/releases/tag/2026.12.0
+
+Other runtime libraries from Gvsbuild 2026.12.0
+* libffi (ffi-8.dll), MIT license. See libffi-LICENSE.txt. The Gvsbuild
+  recipe pins upstream 3.8.3. Its Meson overlay sets the version string in
+  generated headers and pkg-config metadata to 3.4.6.
+* PCRE2 10.50, linked into GLib, BSD-3-Clause with the PCRE2 exception.
+  See PCRE2-LICENCE.md.
+* zlib 1.4 (zlib1.dll), zlib license. See zlib-README.txt.
+* win-iconv 0.0.11 (iconv.dll), public domain. See win-iconv-COPYING.txt.
+
+Microsoft Visual C++ Runtime
+vcruntime140.dll 14.44.35211.0 for x64 is a Microsoft Visual Studio 2022
+redistributable component, copyright Microsoft Corporation. Redistribution is
+subject to the applicable Microsoft Visual Studio license terms.
+https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files
+https://learn.microsoft.com/visualstudio/releases/2022/redistribution

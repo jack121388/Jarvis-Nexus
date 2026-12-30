@@ -1,0 +1,25 @@
+Corresponding source for the Gvsbuild 2026.12.0 x64 runtime libraries
+
+This bundle contains the upstream archives used by the Gvsbuild 2026.12.0
+recipes and a snapshot of that build system, including its Windows patches.
+sources.json records the upstream download URLs and SHA-256 values. No local
+changes were applied to the DLLs shipped by Gvsbuild.
+
+Extract gvsbuild-2026.12.0.tar.gz first. Its README.md documents Windows
+prerequisites. The release procedure is in .github/workflows/ci.yml under
+"Build GTK4". For the GLib dependencies, see gvsbuild/projects/glib.py,
+gettext.py, libffi.py, pcre2.py, win_iconv.py and zlib.py. The corresponding
+build overlays are under gvsbuild/patches. To build just the GLib stack with
+those recipes from the checkout, use the documented environment and run
+
+    uv run gvsbuild build --enable-gi glib
+
+For the complete release build, use the full GTK4 command from ci.yml.
+External toolchain prerequisites and unrelated GTK components may require
+additional downloads. The GLib stack may be relinked or replaced with
+ABI-compatible modified versions. The original package is available from
+https://github.com/wingtk/gvsbuild/releases/tag/2026.12.0
+
+The SDK also offers PCRE2 as an optional, separately compiled static library.
+The Gvsbuild GLib DLL already links its own PCRE2 code. The OpenSSL source is
+available separately from the OpenSSL project under Apache 2.0.

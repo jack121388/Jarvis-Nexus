@@ -1,0 +1,54 @@
+{
+  "GTK4_Gvsbuild_2026.12.0_x64.zip": {
+    "url": "https://github.com/wingtk/gvsbuild/releases/download/2026.12.0/GTK4_Gvsbuild_2026.12.0_x64.zip",
+    "sha256": "f79c14dd320d1afd62baf2652d62ee96a589a418b43ed4f3772c70fc9df92610"
+  },
+  "Microsoft.VC.14.44.17.14.CRT.Redist.X64.base.vsix": {
+    "url": "https://download.visualstudio.microsoft.com/download/pr/45d3b8dd-bced-4b37-9974-142f748d710c/4aaf54db0bfc9435f7c3660e1a00237a4b556042bfeea64bde44c2e0194e6ee5/Microsoft.VC.14.44.17.14.CRT.Redist.X64.base.vsix",
+    "sha256": "4aaf54db0bfc9435f7c3660e1a00237a4b556042bfeea64bde44c2e0194e6ee5"
+  },
+  "openssl-3.5.10.tar.gz": {
+    "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
+    "sha256": "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
+  },
+  "strawberry-perl-5.42.2.1-64bit-portable.zip": {
+    "url": "https://github.com/StrawberryPerl/Perl-Dist-Strawberry/releases/download/SP_54221_64bit/strawberry-perl-5.42.2.1-64bit-portable.zip",
+    "sha256": "32d83be90cf04b807cfb9477482bc36302cdee6f5b04cf57e81adecbd8f07898"
+  },
+  "nasm-3.01-win64.zip": {
+    "url": "https://vcpkg.github.io/assets/nasm/nasm-3.01-win64.zip",
+    "sha256": "e0ba5157007abc7b1a65118a96657a961ddf55f7e3f632ee035366dfce039ca4"
+  },
+  "jom_1_1_7.zip": {
+    "url": "https://download.qt.io/official_releases/jom/jom_1_1_7.zip",
+    "sha256": "4c8af345586a9a08fbfd2f613fcac748226d91a75627aa3581b297dd513046fe"
+  },
+  "gvsbuild-2026.12.0.tar.gz": {
+    "url": "https://codeload.github.com/wingtk/gvsbuild/tar.gz/refs/tags/2026.12.0",
+    "sha256": "89eedc38b753eb8c3eaaeaf943e2f2df016e962792958f1bf4973131469ed575"
+  },
+  "gettext-0.21.tar.xz": {
+    "url": "https://ftp.gnu.org/gnu/gettext/gettext-0.21.tar.xz",
+    "sha256": "d20fcbb537e02dcf1383197ba05bd0734ef7bf5db06bdb241eb69b7d16b73192"
+  },
+  "glib-2.90.3.tar.xz": {
+    "url": "https://download.gnome.org/sources/glib/2.90/glib-2.90.3.tar.xz",
+    "sha256": "03210c169b2e5f122fd7e12070c7423f4fbf9139cecdeb9c6a11ef4d46773574"
+  },
+  "libffi-3.8.3.tar.gz": {
+    "url": "https://github.com/libffi/libffi/releases/download/v3.8.3/libffi-3.8.3.tar.gz",
+    "sha256": "ec4eced49619165c5a18a66b00a0a501250e74eb1b0e7b6547c8beabf95a98e2"
+  },
+  "pcre2-10.50.tar.gz": {
+    "url": "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.50/pcre2-10.50.tar.gz",
+    "sha256": "6b82c13aec938cc8187e31d067277160ebd2262524c3ecd2dbf392511d623e4d"
+  },
+  "win-iconv-0.0.11.tar.gz": {
+    "url": "https://github.com/win-iconv/win-iconv/archive/v0.0.11.tar.gz",
+    "sha256": "d42528544c8eb29d5711288efd8bd8838ac512f8942e37871203237597b5cb6d"
+  },
+  "zlib-1.4.tar.xz": {
+    "url": "https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.xz",
+    "sha256": "4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c"
+  }
+}

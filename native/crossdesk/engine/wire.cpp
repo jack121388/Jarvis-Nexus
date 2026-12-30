@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "desktop.h"
+
+#include <remote_action.h>
+#include <stream_names.h>
+
+#include <cmath>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
+
+namespace desk {
+namespace {
+namespace cd = crossdesk;
+
+// Keep input, release and the first presentation barrier on one ordered
+// MiniRTC stream. Delivery on separate reliable streams is not ordered.
+constexpr char painted[] = R"({"type":"painted"})";
+constexpr std::size_t max_message = 8192;
+
+[[noreturn]] void invalid() { throw std::runtime_error("protocol"); }
+void check(bool condition) {
+    if (!condition) invalid();
+}
+
+int integer(const Json &value, int low, int high) {
+    check(value.is_number_integer());
+    if (value.is_number_unsigned()) check(value.get<std::uint64_t>() <= std::uint64_t(high));
+    const auto n = value.get<std::int64_t>();
+    check(n >= low && n <= high);
+    return static_cast<int>(n);
+}
+
+float coordinate(const Json &value) {
+    check(value.is_number());
+    const double n = value.get<double>();
+    check(std::isfinite(n) && n >= 0 && n <= 1);
+    return static_cast<float>(n);
+}
+
+// CrossDesk transmits virtual keys on all platforms. Jarvis already applies
+// the target-specific Ctrl/Command mapping in the viewer.
+struct Key { std::string_view name; std::size_t vk; };
+constexpr Key keys[] = {
+    {"Backspace", 8}, {"Tab", 9}, {"Return", 13}, {"Shift", 16}, {"Ctrl", 17},
+    {"Alt", 18}, {"Esc", 27}, {"Space", 32}, {"PageUp", 33}, {"PageDown", 34},
+    {"End", 35}, {"Home", 36}, {"Left", 37}, {"Up", 38}, {"Right", 39}, {"Down", 40},
+    {"Insert", 45}, {"Delete", 46}, {"Meta", 91},
+    {"F1", 112}, {"F2", 113}, {"F3", 114}, {"F4", 115}, {"F5", 116}, {"F6", 117},
+    {"F7", 118}, {"F8", 119}, {"F9", 120}, {"F10", 121}, {"F11", 122}, {"F12", 123},
+    {"Semicolon", 186}, {"Equal", 187}, {"Comma", 188}, {"Minus", 189},
+    {"Period", 190}, {"Slash", 191}, {"Grave", 192}, {"BracketLeft", 219},
+    {"Backslash", 220}, {"BracketRight", 221}, {"Apostrophe", 222},
+};
+
+bool literal(std::size_t vk) {
+    return ('A' <= vk && vk <= 'Z') || ('0' <= vk && vk <= '9');
+}
+
+std::size_t virtual_key(std::string_view name) {
+    if (name.size() == 1 && literal(name.front())) return name.front();
+    for (const auto &key : keys) if (key.name == name) return key.vk;
+    invalid();
+}
+
+std::string key_name(std::size_t vk) {
+    if (literal(vk)) return std::string(1, static_cast<char>(vk));
+    for (const auto &key : keys) if (key.vk == vk) return std::string(key.name);
+    invalid();
+}
+
+void check_text(std::string_view text) {
+    // nlohmann validates UTF-8 on parse/dump. Count scalar values and
+    // exclude C0/C1 controls just as the native desktop input path does.
+    check(!text.empty() && text.size() <= 64 * 4);
+    unsigned count = 0;
+    unsigned char previous = 0;
+    for (unsigned char c : text) {
+        check(c >= 0x20 && c != 0x7f && !(previous == 0xc2 && c < 0xa0));
+        if ((c & 0xc0) != 0x80) check(++count <= 64);
+        previous = c;
+    }
+}
+
+Payload packet(const cd::RemoteAction &action) {
+    auto bytes = action.to_json();
+    check(!bytes.empty() && bytes.size() <= max_message);
+    return {cd::kControlStream, std::move(bytes)};
+}
+
+std::vector<Payload> mouse(const Json &event, const std::string &kind) {
+    cd::RemoteAction action{};
+    action.type = cd::mouse;
+    action.m = {};
+    action.m.x = coordinate(event.at("x"));
+    action.m.y = coordinate(event.at("y"));
+    if (kind == "move") {
+        check(event.size() == 3);
+        action.m.flag = cd::move;
+    } else if (kind == "button") {
+        check(event.size() == 5 && event.at("down").is_boolean());
+        const bool down = event.at("down").get<bool>();
+        const auto &button = event.at("button");
+        if (button == "left") action.m.flag = down ? cd::left_down : cd::left_up;
+        else if (button == "right") action.m.flag = down ? cd::right_down : cd::right_up;
+        else if (button == "middle") action.m.flag = down ? cd::middle_down : cd::middle_up;
+        else invalid();
+    } else {
+        check(kind == "wheel" && event.size() == 5);
+        // wheel_delta is in Qt's 1/120-notch units. CrossDesk's legacy s
+        // field counts whole notches and would amplify high-resolution input.
+        std::vector<Payload> result;
+        const int dx = integer(event.at("dx"), -2400, 2400);
+        const int dy = integer(event.at("dy"), -2400, 2400);
+        if (dy) {
+            action.m.flag = cd::wheel_vertical;
+            action.m.wheel_delta = dy;
+            result.push_back(packet(action));
+        }
+        if (dx) {
+            action.m.flag = cd::wheel_horizontal;
+            action.m.wheel_delta = dx;
+            result.push_back(packet(action));
+        }
+        return result;
+    }
+    return {packet(action)};
+}
+
+Json mouse_event(const cd::RemoteAction &action) {
+    const auto &m = action.m;
+    check(!m.relative && action.mouse_display == -1 && !action.mouse_click_compatibility &&
+          !action.focus_request && !m.s && m.x >= 0 && m.x <= 1 && m.y >= 0 && m.y <= 1);
+    Json event{{"x", m.x}, {"y", m.y}};
+    if (m.flag == cd::move) {
+        event["type"] = "move";
+    } else if (m.flag >= cd::left_down && m.flag <= cd::middle_up) {
+        constexpr const char *buttons[] = {"left", "right", "middle"};
+        event["type"] = "button";
+        event["button"] = buttons[cd::MouseButtonIndex(m.flag)];
+        event["down"] = !cd::IsMouseButtonUp(m.flag);
+    } else {
+        check(m.flag == cd::wheel_horizontal || m.flag == cd::wheel_vertical);
+        check(m.wheel_delta && m.wheel_delta >= -2400 && m.wheel_delta <= 2400);
+        event["type"] = "wheel";
+        event["dx"] = m.flag == cd::wheel_horizontal ? m.wheel_delta : 0;
+        event["dy"] = m.flag == cd::wheel_vertical ? m.wheel_delta : 0;
+    }
+    return event;
+}
+
+class SessionWire final : public Wire {
+    bool sent_paint_ = false, received_paint_ = false;
+    std::uint32_t cursor_seq_ = 0, release_seq_ = 0, quality_seq_ = 0;
+
+public:
+    std::vector<Payload> encode(const Json &event) override try {
+        const auto kind = event.at("type").get<std::string>();
+        if (kind == "painted") {
+            check(!sent_paint_ && event.size() == 1);
+            sent_paint_ = true;
+            return {{cd::kControlStream, painted}};
+        }
+        cd::RemoteAction action{};
+        if (kind == "cursor") {
+            check(event.size() == 3);
+            action.type = cd::cursor_state;
+            action.cs = {};
+            action.cs.seq = ++cursor_seq_;
+            action.cs.visible = action.cs.position_valid = action.cs.position_update = true;
+            action.cs.render_mode = cd::CursorRenderMode::separate;
+            action.cs.x = coordinate(event.at("x"));
+            action.cs.y = coordinate(event.at("y"));
+        } else if (kind == "quality") {
+            check(event.size() == 2);
+            const auto &value = event.at("value");
+            check(value == "auto" || value == "sharp" || value == "smooth");
+            const int quality = value == "smooth" ? 0 : value == "sharp" ? 2 : 1;
+            action.type = cd::video_settings;
+            action.vs = {quality, 30, 0, ++quality_seq_, false};
+        } else if (kind == "release") {
+            // An empty key snapshot releases all held keys and mouse buttons
+            // for this session. Never synthesize a second batch of key ups.
+            check(event.size() == 1);
+            action.type = cd::keyboard_state;
+            action.ks = {};
+            action.ks.seq = ++release_seq_;
+        } else {
+            check(sent_paint_);
+            if (kind == "move" || kind == "button" || kind == "wheel") return mouse(event, kind);
+            if (kind == "key") {
+                check(event.size() == 3 && event.at("down").is_boolean());
+                action.type = cd::keyboard;
+                action.k = {virtual_key(event.at("key").get<std::string>()), 0, false,
+                            event.at("down").get<bool>() ? cd::key_down : cd::key_up};
+            } else if (kind == "text") {
+                check(event.size() == 2);
+                action.type = cd::text_input;
+                action.text = event.at("text").get<std::string>();
+                check_text(action.text);
+            } else invalid();
+        }
+        return {packet(action)};
+    } catch (const Json::exception &) {
+        invalid();
+    }
+
+    std::vector<Json> decode(const std::string &stream, const std::string &bytes) override try {
+        check(stream == cd::kControlStream && !bytes.empty() && bytes.size() <= max_message);
+        if (bytes == painted) {
+            check(!received_paint_);
+            received_paint_ = true;
+            return {Json{{"type", "painted"}}};
+        }
+        // Preflight before the general parser. Never dispatch desktop service,
+        // privacy, clipboard, file, display management or other action types.
+        const auto envelope = Json::parse(bytes, [](int depth, Json::parse_event_t, Json &value) {
+            check(depth <= 3);
+            if (value.is_number_float()) coordinate(value);
+            return true;
+        });
+        check(envelope.size() == 2);
+        const int type = integer(envelope.at("type"), 0, cd::text_input);
+        if (type == cd::keyboard) {
+            const auto &key = envelope.at("keyboard");
+            integer(key.at("flag"), cd::key_down, cd::key_up);
+            integer(key.at("key_value"), 0, 255);
+        } else if (type == cd::keyboard_state) {
+            const auto &held = envelope.at("keyboard_state").at("pressed_keys");
+            check(held.is_array() && held.empty());
+        } else {
+            check(type == cd::mouse || type == cd::cursor_state ||
+                  type == cd::video_settings || type == cd::text_input);
+        }
+        cd::RemoteAction action{};
+        // Both ends use the same serializer. Require its exact representation
+        // to reject duplicate keys, ignored fields and lossy numeric casts.
+        check(action.from_json(bytes) && action.to_json() == bytes);
+        switch (action.type) {
+        case cd::cursor_state:
+            check(action.cs.visible && action.cs.position_valid && action.cs.position_update &&
+                  action.cs.display_id == 0 && !action.cs.image_id);
+            return {Json{{"type", "cursor"}, {"x", action.cs.x}, {"y", action.cs.y}}};
+        case cd::video_settings: {
+            check(action.vs.frame_rate == 30 && !action.vs.preference && !action.vs.accepted);
+            constexpr const char *profiles[] = {"smooth", "auto", "sharp"};
+            return {Json{{"type", "quality"}, {"value", profiles[action.vs.quality]}}};
+        }
+        case cd::keyboard_state:
+            check(!action.ks.pressed_count && action.keyboard_locks.Empty());
+            return {Json{{"type", "release"}}};
+        case cd::mouse:
+            check(received_paint_);
+            return {mouse_event(action)};
+        case cd::keyboard:
+            check(received_paint_ && !action.k.scan_code && !action.k.extended);
+            return {Json{{"type", "key"}, {"key", key_name(action.k.key_value)},
+                         {"down", action.k.flag == cd::key_down}}};
+        case cd::text_input:
+            check(received_paint_);
+            check_text(action.text);
+            return {Json{{"type", "text"}, {"text", action.text}}};
+        default:
+            invalid();
+        }
+    } catch (const Json::exception &) {
+        invalid();
+    }
+};
+}  // namespace
+
+std::unique_ptr<Wire> open_wire() { return std::make_unique<SessionWire>(); }
+}  // namespace desk

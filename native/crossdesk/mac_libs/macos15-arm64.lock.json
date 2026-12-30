@@ -1,0 +1,64 @@
+{
+  "bottle_tag": "arm64_sequoia",
+  "tap_snapshot": "8a302b35dbd98dcacc828e47030807cfb94ec896",
+  "packages": {
+    "openssl@3": {
+      "version": "3.5.10",
+      "formula": "https://formulae.brew.sh/api/formula/openssl@3.json",
+      "bottle": {
+        "url": "https://ghcr.io/v2/homebrew/core/openssl/3/blobs/sha256:eb56ed4fdd3af6052b641db5185817375af1549d17ec94cdf081c95e680bfe68",
+        "sha256": "eb56ed4fdd3af6052b641db5185817375af1549d17ec94cdf081c95e680bfe68"
+      },
+      "source": {
+        "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
+        "sha256": "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
+      }
+    },
+    "glib": {
+      "version": "2.90.3",
+      "formula": "https://formulae.brew.sh/api/formula/glib.json",
+      "bottle": {
+        "url": "https://ghcr.io/v2/homebrew/core/glib/blobs/sha256:501f09d5ec7a42388a5add8e346d8d94ee160a6bcd8cc1dc18cfda7b1441d9e9",
+        "sha256": "501f09d5ec7a42388a5add8e346d8d94ee160a6bcd8cc1dc18cfda7b1441d9e9"
+      },
+      "source": {
+        "url": "https://download.gnome.org/sources/glib/2.90/glib-2.90.3.tar.xz",
+        "sha256": "03210c169b2e5f122fd7e12070c7423f4fbf9139cecdeb9c6a11ef4d46773574"
+      }
+    },
+    "gettext": {
+      "version": "1.0",
+      "formula": "https://formulae.brew.sh/api/formula/gettext.json",
+      "bottle": {
+        "url": "https://ghcr.io/v2/homebrew/core/gettext/blobs/sha256:98a116d35792ccd730360ffc8c0d8fc5799b2282b96bb7696192c573f064a331",
+        "sha256": "98a116d35792ccd730360ffc8c0d8fc5799b2282b96bb7696192c573f064a331"
+      },
+      "source": {
+        "url": "https://ftpmirror.gnu.org/gettext/gettext-1.0.tar.gz",
+        "sha256": "85d99b79c981a404874c02e0342176cf75c7698e2b51fe41031cf6526d974f1a"
+      }
+    },
+    "pcre2": {
+      "version": "10.50",
+      "formula": "https://formulae.brew.sh/api/formula/pcre2.json",
+      "bottle": {
+        "url": "https://ghcr.io/v2/homebrew/core/pcre2/blobs/sha256:5b3afb3d71d965685599d42dbebd99fdef88dcbd21a016589bbdb1bbfec9e6d0",
+        "sha256": "5b3afb3d71d965685599d42dbebd99fdef88dcbd21a016589bbdb1bbfec9e6d0"
+      },
+      "source": {
+        "url": "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.50/pcre2-10.50.tar.bz2",
+        "sha256": "7fab184d17d8f24f52deb4eb3782af7484541913cbc75295c5d292b1cf9e1a1d"
+      }
+    }
+  },
+  "extra": {
+    "homebrew-hardcoded-paths.diff": {
+      "url": "https://raw.githubusercontent.com/Homebrew/homebrew-core/8a302b35dbd98dcacc828e47030807cfb94ec896/Patches/glib/hardcoded-paths.diff",
+      "sha256": "d846efd0bf62918350da94f850db33b0f8727fece9bfaf8164566e3094e80c97"
+    },
+    "homebrew-LICENSE.txt": {
+      "url": "https://raw.githubusercontent.com/Homebrew/homebrew-core/8a302b35dbd98dcacc828e47030807cfb94ec896/LICENSE.txt",
+      "sha256": "f80329e58613ad669c0e73cb132d8060b9b2c55e339c73848068e4d1567f4627"
+    }
+  }
+}

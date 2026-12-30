@@ -1,0 +1,44 @@
+Third-party libraries used by the macOS arm64 RTC engine
+
+OpenSSL 3.5.10 (libssl and libcrypto)
+Copyright The OpenSSL Project Authors and the contributors named in
+OpenSSL-AUTHORS.md. The OpenSSL software is distributed under the Apache
+License, Version 2.0. See OpenSSL-LICENSE.txt.
+https://openssl-library.org/
+
+GLib 2.90.3 (GLib, GObject, GIO, GModule, GThread)
+Copyright the GLib authors and contributors. GModule credits are in
+GModule-AUTHORS.txt. Distributed under the GNU Lesser General Public
+License, version 2.1 or later. See GLib-LGPL-2.1.txt.
+https://download.gnome.org/sources/glib/2.90/glib-2.90.3.tar.xz
+
+GNU gettext 1.0 (libintl)
+Copyright (C) 1995-2026 Free Software Foundation, Inc.
+See libintl-AUTHORS.txt and libintl-LGPL-2.1.txt. The runtime library
+is distributed under the GNU Lesser General Public License, version
+2.1 or later. The gettext command-line tools are not included.
+https://ftpmirror.gnu.org/gettext/gettext-1.0.tar.gz
+
+GLib and libintl are provided without warranty, including the implied
+warranties of merchantability and fitness for a particular purpose. You
+may modify these libraries, use compatible replacements and reverse
+engineer the application for debugging such modifications. For source
+archives, build recipes and the Homebrew path patch, see the companion
+LGPL-sources.zip. Bundled dynamic libraries have their Mach-O library
+names relocated to @loader_path and need signatures after relocation.
+The original source files have not been edited by this packaging step.
+
+PCRE2 10.50 (8-bit library)
+Copyright (c) University of Cambridge, Philip Hazel, Zoltan Herczeg and
+other contributors. See PCRE2-LICENCE.md for the complete notices,
+BSD licence, exception, and warranty disclaimer. The bundled SLJIT
+compiler's additional terms appear in SLJIT-LICENSE.txt.
+https://github.com/PCRE2Project/pcre2/releases/tag/pcre2-10.50
+
+The arm64_sequoia packages were built by Homebrew. Homebrew formulae
+and patches are covered by Homebrew-LICENSE.txt. The version and SHA-256
+of each upstream package are recorded in macos15-arm64.lock.json.
+https://formulae.brew.sh/
+
+Apple system libraries and frameworks, including libffi, are supplied
+by macOS. This package does not redistribute them.

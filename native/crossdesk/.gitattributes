@@ -1,0 +1,9 @@
+*.tar.xz binary
+*.tar.gz binary
+*.zip binary
+*.sha256 text eol=lf
+*.cmd text eol=crlf
+*.py text eol=lf
+*.lock.json text eol=lf
+mac_libs/*.txt text eol=lf
+win_libs/*.txt text eol=lf

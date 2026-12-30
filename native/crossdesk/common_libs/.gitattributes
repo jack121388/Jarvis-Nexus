@@ -1,0 +1,3 @@
+archives/*.tar.gz binary
+patches/*.patch text eol=lf -whitespace
+licenses/** -text -whitespace
