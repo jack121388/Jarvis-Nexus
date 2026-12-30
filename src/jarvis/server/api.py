@@ -38,7 +38,7 @@ def _build_id():
     """Identify the loaded service release, including changes outside the HTTP handler."""
     root = Path(__file__).resolve().parent
     files = [(path.relative_to(root).as_posix(), path) for path in root.rglob("*.py")]
-    for shared in ("agent_names.py", "remote.py", "video.py"):
+    for shared in ("agent_names.py", "remote.py", "crossdesk.py"):
         files.append(("../" + shared, root.parent / shared))
     digest = hashlib.sha256()
     for name, path in sorted(files):

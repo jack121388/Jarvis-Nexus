@@ -1,4 +1,4 @@
-"""Match a single viewer with the owner-approved host on the private API.
+"""Broker authenticated CrossDesk signaling for one approved pair.
 
 Keep invitations only in memory. A username, a screen name or a green
 presence indicator never authorizes sharing. Both sockets must pass Gate.
@@ -36,11 +36,11 @@ def _allowed(condition):
 class _Peer:
     """Only one reader. Serialize pongs, forwards and terminal messages."""
 
-    def __init__(self, sock, device, check, *, video=False):
+    def __init__(self, sock, device, check, *, direct):
         self.sock = sock
         self.device = device
         self.check = check
-        self.video = video
+        self.direct = direct
         self.lock = threading.Lock()
         self.last_rx = self.last_ping = time.monotonic()
 
@@ -61,23 +61,36 @@ class _Peer:
             self.write(remote.message("ping"))
             self.last_ping = now
         if not select.select([self.sock], [], [], delay)[0]:
-            return None, None
-        packet = remote.receive(self.sock)
+            return None
+        packet = remote.receive(self.sock, deadline=self.last_rx + 12)
         self.last_rx = time.monotonic()
-        if packet.startswith((b"F", b"V")):
-            return packet, None
+        if packet.startswith(b"S"):
+            return packet
         event = remote.parse(packet)
         kind = event["type"]
         if kind == "end":
             code = event.get("code")
+            _allowed(len(event) == 2 and isinstance(code, str))
             raise _Closed(code if code in ("cancelled", "locked", "permission", "screen",
-                                           "unready", "failed", "protocol") else "ended")
-        if kind in ("ping", "pong"):
-            _allowed(len(event) == 1)
-            if kind == "ping":
-                self.write(remote.message("pong"))
-            return None, None
-        return packet, event
+                                           "unready", "failed", "protocol", "network", "timeout",
+                                           "unsupported", "updated", "denied") else "ended")
+        _allowed(kind in ("ping", "pong") and len(event) == 1)
+        if kind == "ping":
+            self.write(remote.message("pong"))
+        return None
+
+
+def _grants(viewer, host=None):
+    # Endpoint addresses come from the authenticated sockets, never from
+    # an offer or an ICE candidate. Linux uses the server end of this socket.
+    a = viewer.sock.getpeername()[0]
+    b = host.sock.getpeername()[0] if host else viewer.sock.getsockname()[0]
+    controller, desktop, session = (secrets.token_hex(16) for _ in range(3))
+    outgoing = dict(local_id=controller, remote_id=desktop, session_id=session,
+                    local_address=a, remote_address=b)
+    incoming = dict(local_id=desktop, remote_id=controller, session_id=session,
+                    local_address=b, remote_address=a)
+    return remote.validate_direct(outgoing), remote.validate_direct(incoming)
 
 
 class _Call:
@@ -93,7 +106,7 @@ class _Call:
         self.stop = threading.Event()
         self.lock = threading.Lock()
         self.reason = "ended"
-        self.flow = remote.FrameFlow()
+        self.flow = None
 
     def finish(self, code):
         with self.lock:
@@ -101,57 +114,37 @@ class _Call:
                 self.reason = code
                 self.stop.set()
 
-    def validate(self, source, packet, event):
-        """Apply consent and backpressure before forwarding any data."""
-        if source is self.host:
-            if event is None:
-                with self.lock:
-                    self.flow.frame(packet)
-            elif event["type"] == "cursor":
-                _allowed(len(event) == 3 and remote.coordinate(event.get("x"))
-                         and remote.coordinate(event.get("y")))
-            else:
-                _allowed(event["type"] == "notice" and len(event) == 2
-                         and event.get("code") in ("screen", "unready", "permission", "locked"))
-            return
-
-        _allowed(event is not None)
-        if event["type"] in ("ack", "discard"):
-            with self.lock:
-                self.flow.feedback(event)
-        elif event["type"] == "quality":
-            _allowed(len(event) == 2 and event.get("value") in ("auto", "smooth", "sharp"))
-        else:
-            _allowed(self.control and self.flow.ack > 0)
-            remote.validate_input(event)
+    def _authorize(self):
+        # Recheck at admission too. A long-poll invitation can outlive the
+        # grant or registration that existed when the viewer first joined.
+        for peer in (self.viewer, self.host):
+            if peer and not peer.check():
+                raise _Closed("denied")
+        if self.stop.is_set():
+            raise _Closed(self.reason)
 
     def monitor(self):
-        # Recheck the actual socket peers out of band. Never block input
-        # delivery on a device lookup or trust the cached presence map.
+        # Keep checking both socket peers after the direct link is up.
+        # A valid media path never substitutes for current authorization.
         while not self.stop.wait(20):
             try:
-                for peer in (self.viewer, self.host):
-                    if peer and not peer.check():
-                        self.finish("denied")
-                        return
+                self._authorize()
             except Exception:
                 self.finish("denied")
                 return
 
     def pump(self, source, dest):
         while not self.stop.is_set():
-            packet, event = source.read(0.25)
-            if packet is not None and not self.stop.is_set():
-                self.validate(source, packet, event)
-                dest.write(packet)
-
-    def _grant(self, video):
-        # The viewer upgrades before the host joins. Select the codec here
-        # and leave the original two-field ready message intact for v1 peers.
-        if video:
-            self.flow = remote.FrameFlow(video=True)
-            return remote.message("ready", control=self.control, video="av1")
-        return remote.message("ready", control=self.control)
+            packet = source.read(0.25)
+            with self.lock:
+                if self.stop.is_set():
+                    return
+                if time.monotonic() >= self.deadline and not self.flow.described:
+                    raise _Closed("timeout")
+                if packet is None:
+                    continue
+                self.flow.check(packet, incoming=source is self.host)
+            dest.write(packet)
 
     def view(self):
         viewer = self.viewer
@@ -161,10 +154,11 @@ class _Call:
             status = desktop_linux.status()
             if status != "ready":
                 raise _Closed(status)
-            video = viewer.video and desktop_linux.video_available()
-            viewer.write(self._grant(video))
+            self._authorize()
+            outgoing, incoming = _grants(viewer)
+            viewer.write(remote.message("ready", control=self.control, direct=outgoing))
             self.ready.set()
-            desktop_linux.serve(viewer.sock, self.control, self.stop, video=video)
+            desktop_linux.serve(viewer.sock, self.control, self.stop, direct=incoming)
             return
         while self.host is None:
             if self.stop.is_set():
@@ -172,13 +166,13 @@ class _Call:
             remaining = self.deadline - time.monotonic()
             if remaining <= 0 or (self.id is None and remaining < _WAIT - 9):
                 raise _Closed("timeout" if self.id else "offline")
-            packet, _ = viewer.read(0.15)
-            _allowed(packet is None)
-        if self.stop.is_set():
-            return
-        grant = self._grant(viewer.video and self.host.video)
-        viewer.write(grant)
-        self.host.write(grant)
+            _allowed(viewer.read(0.15) is None)
+        self._authorize()
+        outgoing, incoming = _grants(viewer, self.host)
+        self.flow = remote.SignalFlow(outgoing, viewer=True)
+        self.deadline = time.monotonic() + 30
+        self.host.write(remote.message("ready", control=self.control, direct=incoming))
+        viewer.write(remote.message("ready", control=self.control, direct=outgoing))
         self.ready.set()
         self.pump(viewer, self.host)
 
@@ -253,7 +247,8 @@ class DesktopHub:
             if req.get("action") in ("check", "decline"):
                 require(set(req) == {"action", "id"} or
                         (req["action"] == "decline" and set(req) == {"action", "id", "reason"}
-                         and req["reason"] in ("locked", "screen", "permission", "unready", "declined")))
+                         and req["reason"] in ("locked", "screen", "permission", "unready",
+                                               "declined", "unsupported", "updated")))
                 validate_request_id(req.get("id"))
                 current = bool(self._pending(device) and self.call.id == req["id"])
                 if req["action"] == "check":
@@ -281,6 +276,8 @@ class DesktopHub:
             _allowed(type(req.get("control")) is bool and len(req) == 3)
             if req.get("role") == "viewer":
                 _allowed(req.get("target") in (*_PEERS, "server") and req["target"] != peer.device)
+                if not peer.direct:
+                    raise _Closed("updated")
                 if self.call:
                     raise _Closed("busy")
                 self.call = _Call(peer, req["target"], req["control"])
@@ -290,6 +287,12 @@ class DesktopHub:
                 validate_request_id(req.get("id"))
                 if not self._pending(peer.device) or self.call.id != req["id"]:
                     raise _Closed("superseded")
+                if not peer.direct:
+                    # Only a current offer to this host may end the caller's
+                    # wait. A late response to an obsolete offer is harmless.
+                    self.call.finish("updated")
+                    self.changed.notify_all()
+                    raise _Closed("updated")
                 _allowed(self.call.control or not req["control"])
                 self.call.control = req["control"]
                 self.call.host = peer
@@ -301,9 +304,11 @@ class DesktopHub:
                 and handler.headers.get_all("Connection", []) == ["Upgrade"]
                 and handler.headers.get_all("Upgrade", []) == ["Jarvis-Desktop/1"])
         ip = handler.client_address[0]
+        require(ip == handler.connection.getpeername()[0])
+        direct = handler.headers.get_all(remote.DIRECT_HEADER, []) == [remote.DIRECT_CAPABILITY]
         # A standing grant is local to one approved device registration. Check
         # it against the current gate, including when enrollment changed while
-        # an old HTTP listener was waiting. Old interactive hosts omit scope.
+        # an old HTTP listener was waiting.
         scope = None
         if "scope" in req:
             require(req.get("role") == "host" and isinstance(req["scope"], str) and len(req["scope"]) == 64)
@@ -317,8 +322,7 @@ class DesktopHub:
 
         handler.close_connection = True
         handler._responding = True
-        video = handler.headers.get_all(remote.VIDEO_HEADER, []) == [remote.VIDEO_CAPABILITY]
-        peer = _Peer(handler.connection, device, authorized, video=video)
+        peer = _Peer(handler.connection, device, authorized, direct=direct)
         call, code = None, "ended"
         try:
             peer.sock.settimeout(10)
@@ -326,8 +330,11 @@ class DesktopHub:
             handler.send_response(101, "Switching Protocols")
             handler.send_header("Connection", "Upgrade")
             handler.send_header("Upgrade", "Jarvis-Desktop/1")
+            handler.send_header(remote.DIRECT_HEADER, remote.DIRECT_CAPABILITY)
             handler.end_headers()
             handler.wfile.flush()
+            if direct and req.get("role") == "host" and scope is None:
+                raise _Closed("denied")
             if scope is not None and not authorized():
                 raise _Closed("denied")
             call = self._join(peer, req)
@@ -337,6 +344,10 @@ class DesktopHub:
                 call.share(peer)
         except _Closed as exc:
             code = exc.code
+        except PermissionError:
+            code = "denied"
+        except TimeoutError:
+            code = "timeout"
         except (EOFError, OSError):
             code = "network"
         except ValueError:

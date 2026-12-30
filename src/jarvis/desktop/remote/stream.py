@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import QObject, Qt, Signal, Slot
 
 from jarvis import remote
-from jarvis.video import available
+from jarvis.crossdesk import available
 from ..services.transport import _NETWORKS, _TOKEN, normalize_base
 
 
@@ -43,17 +43,18 @@ def _body(request):
     return json.dumps(request, separators=(",", ":")).encode("ascii")
 
 
-def _upgrade(sock, origin, token, body, *, video=False):
+def _upgrade(sock, origin, token, body):
     # Guard against a CGNAT destination routed outside the tailnet before
     # sending any authentication material. The Gate also verifies the peer.
     local = ipaddress.ip_address(sock.getsockname()[0])
-    if not any(local in net for net in _NETWORKS):
+    if (not any(local in net for net in _NETWORKS)
+            or sock.getpeername()[:2] != (origin.hostname, origin.port)):
         return "denied"
-    capability = f"{remote.VIDEO_HEADER}: {remote.VIDEO_CAPABILITY}\r\n" if video else ""
     headers = (
         "POST /api/desktop/stream HTTP/1.1\r\n"
         f"Host: {origin.netloc}\r\nOrigin: {origin.geturl()}\r\n"
-        f"X-Jarvis-Token: {token}\r\n{capability}"
+        f"X-Jarvis-Token: {token}\r\n"
+        f"{remote.DIRECT_HEADER}: {remote.DIRECT_CAPABILITY}\r\n"
         "Connection: Upgrade\r\nUpgrade: Jarvis-Desktop/1\r\n"
         "Content-Type: application/json\r\n"
         f"Content-Length: {len(body)}\r\n\r\n"
@@ -80,7 +81,8 @@ def _upgrade(sock, origin, token, body, *, video=False):
     _require(status)
     code = int(status[2])
     if code != 101:
-        return {400: "unavailable", 404: "unavailable", 403: "denied", 409: "busy"}.get(code, "protocol")
+        return {400: "unavailable", 404: "unavailable", 403: "denied", 409: "busy",
+                426: "updated"}.get(code, "protocol")
     _require(status[1] == b"1")
     response = {}
     for line in fields:
@@ -89,6 +91,8 @@ def _upgrade(sock, origin, token, body, *, video=False):
         response[name] = value.strip(b" \t")
     _require(response.get(b"connection") == b"upgrade" and response.get(b"upgrade") == b"jarvis-desktop/1"
              and b"transfer-encoding" not in response and b"content-length" not in response)
+    if response.get(remote.DIRECT_HEADER.lower().encode("ascii")) != remote.DIRECT_CAPABILITY.encode("ascii"):
+        return "updated"
     return ""
 
 
@@ -105,6 +109,7 @@ class _Session:
         request = dict(request) if isinstance(request, dict) else {}
         self.credentials = base, token, request
         self.viewer = request.get("role") == "viewer"
+        self.linux = self.viewer and request.get("target") == "server"
         self.requested = request.get("control") is True
         self.notify = notify
         self.cv = threading.Condition()
@@ -114,9 +119,7 @@ class _Session:
         self.first = self.waiting = self.pong = self.writing = self.goodbye = False
         self.seen = self.setup_deadline = float("inf")  # Armed after the HTTP upgrade.
         self.control = None
-        self.offered_video = False
-        self.flow = remote.FrameFlow()
-        self.delivered = 0
+        self.flow = None
 
     def stop(self, code, *, local=False):
         with self.cv:
@@ -126,8 +129,7 @@ class _Session:
             self.credentials = None
             self.inbox.clear()
             self.outbox.clear()
-            # Never finish transmitting a pending image just to send an end
-            # message. Interrupt a blocked send or handshake immediately.
+            # Interrupt a blocked send or handshake immediately.
             self.goodbye = local and self.first and not self.writing
             if not self.goodbye:
                 _shutdown(self.sock)
@@ -137,74 +139,69 @@ class _Session:
         self.stop("cancelled")
 
     def _check(self, packet, incoming):
-        """Check both directions before queuing. A view grant cannot acquire input later."""
+        """Only authenticated signaling can cross this socket after ready."""
         _require(isinstance(packet, bytes))
-        from_host = incoming == self.viewer
-        if packet.startswith((b"F", b"V")):
-            _require(from_host and self.control is not None)
-            self.flow.frame(packet)
-            return "frame"
+        if packet.startswith(b"S"):
+            _require(self.flow is not None)
+            self.flow.check(packet, incoming=incoming)
+            return "signal"
 
+        _require(incoming)
         event = remote.parse(packet)
         kind = event["type"]
         if kind == "end":
             _require(len(event) == 2 and type(event.get("code")) is str and event["code"] in _CODES)
-            self.stop(event["code"], local=not incoming)
-        elif incoming and kind in ("ping", "pong"):
+            self.stop(event["code"])
+        elif kind in ("ping", "pong"):
             _require(len(event) == 1)
             if kind == "ping":
                 self.pong = True
-        elif incoming and kind == "waiting":
+        elif kind == "waiting":
             _require(self.viewer and self.control is None and not self.waiting and len(event) == 1)
             self.waiting = True
-        elif incoming and kind == "ready":
-            _require(self.control is None and type(event.get("control")) is bool)
-            video = "video" in event
-            _require(len(event) == (3 if video else 2))
-            _require(not video or (self.offered_video and event["video"] == "av1"))
-            _require(not event["control"] or self.requested)
-            self.flow = remote.FrameFlow(video=video)
+        elif kind == "ready":
+            _require(self.control is None and self.waiting == self.viewer and len(event) == 3)
+            _require(type(event.get("control")) is bool and (not event["control"] or self.requested))
+            server = self.sock.getpeername()[0]
+            direct = remote.validate_direct(event.get("direct"), local=self.sock.getsockname()[0])
+            _require((direct["remote_address"] == server) == self.linux)
+            self.flow = remote.SignalFlow(direct, viewer=self.viewer)
             self.control = event["control"]
-            # Allow time to start the desktop, but heartbeats alone cannot
-            # keep an empty viewer waiting forever.
-            self.setup_deadline = monotonic() + 2 * _IDLE
-        elif self.control is None:
-            raise ValueError
-        elif from_host:
-            if kind == "cursor":
-                _require(len(event) == 3 and remote.coordinate(event.get("x"))
-                         and remote.coordinate(event.get("y")))
-            else:
-                _require(kind == "notice" and len(event) == 2
-                         and event.get("code") in ("screen", "unready", "permission", "locked"))
-        elif kind in ("ack", "discard"):
-            self.flow.feedback(event, delivered=self.delivered)
-            if kind == "discard" and not self.flow.ack:
-                # Allow a full JPEG to arrive even if the initial video
-                # decoder failed near the end of its startup budget.
-                self.setup_deadline = monotonic() + 2 * _IDLE
-        elif kind == "quality":
-            _require(len(event) == 2 and event.get("value") in ("auto", "sharp", "smooth"))
+            self.setup_deadline = monotonic() + 30
         else:
-            _require(self.control and self.flow.ack)
-            remote.validate_input(event)
+            raise ValueError
         return kind
 
     def _deadline(self):
-        deadline = self.seen + _IDLE
+        deadline = min(self.seen + _IDLE, self.setup_deadline)
         if self.inbox:
-            deadline = min(deadline, self.inbox[0][2])
+            deadline = min(deadline, self.inbox[0][1])
         if self.outbox:
-            deadline = min(deadline, self.outbox[0][2])
-        # A minimized viewer can stop painting. Only bound the first image
-        # while there is nothing left for that viewer to display.
-        if not self.flow.ack and self.flow.consumed == self.flow.seq:
-            deadline = min(deadline, self.setup_deadline)
+            deadline = min(deadline, self.outbox[0][1])
         return deadline
+
+    def active(self):
+        with self.cv:
+            if not self.reason and monotonic() >= self._deadline():
+                self.stop("timeout")
+            return not self.reason
+
+    def connected(self):
+        # Only the local engine can complete setup. Receiving a heartbeat
+        # or a remote claim of success must never extend this deadline.
+        with self.cv:
+            if not self.active():
+                return False
+            if self.flow is None or not self.flow.described:
+                self.stop("protocol")
+                return False
+            self.setup_deadline = float("inf")
+            self.cv.notify()
+            return True
 
     def queue(self, packet, *, incoming):
         with self.cv:
-            if self.reason or (not incoming and self.control is None):
+            if self.reason:
                 return
             # The reader may resume before the writer after a long stall.
             # A late packet must not refresh an already expired session.
@@ -221,27 +218,20 @@ class _Session:
             if kind in ("ping", "pong", "end"):
                 return
             items = self.inbox if incoming else self.outbox
-            if kind in ("cursor", "move", "quality", "ack") and items and items[-1][0] == kind:
-                items[-1] = kind, packet, items[-1][2]
-                return
-            # A dropped key release or patch would desynchronize the session.
-            if len(items) >= 128:
+            # SignalFlow already caps each ICE generation at 1 MiB. Keep
+            # room for the two initial server messages on the inbound path.
+            if len(items) >= 258:
                 self.stop("network")
                 return
-            items.append((kind, packet, now + _IDLE))
+            items.append((packet, now + _IDLE))
         if incoming:
             self.notify()
 
     def take(self, items):
-        # Network pongs can continue while a UI is suspended. Never replay
-        # stale input when the event loop resumes.
-        kind, packet, deadline = items.popleft()
+        packet, deadline = items.popleft()
         if monotonic() >= deadline:
             self.stop("timeout")
             return None
-        # An ACK cannot cover a frame still sitting in a local queue.
-        if kind == "frame":
-            self.delivered += 1
         return packet
 
     def _next(self):
@@ -295,7 +285,8 @@ class _Session:
         if not any(address in net for net in _NETWORKS):
             return "denied"
         body = _body(request)
-        self.offered_video = available()
+        if not available():
+            return "unsupported"
         family = socket.AF_INET6 if address.version == 6 else socket.AF_INET
         self.sock = sock = socket.socket(family, socket.SOCK_STREAM)
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -315,7 +306,7 @@ class _Session:
                     if sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR):
                         raise OSError
                     break
-        return self.reason or _upgrade(sock, origin, token, body, video=self.offered_video)
+        return self.reason or _upgrade(sock, origin, token, body)
 
     def run(self, finished):
         writer = None
@@ -394,6 +385,13 @@ class Stream(QObject):
         if not self._used:
             self._used = True
             self._done.emit(self._session.reason)
+
+    @property
+    def active(self):
+        return self._session.active()
+
+    def connected(self):
+        return self._session.connected()
 
     @property
     def awaiting_host(self):
