@@ -72,7 +72,11 @@ def _environment(path, extra):
         raise ValueError
     elif sys.platform == "win32":
         env = {k: os.environ[k] for k in ("SystemRoot", "WINDIR", "TEMP", "TMP",
-                                           "LOCALAPPDATA", "USERPROFILE") if k in os.environ}
+                                           "LOCALAPPDATA", "USERPROFILE", "ProgramData",
+                                           "ALLUSERSPROFILE") if k in os.environ}
+        # Windows expands known-folder cache paths in the peer. Without
+        # SystemDrive the shell can create a literal directory beside its DLLs.
+        env["SystemDrive"] = Path(env["SystemRoot"]).drive
         env["PATH"] = str(Path(env["SystemRoot"]) / "System32")
         modules = path.parent
     else:
