@@ -116,7 +116,8 @@ class Viewer(QMainWindow):
         self._requested = control is True
         self._ready = self._granted = self._maximized = False
         self._end = ""
-        self._ack = 0
+        self._ack = self._credit = 0
+        self._fresh = False
         self._shortcut = "⌃⌥Esc" if sys.platform == "darwin" else "Ctrl+Alt+Esc"
 
         shell = QWidget()
@@ -235,10 +236,10 @@ class Viewer(QMainWindow):
         self._quality.setToolTip(tr("画质") + " · " + self._quality.currentText())
         self._full_label()
         live = bool(self._ack and not self._end)
-        self._quality.setEnabled(live)
+        self._quality.setEnabled(live and self._fresh)
         self._quality.setVisible(live)
         can_control = live and self._granted
-        self._mode.setEnabled(can_control)
+        self._mode.setEnabled(can_control and self._fresh)
         self._mode.setVisible(can_control)
         label = action = ""
         if can_control:
@@ -252,9 +253,9 @@ class Viewer(QMainWindow):
         self._stop.setText(tr("关闭") if self._end else tr("结束") if self._ready else tr("取消"))
         self._stop.setAccessibleName(self._stop.text())
         self._stop.setIcon(icon("close", 16) if self._end else icon("stop", 16, "error"))
-        self._device.tone = "ok" if live else "muted"
+        self._device.tone = "ok" if live and self._fresh else "muted"
         self._device.update()
-        if live:
+        if live and self._fresh:
             self._input_status()
             self._fit_toolbar()
             return
@@ -274,7 +275,8 @@ class Viewer(QMainWindow):
             self._symbol.name = "shield"
             self._symbol.tone = "ok"
             headline = tr("正在接收画面")
-            detail = tr("已获准控制键盘和鼠标。") if self._granted else tr("本次仅可查看屏幕。")
+            detail = (tr("已获准控制键盘和鼠标。") if self._granted and self._mode.isChecked()
+                      else tr("本次仅可查看屏幕。"))
         elif self._target == "server":
             self._symbol.name = "server"
             headline = tr("正在连接服务器桌面")
@@ -283,7 +285,8 @@ class Viewer(QMainWindow):
             self._symbol.name = self._target
             headline = tr("正在连接 {}", name)
             detail = tr("正在建立远程桌面连接…")
-        self._status.describe(tr("会话已结束") if self._end and self._ack else tr("远程桌面"))
+        self._status.describe(tr("会话已结束") if self._end and self._ack else
+                              tr("正在接收画面") if live else tr("远程桌面"))
         self._canvas.setAccessibleDescription("")
         self._fit_toolbar()
         self._symbol.update()
@@ -295,7 +298,7 @@ class Viewer(QMainWindow):
             QAccessible.updateAccessibility(QAccessibleAnnouncementEvent(self, text))
 
     def _invalid_input(self, invalid_character):
-        if self._end or not self._ack:
+        if self._end or not self._fresh:
             return
         message = (tr("本次输入包含不支持的字符，未发送。") if invalid_character else
                    tr("· 当前输入未发送").lstrip("· "))
@@ -304,7 +307,7 @@ class Viewer(QMainWindow):
         self._warning.start(3500)
 
     def _input_status(self):
-        if self._end or not self._ack:
+        if self._end or not self._fresh:
             return
         enabled = self._granted and self._mode.isChecked()
         if not enabled:
@@ -323,7 +326,7 @@ class Viewer(QMainWindow):
             self._status.describe(hint + _TRANSPORT, hint)
 
     def _toggle_input(self, checked):
-        if not self._end and self._ack and self._granted:
+        if not self._end and self._fresh and self._granted:
             self._canvas.allow_input(checked)
             self._refresh()
             self._announce(self._status.accessibleName())
@@ -333,7 +336,7 @@ class Viewer(QMainWindow):
         self._mode.setFocus(Qt.ShortcutFocusReason)
 
     def _set_quality(self, index):
-        if self._ack and not self._end:
+        if self._fresh and not self._end:
             self._quality.setToolTip(tr("画质") + " · " + self._quality.currentText())
             self.outgoing.emit(dict(type="quality", value=self._quality.itemData(index)))
 
@@ -350,7 +353,7 @@ class Viewer(QMainWindow):
         # as it takes focus would change the mapping of the first drag.
         metrics = self._status.fontMetrics()
         status = preferred = metrics.horizontalAdvance(self._status.accessibleName())
-        if self._ack and not self._end:
+        if self._fresh and not self._end:
             if self._granted and self._mode.isChecked():
                 status = max(metrics.horizontalAdvance(self._shortcut),
                              metrics.horizontalAdvance(tr("点击画面即可控制")))
@@ -422,10 +425,10 @@ class Viewer(QMainWindow):
             was_full = bool(event.oldState() & Qt.WindowFullScreen)
             if self.isFullScreen() and not was_full:
                 self._maximized = bool(event.oldState() & Qt.WindowMaximized)
-            if self.isMinimized() or was_full != self.isFullScreen():
+            if bool(event.oldState() & Qt.WindowMinimized) != self.isMinimized() and not self._end:
+                self.outgoing.emit(dict(type="visible", value=not self.isMinimized()))
+            elif was_full != self.isFullScreen():
                 self._canvas.release_input()
-            if event.oldState() & Qt.WindowMinimized and not self.isMinimized():
-                self._canvas.update()
             self._full_label()
             self._full.setVisible(self.isFullScreen() or bool(self._ack and not self._end))
             self._fit_toolbar()
@@ -456,28 +459,59 @@ class Viewer(QMainWindow):
         self._refresh()
         self._announce(self._detail.text())
 
+    def pause_picture(self):
+        # Release any held drag or keys before the controller sends visible.
+        # A queued paint callback cannot acknowledge the discarded bitmap.
+        self._fresh = False
+        self._warning.stop()
+        self._canvas.clear()
+        if self._end:
+            return
+        self._quality.hidePopup()
+        self._stack.setCurrentIndex(0)
+        self._refresh()
+
+    def discard_through(self, seq):
+        if type(seq) is not int or not self._credit <= seq <= 0xffffffff:
+            raise ValueError
+        self._credit = seq
+        self._canvas.clear(through=seq)
+
+    def check_picture(self):
+        if not self._fresh or self._canvas.fresh() or self._end:
+            return
+        # Preserve the sequence and any pending paint. Only the native
+        # visibility handshake can retire unseen frames without an ACK.
+        self._fresh = False
+        self._warning.stop()
+        self._canvas.allow_input(False)
+        self._quality.hidePopup()
+        self._refresh()
+        self._announce(self._status.accessibleName())
+
     def picture(self, packet: bytes):
         if self._end:
             return
         if not self._ready:
             raise ValueError
-        self._canvas.apply(packet, self._ack)
+        self._canvas.apply(packet, self._credit)
         self._stack.setCurrentWidget(self._canvas)
 
     @Slot()
     def _displayed(self):
-        # Acknowledgements are cumulative and advance only after Qt paints.
-        # A minimized viewer holds the native window at two pending frames.
+        # Acknowledgements are cumulative. A visibility cutoff only retires
+        # stale frames and must never count as the first actual presentation.
         seq = self._canvas.displayed_seq
-        if self._end or seq <= self._ack:
+        if self._end or self.isMinimized() or seq <= self._credit:
             return
-        first = not self._ack
-        self._ack = seq
+        self._ack = self._credit = seq
         self.outgoing.emit(dict(type="ack", seq=seq))
-        if first and not self._end:
-            self._canvas.allow_input(self._granted and self._mode.isChecked())
-            self._refresh()
-            self._announce(self._status.accessibleName())
+        if self._end or not self._canvas.fresh() or self._fresh:
+            return
+        self._fresh = True
+        self._canvas.allow_input(self._granted and self._mode.isChecked())
+        self._refresh()
+        self._announce(self._status.accessibleName())
 
     def cursor(self, x: float, y: float):
         if self._end:

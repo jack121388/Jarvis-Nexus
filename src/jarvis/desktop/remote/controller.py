@@ -1,6 +1,7 @@
 """Attach desktop sharing to a live, authenticated desktop session."""
 from __future__ import annotations
 
+from collections import deque
 from contextlib import suppress
 import re
 from time import monotonic
@@ -18,7 +19,6 @@ from .viewer import Viewer, reason
 
 _PEERS = ("mac", "windows")
 _CAPTURE_INTERVAL = 1 / 30
-_FIRST_FRAME_TIMEOUT = 24.
 
 
 def _activated(widget):
@@ -39,7 +39,8 @@ class DesktopSharing(QObject):
         self._bar = self._engine = self._screen = None
         self._screen_links = []
         self._connected = self._painted = False
-        self._first_frame_deadline = None
+        self._visible = True
+        self._visibility_pending = deque()
         self._tick = QTimer(self)
         self._tick.setTimerType(Qt.TimerType.PreciseTimer)
         self._tick.setInterval(8)
@@ -269,6 +270,12 @@ class DesktopSharing(QObject):
             return
         try:
             kind = event["type"]
+            if kind == "visible":
+                if self._connected:
+                    self._set_visible(event["value"])
+                return
+            if self._visibility_pending or not self._visible:
+                return
             if kind == "release" and not self._painted:
                 # Focus changes while connecting cannot have sent any input.
                 return
@@ -293,6 +300,31 @@ class DesktopSharing(QObject):
             self._end("protocol")
         except (OSError, RuntimeError, MemoryError):
             self._end("failed")
+
+    def _set_visible(self, visible):
+        if type(visible) is not bool:
+            raise ValueError
+        if visible == self._visible:
+            return
+        viewer = self._viewer
+        viewer.pause_picture()
+        if viewer is not self._viewer or not self._connected or not self._live():
+            return
+        if len(self._visibility_pending) >= 32:
+            raise ValueError
+        self._visible = visible
+        self._visibility_pending.append(visible)
+        self._painted = False
+        self._engine.send(remote.message("visible", value=visible))
+
+    def _visibility_ack(self, event):
+        # A fast minimize/restore/minimize can leave several replies in
+        # flight. Consume them in order and only trust the final resume.
+        if (len(event) != 3 or not self._visibility_pending
+                or event.get("value") is not self._visibility_pending[0]):
+            raise ValueError
+        self._viewer.discard_through(event["seq"])
+        self._visibility_pending.popleft()
 
     def _local_end(self):
         if self.sender() in (self._bar, self._viewer):
@@ -410,8 +442,8 @@ class DesktopSharing(QObject):
         if packet.startswith(b"F"):
             if not self._connected or not self._viewer:
                 raise ValueError
-            self._viewer.picture(packet)
-            self._first_frame_deadline = None
+            if self._visible and not self._visibility_pending:
+                self._viewer.picture(packet)
             return
         event = remote.parse(packet)
         kind = event["type"]
@@ -422,14 +454,18 @@ class DesktopSharing(QObject):
                 self._stop_engine()
                 return
             self._connected = True
-            if self._viewer:
-                self._first_frame_deadline = monotonic() + _FIRST_FRAME_TIMEOUT
+            if self._viewer and self._viewer.isMinimized():
+                self._set_visible(False)
         elif not self._connected:
             raise ValueError
         elif self._viewer:
-            if kind != "cursor" or len(event) != 3:
+            if kind == "visible":
+                self._visibility_ack(event)
+            elif kind == "cursor" and len(event) == 3:
+                if self._visible and not self._visibility_pending:
+                    self._viewer.cursor(event["x"], event["y"])
+            else:
                 raise ValueError
-            self._viewer.cursor(event["x"], event["y"])
         elif self._host_ready():
             self._apply(event)
 
@@ -438,6 +474,10 @@ class DesktopSharing(QObject):
         if not engine or not self._live():
             return
         try:
+            if self._viewer:
+                self._viewer.check_picture()
+                if self._engine is not engine:
+                    return
             # Bound UI work, including rapid pointer changes. Treat an empty
             # queue as idle, never as an acknowledgement of an unseen frame.
             until = monotonic() + .005
@@ -451,9 +491,7 @@ class DesktopSharing(QObject):
                 if monotonic() >= until:
                     break
             now = monotonic()
-            if self._first_frame_deadline is not None and now >= self._first_frame_deadline:
-                self._end("timeout")
-            elif not self._viewer and now >= self._next_capture:
+            if not self._viewer and now >= self._next_capture:
                 if not self._host_ready():
                     return
                 if now - self._next_capture >= _CAPTURE_INTERVAL:
@@ -469,7 +507,9 @@ class DesktopSharing(QObject):
     def _stop_engine(self):
         self._tick.stop()
         self._connected = self._painted = False
-        self._first_frame_deadline = self._screen = None
+        self._visible = True
+        self._visibility_pending.clear()
+        self._screen = None
         engine, self._engine = self._engine, None
         if engine:
             engine.close()

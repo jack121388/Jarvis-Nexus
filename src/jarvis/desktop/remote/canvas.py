@@ -2,6 +2,7 @@
 
 import struct
 import sys
+from time import monotonic
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
@@ -37,6 +38,7 @@ _LOCAL = (Qt.MetaModifier if sys.platform == "darwin" else Qt.ControlModifier) |
 
 # A local frame from the native decoder. Never a network packet.
 _PICTURE = struct.Struct("!cIHH")
+_FRAME_LIFETIME = 2.5
 
 
 class Canvas(QWidget):
@@ -55,6 +57,7 @@ class Canvas(QWidget):
         self._image = QImage()
         self._pointer = None
         self._seq = self.displayed_seq = 0
+        self._received_until = self._painted_until = 0.
         self._control = False
         self._preedit = ""
         self._ime_point = None
@@ -83,14 +86,21 @@ class Canvas(QWidget):
                 raise MemoryError
         self._image.bits().cast("B")[:] = memoryview(packet)[_PICTURE.size:]
         self._seq = seq
+        self._received_until = monotonic() + _FRAME_LIFETIME
         self.update()
 
-    def clear(self):
+    def clear(self, *, through=0):
         self.allow_input(False)
         self._image = QImage()
         self._pointer = None
-        self._seq = self.displayed_seq = 0
+        # A discarded sequence advances the decoder, never the paint receipt.
+        self._seq = through
+        self.displayed_seq = 0
+        self._received_until = self._painted_until = 0.
         self.update()
+
+    def fresh(self):
+        return monotonic() < self._painted_until
 
     def _fit(self):
         if self._image.isNull() or self.width() < 1 or self.height() < 1:
@@ -150,16 +160,20 @@ class Canvas(QWidget):
                     self._draw_preedit(painter, rect)
                 painter.setPen(QPen(QColor(color("focus")), 2.))
                 painter.drawRect(QRectF(self.rect()).adjusted(1, 1, -1, -1))
-        # A minimized native window can still receive backing-store paints.
-        # Hold credits until the picture is shown on a restored window.
+        # Only painting a new picture renews input. Repaints of an old frame
+        # (including cursor movement and focus changes) grant no extra time.
         if self._seq > self.displayed_seq and self.isVisible() and not self.window().isMinimized():
             self.displayed_seq = self._seq
+            self._painted_until = self._received_until
             self.displayed.emit()
 
     def allow_input(self, enabled):
+        armed = self._control
         self._control = enabled and bool(self.displayed_seq)
         if not self._control:
-            self.release_input()
+            # A final key-up can cross the native stale-frame cutoff in the
+            # pipe. Always reset the peer when disarming a granted canvas.
+            self.release_input(force=armed)
             self.clearFocus()
         # Click focus is explicit below. A click in a letterbox margin must
         # never arm the keyboard or map to a desktop edge.
@@ -168,14 +182,14 @@ class Canvas(QWidget):
         self.update()
 
     def _available(self):
-        return (self._control and self.isEnabled() and self.isVisible() and self.isActiveWindow()
+        return (self._control and self.fresh() and self.isEnabled() and self.isVisible() and self.isActiveWindow()
                 and not self.window().isMinimized() and not QApplication.activePopupWidget()
                 and not QApplication.activeModalWidget())
 
     def _active(self):
         return self.hasFocus() and self._available()
 
-    def release_input(self):
+    def release_input(self, *, force=False):
         self._cancel_preedit()
         self._ime_point = None
         self._motion.stop()
@@ -183,7 +197,7 @@ class Canvas(QWidget):
         held = bool(self._buttons) or any(self._keys.values())
         self._buttons.clear()
         self._keys.clear()
-        if held:
+        if held or force:
             self.outgoing.emit({"type": "release"})
 
     def focusInEvent(self, event):
