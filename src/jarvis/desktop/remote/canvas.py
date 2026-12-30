@@ -57,7 +57,7 @@ class Canvas(QWidget):
         self._image = QImage()
         self._pointer = None
         self._seq = self.displayed_seq = 0
-        self._received_until = self._painted_until = 0.
+        self._received_until = self._displayed_until = self._painted_until = 0.
         self._control = False
         self._preedit = ""
         self._ime_point = None
@@ -96,11 +96,18 @@ class Canvas(QWidget):
         # A discarded sequence advances the decoder, never the paint receipt.
         self._seq = through
         self.displayed_seq = 0
-        self._received_until = self._painted_until = 0.
+        self._received_until = self._displayed_until = self._painted_until = 0.
         self.update()
 
     def fresh(self):
         return monotonic() < self._painted_until
+
+    def _accept_displayed(self):
+        # Keep the previous deadline until the queued paint ACK. A frame
+        # arriving just after expiry must not erase a gap between UI ticks.
+        continuous = self.fresh()
+        self._painted_until = self._displayed_until
+        return continuous
 
     def _fit(self):
         if self._image.isNull() or self.width() < 1 or self.height() < 1:
@@ -164,7 +171,7 @@ class Canvas(QWidget):
         # (including cursor movement and focus changes) grant no extra time.
         if self._seq > self.displayed_seq and self.isVisible() and not self.window().isMinimized():
             self.displayed_seq = self._seq
-            self._painted_until = self._received_until
+            self._displayed_until = self._received_until
             self.displayed.emit()
 
     def allow_input(self, enabled):
@@ -217,12 +224,16 @@ class Canvas(QWidget):
                 or kind == QEvent.EnabledChange and not self.isEnabled()
                 or kind == QEvent.UngrabMouse and self._buttons):
             self.release_input()
-        elif kind in (QEvent.ShortcutOverride, QEvent.KeyPress, QEvent.KeyRelease) and self._active():
-            # QWidget normally moves focus before keyPressEvent for Tab.
-            event.accept()
-            if kind != QEvent.ShortcutOverride:
-                self._key(event, kind == QEvent.KeyPress)
-            return True
+        elif kind in (QEvent.ShortcutOverride, QEvent.KeyPress, QEvent.KeyRelease):
+            if self._active():
+                # QWidget normally moves focus before keyPressEvent for Tab.
+                event.accept()
+                if kind != QEvent.ShortcutOverride:
+                    self._key(event, kind == QEvent.KeyPress)
+                return True
+            if kind == QEvent.KeyRelease and self._keys:
+                # Expiry, focus loss or a popup can precede the next UI tick.
+                self.release_input()
         return super().event(event)
 
     def _position(self, point, drag=False):

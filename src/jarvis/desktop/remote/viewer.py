@@ -478,8 +478,10 @@ class Viewer(QMainWindow):
         self._canvas.clear(through=seq)
 
     def check_picture(self):
-        if not self._fresh or self._canvas.fresh() or self._end:
-            return
+        if self._fresh and not self._end and not self._canvas.fresh():
+            self._expire_picture()
+
+    def _expire_picture(self):
         # Preserve the sequence and any pending paint. Only the native
         # visibility handshake can retire unseen frames without an ACK.
         self._fresh = False
@@ -499,6 +501,9 @@ class Viewer(QMainWindow):
 
     @Slot()
     def _displayed(self):
+        # Queue a reset ahead of the next ACK if the last frame expired
+        # between receiving this frame in the pump and painting it in Qt.
+        self.check_picture()
         # Acknowledgements are cumulative. A visibility cutoff only retires
         # stale frames and must never count as the first actual presentation.
         seq = self._canvas.displayed_seq
@@ -506,6 +511,11 @@ class Viewer(QMainWindow):
             return
         self._ack = self._credit = seq
         self.outgoing.emit(dict(type="ack", seq=seq))
+        if self._end or self.isMinimized() or seq != self._canvas.displayed_seq:
+            return
+        # A synchronous ACK handler can itself cross the old deadline.
+        if not self._canvas._accept_displayed() and self._fresh:
+            self._expire_picture()
         if self._end or not self._canvas.fresh() or self._fresh:
             return
         self._fresh = True
