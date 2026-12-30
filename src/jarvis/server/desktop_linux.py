@@ -14,14 +14,14 @@ import tempfile
 import threading
 import time
 
-from jarvis import remote
-from jarvis.video import available
+from jarvis import crossdesk, remote
 
 
 _PYTHON = "/usr/bin/python3"
 # A missing file manager must not prevent access to a working terminal.
 _TOOLS = (_PYTHON, "/usr/bin/Xvfb", "/usr/bin/openbox", "/usr/bin/xterm", "/usr/bin/dbus-daemon")
-_RESULTS = ("ended", "failed", "unready", "network", "protocol", "timeout", "denied", "disabled")
+_RESULTS = ("ended", "failed", "unready", "network", "protocol", "timeout", "denied", "disabled",
+            "missing", "unsupported", "unavailable", "permission", "screen", "locked")
 _SLOT = threading.Lock()
 
 
@@ -55,8 +55,11 @@ def _dependencies(_interval):
         return False
     try:
         check = subprocess.run(
-            [_PYTHON, "-IB", "-c", "import tkinter, Xlib.display, Xlib.ext.xtest; "
-             "from PIL import Image, ImageChops, features; assert features.check_codec('jpg')"],
+            [_PYTHON, "-IB", "-c",
+             "import ctypes, tkinter\n"
+             "from Xlib import X, Xatom, display, error, protocol\n"
+             "for lib in ('libgio-2.0.so.0', 'libssl.so.3', 'libXtst.so.6', 'libXext.so.6'):\n"
+             "    ctypes.CDLL(lib)"],
             env={"LANG": "C.UTF-8"}, cwd="/", timeout=3, stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return check.returncode == 0
@@ -67,14 +70,10 @@ def _dependencies(_interval):
 def status() -> str:
     if _grant() is None:
         return "disabled"
-    return "ready" if _dependencies(int(time.monotonic() // 10)) else "missing"
+    return "ready" if crossdesk.available() and _dependencies(int(time.monotonic() // 10)) else "missing"
 
 
-def video_available() -> bool:
-    return available()
-
-
-def _run(sock, control, stop, grant, folder, video):
+def _run(sock, control, stop, grant, folder, direct):
     import pwd
 
     user = pwd.getpwuid(os.geteuid())
@@ -88,14 +87,19 @@ def _run(sock, control, stop, grant, folder, video):
                XDG_DATA_HOME=user.pw_dir + "/.local/share", TMPDIR=folder,
                XAUTHORITY=folder + "/Xauthority", GDK_BACKEND="x11", QT_QPA_PLATFORM="xcb",
                DBUS_SESSION_BUS_ADDRESS="unix:path=" + folder + "/bus")
+    # Keep peer identities out of argv, the environment and all desktop apps.
+    direct = remote.validate_direct(direct, local=sock.getsockname()[0], remote=sock.getpeername()[0])
+    startup = remote.message("start", control=control, grant=grant, direct=direct) + b"\n"
     fd = sock.fileno()
     process = subprocess.Popen(
-        [_PYTHON, "-BEs", "-m", "jarvis.server.desktop_x11", str(fd),
-         "1" if control else "0", "1" if video else "0"],
+        [_PYTHON, "-BEs", "-m", "jarvis.server.desktop_x11", str(fd)],
         cwd=Path(__file__).resolve().parents[2], env=env, pass_fds=(fd,), start_new_session=True,
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, umask=0o077)
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0, umask=0o077)
     try:
-        # stdin is a parent-liveness pipe. stdout carries only watchdog ticks.
+        # After one bounded record, stdin is a parent-liveness pipe. stdout
+        # carries only watchdog ticks.
+        if process.stdin.write(startup) != len(startup):
+            raise OSError
         # Keep the leader unreaped until its private process group is gone.
         pipe = process.stdout.fileno()
         os.set_blocking(pipe, False)
@@ -132,7 +136,7 @@ def _run(sock, control, stop, grant, folder, video):
     return _RESULTS[code] if 0 <= code < len(_RESULTS) else "failed"
 
 
-def serve(sock: socket.socket, control: bool, stop: threading.Event, video: bool = False) -> None:
+def serve(sock: socket.socket, control: bool, stop: threading.Event, *, direct: dict) -> None:
     """Called only after viewer authentication, consent and the ready packet."""
     code = "busy"
     if _SLOT.acquire(blocking=False):
@@ -141,7 +145,7 @@ def serve(sock: socket.socket, control: bool, stop: threading.Event, video: bool
             code = "disabled" if grant is None else status()
             if code == "ready" and not stop.is_set() and grant == _grant():
                 with tempfile.TemporaryDirectory(prefix="jarvis-desktop-", dir="/tmp") as folder:
-                    code = _run(sock, control is True, stop, grant, folder, video is True)
+                    code = _run(sock, control is True, stop, grant, folder, direct)
             elif code == "ready":
                 code = "ended"
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
