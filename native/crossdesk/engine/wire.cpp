@@ -159,6 +159,11 @@ class SessionWire final : public Wire {
 public:
     std::vector<Payload> encode(const Json &event) override try {
         const auto kind = event.at("type").get<std::string>();
+        if (kind == "pulse") {
+            check(event.size() == 2);
+            integer(event.at("seq"), 1, 0x7fffffff);
+            return {{cd::kControlStream, event.dump()}};
+        }
         if (kind == "painted") {
             check(!sent_paint_ && event.size() == 1);
             sent_paint_ = true;
@@ -232,6 +237,11 @@ public:
             if (value.is_number_float()) coordinate(value);
             return true;
         });
+        if (envelope.at("type") == "pulse") {
+            check(envelope.size() == 2 && envelope.dump() == bytes);
+            integer(envelope.at("seq"), 1, 0x7fffffff);
+            return {envelope};
+        }
         if (envelope.at("type") == "deskhub_preview") {
             const auto request = cd::PreviewSubscription::Parse(envelope);
             // Only pause and interactive resume are part of this channel.

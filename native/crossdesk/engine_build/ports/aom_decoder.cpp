@@ -11,6 +11,7 @@
 #include <libyuv.h>
 
 #include "native_video_frame.h"
+#include "frame_epoch.h"
 #include "sdr_color.h"
 
 namespace minirtc {
@@ -36,7 +37,15 @@ int AomAv1Decoder::Decode(
     std::function<void(const DecodedFrame*)> on_frame) {
   if (!initialized_ || !input || !input->Buffer() || !input->Size() || !on_frame)
     return -1;
-  if (aom_codec_decode(&codec_, input->Buffer(), input->Size(), nullptr) != AOM_CODEC_OK)
+  // Never infer the epoch from the arrival time or the latest control event.
+  // A delayed old picture must not overwrite the newer AV1 reference chain.
+  uint32_t epoch = 0;
+  if (!frame_epoch::Read(input->Buffer(), input->Size(), epoch)) return -1;
+  if (epoch < decoded_epoch_) return 0;
+  const bool changed = epoch != decoded_epoch_;
+  if (changed && !input->IsKeyFrame()) return -1;
+  if (aom_codec_decode(&codec_, input->Buffer(), input->Size() - frame_epoch::kSize,
+                       nullptr) != AOM_CODEC_OK)
     return -1;
 
   // Native MiniRTC's realtime encoder submits one visible picture per RTP
@@ -44,6 +53,11 @@ int AomAv1Decoder::Decode(
   aom_codec_iter_t iter = nullptr;
   const auto* image = aom_codec_get_frame(&codec_, &iter);
   if (!image || aom_codec_get_frame(&codec_, &iter)) return -1;
+  if (changed) {
+    int flags = 0;
+    if (aom_codec_control(&codec_, AOMD_GET_FRAME_FLAGS, &flags) != AOM_CODEC_OK ||
+        !(flags & AOM_FRAME_IS_KEY)) return -1;
+  }
   int corrupted = 0;
   if (aom_codec_control(&codec_, AOMD_GET_FRAME_CORRUPTED, &corrupted) != AOM_CODEC_OK ||
       corrupted || image->fmt != AOM_IMG_FMT_I420 || image->bit_depth != 8 ||
@@ -77,6 +91,7 @@ int AomAv1Decoder::Decode(
   SdrColor{image->range == AOM_CR_FULL_RANGE, image->mc == AOM_CICP_MC_BT_709}
       .Normalize(y, width, height);
 
+  decoded_epoch_ = frame_.epoch = epoch;
   frame_.SetWidth(input->Width());
   frame_.SetHeight(input->Height());
   frame_.SetDecodedWidth(image->d_w);

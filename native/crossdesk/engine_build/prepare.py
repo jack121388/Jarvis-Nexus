@@ -114,15 +114,49 @@ def native_connection(text):
                 "  video_payload_types_ = {rtp::AV1};\n  preferred_video_pt_ = rtp::AV1;")
 
 
+def video_types(text):
+    text = span(text, "#if defined(_MSC_VER)", "#ifdef __cplusplus", "#define MINIRTC_API\n\n")
+    return replace(text, "} MiniRtcVideoFrame;", "  uint32_t epoch;\n} MiniRtcVideoFrame;")
+
+
+def raw_header(text):
+    text = replace(text, "  RawFrame() = default;", "  uint32_t epoch = 0;\n  RawFrame() = default;")
+    return replace(text, "    result.SetCapturedTimestamp(CapturedTimestamp());",
+                   "    result.epoch = epoch;\n    result.SetCapturedTimestamp(CapturedTimestamp());")
+
+
+def video_transport(text):
+    # The queue replaces raw pictures, may downscale, and can replay a still
+    # picture. Keep the original tag on the picture through all three paths.
+    text = replace(text, "    raw_frame.SetCapturedTimestamp(",
+                   "    raw_frame.epoch = video_frame->epoch;\n    raw_frame.SetCapturedTimestamp(")
+    text = replace(text, "        scaled_frame.SetCapturedTimestamp(frame.CapturedTimestamp());",
+                   "        scaled_frame.epoch = frame.epoch;\n"
+                   "        scaled_frame.SetCapturedTimestamp(frame.CapturedTimestamp());")
+    return replace(text, "          minirtc_video_frame.captured_timestamp = decoded_frame->CapturedTimestamp();",
+                   "          minirtc_video_frame.epoch = decoded_frame->epoch;\n"
+                   "          minirtc_video_frame.captured_timestamp = decoded_frame->CapturedTimestamp();")
+
+
 def encoder_header(text):
     text = span(text, "    // libaom accepts", "  }\n\n  int Encode",
                 "    return {MINIRTC_MAX_WIDTH, MINIRTC_MAX_HEIGHT};\n")
-    return span(text, "  uint8_t* encoded_frame_ =", "  std::atomic<bool> force_i_frame_")
+    return span(text, "  uint8_t* encoded_frame_ =", "  std::atomic<bool> force_i_frame_",
+                "  uint32_t encoded_epoch_ = 0;\n")
 
 
 def encoder_impl(text):
-    # An EncodedFrame already takes an owning copy. Never assume a compressed
-    # packet will fit in an allocation sized for the uncompressed NV12 input.
+    # The first *encoded* picture after resume must be independent, even if
+    # the input queue coalesced several captures or dropped the initial one.
+    text = '#include "frame_epoch.h"\n#include <climits>\n' + text
+    text = replace(text, "  if (raw_frame.IsDetailRepeat() &&", """\
+  const bool new_epoch = raw_frame.epoch != encoded_epoch_;
+  if (raw_frame.epoch < encoded_epoch_ || (new_epoch && raw_frame.IsDetailRepeat()))
+    return 0;
+  if (raw_frame.IsDetailRepeat() &&""")
+    text = replace(text, "  if (0 == seq_++ % key_frame_interval_ || force_key_frame) {",
+                   "  if (0 == seq_++ % key_frame_interval_ || force_key_frame || new_epoch) {")
+    # Allocate a single owning buffer for the picture and its epoch OBU.
     text = replace(text, "  delete[] encoded_frame_;\n  encoded_frame_ = nullptr;\n\n")
     text = span(text, "  if (!encoded_frame_) {", "  if (!frame_for_encode_ || raw_frame.Width()", """\
   size_t source_bytes = 0;
@@ -150,10 +184,20 @@ def encoder_impl(text):
   aom_codec_iter_t iter = nullptr;""")
     text = replace(text, "      memcpy(encoded_frame_, pkt->data.frame.buf, pkt->data.frame.sz);\n"
                          "      encoded_frame_size_ = pkt->data.frame.sz;",
-                   "      if (!pkt->data.frame.buf || pkt->data.frame.sz > UINT32_MAX) return -1;\n"
+                   "      if (!pkt->data.frame.buf || pkt->data.frame.sz > INT_MAX - frame_epoch::kSize ||\n"
+                   "          pkt->data.frame.pts != timestamp_ ||\n"
+                   "          (new_epoch && !(pkt->data.frame.flags & AOM_FRAME_IS_KEY))) return -1;\n"
                    "      const auto* data = static_cast<const uint8_t*>(pkt->data.frame.buf);")
-    text = replace(text, "EncodedFrame encoded_frame(encoded_frame_, encoded_frame_size_,",
-                   "EncodedFrame encoded_frame(data, pkt->data.frame.sz,")
+    text = span(text, "        EncodedFrame encoded_frame(encoded_frame_,", "        encoded_frame.SetFrameType(", """\
+        EncodedFrame encoded_frame(pkt->data.frame.sz + frame_epoch::kSize,
+                                   raw_frame.Width(), raw_frame.Height());
+        auto* dest = encoded_frame.MutableBuffer();
+        if (!dest) return -1;
+        std::memcpy(dest, data, pkt->data.frame.sz);
+        frame_epoch::Write(dest + pkt->data.frame.sz, raw_frame.epoch);
+""")
+    text = replace(text, "        on_encoded_image(encoded_frame);",
+                   "        if (on_encoded_image(encoded_frame) >= 0) encoded_epoch_ = raw_frame.epoch;")
     return replace(text, "fwrite(encoded_frame_, 1, encoded_frame_size_, file_av1_);",
                    "fwrite(data, 1, pkt->data.frame.sz, file_av1_);")
 
@@ -162,13 +206,17 @@ def decoder_header(text):
     return span(text, "  DecodedFrame* decoded_frame_", "};\n}  // namespace minirtc", """\
   aom_codec_ctx_t codec_{};
   bool initialized_ = false;
+  uint32_t decoded_epoch_ = 0;
   DecodedFrame frame_;
 """)
 
 
 PATCHES = {
-    "api/minirtc_types.h": lambda text: span(
-        text, "#if defined(_MSC_VER)", "#ifdef __cplusplus", "#define MINIRTC_API\n\n"),
+    "api/minirtc_types.h": video_types,
+    "frame/raw_frame.h": raw_header,
+    "frame/decoded_frame.h": lambda text: replace(
+        text, "  DecodedFrame() = default;", "  uint32_t epoch = 0;\n  DecodedFrame() = default;"),
+    "transport/ice_transport_controller.cpp": video_transport,
     "api/minirtc.h": public_api,
     "api/signaling.h": signaling_header,
     "rtc/minirtc_inner.cpp": inner_api,

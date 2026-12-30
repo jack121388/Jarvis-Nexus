@@ -172,7 +172,7 @@ struct Callbacks {
                 !valid_picture(f->width, f->height, f->size)) return c.fail("video");
             const auto* pixels = reinterpret_cast<const std::uint8_t*>(f->data);
             c.hooks.picture({static_cast<int>(f->width), static_cast<int>(f->height),
-                             std::vector<std::uint8_t>(pixels, pixels + f->size)});
+                             std::vector<std::uint8_t>(pixels, pixels + f->size), f->epoch});
         });
     }
 
@@ -338,6 +338,7 @@ public:
         frame.size = image.bytes.size();
         frame.width = image.width;
         frame.height = image.height;
+        frame.epoch = image.epoch;
         const auto now = MiniRtcGetSystemTimeMicros(peer_);
         if (now > 0) frame.captured_timestamp = now;
         return MiniRtcSendVideoFrameToPeer(peer_, &frame, kDisplay.c_str(),

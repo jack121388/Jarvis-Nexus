@@ -19,6 +19,7 @@ struct Picture {
     int width = 0;
     int height = 0;
     std::vector<std::uint8_t> bytes; // contiguous 8-bit NV12, even dimensions
+    std::uint32_t epoch = 0; // original capture generation, carried through decoding
 };
 struct Point { double x = 0, y = 0; }; // normalized [0, 1], upper left
 // A single local display for a foreground sharing session. Capture and

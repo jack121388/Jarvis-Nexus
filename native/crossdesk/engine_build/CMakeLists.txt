@@ -83,7 +83,7 @@ target_compile_features(minirtc PUBLIC cxx_std_17)
 set_target_properties(minirtc PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON
                       POSITION_INDEPENDENT_CODE ON)
 target_include_directories(minirtc PUBLIC "${rtc_source}/api" "${MINIRTC_VIDEO_ROOT}/libyuv/include"
-                                   PRIVATE "${MINIRTC_VIDEO_ROOT}/aom")
+                                   PRIVATE "${MINIRTC_VIDEO_ROOT}/aom" "${CMAKE_CURRENT_LIST_DIR}/ports")
 foreach(dir IN ITEMS common log frame fec statistics ringbuffer thread ice srtp ws
                      pc rtc rtp/rtp_packet rtp/rtp_packetizer rtcp rtcp/rtcp_packet
                      rtcp/rtcp_sender rtcp/rtp_feedback qos transport transport/channel

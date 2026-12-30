@@ -2,7 +2,9 @@
 
 Jarvis starts one native process for each approved remote desktop session. It uses [CrossDesk's direct mode](https://github.com/kunkundi/crossdesk/tree/1c43b24c94ebd95339ab70a307167004d7efbe14) and [MiniRTC](https://github.com/kunkundi/minirtc/tree/1bd859b1b92b029b4793e07f1be7a4e4f772ea0e). The Jarvis server authenticates both participants, pins the addresses observed on their Tailscale sockets, exchanges ICE candidates and session descriptions, and monitors the grant. The native peers connect over UDP on those addresses. They carry AV1 video and ordered CrossDesk control actions over the encrypted session. Tailscale chooses the underlying route.
 
-The viewer acknowledges a frame after displaying it. Until then the host will not accept control. The local application must continue to authorize capture and each input event. Closing the pipes ends the peer. Linux uses a dedicated Xvfb display owned by the Jarvis session.
+Use matching Jarvis builds on each device. The `crossdesk/2` protocol adds a capture generation to AV1 temporal units, using a padding OBU inside the protected payload. Minimizing pauses capture. Restoring the viewer requires a new keyframe from the resumed generation and a successful paint before control returns. The host checks that acknowledgments on the ordered input stream are recent using its own monotonic clock.
+
+The local application continues to authorize capture and each input event. A dedicated pipe revokes the peer even if commands remain queued. Linux uses a dedicated Xvfb display owned by the Jarvis session.
 
 See [NOTICE.txt](NOTICE.txt) for source revisions, modifications and license terms. The standalone engine is licensed under GPL-3.0-only. Obtain the files from the same commit as the installer.
 

@@ -3,6 +3,7 @@
 #include "inbox.h"
 #include "lease.h"
 #include <libyuv/convert_argb.h>
+#include <algorithm>
 #include <limits>
 #include <thread>
 #ifdef __APPLE__
@@ -75,7 +76,10 @@ class Session {
     bool visible_ = true;
     std::deque<bool> subscriptions_;
     std::size_t retired_ = 0;
-    std::uint32_t sent_ = 0, ack_ = 0;
+    std::uint32_t sent_ = 0, ack_ = 0, epoch_ = 0;
+    std::uint32_t pulse_ = 0;
+    std::deque<std::pair<std::uint32_t, Clock::time_point>> outstanding_;
+    Clock::time_point next_pulse_{}, input_until_{};
     std::string quality_ = "auto";
     std::deque<std::pair<Json, Clock::time_point>> pending_;
     std::vector<std::uint8_t> pixels_;
@@ -84,6 +88,32 @@ class Session {
     Clock::time_point next_subscription_{}, last_paint_{};
 
     bool streaming() const { return visible_ && subscriptions_.empty(); }
+
+    // A viewer must echo each host pulse on the same ordered stream as
+    // input. A delayed action cannot ride on a later echo. The host uses
+    // its own send time (no clock synchronization) and a bounded queue.
+    void heartbeat(Clock::time_point now) {
+        if (!connected_ || options_.viewer || !options_.control) return;
+        require(outstanding_.empty() || now < outstanding_.front().second, "timeout");
+        if (now < next_pulse_) return;
+        require(pulse_ < 0x7fffffff && outstanding_.size() < 10, "timeout");
+        outstanding_.emplace_back(++pulse_, now + 2500ms);
+        next_pulse_ = now + 400ms;
+        send({{"type", "pulse"}, {"seq", pulse_}});
+    }
+
+    void pulse(const Json &j) {
+        require(options_.control);
+        if (options_.viewer) {
+            require(j.at("seq") == ++pulse_);
+            send(j);
+        } else {
+            require(!outstanding_.empty() && j.at("seq") == outstanding_.front().first);
+            input_until_ = outstanding_.front().second;
+            outstanding_.pop_front();
+            require(Clock::now() < input_until_, "timeout");
+        }
+    }
 
     void subscribe(const Json &j) {
         const bool show = j.at("value").get<bool>();
@@ -99,6 +129,10 @@ class Session {
     void subscription(const Json &j) {
         const bool show = j.at("value").get<bool>();
         const auto now = Clock::now();
+        if (show) {
+            require(epoch_ < std::numeric_limits<std::uint32_t>::max());
+            ++epoch_;
+        }
         if (options_.viewer) {
             require(!subscriptions_.empty() && subscriptions_.front() == show);
             subscriptions_.pop_front();
@@ -172,7 +206,13 @@ class Session {
                 // A release during a minimize race is already covered by
                 // the ordered pause message and destruction of the desktop.
                 if (!painted_ || !streaming()) return;
-                if (kind != "release" && Clock::now() - last_paint_ > 2500ms) return;
+                if (kind != "release" && Clock::now() - last_paint_ > 2500ms) {
+                    // Never replay an outdated position. A physical up must
+                    // still cancel the corresponding drag or held modifier.
+                    if ((kind == "key" || kind == "button") && j.at("down") == false)
+                        send({{"type", "release"}});
+                    return;
+                }
                 send(j);
             }
         } else if (kind == "capture") {
@@ -195,7 +235,9 @@ class Session {
 
     void action(const Json &j, Clock::time_point received) {
         const auto kind = j.at("type").get<std::string>();
-        if (kind == "visible") {
+        if (kind == "pulse") {
+            pulse(j);
+        } else if (kind == "visible") {
             subscription(j);
         } else if (options_.viewer) {
             require(kind == "cursor");
@@ -212,7 +254,10 @@ class Session {
             // protected before echoing this exact action on the private pipe.
             require(visible_ && painted_ && options_.control && input(kind), "denied");
             require(pending_.size() < 192 && Clock::now() < received + 2s, "timeout");
-            pending_.emplace_back(j, received + 2s);
+            const auto expires = kind == "release" ? received + 2s
+                                                    : std::min(input_until_, received + 2s);
+            require(Clock::now() < expires, "timeout");
+            pending_.emplace_back(j, expires);
             pipes_.event(j);
         }
     }
@@ -243,7 +288,9 @@ class Session {
 
     void render() {
         auto image = inbox_.picture();
-        if (image.bytes.empty()) return;
+        // Video and ordered control are independent. A pre-pause decoder
+        // callback can arrive after the resume reply, even after a cache flush.
+        if (image.bytes.empty() || image.epoch != epoch_) return;
         int w = image.width, h = image.height;
         require(w >= 64 && h >= 64 && w <= 2560 && h <= 1600 && !((w|h)&1) &&
                 image.bytes.size() == std::size_t(w) * h * 3 / 2);
@@ -262,6 +309,7 @@ class Session {
         auto image = desktop_->grab(sharp ? 1920 : smooth ? 960 : 1280,
                                     sharp ? 1200 : smooth ? 600 : 800);
         if (image.bytes.empty()) return;
+        image.epoch = epoch_;
         lease_.check();
         require(peer_->video(image), "video_send");
         const auto pos = desktop_->cursor();
@@ -299,7 +347,9 @@ public:
             if (!connected_ || (streaming() && (options_.viewer || !painted_)))
                 require(now < deadline_, "timeout");
             require(pending_.empty() || now < pending_.front().second, "timeout");
-            const bool can_paint = connected_ && options_.viewer && streaming() && sent_ - ack_ < 2;
+            heartbeat(now);
+            const bool can_paint = connected_ && options_.viewer && streaming() &&
+                                   (!options_.control || pulse_) && sent_ - ack_ < 2;
             if (can_paint) {
                 render();
                 if (now >= refresh_) {
