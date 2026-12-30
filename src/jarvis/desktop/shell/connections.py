@@ -254,10 +254,10 @@ class Devices(_Connections):
             self.permissions.note.setText(guidance)
             self.permissions.control.setAccessibleDescription(guidance)
         note = tr("连接时会共享主屏幕，可随时停止共享。")
-        if need == "permission":
+        if need == "permission" and sys.platform == "win32":
+            note = tr("请以普通用户身份运行 Jarvis 才能共享屏幕。")
+        elif need == "permission":
             note += "\n" + tr("仅查看")
-            if sys.platform == "win32":
-                note += " · " + tr("请以普通用户身份运行 Jarvis 以允许键鼠控制。")
         elif need and not show_settings:
             note += "\n" + reason(need)
         failed = self._save_failed or remote.revocation_pending

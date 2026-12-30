@@ -114,6 +114,19 @@ class SharingBar(QWidget):
         return (self._area == area and area.contains(self.frameGeometry())
                 and self.rect().contains(self._notice.geometry()) and self.rect().contains(self._stop.geometry()))
 
+    def covers(self, x: float, y: float) -> bool:
+        """Keep remote clicks and wheel events off the local sharing controls."""
+        screen = QApplication.primaryScreen()
+        if screen is None or not self.available() or not (0 <= x <= 1 and 0 <= y <= 1):
+            return True
+        bounds = screen.geometry()
+        if bounds.isEmpty():
+            return True
+        px = bounds.left() + round(x * (bounds.width() - 1))
+        py = bounds.top() + round(y * (bounds.height() - 1))
+        # Include a rounding edge between Qt logical and native display pixels.
+        return self.frameGeometry().adjusted(-1, -1, 1, 1).contains(px, py)
+
     def event(self, event):
         if event.type() == QEvent.WindowBlocked and self.isVisible():
             self.blocked.emit()

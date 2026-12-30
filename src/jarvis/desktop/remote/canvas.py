@@ -1,12 +1,13 @@
 """The remote screen, its bounded RGB backing store and focused input."""
 
+import struct
 import sys
 
-from PySide6.QtCore import QByteArray, QBuffer, QEvent, QIODevice, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPen
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
-from jarvis.remote import coordinate, unframe, validate_input
+from jarvis.remote import MAX_HEIGHT, MAX_WIDTH, coordinate, validate_input
 
 from ..design import color
 
@@ -34,24 +35,8 @@ _SHORTCUTS = ((Qt.ControlModifier, _K.Key_Control), (Qt.MetaModifier, _K.Key_Met
 _LOCAL = (Qt.MetaModifier if sys.platform == "darwin" else Qt.ControlModifier) | Qt.AltModifier
 
 
-def _jpeg(data, width, height):
-    # Each legacy full frame or tile is a complete JPEG. Never probe for
-    # another image codec or allocate pixels from an unchecked JPEG header.
-    buffer = QBuffer()
-    buffer.setData(QByteArray(data))
-    if not buffer.open(QIODevice.ReadOnly):
-        raise ValueError
-    reader = QImageReader(buffer, b"jpeg")
-    reader.setAutoDetectImageFormat(False)
-    reader.setAutoTransform(False)
-    expected = QSize(width, height)
-    if not reader.canRead() or reader.size() != expected:
-        raise ValueError
-    image = reader.read()
-    if image.isNull() or image.size() != expected:
-        raise ValueError
-    image.setDevicePixelRatio(1.)
-    return image
+# A local frame from the native decoder. Never a network packet.
+_PICTURE = struct.Struct("!cIHH")
 
 
 class Canvas(QWidget):
@@ -82,43 +67,23 @@ class Canvas(QWidget):
         self._motion.timeout.connect(self._send_move)
         self._move = None
 
-    def video(self, seq, image):
-        # The decoder hands over an owned RGB32 image on the GUI thread.
-        if seq != self._seq + 1 or image.isNull():
+    def apply(self, packet, ack):
+        if not isinstance(packet, bytes) or len(packet) < _PICTURE.size:
             raise ValueError
-        self._image = image
+        tag, seq, width, height = _PICTURE.unpack_from(packet)
+        if (tag != b"F" or seq != self._seq + 1 or seq > ack + 2
+                or not 64 <= width <= MAX_WIDTH or not 64 <= height <= MAX_HEIGHT or (width | height) & 1
+                or len(packet) != _PICTURE.size + width * height * 4):
+            raise ValueError
+        # Both supported desktop platforms are little-endian. Copy straight
+        # into Qt's owned backing store before the engine releases the packet.
+        if self._image.width() != width or self._image.height() != height:
+            self._image = QImage(width, height, QImage.Format_RGB32)
+            if self._image.isNull():
+                raise MemoryError
+        self._image.bits().cast("B")[:] = memoryview(packet)[_PICTURE.size:]
         self._seq = seq
         self.update()
-
-    def apply(self, packet, *, after_video=None):
-        # unframe enforces the byte, canvas and tile bounds before decoding.
-        seq, cw, ch, x, y, w, h, jpeg = unframe(packet)
-        full = (x, y, w, h) == (0, 0, cw, ch)
-        if after_video is not None:
-            # A switch can overtake pending video decodes. Never patch an
-            # older video frame, even when its dimensions happen to match.
-            if not full or seq != after_video + 1:
-                raise ValueError
-        elif seq != self._seq + 1:
-            raise ValueError
-        if not full and self._image.size() != QSize(cw, ch):
-            raise ValueError
-        image = _jpeg(jpeg, w, h)
-        if full:
-            self._image = image.convertToFormat(QImage.Format_RGB32)
-            if self._image.isNull():
-                raise ValueError
-            self.update()
-        else:
-            with QPainter(self._image) as painter:
-                painter.drawImage(x, y, image)
-            rect = self._fit()
-            sx, sy = rect.width() / cw, rect.height() / ch
-            # Include the filter footprint on both sides of a changed tile.
-            dirty = QRectF(rect.x() + (x - 1) * sx, rect.y() + (y - 1) * sy,
-                           (w + 2) * sx, (h + 2) * sy)
-            self.update(dirty.toAlignedRect())
-        self._seq = seq
 
     def clear(self):
         self.allow_input(False)
@@ -185,7 +150,9 @@ class Canvas(QWidget):
                     self._draw_preedit(painter, rect)
                 painter.setPen(QPen(QColor(color("focus")), 2.))
                 painter.drawRect(QRectF(self.rect()).adjusted(1, 1, -1, -1))
-        if self._seq > self.displayed_seq:
+        # A minimized native window can still receive backing-store paints.
+        # Hold credits until the picture is shown on a restored window.
+        if self._seq > self.displayed_seq and self.isVisible() and not self.window().isMinimized():
             self.displayed_seq = self._seq
             self.displayed.emit()
 

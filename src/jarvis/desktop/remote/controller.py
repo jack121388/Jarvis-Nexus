@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from contextlib import suppress
 import re
+from time import monotonic
 
-from PySide6.QtCore import QObject, QTimer
+from PySide6.QtCore import QObject, Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
-from ... import remote
+from ... import crossdesk, remote
 from ..shell.devices import device_status
-from .capture import Capture
 from . import access
 from .sharing import SharingBar, platform
 from .stream import Stream
@@ -17,6 +17,8 @@ from .viewer import Viewer, reason
 
 
 _PEERS = ("mac", "windows")
+_CAPTURE_INTERVAL = 1 / 30
+_FIRST_FRAME_TIMEOUT = 24.
 
 
 def _activated(widget):
@@ -34,7 +36,14 @@ class DesktopSharing(QObject):
         self._binding = self._listening = None
         self._stream = self._viewer = self._previous = None
         self._opening_offer = None
-        self._bar = self._capture = self._controls = None
+        self._bar = self._engine = self._screen = None
+        self._screen_links = []
+        self._connected = self._painted = False
+        self._first_frame_deadline = None
+        self._tick = QTimer(self)
+        self._tick.setTimerType(Qt.TimerType.PreciseTimer)
+        self._tick.setInterval(8)
+        self._tick.timeout.connect(self._pump)
         self._enabled = self._server_ready = False
         self._local_grant = None
         self._revocation_pending = False
@@ -164,6 +173,8 @@ class DesktopSharing(QObject):
             if (not self.sharing_enabled or not access.enabled(self.s.api.base, self._binding[-1])):
                 self._enabled = False
                 self._decline(req, "declined")
+            elif not crossdesk.available():
+                self._decline(req, "unsupported")
             elif (self._stream or self._opening_offer or QApplication.activeModalWidget()
                   or not QApplication.primaryScreen()):
                 self._decline(req, "unready")
@@ -186,7 +197,7 @@ class DesktopSharing(QObject):
             body = {"action": "decline", "id": offer["id"]}
             if self._binding[-1]:
                 body["reason"] = reason_code if reason_code in (
-                    "locked", "screen", "permission", "unready", "declined") else "declined"
+                    "locked", "screen", "permission", "unready", "declined", "unsupported") else "declined"
             self.s.api.post("desktop", body, None, lambda _: None)
 
     def _receive_call(self, offer):
@@ -226,6 +237,9 @@ class DesktopSharing(QObject):
         if not self._valid() or not self.s.online:
             self.window.notify(reason("unavailable"))
             return
+        if not crossdesk.available():
+            self.window.notify(reason("unsupported"))
+            return
         if self._previous:
             previous, self._previous = self._previous, None
             previous.destroyed.disconnect(self._forget)
@@ -251,11 +265,34 @@ class DesktopSharing(QObject):
             self._end(code)
 
     def _outgoing(self, event):
-        if not self._stream or self.sender() is not self._viewer or not self._valid():
+        if not self._viewer or self.sender() is not self._viewer or not self._live():
             return
-        body = dict(event)
-        kind = body.pop("type")
-        self._stream.send(remote.message(kind, **body))
+        try:
+            kind = event["type"]
+            if kind == "release" and not self._painted:
+                # Focus changes while connecting cannot have sent any input.
+                return
+            if not self._engine or not self._connected:
+                raise ValueError
+            if kind == "ack":
+                # Only Canvas.paintEvent can cause this transition.
+                self._painted = True
+            elif not self._painted:
+                raise ValueError
+            elif kind == "quality":
+                if len(event) != 2 or event.get("value") not in ("auto", "sharp", "smooth"):
+                    raise ValueError
+            elif not self._approved:
+                raise ValueError
+            else:
+                remote.validate_input(event)
+            body = dict(event)
+            body.pop("type")
+            self._engine.send(remote.message(kind, **body))
+        except (ValueError, TypeError, KeyError, OverflowError):
+            self._end("protocol")
+        except (OSError, RuntimeError, MemoryError):
+            self._end("failed")
 
     def _local_end(self):
         if self.sender() in (self._bar, self._viewer):
@@ -265,87 +302,185 @@ class DesktopSharing(QObject):
         if self.sender() is self._bar:
             self._end("unready")
 
-    def _incoming(self, packet):
-        if self.sender() is not self._stream:
-            return
+    def _live(self):
+        # TCP carries signalling and revocation throughout the direct session.
+        # Stop using the native peer even if Qt hasn't delivered finished yet.
+        if not self._stream or not self._stream.active:
+            self._stop_engine()
+            return False
         if not self._valid():
             self._end("updated")
+            return False
+        return True
+
+    def _incoming(self, packet):
+        if self.sender() is not self._stream or not self._live():
             return
         try:
-            if packet.startswith((b"F", b"V")) and self._viewer:
-                self._viewer.picture(packet)
+            if packet.startswith(b"S") and self._engine:
+                self._engine.send(packet)
                 return
             event = remote.parse(packet)
-            kind = event["type"]
-            if kind == "ready":
-                if event["control"] and not self._approved:
-                    raise ValueError
-                self._opening_offer = None
-                video = event.get("video") == "av1"
-                if self._viewer:
-                    self._server_ready = self._peer == "server"
-                    self._viewer.ready(event["control"], video=video)
-                else:
-                    self._share(event["control"], video=video)
-            elif self._viewer:
-                if kind == "cursor":
-                    self._viewer.cursor(event["x"], event["y"])
-                elif kind == "notice":
-                    self._end(event["code"])
-                elif kind != "waiting":
-                    raise ValueError
-            elif not self._capture or not self._bar or not self._bar.available():
-                self._end("unready")
-            elif kind == "ack":
-                self._capture.ack(event["seq"])
-            elif kind == "discard":
-                self._capture.discard(event["seq"])
-            elif kind == "quality":
-                self._capture.quality(event["value"])
-            elif self._controls:
-                self._controls.apply(remote.validate_input(event))
-            else:
+            if event == {"type": "waiting"} and self._viewer and not self._engine:
+                return
+            if (self._engine or event["type"] != "ready" or len(event) != 3
+                    or type(event.get("control")) is not bool or (event["control"] and not self._approved)):
                 raise ValueError
+            self._opening_offer = None
+            self._approved = event["control"]
+            if self._viewer:
+                self._server_ready = self._peer == "server"
+                self._viewer.ready(self._approved)
+            elif not self._prepare_share():
+                return
+            if not self._live():
+                return
+            self._engine = crossdesk.Engine(event["direct"], viewer=self._viewer is not None,
+                                            control=self._approved)
+            self._tick.start()
         except (ValueError, TypeError, KeyError, OverflowError):
             self._end("protocol")
-        except OSError as exc:
-            code = str(exc)
-            self._end(code if code in ("denied", "locked", "unsupported", "screen") else "permission")
-        except RuntimeError:
+        except (OSError, RuntimeError, MemoryError):
             self._end("failed")
 
-    def _share(self, control, *, video=False):
-        if self._capture or not self._bar or not self.sharing_enabled:
-            raise ValueError
-        host = platform()
-        code = host.availability(control)
+    def _prepare_share(self):
+        if not self._bar or not self.sharing_enabled:
+            self._end("declined")
+            return False
+        self._bar.ready(self._approved)
+        if not self._bar or not self._stream:
+            return False
+        screen = self._screen = QApplication.primaryScreen()
+        if not screen or screen.geometry().isEmpty():
+            self._end("screen")
+            return False
+        self._bounds, self._scale = screen.geometry(), screen.devicePixelRatio()
+        self._next_capture = self._next_grant_check = 0.
+        app = QApplication.instance()
+        for signal in (app.screenAdded, app.screenRemoved, app.primaryScreenChanged):
+            self._screen_links.append(signal.connect(self._screen_changed))
+        for display in app.screens():
+            for signal in (display.geometryChanged, display.orientationChanged, display.logicalDotsPerInchChanged):
+                self._screen_links.append(signal.connect(self._screen_changed))
+        return self._host_ready()
+
+    def _screen_changed(self):
+        if self._screen:
+            self._end("screen")
+
+    def _host_ready(self):
+        if not self._bar or not self.sharing_enabled or not self._bar.available():
+            self._end("unready")
+            return False
+        screen = QApplication.primaryScreen()
+        if (not screen or screen is not self._screen or screen.geometry() != self._bounds
+                or screen.devicePixelRatio() != self._scale):
+            self._end("screen")
+            return False
+        now = monotonic()
+        if now >= self._next_grant_check:
+            # UI revocation is immediate. Also honor deletion by another instance.
+            if not access.enabled(*self._local_grant):
+                self._enabled = False
+                self._end("declined")
+                return False
+            self._next_grant_check = now + .5
+        code = platform().availability(self._approved)
         if code:
             self._end(code)
-            return
-        self._bar.ready(control)
-        if not self._bar or not self._bar.available():
-            self._end("unready")
-            return
-        if control:
-            self._controls = host.Controls()
-        capture = self._capture = Capture(self)
-        capture.failed.connect(self._capture_failed)
-        capture.packet.connect(self._sending)
-        capture.start(video=video)
+            return False
+        return True
 
-    def _capture_failed(self, code):
-        if self.sender() is self._capture:
-            self._end(code)
+    def _apply(self, event):
+        # The native peer checks the painted grant and the exact FIFO entry.
+        # The local UI separately owns the stop bar and screen permissions.
+        if not self._approved:
+            raise ValueError
+        event = remote.validate_input(event)
+        if event["type"] in ("button", "wheel") and self._bar.covers(event["x"], event["y"]):
+            self._end("ended")
+            return
+        if self._live():
+            self._engine.send(remote.message("apply", event=event))
 
-    def _sending(self, packet):
-        if self._stream and self.sender() is self._capture:
-            if self._bar and self._bar.available() and self._valid():
-                self._stream.send(packet)
-            else:
-                self._end("ended")
+    def _native(self, packet):
+        if packet.startswith(b"S"):
+            self._stream.send(packet)
+            return
+        if packet.startswith(b"F"):
+            if not self._connected or not self._viewer:
+                raise ValueError
+            self._viewer.picture(packet)
+            self._first_frame_deadline = None
+            return
+        event = remote.parse(packet)
+        kind = event["type"]
+        if kind == "end" and isinstance(event.get("code"), str):
+            self._end(event["code"])
+        elif event == {"type": "connected"} and not self._connected:
+            if not self._stream.connected():
+                self._stop_engine()
+                return
+            self._connected = True
+            if self._viewer:
+                self._first_frame_deadline = monotonic() + _FIRST_FRAME_TIMEOUT
+        elif not self._connected:
+            raise ValueError
+        elif self._viewer:
+            if kind != "cursor" or len(event) != 3:
+                raise ValueError
+            self._viewer.cursor(event["x"], event["y"])
+        elif self._host_ready():
+            self._apply(event)
+
+    def _pump(self):
+        engine = self._engine
+        if not engine or not self._live():
+            return
+        try:
+            # Bound UI work, including rapid pointer changes. Treat an empty
+            # queue as idle, never as an acknowledgement of an unseen frame.
+            until = monotonic() + .005
+            for _ in range(32):
+                packet = engine.receive()
+                if packet is None:
+                    break
+                self._native(packet)
+                if self._engine is not engine or not self._live():
+                    return
+                if monotonic() >= until:
+                    break
+            now = monotonic()
+            if self._first_frame_deadline is not None and now >= self._first_frame_deadline:
+                self._end("timeout")
+            elif not self._viewer and now >= self._next_capture:
+                if not self._host_ready():
+                    return
+                if now - self._next_capture >= _CAPTURE_INTERVAL:
+                    self._next_capture = now
+                self._next_capture += _CAPTURE_INTERVAL
+                if self._connected and self._engine is engine and self._live():
+                    engine.capture()
+        except (ValueError, TypeError, KeyError, OverflowError):
+            self._end("protocol")
+        except (OSError, RuntimeError, MemoryError, BufferError):
+            self._end("failed")
+
+    def _stop_engine(self):
+        self._tick.stop()
+        self._connected = self._painted = False
+        self._first_frame_deadline = self._screen = None
+        engine, self._engine = self._engine, None
+        if engine:
+            engine.close()
+        for link in self._screen_links:
+            with suppress(RuntimeError):
+                QObject.disconnect(link)
+        self._screen_links.clear()
 
     def _end(self, code, local=False):
         self._server_ready = False
+        self._stop_engine()
         stream, self._stream = self._stream, None
         if not stream and not self._opening_offer:
             return
@@ -364,14 +499,6 @@ class DesktopSharing(QObject):
         if self._opening_offer:
             offer, self._opening_offer = self._opening_offer, None
             self._decline(offer, code)
-        if self._controls:
-            with suppress(OSError):
-                self._controls.close()
-            self._controls = None
-        if self._capture:
-            self._capture.stop()
-            self._capture.deleteLater()
-            self._capture = None
         if self._bar:
             bar, self._bar = self._bar, None
             bar.hide()
