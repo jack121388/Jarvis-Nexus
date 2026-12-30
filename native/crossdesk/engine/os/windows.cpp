@@ -154,8 +154,17 @@ INPUT mouse(DWORD flags, int delta = 0) {
 
 class WindowsDesktop final : public Desktop {
     struct Held { int vk; INPUT up; };
+    struct Caption {
+        // A non-null window with part zero consumes an uncertain press
+        // and its release without activating a button.
+        HWND window = nullptr;
+        int part = 0;
+        bool operator==(const Caption &) const = default;
+    };
     const bool control_;
     DWORD session_ = 0;
+    ULONG host_pid_ = 0;
+    Caption pending_caption_;
     Display display_;
     std::mutex mutex_;
     bool stopped_ = false;
@@ -186,6 +195,11 @@ class WindowsDesktop final : public Desktop {
         if (sent < count && sent % 2 && items[sent].type == INPUT_KEYBOARD &&
             (items[sent].ki.dwFlags & KEYEVENTF_UNICODE))
             held_.push_back({VK_PACKET, items[sent]});
+        // A caption click is batched as move, down, up. Clean up only a
+        // press that was actually inserted before a short write.
+        if (sent == 2 && count == 3 && items[1].type == INPUT_MOUSE &&
+            items[1].mi.dwFlags == MOUSEEVENTF_LEFTDOWN)
+            held_.push_back({VK_LBUTTON, items[2]});
         throw std::runtime_error("permission");
     }
 
@@ -239,22 +253,74 @@ class WindowsDesktop final : public Desktop {
         send(items.data(), static_cast<UINT>(2 * length));
     }
 
+    Caption caption_at(POINT pt) const {
+        if (!host_pid_) return {};
+        HWND window = WindowFromPoint(pt);
+        DWORD pid = 0;
+        if (!window || !GetWindowThreadProcessId(window, &pid) || pid != host_pid_ ||
+            !IsWindowEnabled(window)) return {};
+        POINT local = pt;
+        RECT client{};
+        if (!GetClientRect(window, &client) || !ScreenToClient(window, &local))
+            return {window, 0};
+        if (PtInRect(&client, local)) return {};
+        // DWM can report HTCAPTION for every button on an external hit
+        // test. Ask for the individual screen rectangles, including the
+        // actual DPI, layout direction and current maximized state.
+        TITLEBARINFOEX title{};
+        title.cbSize = sizeof(title);
+        DWORD_PTR result = 0;
+        // Never fall back to a separate button-down when the host is
+        // busy, closed or covered while we were waiting for its layout.
+        if (!SendMessageTimeoutW(window, WM_GETTITLEBARINFOEX, 0, reinterpret_cast<LPARAM>(&title),
+                                 SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT, 40, &result) ||
+            WindowFromPoint(pt) != window || !IsWindowEnabled(window))
+            return {window, 0};
+        // Indices 2 through 5 are minimize, maximize/restore, help and close.
+        for (int i = 2; i <= CCHILDREN_TITLEBAR; ++i)
+            if (!(title.rgstate[i] & (STATE_SYSTEM_INVISIBLE | STATE_SYSTEM_UNAVAILABLE)) &&
+                PtInRect(&title.rgrect[i], pt)) return {window, i};
+        return {};
+    }
+
+    void left_button(bool down, POINT pt, INPUT move) {
+        // Win32 tracks a caption button in a mouse-only loop. Starting
+        // that loop in our own host can prevent Qt from authorizing the
+        // corresponding up. Keep both grants in order, then insert the
+        // pair together only if the release is over the original button.
+        if (pending_caption_.window) {
+            if (down) return;
+            const auto original = std::exchange(pending_caption_, Caption{});
+            if (original.part && caption_at(pt) == original && GetAsyncKeyState(VK_LBUTTON) >= 0) {
+                INPUT click[]{move, mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP)};
+                send(click, 3);
+            }
+            return;
+        }
+        if (down && owned(VK_LBUTTON) == held_.end() && GetAsyncKeyState(VK_LBUTTON) >= 0) {
+            pending_caption_ = caption_at(pt);
+            if (pending_caption_.window) {
+                send(&move, 1);
+                return;
+            }
+        }
+        change(VK_LBUTTON, down, mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP), &move);
+    }
+
     void pointer(const Json &j, std::string_view kind) {
         // Without MOUSEEVENTF_VIRTUALDESK, absolute coordinates select only
         // the primary monitor. Position and action form one ordered batch.
-        auto axis = [](const Json &v, int size) {
-            const auto p = crossdesk::MouseDisplayCoordinate(coordinate(v), 0, size);
-            return crossdesk::NormalizeAbsoluteMouseCoordinate(p, 0, size);
-        };
+        const POINT pt{crossdesk::MouseDisplayCoordinate(coordinate(j.at("x")), 0, display_.width()),
+                       crossdesk::MouseDisplayCoordinate(coordinate(j.at("y")), 0, display_.height())};
         INPUT items[3]{mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE)};
-        items[0].mi.dx = axis(j.at("x"), display_.width());
-        items[0].mi.dy = axis(j.at("y"), display_.height());
+        items[0].mi.dx = crossdesk::NormalizeAbsoluteMouseCoordinate(pt.x, 0, display_.width());
+        items[0].mi.dy = crossdesk::NormalizeAbsoluteMouseCoordinate(pt.y, 0, display_.height());
         if (kind == "button") {
             require(j.size() == 5);
             const bool down = j.at("down").get<bool>();
             const auto button = field(j, "button");
             if (button == "left")
-                change(VK_LBUTTON, down, mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP), items);
+                left_button(down, pt, items[0]);
             else if (button == "right")
                 change(VK_RBUTTON, down, mouse(MOUSEEVENTF_RIGHTDOWN), mouse(MOUSEEVENTF_RIGHTUP), items);
             else if (button == "middle")
@@ -272,6 +338,7 @@ class WindowsDesktop final : public Desktop {
     }
 
     void release_owned() {
+        pending_caption_ = {};
         while (!held_.empty()) {
             send(&held_.back().up, 1);
             held_.pop_back();
@@ -294,6 +361,10 @@ public:
             throw std::runtime_error("locked");
         if (!ordinary_token()) throw std::runtime_error("permission");
         if (!dpi.previous || !display_.primary()) throw std::runtime_error("screen");
+        // The writer of the private command pipe is the sharing app.
+        // Other applications keep their ordinary press and drag behavior.
+        if (!GetNamedPipeClientProcessId(GetStdHandle(STD_INPUT_HANDLE), &host_pid_))
+            host_pid_ = 0;
         held_.reserve(256);
     }
 
@@ -383,6 +454,7 @@ public:
 
     void release() noexcept override {
         std::lock_guard guard(mutex_);
+        pending_caption_ = {};
         if (held_.empty()) return;
         PhysicalPixels dpi;
         if (dpi.previous) clear_held();
