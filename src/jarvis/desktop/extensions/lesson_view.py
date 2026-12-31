@@ -38,7 +38,7 @@ def outcome(app, expected):
     return "   ".join(describe(app, dict(action=key, value=value)) for key, value in states)
 
 
-def preview(app, name, steps, rows):
+def preview(app, name, steps, rows, *, references=()):
     lines = ["  ·  ".join(filter(None, (target(app), name))), guide(app, False),
              tr("确认后请在 15 秒内切换到目标窗口。切换到其他窗口或核对失败将停止，已完成的操作不会撤销。"),
              "", tr("工作流步骤")]
@@ -47,7 +47,16 @@ def preview(app, name, steps, rows):
     lines.extend(("", tr("预期结果")))
     for number, (params, expected) in enumerate(rows, 1):
         args = ", ".join(k + "=" + v for k, v in params.items())
-        lines.append(f"{number}.   " + (args + "   →   " if args else "") + outcome(app, expected))
+        result = outcome(app, expected)
+        if app == "calculator":
+            left, operator, right, _ = teaching._bind(app, steps, params)
+            symbol = next(mark for mark, action in teaching._OPERATORS.items() if action == operator["action"])
+            result = f"{left['value']} {symbol} {right['value']} = {expected}"
+            if references and references[number - 1]:
+                args += "   (" + ", ".join(key + " ← @prev" for key in references[number - 1]) + ")"
+        lines.append(f"{number}.   " + (args + "   →   " if args else "") + result)
+    if any(references):
+        lines.extend(("", tr("@prev 已按上一组结果换算。每组核对通过后才会继续。")))
     return "\n".join(lines)
 
 

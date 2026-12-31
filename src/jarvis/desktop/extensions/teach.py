@@ -150,8 +150,12 @@ class AppLessons(QWidget):
         setup.addWidget(self.target, 4)
         setup.addWidget(self.record)
         box.addLayout(setup)
+        guide = QHBoxLayout()
         self.guide = label(muted=True)
-        box.addWidget(self.guide)
+        self.extract = Button("提取运行参数", "edit")
+        guide.addWidget(self.guide, 1)
+        guide.addWidget(self.extract)
+        box.addLayout(guide)
         copies = QHBoxLayout()
         self.docx_hint = label(muted=True)
         bind(self.docx_hint, "text", "可用同一组样式处理多个文件，也可逐行指定样式。每份 TXT 或 MD 单独导出。")
@@ -174,6 +178,8 @@ class AppLessons(QWidget):
         self.batch_label.setBuddy(self.batch)
         bind(self.batch, "accessibleName", "运行参数")
         box.addWidget(self.batch_label)
+        self.batch_help = label(muted=True, wrap_long=True)
+        box.addWidget(self.batch_help)
         self.file_binding = label(muted=True, wrap_long=True)
         box.addWidget(self.file_binding)
         box.addWidget(self.batch)
@@ -197,6 +203,7 @@ class AppLessons(QWidget):
         for button, handler in (
             (self.reload, self._reload), (self.remove, self._delete), (self.copy, self._copy),
             (self.find, self._invoke), (self.record, self._record), (self.history, self._history),
+            (self.extract, self._extract),
             (self.retry, self._retry),
             (self.save, self._save), (self.preview, self._preview), (self.docx, self._documents),
         ):
@@ -296,13 +303,18 @@ class AppLessons(QWidget):
         with QSignalBlocker(self.saved):
             self.saved.clear()
             self.saved.addItem(tr("新建示范"))
-            for item in self._items:
-                self.saved.addItem(item["name"])
-                self.saved.setItemData(self.saved.count() - 1, item["name"], Qt.ToolTipRole)
+            for i in range(len(self._items)):
+                title = self._item_title(i)
+                self.saved.addItem(title)
+                self.saved.setItemData(self.saved.count() - 1, title, Qt.ToolTipRole)
             self.saved.setCurrentIndex(self._index + 1)
             self.saved.setToolTip(self.saved.currentText())
         choices(self.target, teaching.APPS, self.editor.app)
         self.guide.setText(view.guide(self.editor.app, True))
+
+    def _item_title(self, index):
+        item = self._items[index]
+        return tr("已停用的示范") + f" #{index + 1}" if model.restricted(item) else item["name"]
 
     def _render(self):
         live = self._live()
@@ -313,6 +325,7 @@ class AppLessons(QWidget):
         self.retry.setVisible(ready and self._retry_from is not None)
         self.save.setEnabled(ready and self._store is not None and self._dirty and bool(self.editor.steps))
         self.preview.setEnabled(ready and bool(self.editor.steps))
+        self.extract.setVisible(bool(self.editor.steps) and not self._names)
         for widget in (self.docx_hint, self.docx):
             widget.setVisible(bool(self.open_documents and self.editor.app in ("word", "libreoffice")))
         self.docx.setEnabled(ready and bool(self.editor.steps))
@@ -354,6 +367,11 @@ class AppLessons(QWidget):
 
     def _write(self, items):
         try:
+            # Never add or modify a restricted record. Unchanged legacy entries
+            # remain available for explicit deletion without exposing their labels.
+            for item in items:
+                if item not in self._items:
+                    model.approved(item)
             self._store.write(self._items, items)
         except (ValueError, OSError):
             self._feedback(_WRITE_ERROR)
@@ -365,12 +383,16 @@ class AppLessons(QWidget):
         self._bump()
         self._index = index
         item = self._items[index] if index >= 0 else {}
+        restricted = bool(item and model.restricted(item))
+        if restricted:
+            item = {"app": item["app"]}
         with QSignalBlocker(self.name), QSignalBlocker(self.batch):
             self.name.setText(item.get("name", ""))
             self.batch.clear()
         self.editor.load(item.get("app", app or next(iter(teaching.APPS), None)), item.get("steps", []))
         self._dirty = False
-        self._latest = self._notice = ""
+        self._latest = ""
+        self._notice = "此示范含敏感名称或参数，已停用。可删除或重新示范。" if restricted else ""
         self._menus()
         self._parameters()
         self._render()
@@ -393,8 +415,14 @@ class AppLessons(QWidget):
                 self.batch.toPlainText())
 
     def _discard(self):
+        title = self.name.text().strip()
+        try:
+            model.safe_labels(title)
+            model.name_of(title)
+        except TeachingError:
+            title = view.target(self.editor.app)
         return not self._dirty or self._dialog(
-            confirm_action, tr("放弃未保存的更改"), self.name.text() or view.target(self.editor.app),
+            confirm_action, tr("放弃未保存的更改"), title,
             tr("放弃"), detail=tr("关闭后将无法恢复这份未保存的草稿。"))
 
     def _reload(self):
@@ -439,6 +467,20 @@ class AppLessons(QWidget):
         self._notice = ""
         self._render()
 
+    def _extract(self):
+        if not self._ready() or self._names:
+            return
+        try:
+            steps, sample = model.parameterize(self.editor.app, self.editor.steps)
+        except TeachingError as error:
+            return self._feedback(error.key)
+        self.editor.load(self.editor.app, steps)
+        self._edited()
+        self.batch.setPlainText(sample)
+        self.batch.setFocus()
+        self.scroll.ensureWidgetVisible(self.batch)
+        self._feedback("已用示范原值填好第一组。可逐行添加参数，保存示范时会清空这些值。")
+
     def _parameters(self):
         names = model.parameters(self.editor.steps)
         if self._names != names:
@@ -447,11 +489,16 @@ class AppLessons(QWidget):
                 self.batch.clear()
         self.batch.setVisible(bool(names))
         self.batch_label.setVisible(bool(names))
+        self.batch_help.setVisible(bool(names))
         bind_files = bool(names and self.open_documents and self.editor.app in ("word", "libreoffice"))
         self.file_binding.setVisible(bind_files)
         self.file_binding.setText("")
         if names:
             self.batch_label.setText(tr("运行参数") + "  ·  " + ", ".join(names))
+            hint = tr("可粘贴带参数名表头的表格，列顺序不限。同名参数只填一列。")
+            if self.editor.app == "calculator":
+                hint += tr("从第二组起，可用 @prev 引用上一组的非负整数结果。")
+            self.batch_help.setText(hint)
             example = ("12", "3") if self.editor.app == "calculator" else ("on", "off")
             sample = ", ".join(example[i % 2] for i in range(len(names)))
             if self.editor.app != "calculator":
@@ -472,8 +519,7 @@ class AppLessons(QWidget):
             return
         item = dict(name=self.name.text().strip(), app=self.editor.app, steps=deepcopy(self.editor.steps), history=[])
         try:
-            model.checked(item)
-            model.safe_labels(item["name"], item["steps"])
+            model.approved(item)
         except TeachingError as error:
             return self._feedback(error.key)
         index = self._index
@@ -482,7 +528,7 @@ class AppLessons(QWidget):
             return self._feedback("已有同名示范，请换个名称。")
         if index < 0 and len(self._items) >= MAX_ITEMS:
             return self._feedback("最多保存 64 个示范。")
-        if index >= 0 and not self._dialog(confirm_action, tr("保存更改"), self._items[index]["name"],
+        if index >= 0 and not self._dialog(confirm_action, tr("保存更改"), self._item_title(index),
                                            tr("保存"), detail=tr("替换原有步骤，并清除这份示范的运行历史。")):
             return
         if self._write([item] + [x for i, x in enumerate(self._items) if i != index]):
@@ -492,7 +538,7 @@ class AppLessons(QWidget):
     def _delete(self):
         if not self._ready() or self._index < 0:
             return
-        name = self._items[self._index]["name"]
+        name = self._item_title(self._index)
         if self._dialog(confirm_action, tr("删除示范"), name, tr("删除"),
                         detail=tr("示范、运行历史和未保存的更改将一起删除。")):
             if self._write([x for i, x in enumerate(self._items) if i != self._index]):
@@ -503,6 +549,8 @@ class AppLessons(QWidget):
             return
         try:
             index, values = model.resolve(self._items, self.phrase.text() if prompt is None else prompt)
+        except model.RowError as error:
+            return self._feedback(tr("第 {} 组 · {}", error.row, tr(error.key)))
         except TeachingError as error:
             return self._feedback(error.key)
         if self._discard():
@@ -542,7 +590,9 @@ class AppLessons(QWidget):
             return self._feedback("带文件名的参数仅用于“按文件导出 DOCX”。")
         try:
             model.safe_labels(self.name.text())
-            rows = model.prepare(app, steps, self.batch.toPlainText())
+            if self.name.text().strip():
+                model.name_of(self.name.text().strip())
+            rows, references = model.prepare_with_references(app, steps, self.batch.toPlainText())
         except model.RowError as error:
             return self._feedback(tr("第 {} 组 · {}", error.row, tr(error.key)))
         except TeachingError as error:
@@ -552,7 +602,8 @@ class AppLessons(QWidget):
             if not 0 <= offset < len(rows):
                 return self._feedback(_CHANGED)
             rows = rows[offset:]
-        text = view.preview(app, self.name.text(), steps, rows)
+            references = references[offset:]
+        text = view.preview(app, self.name.text().strip(), steps, rows, references=references)
         if retry:
             text = tr("跳过已核对的 {} 组。下方从 1 重新编号，请先确认目标状态。", offset) + "\n\n" + text
         if self._dialog(view.review, "重试未完成组" if retry else "预览并执行", text, run=True):
@@ -661,7 +712,9 @@ class AppLessons(QWidget):
                 self._feedback(summary + "  ·  " + tr("未能保存运行历史。"))
 
     def _records(self):
-        return self._items[self._index]["history"] if self._index >= 0 else []
+        if self._index < 0 or model.restricted(self._items[self._index]):
+            return []
+        return self._items[self._index]["history"]
 
     def _history(self):
         self._dialog(view.review, "运行历史", view.history_text(self._latest, self._records()))

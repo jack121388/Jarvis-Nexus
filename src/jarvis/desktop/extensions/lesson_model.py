@@ -5,23 +5,19 @@ import re
 import unicodedata
 
 from ..i18n import tr
-from .teaching_common import PARAMETER, TeachingError
+from .teaching_common import MAX_ROWS, SENSITIVE, TeachingError, parameters, safe_labels
 
 
-MAX_ROWS = 20
 MAX_HISTORY = 20
 BAD_NAME = "名称请用 1 到 48 个字母、汉字、数字、空格、短横线或下划线。"
 BAD_BATCH = "请按参数顺序填写，每行一组，用逗号分隔，最多 20 组。"
 NO_MATCH = "请指明一个已保存的示范名称，或输入“上次教你的方法”。"
 BAD_ARGUMENTS = "请用 参数名=值 指定每个参数，或在下方逐行填写。"
 _INVALID = "操作参数无效"
-SENSITIVE = "示范名称和参数不能包含密码、密钥或验证码。"
-_SECRET = re.compile(
-    r"密码|密钥|口令|验证码|配对码|私钥|安全码|passw(?:or)?d|passphrase|passcode|"
-    r"(?:private|api)[ _-]?key|(?:access|refresh)[ _-]?token|one[ _-]?time[ _-]?code|"
-    r"(?:^|[ _-])(?:otp|totp|mfa|2fa|pin|pwd|secret|token|cvv|credential)(?=$|[ _-]|\d)", re.I,
-)
-_ASSIGN = re.compile(r"([a-zA-Z_][a-zA-Z_0-9]{0,31})\s*=\s*([0-9]{1,8}|on|off)\b")
+_ASSIGN = re.compile(r"([a-zA-Z_][a-zA-Z_0-9]{0,31})\s*=\s*([0-9]{1,8}|on|off|@prev)\b")
+_PREVIOUS = "@prev 仅可用于计算器，从第二组开始引用上一组的结果。该结果须为不超过八位的非负整数。"
+_HEADER = "表头请填写全部参数名，每个参数只列一次。表头下方每行填写一组值。"
+_COLUMNS = re.compile("[,，\t]")
 
 
 class RowError(TeachingError):
@@ -44,22 +40,24 @@ def name_of(value):
     return _key(value)
 
 
-def parameters(steps):
-    result = []
-    for step in steps:
-        match = PARAMETER.fullmatch(step["value"])
-        if match and match[1] not in result:
-            result.append(match[1])
-    return result
+def parameterize(app, steps):
+    """Explicitly turn a fixed demonstration into a template and a transient example."""
+    from . import teaching
 
-
-def safe_labels(name, steps=()):
-    # Check deliberately entered labels, never inspect an external text field.
-    if any(_SECRET.search(_key(label)) for label in (name, *parameters(steps))):
-        raise TeachingError(SENSITIVE)
+    template = teaching.validate(app, steps)
+    if parameters(template):
+        raise TeachingError(_INVALID)
+    sample = []
+    for index, step in enumerate(template, 1):
+        if step["value"]:
+            # Equal literals need not have the same meaning. Sharing is explicit via the editor.
+            sample.append(step["value"])
+            step["value"] = "${p" + str(index) + "}"
+    return teaching.validate(app, template), ", ".join(sample)
 
 
 def checked(item):
+    """Keep older records addressable for local deletion without displaying their labels."""
     from . import teaching
 
     if (set(item) != {"name", "app", "steps", "history"} or type(item["history"]) is not list
@@ -78,9 +76,27 @@ def checked(item):
     return item
 
 
-def _bindings(line, names):
+def approved(item):
+    checked(item)
+    safe_labels(item["name"], item["steps"])
+    return item
+
+
+def restricted(item):
+    try:
+        safe_labels(item["name"], item["steps"])
+    except TeachingError:
+        return True
+    return False
+
+
+def _bindings(line, names, switches=None):
     values = {}
     for pair in re.split(r"\s*,\s*|\s+(?=[a-zA-Z_]\w*\s*=)", line.strip()):
+        if switches:
+            key, separator, value = pair.partition("=")
+            if separator and value.strip() in switches:
+                pair = key + "=" + switches[value.strip()]
         match = _ASSIGN.fullmatch(pair)
         if not match or match[1] in values or match[1] not in names:
             raise TeachingError(BAD_ARGUMENTS)
@@ -90,7 +106,15 @@ def _bindings(line, names):
     return [values[name] for name in names]
 
 
+def _columns(line):
+    return [v.strip() for v in _COLUMNS.split(line)]
+
+
 def prepare(app, steps, text):
+    return prepare_with_references(app, steps, text)[0]
+
+
+def prepare_with_references(app, steps, text):
     """Resolve every row before proposing any interaction with another application."""
     from . import teaching
 
@@ -99,22 +123,40 @@ def prepare(app, steps, text):
     names = parameters(valid)
     if len(text) > 8192 or not names and text.strip():
         raise TeachingError(BAD_BATCH)
-    lines = text.strip().splitlines() if names else [""]
+    lines = text.strip(" \r\n").splitlines() if names else [""]
+    switches = {} if app == "calculator" else {tr("开启"): "on", tr("关闭"): "off", "on": "on", "off": "off"}
+    columns = None
+    if names and lines and "=" not in lines[0] and "＝" not in lines[0]:
+        first = _columns(lines[0])
+        # A row of literal switches is data even for parameters called 'on' and 'off'.
+        if any(key in names and key not in switches for key in first):
+            if len(first) != len(names) or set(first) != set(names) or len(lines) < 2:
+                raise TeachingError(_HEADER)
+            columns = [first.index(name) for name in names]
+            lines = lines[1:]
     if not 1 <= len(lines) <= MAX_ROWS:
         raise TeachingError(BAD_BATCH)
-    switches = {tr("开启"): "on", tr("关闭"): "off", "on": "on", "off": "off"}
-    rows = []
+    rows, references = [], []
     for number, line in enumerate(lines, start=1):
         if "=" in line or "＝" in line:
+            if columns is not None:
+                raise RowError(_HEADER, number)
             try:
-                values = _bindings(unicodedata.normalize("NFKC", line), names)
+                values = _bindings(unicodedata.normalize("NFKC", line), names, switches)
             except TeachingError as exc:
                 raise RowError(exc.key, number) from None
         else:
-            values = [v.strip() for v in re.split("[,，\t]", line)] if names else []
+            values = _columns(line) if names else []
         if len(values) != len(names) or not all(values):
             raise RowError(BAD_BATCH, number)
-        if app != "calculator":
+        if columns is not None:
+            values = [values[index] for index in columns]
+        sources = tuple(key for key, value in zip(names, values) if value == "@prev")
+        if sources:
+            if app != "calculator" or not rows or not re.fullmatch(r"[0-9]{1,8}", rows[-1][1]):
+                raise RowError(_PREVIOUS, number)
+            values = [rows[-1][1] if value == "@prev" else value for value in values]
+        if switches:
             values = [switches.get(value, value) for value in values]
         params = dict(zip(names, values))
         try:
@@ -122,7 +164,8 @@ def prepare(app, steps, text):
         except TeachingError as exc:
             raise RowError(exc.key, number) from None
         rows.append((params, expected))
-    return rows
+        references.append(sources)
+    return rows, references
 
 
 def resolve(items, text):
@@ -176,6 +219,12 @@ def resolve(items, text):
     if len(candidates) != 1:
         raise TeachingError(NO_MATCH)
     index = candidates[0]
+    if "app" in items[index]:
+        safe_labels(command)
     safe_labels(items[index]["name"], items[index]["steps"])
     names = parameters(items[index]["steps"])
-    return index, "\n".join(", ".join(_bindings(line, names)) for line in groups)
+    values = "\n".join(", ".join(_bindings(line, names)) for line in groups)
+    if groups and "app" in items[index]:
+        # Reject invalid invocations before offering to discard the user's current draft.
+        prepare(items[index]["app"], items[index]["steps"], values)
+    return index, values

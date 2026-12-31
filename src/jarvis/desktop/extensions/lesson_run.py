@@ -7,7 +7,7 @@ from threading import Event, Lock, Thread, Timer
 from time import monotonic
 
 from . import teaching
-from .teaching_common import CANCELLED, FAILED, MAX_SECONDS, TIMEOUT, TeachingError
+from .teaching_common import CANCELLED, FAILED, MAX_ROWS, MAX_SECONDS, TIMEOUT, TeachingError
 
 
 _ACTIVE = Lock()
@@ -40,6 +40,20 @@ class Job:
     def _ready(self):
         self.events.put(("ready", self.completed + 1))
 
+    def _preflight(self):
+        # Reject stale or malformed jobs before acquiring any accessibility handle.
+        if type(self.rows) not in (list, tuple) or not 1 <= len(self.rows) <= MAX_ROWS:
+            raise TeachingError(FAILED)
+        self.steps = teaching.validate(self.app, self.steps)
+        for row in self.rows:
+            if self.cancel.is_set():
+                raise TeachingError(CANCELLED)
+            if type(row) not in (tuple, list) or len(row) != 2:
+                raise TeachingError(FAILED)
+            params, expected = row
+            if type(expected) is not str or teaching.evaluate(self.app, self.steps, params) != expected:
+                raise TeachingError(FAILED)
+
     def _run(self):
         if not _ACTIVE.acquire(blocking=False):
             self.events.put(("finished", (None, "请先停止进行中的任务", 0)))
@@ -51,6 +65,8 @@ class Job:
             deadline.start()
             if self.cancel.is_set():
                 raise TeachingError(CANCELLED)
+            if not self.recording:
+                self._preflight()
             with teaching.Session(self.app) as session:
                 if self.recording:
                     steps = session.record(self.stop, self.cancel, self._recorded, self._ready)

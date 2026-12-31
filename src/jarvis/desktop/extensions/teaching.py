@@ -10,7 +10,7 @@ import time
 
 from .teaching_common import (
     CANCELLED, FAILED, LOST, MAX_SECONDS, MAX_STEPS, PARAMETER, TIMEOUT, UNAVAILABLE,
-    UNSUPPORTED, TeachingError,
+    UNSUPPORTED, TeachingError, safe_labels,
 )
 
 _STYLES = {"bold": "加粗", "italic": "斜体", "underline": "下划线"}
@@ -84,6 +84,7 @@ def _bind(app, steps, params):
     if type(params) is not dict or len(params) > MAX_STEPS:
         raise TeachingError(_BAD_VALUE)
     result = validate(app, steps)
+    safe_labels("", result)
     required = set()
     for item in result:
         match = PARAMETER.fullmatch(item["value"])
@@ -153,6 +154,7 @@ class Session:
         self._deadline = 0.0
         self._stop = self._cancel = None
         self._owner = None
+        self._verified_state = None
 
     def __enter__(self):
         if self._spent or self._owner is not None:
@@ -303,9 +305,11 @@ class Session:
             self._cancel.wait(0.05)
 
     def _play_calculator(self, steps, expected, on_step):
-        # A display that cannot be verified must not be cleared.
-        self._driver.display()
+        # Do not clear a display that changed between two rows, even with focus unchanged.
+        current = self._driver.display()
         self._guard()
+        if self._verified_state is not None and current != self._verified_state:
+            raise TeachingError(FAILED)
         self._driver.press("clear", self._guard)
         self._verify_display("", "0")
         expression = ""
@@ -329,9 +333,12 @@ class Session:
             on_step(i)
             self._guard()
         self._verify_display(expression, expected)
+        self._verified_state = (expression, expected)
 
     def _play_styles(self, steps, on_step):
         previous = self._styles()
+        if self._verified_state is not None and previous != self._verified_state:
+            raise TeachingError(FAILED)
         if any(step["action"] not in previous for step in steps):
             raise TeachingError(UNSUPPORTED)
         for i, step in enumerate(steps, 1):
@@ -349,6 +356,9 @@ class Session:
                 self._guard()
                 if actual == previous:
                     break
+                if (actual.keys() != previous.keys()
+                        or any(actual[key] != value for key, value in previous.items() if key != action)):
+                    raise TeachingError(FAILED)
                 if time.monotonic() >= until:
                     raise TeachingError(FAILED)
                 self._cancel.wait(0.06)
@@ -356,6 +366,7 @@ class Session:
             self._guard()
         if self._styles() != previous:
             raise TeachingError(FAILED)
+        self._verified_state = previous
 
     def replay(self, steps: list[dict], params: dict[str, str], cancel: threading.Event,
                on_step, on_ready) -> str:
