@@ -2189,12 +2189,19 @@ class Composer(QWidget):
             command = _WORKFLOW.match(text)
             self._open_workflow(text[command.end():] if command else text)
 
-        self._menu(self.plus, [
+        def question():
+            from ..extensions.model_draft import open_question
+            open_question(self, revision, selection)
+
+        entries = [
             (tr("添加附件"), "attach", self.pick_files),
             (tr("引用文件") if standalone else tr("引用项目文件"), "files", self._mention_file),
             (tr("提问历史"), "history", self.recall),
             (tr(caption), "branch", workflow),
-        ])
+        ]
+        if self.s.data.get("extensions") == 1:
+            entries.append((tr("向其他模型提问…"), "model", question))
+        self._menu(self.plus, entries)
 
     def _workflow_ready(self):
         return (self.isEnabled() and self.w.s is self.s and self._key == (self.s.pid, self.s.cid)
