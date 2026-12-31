@@ -17,7 +17,7 @@ from ..design import MenuFilter, confirm_action, icon, tool
 from ..i18n import tr
 from .browser_data import display
 from .browser_view import size_text
-from .labels import error_text, role_name
+from .labels import choice_size, error_text, role_name
 
 
 _KINDS = {"text": "文本", "html": "富文本", "image": "图片", "files": "文件"}
@@ -46,6 +46,12 @@ class _Choice(QComboBox):
         self.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self.setMaximumWidth(215)
         self.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
+
+    def sizeHint(self):
+        return choice_size(self, super().sizeHint())
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
 
     # A stray scroll should never grant a permission or change the recipient.
     def wheelEvent(self, event):

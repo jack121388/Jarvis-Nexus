@@ -2,6 +2,16 @@
 from ..i18n import tr
 
 
+def choice_size(combo, size):
+    """Leave room for icons and the native macOS arrow beside the longest label."""
+    metrics = combo.fontMetrics()
+    width = max((metrics.horizontalAdvance(combo.itemText(i)) for i in range(combo.count())), default=0)
+    if any(not combo.itemIcon(i).isNull() for i in range(combo.count())):
+        width += combo.iconSize().width() + 6
+    size.setWidth(min(combo.maximumWidth(), max(size.width(), 126, width + 48)))
+    return size
+
+
 def role_name(role):
     if role == "server":
         return tr("服务器")

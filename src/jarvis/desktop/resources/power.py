@@ -14,7 +14,7 @@ from ...resources.power import GRACE, MAX_DELAY, PROFILE_TTL, SEND_INTERVAL, res
 from ..design import confirm_action, icon, tool
 from ..i18n import tr
 from ..shell.setting_controls import Page as SettingsPage, caption, rule
-from .labels import error_text, role_name
+from .labels import choice_size, error_text, role_name
 
 
 _OPERATIONS = {"sleep": "睡眠", "restart": "重启", "shutdown": "关机", "hibernate": "休眠"}
@@ -179,15 +179,7 @@ class _Choice(QComboBox):
         self.setSizeAdjustPolicy(QComboBox.AdjustToContents)
 
     def sizeHint(self):
-        # The native macOS hint can leave the final glyph under the arrows.
-        # Reserve the icon slot, then the frame, padding and arrow at either end.
-        size = super().sizeHint()
-        metrics = self.fontMetrics()
-        width = max((metrics.horizontalAdvance(self.itemText(i)) for i in range(self.count())), default=0)
-        if any(not self.itemIcon(i).isNull() for i in range(self.count())):
-            width += self.iconSize().width() + 6
-        size.setWidth(max(size.width(), 126, width + 48))
-        return size
+        return choice_size(self, super().sizeHint())
 
     def minimumSizeHint(self):
         return self.sizeHint()
