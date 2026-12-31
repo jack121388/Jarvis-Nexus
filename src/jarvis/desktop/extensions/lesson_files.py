@@ -1,0 +1,588 @@
+"""Foreground file demonstrations and named, device-local batch replays."""
+from __future__ import annotations
+
+from html import escape
+from pathlib import Path
+from queue import Empty, SimpleQueue
+from threading import Event, Thread
+
+from PySide6.QtCore import QObject, QSignalBlocker, Qt, QTimer
+from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
+from shiboken6 import isValid
+
+from ..chat.attachments import _Click
+from ..design import confirm_action
+from ..i18n import bind, tr
+from ..tasks._center_view import Button, Caption, Reader
+from ..workflows._editor_fields import label
+from ..workflows._flow_panel import control
+from . import lesson_files_engine as files
+from .lesson_editor import choices, field, menu
+from .lesson_files_command import command, family, usage
+from .lesson_model import name_of
+from .lesson_store import Library, MAX_ITEMS, identity
+from .lesson_view import review
+from .teaching_common import CANCELLED, TeachingError
+
+
+_STORAGE = "未能保存示范。请检查磁盘空间和权限，或刷新后核对其他窗口的更改。"
+_GUIDE = "示范时导入一个文件，调整选项并导出。核对成功后可保存为方法，换一批文件再用。只保存名称和选项。"
+_SAFE = "只创建新文件。逐个重新读取并校验 SHA-256，停止时保留已完成的文件。"
+_STAGES = {"inspect": "检查文件", "export": "正在导出", "verify": "正在校验", "verified": "已校验"}
+
+
+class _Work:
+    """Pass no UI objects to the thread, and no OS exception details back."""
+    def __init__(self):
+        self.cancel = Event()
+        self.events = SimpleQueue()
+
+    def start(self, operation, *args):
+        def progress(row, total, stage):
+            self.events.put((stage, row, total))
+
+        def execute():
+            result, error = None, ""
+            try:
+                result = operation(*args, self.cancel, progress)
+            except TeachingError as exc:
+                error = exc.key
+            except FileExistsError:
+                error = files._EXISTING
+            except Exception:
+                error = files._FAILED
+            self.events.put(("end", result, error))
+
+        Thread(target=execute, name="JarvisFileLesson", daemon=True).start()
+
+
+def _row(layout, *widgets):
+    line = QHBoxLayout()
+    line.setSpacing(6)
+    for item in widgets:
+        widget, stretch = item if isinstance(item, tuple) else (item, 0)
+        line.addWidget(widget, stretch)
+    layout.addLayout(line)
+
+
+def _path(view, text):
+    view.setText(text)
+    view.setToolTip("<qt>" + escape(text) + "</qt>")
+
+
+def _mapping(plan, done=0):
+    lines = []
+    for i, row in enumerate(plan.rows, 1):
+        state = "✓" if i <= done else str(i) + "."
+        lines.append(f"{state}   {row.source.name}   →   {row.target.name}   ·   {row.size:,} B")
+    return "\n".join(lines)
+
+
+class FileLessonPanel(QWidget):
+    """Only this form's explicit import, options and export choices become steps."""
+    def __init__(self, window, parent=None):
+        super().__init__(parent)
+        self.w, self.s = window, window.s
+        self.closed = self.modal = False
+        self.owner = self.library = self.job = self.plan = None
+        self.items = []
+        self.serial = self.done = 0
+        self.mode = self.ext = self.source = self.destination = self.base = ""
+        self.batch = self.verified = False
+        self.message = self.stage = ""
+        self.row = self.total = 0
+        self.timer = QTimer(self, interval=50)
+        self.timer.timeout.connect(self._poll)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(2, 5, 2, 4)
+        layout.setSpacing(7)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.body = QWidget()
+        self.scroll.setWidget(self.body)
+        layout.addWidget(self.scroll, 1)
+        form = QVBoxLayout(self.body)
+        form.setContentsMargins(6, 3, 8, 6)
+        form.setSpacing(8)
+
+        self.saved = menu("已保存的示范")
+        self.saved.currentIndexChanged.connect(self._choose)
+        self.remove = control("trash", "删除示范")
+        self.reload = control("refresh", "刷新")
+        self.new = Button("开始示范", "plus")
+        _row(form, (self.saved, 1), self.remove, self.reload, self.new)
+        self.command = field("输入示范名称或“上次教你的方法”", 512)
+        self.command.setClearButtonEnabled(True)
+        self.invoke = Button("调用示范", "search")
+        _row(form, (self.command, 1), self.invoke)
+        self.guide = label(muted=True)
+        form.addWidget(self.guide)
+
+        self.inputs = Button("选择文件夹", "folder")
+        self.single = Button("导入文件", "file")
+        self.filetype = menu("来源文件")
+        self.filetype.currentIndexChanged.connect(self._change_type)
+        self.source_view = Caption()
+        bind(self.source_view, "accessibleName", "来源文件")
+        _row(form, self.inputs, self.single, self.filetype, (self.source_view, 1))
+        self.heading = label(heading=True)
+        form.addWidget(self.heading)
+        self.first, self.second = menu("处理方式"), menu("处理选项")
+        self.naming = menu("导出命名")
+        self.menus = self.first, self.second, self.naming
+        for widget in self.menus:
+            widget.currentIndexChanged.connect(self._edit)
+        _row(form, (self.first, 1), (self.second, 1))
+        self.hint = label(muted=True)
+        form.addWidget(self.hint)
+        self.output = Button("导出文件夹", "folderOpen")
+        self.target_view = Caption()
+        bind(self.target_view, "accessibleName", "导出文件夹")
+        _row(form, (self.naming, 3), self.output, (self.target_view, 4))
+        self.name = field("示范名称", 48)
+        self.save = Button("保存到本机", "save")
+        _row(form, (self.name, 1), self.save)
+        self.results = Reader("运行结果")
+        self.results.setMinimumHeight(98)
+        form.addWidget(self.results, 1)
+
+        self.status = label()
+        self.status.setObjectName("notice")
+        self.stop = Button("取消", "stop", "error")
+        self.stop.clicked.connect(self._stop)
+        self.execute = Button("预览并导出", "export", "bg")
+        self.execute.setProperty("primary", True)
+        _row(layout, (self.status, 1), self.stop, self.execute)
+        for button, callback in (
+            (self.new, self._new), (self.remove, self._delete), (self.reload, self.refresh),
+            (self.invoke, self._invoke), (self.save, self._save), (self.execute, self._prepare),
+            (self.inputs, lambda: self._pick("folder")), (self.single, lambda: self._pick("file")),
+            (self.output, lambda: self._pick("output")),
+        ):
+            _Click(button, self._target, callback)
+        self.command.returnPressed.connect(self._invoke)
+        self._connection = self.s.changed.connect(self._changed)
+        self.refresh()
+
+    def _identity(self):
+        if not self.closed and self.w.s is self.s:
+            scope = identity(self.w)
+            if scope:
+                return self.s.api, scope, self.s.connection_epoch
+
+    def _target(self):
+        if (self.isVisible() and not self.window().isMinimized() and self.owner and self.owner == self._identity()
+                and not self.job and not self.modal):
+            return self.owner, self.serial, self.saved.currentIndex(), self.name.text(), self.command.text()
+
+    def _dialog(self, callback):
+        target = self._target()
+        if not target:
+            return
+        self.modal = True
+        try:
+            result = callback()
+        finally:
+            self.modal = False
+        if isValid(self) and target == self._target():
+            return result
+
+    def _reset(self):
+        self.mode = self.ext = self.source = self.destination = self.base = ""
+        self.batch = False
+        # clear() alone leaves the previous enrollment's values available to Undo.
+        self.name.setText("")
+        self.command.setText("")
+        self._options()
+        self._invalidate()
+
+    def _invalidate(self):
+        self.serial += 1
+        self.message = self.stage = ""
+        self.row = self.total = self.done = 0
+        self.verified = False
+        self.plan = None
+        self.results.show_text("", "")
+
+    def _cancel(self):
+        self.serial += 1
+        if self.job:
+            self.job.cancel.set()
+        if self.modal:
+            for dialog in self.findChildren(QDialog):
+                if isValid(dialog) and dialog.isVisible():
+                    dialog.reject()
+
+    def _forget(self):
+        self._cancel()
+        self.timer.stop()
+        self.job = self.library = self.owner = None
+        self.items = []
+        self._reset()
+        self._list(-1)
+
+    def _changed(self):
+        if not self.closed and self._identity() != self.owner:
+            self._forget()
+            self.refresh()
+
+    def refresh(self):
+        if self.closed or self.job:
+            return
+        self._reset()
+        self.items = []
+        self.owner = self._identity()
+        self.library = None
+        if self.owner:
+            try:
+                library = Library("files", self.owner[1], files.checked)
+                items = library.read()
+                if len({name_of(item["name"]) for item in items}) != len(items):
+                    raise ValueError
+                self.items = items
+                self.library = library
+            except (OSError, ValueError):
+                self.message = "无法读取本机示范，请检查文件和目录权限。"
+        self._list(-1)
+        self._render()
+
+    def refresh_language(self):
+        self._list(self.saved.currentIndex() - 1)
+        self._options(tuple(widget.currentData() for widget in self.menus))
+        self._render()
+
+    def refresh_theme(self):
+        self.results.viewport().update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._changed()
+        self._render()
+
+    def hideEvent(self, event):
+        self._cancel()
+        self.command.setText("")
+        super().hideEvent(event)
+
+    def shutdown(self):
+        if not self.closed:
+            self.closed = True
+            QObject.disconnect(self._connection)
+            self._forget()
+
+    def _list(self, index):
+        with QSignalBlocker(self.saved):
+            self.saved.clear()
+            self.saved.addItem(tr("已保存的示范"))
+            for item in self.items:
+                self.saved.addItem(item["name"])
+                self.saved.setItemData(self.saved.count() - 1, item["name"], Qt.ToolTipRole)
+            self.saved.setCurrentIndex(index + 1)
+            self.saved.setToolTip(self.saved.currentText())
+
+    def _options(self, selected=()):
+        types = {suffix: suffix for suffix in family(self.ext)} if self.ext else {}
+        choices(self.filetype, types, self.ext)
+        fields = files.options(self.ext) if self.ext else (("", {}),) * 3
+        for i, (widget, (_, values)) in enumerate(zip(self.menus, fields)):
+            choices(widget, values, selected[i] if selected else None)
+
+    def _change_type(self):
+        suffix = self.filetype.currentData()
+        if self.mode == "saved" and self._target() and suffix in family(self.ext) and suffix != self.ext:
+            self.ext = suffix
+            if not self.batch:
+                self.source = ""
+            self._edit()
+
+    def _actions(self):
+        return files.steps(self.ext, *(widget.currentData() for widget in self.menus))
+
+    def _edit(self):
+        self._invalidate()
+        self._render()
+
+    def _new(self):
+        self._reset()
+        self._list(-1)
+        self.mode = "demo"
+        self._render()
+        self.single.setFocus()
+
+    def _choose(self, index, settings=None):
+        if self.job or self.modal or not self.owner:
+            return
+        self._reset()
+        if 1 <= index <= len(self.items):
+            item = self.items[index - 1]
+            self.mode = "saved"
+            self.ext, *values = settings or files.parameters(item["steps"])
+            self._options(values)
+            self.name.setText(item["name"])
+        self._render()
+
+    def _current(self):
+        try:
+            if self.library and self.library.read() == self.items:
+                return True
+        except (ValueError, OSError):
+            pass
+        self.message = "工作流或连接已变化，请重新核对。"
+        self._render()
+        return False
+
+    def _invoke(self):
+        if not self._target():
+            return
+        try:
+            index, mode, settings = command(self.items, self.command.text())
+        except TeachingError as error:
+            self.message = error.key
+            self._render()
+            return
+        if self.mode == "demo" and (self.source or self.name.text()):
+            if not self._dialog(lambda: confirm_action(
+                    self, tr("放弃未保存的更改"), self.name.text() or tr("文件示范"), tr("放弃"),
+                    detail=tr("关闭后将无法恢复这份未保存的草稿。"))):
+                return
+        if not self._current():
+            return
+        self._list(index)
+        self._choose(index + 1, settings)
+        focus = self.single if mode == "file" else self.inputs
+        focus.setFocus()
+        self.scroll.ensureWidgetVisible(focus)
+        # Always obtain both bindings from fresh user selections. The normal
+        # read-only plan and its confirmation remain the sole path to export.
+        if mode and self._pick(mode) and self._pick("output"):
+            self._prepare()
+
+    def _select(self, kind):
+        title = {"file": "导入文件", "folder": "选择文件夹", "output": "导出文件夹"}[kind]
+        dialog = QFileDialog(self, tr(title))
+        dialog.setSupportedSchemes(["file"])
+        dialog.setOption(QFileDialog.DontResolveSymlinks, True)
+        if self.base:
+            dialog.setDirectory(self.base)
+        if kind == "file":
+            dialog.setFileMode(QFileDialog.ExistingFile)
+            allowed = (self.ext,) if self.mode == "saved" else files.TYPES
+            dialog.setNameFilter(tr("导入文件") + " (" + " ".join("*" + ext for ext in allowed) + ")")
+        else:
+            dialog.setFileMode(QFileDialog.Directory)
+            dialog.setOption(QFileDialog.ShowDirsOnly, True)
+        accepted = dialog.exec() == QDialog.Accepted
+        if not isValid(dialog):
+            return
+        selected = dialog.selectedFiles() if accepted else []
+        dialog.deleteLater()
+        if len(selected) == 1:
+            return selected[0]
+
+    def _pick(self, kind):
+        selected = self._dialog(lambda: self._select(kind))
+        if not selected:
+            return
+        self._invalidate()
+        if kind == "output":
+            self.destination = selected
+        elif kind == "folder":
+            self.base = selected
+            self.batch = self.mode == "saved"
+            self.source = selected if self.batch else ""
+            if not self.batch:
+                self.single.setFocus()
+        else:
+            ext = Path(selected).suffix.lower()
+            if ext not in files.TYPES or self.mode == "saved" and ext != self.ext:
+                self.source = ""
+                self.message = files._FORMAT
+                self._render()
+                return
+            self.source, self.base = selected, str(Path(selected).parent)
+            self.batch = False
+            if ext != self.ext:
+                self.ext = ext
+                self._options()
+        self._render()
+        return bool(self._target())
+
+    def _prepare(self):
+        if self.source and self.destination and self.ext and self._target():
+            if self.mode == "saved" and not self._current():
+                return
+            self._invalidate()
+            self._start(files.prepare, self._actions(), self.source, self.destination, self.batch)
+
+    def _start(self, operation, *args):
+        self.job = _Work()
+        self.stage = "inspect" if operation is files.prepare else "export"
+        self.row = 0
+        self.timer.start()
+        self._render()
+        try:
+            self.job.start(operation, *args)
+        except RuntimeError:
+            self._finish(None, "无法启动任务，请稍后重试")
+
+    def _poll(self):
+        if not self.job:
+            return
+        if self.owner != self._identity():
+            self._changed()
+            return
+        if not self.isVisible() or self.window().isMinimized():
+            self.job.cancel.set()
+        try:
+            while True:
+                stage, row, total = self.job.events.get_nowait()
+                if stage == "end":
+                    self._finish(row, total)
+                    return
+                self.stage, self.row, self.total = stage, row, total
+                if stage == "verified":
+                    self.done = row
+        except Empty:
+            self._progress()
+
+    def _finish(self, plan, error):
+        cancelled = self.job.cancel.is_set()
+        self.timer.stop()
+        self.job = None
+        self.stage = ""
+        if error:
+            self.message = error
+        elif plan:
+            if cancelled or not self._target():
+                self.message = CANCELLED
+            else:
+                self.plan = plan
+                self._render()
+                if self._dialog(self._confirm):
+                    if self.mode == "saved" and not self._current():
+                        return
+                    return self._start(files.run, plan)
+                if not isValid(self) or self.plan is not plan:
+                    return
+                self.message = CANCELLED
+        elif self.plan and self.done == len(self.plan.rows):
+            self.verified = True
+            self.name.setFocus()
+        self._render()
+
+    def _confirm(self):
+        method = self.saved.currentText() if self.mode == "saved" else self.name.text() or tr("文件示范")
+        details = [method + "  ·  " + self.ext, "", tr("来源文件"), self.source, tr("导出文件夹"), self.destination, "",
+                   "  ·  ".join(widget.currentText() for widget in self.menus), self.hint.text(),
+                   tr(_SAFE), "", _mapping(self.plan)]
+        return review(self, "预览并导出", "\n".join(details), run=True)
+
+    def _stop(self):
+        if self.job:
+            self.job.cancel.set()
+        elif self._target():
+            self._reset()
+            self._list(-1)
+        self._render()
+
+    def _write(self, current):
+        try:
+            self.library.write(self.items, current)
+        except (OSError, ValueError):
+            self.message = _STORAGE
+            self._render()
+            return False
+        self.items = current
+        return True
+
+    def _save(self):
+        if not self._target() or not self.verified or not self.library:
+            return
+        try:
+            item = files.checked({"name": self.name.text().strip(), "steps": self._actions()})
+            rest = [x for x in self.items if name_of(x["name"]) != name_of(item["name"])]
+        except TeachingError as exc:
+            self.message = exc.key
+            return self._render()
+        if len(rest) >= MAX_ITEMS:
+            self.message = "最多保存 64 个示范。"
+            return self._render()
+        if len(rest) < len(self.items):
+            if self.mode != "saved" or name_of(item["name"]) != name_of(self.saved.currentText()):
+                self.message = "已有同名示范，请换个名称。"
+                return self._render()
+            if not self._dialog(lambda: confirm_action(self, tr("保存更改"), item["name"], tr("保存"))):
+                return
+        if self._write([item] + rest):
+            self._list(0)
+            self._choose(1)
+            self.message = "已保存"
+            self._render()
+
+    def _delete(self):
+        i = self.saved.currentIndex() - 1
+        if not 0 <= i < len(self.items):
+            return
+        if self._dialog(lambda: confirm_action(self, tr("删除示范"), self.items[i]["name"], tr("删除"))):
+            if self._write(self.items[:i] + self.items[i + 1:]):
+                self._reset()
+                self._list(-1)
+                self._render()
+
+    def _progress(self):
+        text = tr(self.message)
+        if not self.owner:
+            text = tr("等待服务器连接")
+        elif self.job:
+            text = tr("正在停止" if self.job.cancel.is_set() else _STAGES[self.stage])
+            if self.row:
+                text += f"   ·   {self.row} / {self.total}"
+        elif self.plan and (self.done or self.row):
+            text = "  ·  ".join(filter(None, (text, tr("已校验 {} / {} 个文件", self.done, len(self.plan.rows)))))
+        elif not text:
+            text = tr("示范中" if self.mode == "demo" else "文件示范")
+        self.status.setText(text)
+        if self.plan:
+            self.results.show_text("run", _mapping(self.plan, self.done))
+
+    def _render(self):
+        active, demo = bool(self.mode), self.mode == "demo"
+        saved = self.mode == "saved"
+        self.body.setEnabled(bool(self.owner and not self.job))
+        self.new.setEnabled(not demo)
+        self.saved.setEnabled(bool(self.items))
+        self.remove.setEnabled(saved)
+        self.command.setEnabled(bool(self.items))
+        self.invoke.setEnabled(bool(self.items))
+        self.inputs.setEnabled(active)
+        self.single.setEnabled(active)
+        self.filetype.setVisible(saved)
+        self.output.setEnabled(bool(self.ext))
+        self.save.setEnabled(bool(self.verified and self.library))
+        self.name.setEnabled(active)
+        for widget in self.menus:
+            widget.setEnabled(bool(self.ext))
+        self.stop.setEnabled(bool(active and not (self.job and self.job.cancel.is_set())))
+        self.execute.setEnabled(bool(self.owner and self.source and self.destination and self.ext and not self.job))
+        self.guide.setText(tr("可导入一个文件，或选择文件夹批量处理其中的 {} 文件。不含子文件夹。", self.ext)
+                           if saved else tr(_GUIDE))
+        self.heading.setText("  ·  ".join(filter(None, (self.ext, tr("处理选项")))))
+        hint = ""
+        if not self.ext:
+            hint = files._FORMAT
+        elif self.ext in files.MOVIE:
+            hint = "调整播放索引或显示方向，不重新编码。部分播放器会忽略方向标记。"
+        elif self.ext in files.TABLE and self.first.currentData() != "json":
+            hint = "导出 CSV 或 TSV 时，疑似公式的单元格会加前导单引号。"
+        self.hint.setText(tr(hint))
+        self.hint.setVisible(bool(hint))
+        _path(self.source_view, self.source or self.base)
+        _path(self.target_view, self.destination)
+        help_text = usage(self.ext) if self.items else ""
+        self.command.setToolTip(help_text)
+        self.command.setAccessibleDescription(help_text)
+        if not self.plan:
+            self.results.show_text("", "\n\n".join(filter(None, (tr(_SAFE), help_text))))
+        self._progress()
