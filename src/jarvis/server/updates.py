@@ -17,14 +17,18 @@ import threading
 import time
 from urllib.request import getproxies_environment, proxy_bypass_environment
 
+from .. import __version__ as VERSION
 
+
+MIN_DESKTOP = "1.1.0"
 _HOST = "raw.githubusercontent.com"
 _ROOT = "/jack121388/Jarvis-Nexus/"
 _FILES = {"windows": "Jarvis-Setup-Windows-x64.exe", "macos": "Jarvis-macOS-arm64.dmg"}
 _REVISION = re.compile("[0-9a-f]{40}")
-_PART = r"(?:0|[1-9][0-9]{0,5})"
+_PART = r"(?:0|[1-9][0-9]{0,4})"
 _VERSION = re.compile(rf"{_PART}\.{_PART}\.{_PART}")
 _MAX_SIZE = 160 << 20
+_NOTES_LIMIT = 128 << 10
 _CHUNK = 64 << 10
 _SLOTS = threading.BoundedSemaphore(4)
 
@@ -124,6 +128,7 @@ def _parse(raw):
     if (not isinstance(data, dict) or data.keys() != {"schema", "version", "revision", *_FILES}
             or type(data["schema"]) is not int or data["schema"] != 1
             or not isinstance(data["version"], str) or not _VERSION.fullmatch(data["version"])
+            or any(int(part) > 65535 for part in data["version"].split("."))
             or not isinstance(data["revision"], str) or not _REVISION.fullmatch(data["revision"])):
         raise ValueError
     for name in _FILES:
@@ -249,7 +254,7 @@ def serve(handler, path, query):
         valid = not query and handler.path == path
     else:
         name = path.rsplit("/", 1)[-1]
-        if name not in _FILES or path != "/api/update/" + name:
+        if (name != "notes" and name not in _FILES) or path != "/api/update/" + name:
             return handler.respond({"error": "找不到内容"}, code=404)
         values = query.get("revision", [])
         revision = values[0] if len(values) == 1 else ""
@@ -265,6 +270,17 @@ def serve(handler, path, query):
             return handler.respond(result)
         if result is None:
             return handler.respond({"error": "找不到内容"}, code=404)
+        if name == "notes":
+            # Only allow revisions from the feed, never caller-selected paths.
+            # Keep optional text separate from the signed schema-1 manifest.
+            body = bytearray()
+            _fetch(result["revision"] + "/packaging/release-notes.json", _NOTES_LIMIT, 8, body.extend)
+            notes = json.loads(body.decode("utf-8"), object_pairs_hook=_unique)
+            if (not isinstance(notes, dict) or notes.keys() != {"schema", "version", "notes"}
+                    or type(notes["schema"]) is not int or notes["schema"] != 1
+                    or notes["version"] != result["version"] or not isinstance(notes["notes"], dict)):
+                raise ValueError
+            return handler.respond(bytes(body))
         cache = _INSTALLERS[name]
         if not cache.lock.acquire(blocking=False):
             return handler.respond({"error": "服务暂不可用，请稍后重试"}, code=429)

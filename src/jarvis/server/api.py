@@ -598,6 +598,8 @@ class Handler(BaseHTTPRequestHandler):
                 data = store.snapshot(q.get("chat", [None])[0], after=q.get("after", [None])[0], **options)
                 return self.respond(dict(**data, token=gate.token(device, self.client_address), device=device,
                                          **gate.presence(self.client_address),
+                                         serverVersion=updates.VERSION, api=API_VERSION,
+                                         minDesktopVersion=updates.MIN_DESKTOP,
                                          remoteDesktop=1 if device in ("mac", "windows") else 0,
                                          desktopScope=gate.desktop_scope(device, self.client_address),
                                          channels=self.server.channels.status()), build=True)

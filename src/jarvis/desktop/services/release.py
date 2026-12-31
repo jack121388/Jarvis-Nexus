@@ -26,6 +26,7 @@ _ORIGIN = "raw.githubusercontent.com"
 _PROJECT = "/jack121388/Jarvis-Nexus/"
 _FILES = {"windows": "Jarvis-Setup-Windows-x64.exe", "macos": "Jarvis-macOS-arm64.dmg"}
 _MANIFEST_LIMIT = 16 << 10
+_NOTES_LIMIT = 128 << 10
 _PACKAGE_LIMIT = 160 << 20
 
 
@@ -137,22 +138,31 @@ def _framing(response, limit, exact):
     return None
 
 
-def _chunks(base, package, cancel):
+def _chunks(base, package, cancel, *, notes=False):
     """An authenticated relay or a fresh, cookie-free connection to the fixed origin."""
     _active(cancel)
-    limit = package.size if package else _MANIFEST_LIMIT
-    deadline = monotonic() + (900 if package else 35)
+    installer = package is not None and not notes
+    if notes:
+        relay = f"notes?revision={package.revision}"
+        origin = f"{package.revision}/packaging/release-notes.json"
+        limit, seconds = _NOTES_LIMIT, 12
+    elif installer:
+        relay = f"{package.platform}?revision={package.revision}"
+        origin = f"{package.revision}/{_FILES[package.platform]}"
+        limit, seconds = package.size, 900
+    else:
+        relay, origin = "manifest", "main/packaging/update.json"
+        limit, seconds = _MANIFEST_LIMIT, 35
+    deadline = monotonic() + seconds
     try:
         if base:
             base = credentials.normalize_base(base)
             _require(base.startswith("https://"))
             host = urlsplit(base).netloc
-            target = "/api/update/" + (
-                f"{package.platform}?revision={package.revision}" if package else "manifest")
+            target = "/api/update/" + relay
             connection = http.client.HTTPConnection(host, timeout=8)
         else:
-            target = _PROJECT + (
-                f"{package.revision}/{_FILES[package.platform]}" if package else "main/packaging/update.json")
+            target = _PROJECT + origin
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.load_default_certs()
@@ -165,13 +175,13 @@ def _chunks(base, package, cancel):
             # No implicit reconnect, redirect, auth forwarding or protocol downgrade.
             connection.auto_open = False
             sock = connection.sock
-            sock.settimeout(180 if package and base else 25)
+            sock.settimeout(180 if installer and base else 25)
             with _watch(sock, cancel, deadline):
                 _active(cancel)
                 headers = {"Connection": "close", "Accept-Encoding": "identity", "User-Agent": "Jarvis"}
                 connection.request("GET", target, headers=headers)
                 with connection.getresponse() as response:
-                    length = _framing(response, limit, package is not None)
+                    length = _framing(response, limit, installer)
                     sock.settimeout(25)
                     total = 0
                     while True:
@@ -184,7 +194,7 @@ def _chunks(base, package, cancel):
                         _require(total <= limit)
                         yield data
                     _require(length is None or total == length)
-                    _require(not package or total == limit)
+                    _require(not installer or total == limit)
     except (OSError, http.client.HTTPException, ValueError, OverflowError):
         _active(cancel)
         raise _Unavailable("Release source unavailable") from None
@@ -204,13 +214,51 @@ def check(base: str, cancel: threading.Event) -> Release | None:
     raise OSError("Unable to check for updates")
 
 
-def download(base: str, release: Release, directory: Path, cancel: threading.Event, progress) -> Path:
-    """Stage in a private directory. Only verified bytes get an installer filename."""
-    _active(cancel)
+def _verified(release):
     _require(type(release) is Release)
     verified = _parse(release._proof)
     _require(verified is not None and verified == release)
-    release = verified
+    return verified
+
+
+def _parse_notes(raw, version):
+    """Display-only text. It cannot change the install target or compatibility policy."""
+    _require(0 < len(raw) <= _NOTES_LIMIT)
+    doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+    _require(isinstance(doc, dict) and doc.keys() == {"schema", "version", "notes"})
+    _require(type(doc["schema"]) is int and doc["schema"] == 1 and doc["version"] == version)
+    notes = doc["notes"]
+    _require(isinstance(notes, dict) and 1 <= len(notes) <= 80)
+    for tag, lines in notes.items():
+        _require(re.fullmatch(r"[a-z]{2,3}(?:-(?:[A-Z]{2}|[A-Z][a-z]{3}|[0-9]{3}))?", tag))
+        _require(isinstance(lines, list) and 1 <= len(lines) <= 16)
+        for line in lines:
+            _require(isinstance(line, str) and 1 <= len(line) <= 320 and line.strip())
+            _require(not re.search(r"[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ud800-\udfff]", line))
+    return notes
+
+
+def notes(base: str, release: Release, cancel: threading.Event) -> dict:
+    """Fetch optional notes from the exact commit named in the verified manifest."""
+    _active(cancel)
+    release = _verified(release)
+    for source in ((base, None) if base else (None,)):
+        _active(cancel)
+        try:
+            raw = b"".join(_chunks(source, release, cancel, notes=True))
+            result = _parse_notes(raw, release.version)
+            _active(cancel)
+            return result
+        except (_Unavailable, ValueError, RecursionError):
+            pass
+    _active(cancel)
+    return {}
+
+
+def download(base: str, release: Release, directory: Path, cancel: threading.Event, progress) -> Path:
+    """Stage in a private directory. Only verified bytes get an installer filename."""
+    _active(cancel)
+    release = _verified(release)
     target = directory / _FILES[release.platform]
     temporary = tempfile.NamedTemporaryFile(dir=directory, suffix=".part", delete=False)
     try:
