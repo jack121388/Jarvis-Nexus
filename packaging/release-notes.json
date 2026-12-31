@@ -1,336 +1,336 @@
 {
   "schema": 1,
-  "version": "1.4.0",
+  "version": "1.5.0",
   "notes": {
     "zh-CN": [
-      "工作流与算力调度",
-      "用自然语言创建工作流，确认后按时间或事件执行。",
-      "查看设备能力、构建授权、运行记录和服务状态。"
+      "办公室与员工档案",
+      "双击设备打开远程桌面，点击任务看板或桌面成果查看详情。",
+      "按岗位、专长和偏好安排员工，可切换场景、灯光和装饰。"
     ],
     "en-US": [
-      "Workflows and compute scheduling",
-      "Describe a workflow in plain language, then confirm it to run on a schedule or in response to events.",
-      "View device capabilities, build approvals, run history and service status."
+      "Office and employee profiles",
+      "Double-click a device to open Remote Desktop. Click the task board or files on a desk for details.",
+      "Assign employees by role, skills and preferences. Change the scene, lighting and decorations."
     ],
     "zh-TW": [
-      "工作流程與運算資源排程",
-      "用自然語言建立工作流程，確認後按時間或事件執行。",
-      "檢視裝置能力、建置授權、執行記錄和服務狀態。"
+      "辦公室與員工檔案",
+      "按兩下裝置即可開啟遠端桌面，按一下任務看板或桌上的成果即可檢視詳情。",
+      "依職務、專長和偏好安排員工，也可切換場景、燈光和裝飾。"
     ],
     "zh-HK": [
-      "工作流程與算力調度",
-      "用自然語言建立工作流程，確認後按時間或事件執行。",
-      "查看設備能力、構建授權、運行記錄和服務狀態。"
+      "辦公室與員工檔案",
+      "雙擊設備即可開啟遠端桌面，點擊任務看板或桌上的成果即可查看詳情。",
+      "按職位、專長和偏好安排員工，也可切換場景、燈光和裝飾。"
     ],
     "ja-JP": [
-      "ワークフローと計算処理の割り当て",
-      "自然言語でワークフローを作成し、確認後に時刻やイベントに応じて実行できます。",
-      "デバイスの機能、ビルドの許可、実行記録、サービスの状態を確認できます。"
+      "オフィスとメンバーのプロフィール",
+      "デバイスをダブルクリックするとリモートデスクトップが開きます。タスクボードや机の上の成果物をクリックすると詳細を確認できます。",
+      "職種、専門分野、優先設定に応じてメンバーを配置し、シーンや照明、飾りを切り替えられます。"
     ],
     "ko-KR": [
-      "워크플로 및 연산 작업 할당",
-      "자연어로 워크플로를 만들고 확인을 마치면 시간이나 이벤트에 따라 실행할 수 있습니다.",
-      "장치 기능, 빌드 권한, 실행 기록 및 서비스 상태를 확인하세요."
+      "사무실 및 팀원 프로필",
+      "장치를 두 번 클릭하면 원격 데스크톱이 열립니다. 작업 보드나 책상 위의 결과물을 클릭해 세부 정보를 확인하세요.",
+      "직무, 전문 분야 및 선호도에 따라 팀원을 배치하고 장면, 조명, 장식을 바꿀 수 있습니다."
     ],
     "am": [
-      "የስራ ፍሰቶች እና የስሌት ስራ ስርጭት",
-      "በተፈጥሯዊ ቋንቋ የስራ ፍሰቶችን ይፍጠሩ። ካረጋገጡ በኋላ በሰዓት ወይም በክስተት መሠረት ይከናወናሉ።",
-      "የመሣሪያዎችን አቅም፣ የግንባታ ፈቃዶችን፣ የአፈጻጸም መዝገቦችንና የአገልግሎቶችን ሁኔታ ይመልከቱ።"
+      "ቢሮ እና የቡድን አባላት መገለጫዎች",
+      "የርቀት ዴስክቶፕ ለመክፈት መሣሪያውን ሁለቴ ጠቅ ያድርጉ። ዝርዝሩን ለማየት የስራ ሰሌዳውን ወይም በቢሮ ጠረጴዛዎች ላይ ያሉ ውጤቶችን ጠቅ ያድርጉ።",
+      "አባላትን በስራ ድርሻ፣ በልዩ ሙያና በምርጫ ይመድቡ። ትዕይንት፣ መብራትና ጌጦችን መቀየር ይችላሉ።"
     ],
     "ar": [
-      "مسارات العمل وتوزيع مهام الحوسبة",
-      "أنشئ مسارات العمل بلغة طبيعية. بعد التأكيد، تُنفّذ في وقت محدد أو عند وقوع حدث.",
-      "اطّلع على قدرات الأجهزة وأذونات البناء وسجل التشغيل وحالة الخدمات."
+      "المكتب وملفات أعضاء الفريق",
+      "انقر مرتين على جهاز لفتح سطح المكتب البعيد، أو انقر على لوحة المهام أو الأعمال المعروضة على طاولات المكتب لرؤية التفاصيل.",
+      "وزّع أعضاء الفريق حسب الدور والتخصص والتفضيلات، وبدّل المشاهد والإضاءة والزينة."
     ],
     "bg-BG": [
-      "Работни процеси и разпределение на работа между устройства",
-      "Опишете работен процес на естествен език. След потвърждение той се изпълнява в зададен час или при настъпване на събитие.",
-      "Преглеждайте възможностите на устройствата, разрешенията за компилиране, записите за изпълненията и състоянието на услугите."
+      "Офис и профили на екипа",
+      "Щракнете двукратно върху устройство, за да отворите отдалечения работен плот. За подробности щракнете върху таблото със задачи или върху готовите резултати на бюрата в офиса.",
+      "Разпределяйте членовете на екипа според длъжността, уменията и предпочитанията им. Можете да сменяте сцената, осветлението и украсата."
     ],
     "bn-BD": [
-      "ওয়ার্কফ্লো ও কম্পিউটিং কাজের বরাদ্দ",
-      "স্বাভাবিক ভাষায় লিখে ওয়ার্কফ্লো তৈরি করুন। নিশ্চিত করলে নির্দিষ্ট সময় বা ঘটনা অনুযায়ী চলবে।",
-      "ডিভাইসের সক্ষমতা, বিল্ডের অনুমতি, চালানোর রেকর্ড ও সেবার অবস্থা দেখুন।"
+      "অফিস ও দলের সদস্যদের প্রোফাইল",
+      "রিমোট ডেস্কটপ খুলতে ডিভাইসে ডাবল-ক্লিক করুন। বিস্তারিত জানতে কাজের বোর্ড বা ডেস্কে রাখা কাজের ফলাফলে ক্লিক করুন।",
+      "পদ, দক্ষতা ও পছন্দ অনুযায়ী সদস্যদের কাজ দিন। দৃশ্য, আলো ও সাজসজ্জা বদলান।"
     ],
     "bs-BA": [
-      "Radni tokovi i raspodjela rada na uređaje",
-      "Opišite radni tok prirodnim jezikom. Nakon potvrde izvršava se u određeno vrijeme ili na određeni događaj.",
-      "Pregledajte mogućnosti uređaja, odobrenja za izgradnju, zapise o izvršavanju i stanje usluga."
+      "Ured i profili članova tima",
+      "Dvokliknite uređaj da biste otvorili udaljenu radnu površinu. Za detalje kliknite ploču zadataka ili rezultate rada na stolovima u uredu.",
+      "Rasporedite članove tima prema ulozi, stručnosti i preferencijama. Mijenjajte scenu, rasvjetu i ukrase."
     ],
     "ca-ES": [
-      "Fluxos de treball i assignació de recursos de càlcul",
-      "Creeu fluxos de treball en llenguatge natural i, un cop confirmats, executeu-los segons un horari o un esdeveniment.",
-      "Consulteu les capacitats dels dispositius, els permisos de compilació, l’historial d’execucions i l’estat dels serveis."
+      "Oficina i perfils de l’equip",
+      "Feu doble clic en un dispositiu per obrir l’escriptori remot. Feu clic al tauler de tasques o als treballs lliurats sobre les taules de l’oficina per veure’n els detalls.",
+      "Organitzeu l’equip segons el càrrec, les especialitats i les preferències. Podeu canviar l’escena, la il·luminació i la decoració."
     ],
     "cs-CZ": [
-      "Pracovní postupy a přidělování výpočtů",
-      "Vytvářejte pracovní postupy pomocí popisu v přirozeném jazyce. Po potvrzení se spustí v určený čas nebo při zadané události.",
-      "Prohlížejte si možnosti zařízení, oprávnění k sestavení, historii spuštění a stav služeb."
+      "Kancelář a profily členů týmu",
+      "Dvojím kliknutím na zařízení otevřete vzdálenou plochu. Kliknutím na nástěnku úkolů nebo na výsledek práce na stole člena týmu zobrazíte podrobnosti.",
+      "Přidělujte práci členům týmu podle role, odborného zaměření a předvoleb. Měňte scény, osvětlení a výzdobu."
     ],
     "da-DK": [
-      "Arbejdsgange og enhedstildeling",
-      "Opret arbejdsgange i naturligt sprog. Efter bekræftelse kører de på bestemte tidspunkter eller ved hændelser.",
-      "Se enhedernes funktioner, buildtilladelser, kørselshistorik og tjenestestatus."
+      "Kontor og medarbejderprofiler",
+      "Dobbeltklik på en enhed for at åbne fjernskrivebordet. Klik på opgavetavlen eller på leverancerne på skrivebordene for at se detaljer.",
+      "Fordel medarbejdere efter stilling, specialer og præferencer. Skift scene, belysning og pynt."
     ],
     "de-DE": [
-      "Workflows und Gerätezuweisung",
-      "Erstelle Workflows in natürlicher Sprache. Nach deiner Bestätigung laufen sie zeit- oder ereignisgesteuert.",
-      "Prüfe Gerätefunktionen, Build-Genehmigungen, Ausführungsverlauf und Dienststatus."
+      "Büro und Teamprofile",
+      "Doppelklicke auf ein Gerät, um den Remotedesktop zu öffnen. Klicke auf die Aufgabentafel oder die Arbeitsergebnisse auf den Schreibtischen, um Details zu sehen.",
+      "Setze Teammitglieder nach Rolle, Fachgebieten und Vorlieben ein. Wechsle Szene, Beleuchtung und Dekoration."
     ],
     "el-GR": [
-      "Ροές εργασίας και ανάθεση υπολογιστικού φόρτου",
-      "Δημιουργήστε ροές εργασίας με φυσική γλώσσα. Μετά την επιβεβαίωση εκτελούνται σε καθορισμένη ώρα ή όταν συμβεί ένα γεγονός.",
-      "Δείτε τις δυνατότητες των συσκευών, τις άδειες μεταγλώττισης, το ιστορικό εκτελέσεων και την κατάσταση των υπηρεσιών."
+      "Γραφείο και προφίλ μελών",
+      "Κάντε διπλό κλικ σε μια συσκευή για να ανοίξετε την απομακρυσμένη επιφάνεια εργασίας. Κάντε κλικ στον πίνακα εργασιών ή στα παραδοτέα πάνω στα γραφεία για λεπτομέρειες.",
+      "Οργανώστε τα μέλη ανά ρόλο, ειδικότητες και προτιμήσεις. Μπορείτε να αλλάξετε τη σκηνή, τον φωτισμό και τη διακόσμηση."
     ],
     "es-ES": [
-      "Flujos de trabajo y asignación de recursos de cálculo",
-      "Crea flujos de trabajo en lenguaje natural. Una vez confirmados, se ejecutan según un horario o al ocurrir un evento.",
-      "Consulta las capacidades de los dispositivos, los permisos de compilación, el historial de ejecuciones y el estado de los servicios."
+      "Oficina y perfiles del equipo",
+      "Haz doble clic en un dispositivo para abrir el Escritorio remoto. Haz clic en el tablero de tareas o en un trabajo entregado sobre una mesa de la oficina para ver los detalles.",
+      "Organiza al equipo según los puestos, las especialidades y las preferencias de cada miembro. Cambia el escenario, la iluminación y la decoración."
     ],
     "es-419": [
-      "Flujos de trabajo y asignación de recursos de cómputo",
-      "Crea flujos de trabajo en lenguaje natural. Una vez confirmados, se ejecutan según un horario o al ocurrir un evento.",
-      "Consulta las capacidades de los dispositivos, los permisos de compilación, el historial de ejecuciones y el estado de los servicios."
+      "Oficina y perfiles del equipo",
+      "Haz doble clic en un dispositivo para abrir el Escritorio remoto. Haz clic en el tablero de tareas o en una entrega sobre un escritorio de la oficina para ver los detalles.",
+      "Organiza al equipo según los puestos, las especialidades y las preferencias de cada miembro. Cambia el escenario, la iluminación y la decoración."
     ],
     "et-EE": [
-      "Töövood ja arvutustöö jaotus",
-      "Loo töövooge loomulikus keeles. Pärast kinnitamist käivituvad need määratud ajal või sündmuse korral.",
-      "Vaata seadmete võimekust, koostamisõigusi, käitusajalugu ja teenuste olekut."
+      "Kontor ja tiimiliikmete profiilid",
+      "Kaugtöölaua avamiseks tee seadmel topeltklõps. Üksikasjade vaatamiseks klõpsa ülesandetahvlil või kontoris laual oleval töötulemusel.",
+      "Määra tiimiliikmetele töö ameti, oskuste ja eelistuste järgi. Vaheta stseeni, valgustust ja kaunistusi."
     ],
     "fa": [
-      "گردش‌های کار و توزیع کارهای محاسباتی",
-      "گردش‌های کار را با زبان طبیعی بسازید تا پس از تأیید، طبق زمان یا رویداد اجرا شوند.",
-      "قابلیت‌های دستگاه‌ها، مجوزهای ساخت، سوابق اجرا و وضعیت سرویس‌ها را ببینید."
+      "دفتر کار و نمایهٔ اعضای تیم",
+      "برای باز کردن دسکتاپ راه دور روی دستگاه دوبار کلیک کنید. برای دیدن جزئیات، روی تابلوی کارها یا خروجی‌های روی میزهای دفتر کلیک کنید.",
+      "اعضای تیم را بر اساس نقش، تخصص و ترجیحاتشان سازمان دهید. صحنه، نورپردازی و تزئینات را می‌توانید تغییر دهید."
     ],
     "fi-FI": [
-      "Työnkulut ja laskennan ohjaus",
-      "Luo työnkulkuja luonnollisella kielellä. Vahvistuksen jälkeen ne käynnistyvät ajastetusti tai tapahtuman perusteella.",
-      "Tarkastele laitteiden ominaisuuksia, koontilupia, suoritushistoriaa ja palvelujen tilaa."
+      "Toimisto ja tiimin jäsenten profiilit",
+      "Avaa etätyöpöytä kaksoisnapsauttamalla laitetta. Näet lisätiedot napsauttamalla tehtävätaulua tai toimiston pöydällä olevaa työn tulosta.",
+      "Jaa työt tiimin jäsenille roolien, osaamisen ja mieltymysten mukaan. Vaihda näkymää, valaistusta ja koristeita."
     ],
     "fr-FR": [
-      "Flux de travail et répartition des calculs",
-      "Créez un flux de travail en langage naturel. Après confirmation, il s’exécute selon un horaire ou à la suite d’un événement.",
-      "Consultez les capacités des appareils, les autorisations de compilation, l’historique d’exécution et l’état des services."
+      "Bureau et profils des membres",
+      "Double-cliquez sur un appareil pour ouvrir le Bureau à distance. Cliquez sur le tableau des tâches ou sur un livrable posé sur un bureau pour en voir les détails.",
+      "Répartissez le travail selon les postes, les spécialités et les préférences des membres. Changez le décor, l’éclairage et les accessoires du bureau."
     ],
     "fr-CA": [
-      "Flux de travail et répartition des calculs",
-      "Créez un flux de travail en langage naturel. Une fois confirmé, il s’exécutera selon un horaire ou à la suite d’un événement.",
-      "Consultez les capacités des appareils, les autorisations de compilation, l’historique d’exécution et l’état des services."
+      "Bureau et profils des membres",
+      "Double-cliquez sur un appareil pour ouvrir le Bureau à distance. Cliquez sur le tableau des tâches ou sur un livrable déposé sur un bureau pour en voir les détails.",
+      "Répartissez le travail selon les postes, les spécialités et les préférences des membres. Changez le décor, l’éclairage et les accessoires du bureau."
     ],
     "gu-IN": [
-      "વર્કફ્લો અને કમ્પ્યુટિંગ કાર્યની ફાળવણી",
-      "સ્વાભાવિક ભાષામાં લખીને વર્કફ્લો બનાવો. પુષ્ટિ કર્યા પછી તે નક્કી કરેલા સમય અથવા ઘટના પ્રમાણે ચાલશે.",
-      "ઉપકરણની ક્ષમતા, બિલ્ડની પરવાનગી, રન રેકૉર્ડ અને સેવાઓની સ્થિતિ જુઓ."
+      "ઓફિસ અને ટીમના સભ્યોની પ્રોફાઇલ",
+      "રિમોટ ડેસ્કટૉપ ખોલવા ઉપકરણ પર ડબલ-ક્લિક કરો. વિગતો જોવા કાર્ય બોર્ડ અથવા ડેસ્ક પર મૂકેલા કામનાં પરિણામો પર ક્લિક કરો.",
+      "ભૂમિકા, કુશળતા અને પસંદગી પ્રમાણે સભ્યોને કામ સોંપો. દૃશ્ય, પ્રકાશ અને સજાવટ બદલો."
     ],
     "hi-IN": [
-      "वर्कफ़्लो और कंप्यूटिंग कार्यों का आवंटन",
-      "सामान्य भाषा में लिखकर वर्कफ़्लो बनाएँ। पुष्टि के बाद वह तय समय या घटना के अनुसार चलेगा।",
-      "उपकरणों की क्षमताएँ, बिल्ड की अनुमति, रन रिकॉर्ड और सेवाओं की स्थिति देखें।"
+      "कार्यालय और टीम सदस्यों की प्रोफ़ाइल",
+      "रिमोट डेस्कटॉप खोलने के लिए उपकरण पर डबल-क्लिक करें। विवरण के लिए कार्य बोर्ड या मेज़ पर रखे काम के नतीजों पर क्लिक करें।",
+      "भूमिका, विशेषज्ञता और पसंद के अनुसार टीम को काम सौंपें। दृश्य, रोशनी और सजावट बदलें।"
     ],
     "hi-Latn": [
-      "Workflow aur compute task allocation",
-      "Aam bhaasha mein likhkar workflow banaayein. Pushti ke baad woh tay samay ya event ke hisaab se chalega.",
-      "Device ki capabilities, build permission, run record aur service status dekhein."
+      "Office aur team member ki profile",
+      "Remote desktop kholne ke liye device par double-click karein. Details ke liye task board ya desk par rakhe deliverables par click karein.",
+      "Role, hunar aur pasand ke hisaab se team ko kaam saunpein. Scene, roshni aur sajaavat badlein."
     ],
     "hr-HR": [
-      "Radni tijekovi i raspodjela rada na uređaje",
-      "Opišite radni tijek prirodnim jezikom. Nakon potvrde izvršava se u određeno vrijeme ili na određeni događaj.",
-      "Pregledajte mogućnosti uređaja, odobrenja za izgradnju, zapise o izvršavanju i stanje usluga."
+      "Ured i profili članova tima",
+      "Dvokliknite uređaj da biste otvorili udaljenu radnu površinu. Za pojedinosti kliknite ploču zadataka ili rezultate rada na stolovima u uredu.",
+      "Rasporedite članove tima prema ulozi, stručnosti i preferencijama. Mijenjajte scenu, rasvjetu i ukrase."
     ],
     "hu-HU": [
-      "Munkafolyamatok és számítási feladatok kiosztása",
-      "Hozz létre munkafolyamatokat természetes nyelvű leírással. Jóváhagyás után időpontra vagy eseményre indulnak.",
-      "Tekintsd meg az eszközök képességeit, az összeállítási engedélyeket, a futtatási előzményeket és a szolgáltatások állapotát."
+      "Iroda és munkatársi profilok",
+      "A távoli asztal megnyitásához kattints duplán az eszközre. A részletekért kattints a feladattáblára vagy az irodai asztalokon látható munkákra.",
+      "Oszd be a munkatársakat munkakörük, szakterületük és preferenciáik szerint. Változtasd meg a helyszínt, a világítást és a díszítést."
     ],
     "hy-AM": [
-      "Աշխատանքային հոսքեր և առաջադրանքների բաշխում ըստ սարքերի",
-      "Ստեղծեք աշխատանքային հոսքեր բնական լեզվով։ Հաստատելուց հետո դրանք կկատարվեն նշված ժամին կամ իրադարձության դեպքում։",
-      "Դիտեք սարքերի հնարավորությունները, կառուցման թույլտվությունները, գործարկման գրառումներն ու ծառայությունների վիճակը։"
+      "Գրասենյակ և աշխատակիցների պրոֆիլներ",
+      "Հեռակա աշխատասեղանը բացելու համար կրկնակի սեղմեք սարքին։ Մանրամասների համար սեղմեք առաջադրանքների վահանակին կամ գրասենյակի սեղաններին դրված պատրաստի աշխատանքներին։",
+      "Աշխատանքը բաշխեք ըստ աշխատակիցների պաշտոնի, մասնագիտացման և նախապատվությունների։ Կարող եք փոխել տեսարանը, լուսավորությունն ու զարդարանքը։"
     ],
     "id-ID": [
-      "Alur kerja dan alokasi komputasi",
-      "Buat alur kerja dengan bahasa alami. Setelah dikonfirmasi, alur kerja berjalan sesuai waktu atau peristiwa.",
-      "Lihat kemampuan perangkat, izin build, riwayat eksekusi, dan status layanan."
+      "Kantor dan profil anggota tim",
+      "Klik dua kali perangkat untuk membuka desktop jarak jauh. Klik papan tugas atau hasil kerja di meja kantor untuk melihat detail.",
+      "Atur anggota tim berdasarkan peran, keahlian, dan preferensi. Anda dapat mengganti latar, pencahayaan, dan dekorasi."
     ],
     "is-IS": [
-      "Verkflæði og úthlutun á tæki",
-      "Búðu til verkflæði með venjulegu máli. Eftir staðfestingu fer það í gang á tilteknum tíma eða við tiltekinn atburð.",
-      "Skoðaðu getu tækja, heimildir til að byggja hugbúnað, keyrsluferil og stöðu þjónustu."
+      "Skrifstofa og starfsmannasnið",
+      "Tvísmelltu á tæki til að opna fjarskjáborð. Smelltu á verkatöfluna eða afraksturinn á skrifborðunum til að sjá nánari upplýsingar.",
+      "Skipuleggðu starfsfólk eftir starfi, sérsviðum og óskum. Skiptu um sviðsmynd, lýsingu og skraut."
     ],
     "it-IT": [
-      "Flussi di lavoro e assegnazione dei carichi di calcolo",
-      "Crea flussi di lavoro in linguaggio naturale. Dopo la conferma verranno eseguiti in base a un orario o a un evento.",
-      "Consulta le capacità dei dispositivi, le autorizzazioni di compilazione, la cronologia delle esecuzioni e lo stato dei servizi."
+      "Ufficio e profili del team",
+      "Fai doppio clic su un dispositivo per aprire il desktop remoto. Fai clic sulla bacheca delle attività o sui lavori consegnati sulle scrivanie per vedere i dettagli.",
+      "Organizza il team in base a ruoli, competenze e preferenze. Puoi cambiare scena, illuminazione e decorazioni."
     ],
     "ka-GE": [
-      "სამუშაო პროცესები და დავალებების განაწილება მოწყობილობებზე",
-      "შექმენით სამუშაო პროცესები ბუნებრივი ენით. დადასტურების შემდეგ ისინი მითითებულ დროს ან მოვლენისას გაეშვება.",
-      "ნახეთ მოწყობილობების შესაძლებლობები, აგების უფლებები, გაშვების ჩანაწერები და სერვისების მდგომარეობა."
+      "ოფისი და თანამშრომლების პროფილები",
+      "დისტანციური სამუშაო მაგიდის გასახსნელად ორჯერ დააწკაპუნეთ მოწყობილობაზე. დეტალებისთვის დააწკაპუნეთ დავალებების დაფაზე ან ოფისის მაგიდებზე განთავსებულ ნამუშევრებზე.",
+      "გაანაწილეთ თანამშრომლები თანამდებობის, სპეციალიზაციისა და სასურველი პარამეტრების მიხედვით. შეგიძლიათ შეცვალოთ სცენა, განათება და დეკორი."
     ],
     "kk": [
-      "Жұмыс процестері және тапсырмаларды құрылғыларға бөлу",
-      "Жұмыс процестерін табиғи тілде жасаңыз. Растағаннан кейін олар белгіленген уақытта немесе оқиғаға байланысты орындалады.",
-      "Құрылғы мүмкіндіктерін, құрастыру рұқсаттарын, орындалу жазбаларын және қызметтер күйін қараңыз."
+      "Кеңсе және қызметкерлердің профильдері",
+      "Қашықтағы жұмыс үстелін ашу үшін құрылғыны екі рет басыңыз. Мәліметтерді көру үшін тапсырмалар тақтасын немесе кеңсе үстелдеріндегі дайын жұмыстарды басыңыз.",
+      "Қызметкерлерге міндеттерді лауазымы, мамандануы және қалауы бойынша бөліңіз. Көріністі, жарықты және әшекейлерді өзгерте аласыз."
     ],
     "kn-IN": [
-      "ವರ್ಕ್‌ಫ್ಲೋಗಳು ಮತ್ತು ಕಂಪ್ಯೂಟಿಂಗ್ ಕೆಲಸ ಹಂಚಿಕೆ",
-      "ಸಹಜ ಭಾಷೆಯಲ್ಲಿ ವರ್ಕ್‌ಫ್ಲೋಗಳನ್ನು ರಚಿಸಿ. ಖಚಿತಪಡಿಸಿದ ನಂತರ ನಿಗದಿತ ಸಮಯ ಅಥವಾ ಘಟನೆಯ ಆಧಾರದಲ್ಲಿ ಚಾಲನೆ ಆರಂಭವಾಗುತ್ತದೆ.",
-      "ಸಾಧನದ ಸಾಮರ್ಥ್ಯಗಳು, ಬಿಲ್ಡ್ ಅನುಮತಿಗಳು, ಚಾಲನಾ ದಾಖಲೆಗಳು ಮತ್ತು ಸೇವೆಯ ಸ್ಥಿತಿ ನೋಡಿ."
+      "ಕಚೇರಿ ಮತ್ತು ತಂಡದ ಸದಸ್ಯರ ಪ್ರೊಫೈಲ್‌ಗಳು",
+      "ರಿಮೋಟ್ ಡೆಸ್ಕ್‌ಟಾಪ್ ತೆರೆಯಲು ಸಾಧನದ ಮೇಲೆ ಎರಡು ಬಾರಿ ಕ್ಲಿಕ್ ಮಾಡಿ. ವಿವರಗಳನ್ನು ನೋಡಲು ಕಾರ್ಯ ಫಲಕ ಅಥವಾ ಕಚೇರಿ ಮೇಜುಗಳ ಮೇಲಿನ ಕೆಲಸದ ಫಲಿತಾಂಶಗಳನ್ನು ಕ್ಲಿಕ್ ಮಾಡಿ.",
+      "ಪಾತ್ರ, ವಿಶೇಷ ಕೌಶಲಗಳು ಮತ್ತು ಆದ್ಯತೆಗಳ ಆಧಾರದಲ್ಲಿ ತಂಡದ ಸದಸ್ಯರಿಗೆ ಕೆಲಸ ಹಂಚಿ. ದೃಶ್ಯ, ಬೆಳಕು ಮತ್ತು ಅಲಂಕಾರಗಳನ್ನು ಬದಲಿಸಬಹುದು."
     ],
     "lt": [
-      "Darbo eigos ir skaičiavimų paskirstymas",
-      "Aprašykite darbo eigas natūraliąja kalba. Patvirtintos jos bus vykdomos nustatytu laiku arba įvykus įvykiui.",
-      "Peržiūrėkite įrenginių galimybes, kūrimo leidimus, vykdymo istoriją ir paslaugų būseną."
+      "Biuras ir komandos narių profiliai",
+      "Dukart spustelėkite įrenginį, kad atidarytumėte nuotolinį darbalaukį. Išsamią informaciją rasite spustelėję užduočių lentą arba ant biuro stalų rodomus darbo rezultatus.",
+      "Paskirstykite darbus komandos nariams pagal pareigas, specializaciją ir nuostatas. Keiskite sceną, apšvietimą ir puošmenas."
     ],
     "lv-LV": [
-      "Darbplūsmas un aprēķinu sadale",
-      "Izveidojiet darbplūsmas, aprakstot tās dabiskā valodā. Pēc apstiprināšanas tās tiks izpildītas noteiktā laikā vai pēc notikuma.",
-      "Skatiet ierīču iespējas, būvēšanas atļaujas, izpildes vēsturi un pakalpojumu statusu."
+      "Birojs un komandas dalībnieku profili",
+      "Veiciet dubultklikšķi uz ierīces, lai atvērtu attālo darbvirsmu. Lai skatītu plašāku informāciju, noklikšķiniet uz uzdevumu dēļa vai uz biroja galdiem redzamajiem darba rezultātiem.",
+      "Sadaliet darbus komandas dalībniekiem pēc amata, specializācijas un vēlmēm. Mainiet ainu, apgaismojumu un rotājumus."
     ],
     "mk-MK": [
-      "Работни текови и распределба на работата меѓу уреди",
-      "Опишете го работниот тек на природен јазик. По потврдата ќе се извршува во одредено време или при одреден настан.",
-      "Прегледајте ги можностите на уредите, одобренијата за градење, записите за извршување и состојбата на услугите."
+      "Канцеларија и профили на членовите на тимот",
+      "Кликнете двапати на уред за да ја отворите оддалечената работна површина. За детали кликнете на таблата со задачи или на резултатите од работата на масите во канцеларијата.",
+      "Распоредете ги членовите на тимот според улогата, вештините и претпочитаните алатки и уреди. Може да ги менувате сцената, осветлувањето и украсите."
     ],
     "ml": [
-      "വർക്ക്ഫ്ലോകളും കംപ്യൂട്ടിങ് ജോലി വിഭജനവും",
-      "സ്വാഭാവിക ഭാഷയിൽ വർക്ക്ഫ്ലോകൾ സൃഷ്ടിക്കാം. സ്ഥിരീകരിച്ചാൽ സമയത്തിനോ സംഭവത്തിനോ അനുസരിച്ച് അവ പ്രവർത്തിക്കും.",
-      "ഉപകരണങ്ങളുടെ കഴിവുകൾ, ബിൽഡ് അനുമതികൾ, പ്രവർത്തനരേഖകൾ, സേവനനില എന്നിവ കാണാം."
+      "ഓഫീസും ടീം അംഗങ്ങളുടെ പ്രൊഫൈലുകളും",
+      "റിമോട്ട് ഡെസ്‌ക്‌ടോപ്പ് തുറക്കാൻ ഉപകരണത്തിൽ ഇരട്ട ക്ലിക്ക് ചെയ്യുക. വിശദാംശങ്ങൾ കാണാൻ ജോലി ബോർഡിലോ ഓഫീസ് മേശകളിൽ വച്ചിരിക്കുന്ന പൂർത്തിയായ ജോലികളിലോ ക്ലിക്ക് ചെയ്യുക.",
+      "ചുമതല, വൈദഗ്ധ്യം, മുൻഗണനകൾ എന്നിവ അനുസരിച്ച് ടീം അംഗങ്ങൾക്ക് ജോലി നൽകാം. ദൃശ്യവും വെളിച്ചവും അലങ്കാരങ്ങളും മാറ്റാം."
     ],
     "mn": [
-      "Ажлын урсгал ба тооцооллын ажлын хуваарилалт",
-      "Энгийн хэлээр ажлын урсгал үүсгэж, баталгаажуулсны дараа цаг эсвэл үйл явдлаар эхлүүлнэ.",
-      "Төхөөрөмжийн боломж, бүтээх зөвшөөрөл, гүйцэтгэлийн бүртгэл болон үйлчилгээний төлөвийг харна уу."
+      "Оффис ба ажилтны танилцуулга",
+      "Төхөөрөмжийг давхар товшиж алсын ажлын ширээг нээнэ үү. Даалгаврын самбар эсвэл ажлын ширээн дээрх бэлэн ажлыг товшиж дэлгэрэнгүйг харна уу.",
+      "Ажилтнуудыг албан тушаал, мэргэшил, сонголтод нь тохируулан хуваарилж, орчин, гэрэлтүүлэг, чимэглэлийг сольж болно."
     ],
     "mr-IN": [
-      "कार्यप्रवाह आणि साधनांना कामाचे वाटप",
-      "नैसर्गिक भाषेत कार्यप्रवाह तयार करा. पुष्टी केल्यावर तो ठरावीक वेळी किंवा घटना घडल्यावर चालेल.",
-      "साधनांच्या क्षमता, बिल्डची परवानगी, अंमलबजावणीच्या नोंदी आणि सेवांची स्थिती पहा."
+      "कार्यालय आणि संघसदस्यांची प्रोफाइल",
+      "रिमोट डेस्कटॉप उघडण्यासाठी साधनावर डबल-क्लिक करा. तपशील पाहण्यासाठी कार्य फलकावर किंवा कार्यालयातील टेबलावर ठेवलेल्या पूर्ण कामावर क्लिक करा.",
+      "भूमिका, विशेष कौशल्ये आणि प्राधान्यांनुसार संघसदस्यांना काम द्या. दृश्य, प्रकाशयोजना आणि सजावट बदलता येते."
     ],
     "ms-MY": [
-      "Aliran kerja dan pengagihan beban",
-      "Cipta aliran kerja menggunakan bahasa semula jadi. Setelah disahkan, aliran kerja dijalankan mengikut masa atau peristiwa.",
-      "Lihat keupayaan peranti, keizinan binaan, rekod pelaksanaan dan status perkhidmatan."
+      "Pejabat dan profil ahli pasukan",
+      "Dwiklik peranti untuk membuka desktop jauh. Klik papan tugas atau hasil kerja di atas meja pejabat untuk melihat butiran.",
+      "Susun ahli pasukan mengikut peranan, kepakaran dan keutamaan. Anda boleh menukar latar, pencahayaan dan hiasan."
     ],
     "my-MM": [
-      "အလုပ်စဉ်နှင့် ကိရိယာများသို့ အလုပ်ခွဲဝေမှု",
-      "သာမန်စကားဖြင့် အလုပ်စဉ် ဖန်တီးပါ။ အတည်ပြုပြီးလျှင် သတ်မှတ်ချိန် သို့မဟုတ် ဖြစ်ရပ်အလိုက် လုပ်ဆောင်ပါမည်။",
-      "ကိရိယာစွမ်းဆောင်ရည်၊ တည်ဆောက်ခွင့်၊ လုပ်ဆောင်မှုမှတ်တမ်းနှင့် ဝန်ဆောင်မှုအခြေအနေကို ကြည့်ပါ။"
+      "ရုံးခန်းနှင့် အဖွဲ့ဝင်ပရိုဖိုင်များ",
+      "အဝေးသုံး ဒက်စ်တော့ကို ဖွင့်ရန် ကိရိယာကို နှစ်ချက်နှိပ်ပါ။ အသေးစိတ်ကြည့်ရန် လုပ်ငန်းဘုတ် သို့မဟုတ် ရုံးစားပွဲပေါ်ရှိ အလုပ်ရလဒ်များကို နှိပ်ပါ။",
+      "ရာထူး၊ ကျွမ်းကျင်မှုနှင့် နှစ်သက်ရာများအလိုက် အဖွဲ့ဝင်များကို တာဝန်ခွဲပါ။ မြင်ကွင်း၊ အလင်းရောင်နှင့် အလှဆင်ပစ္စည်းများကို ပြောင်းနိုင်သည်။"
     ],
     "nb-NO": [
-      "Arbeidsflyter og enhetstildeling",
-      "Opprett arbeidsflyter med naturlig språk. Etter bekreftelse kjører de til bestemte tider eller ved hendelser.",
-      "Se enhetenes funksjoner, tillatelser for bygging, kjøringshistorikk og tjenestestatus."
+      "Kontor og medarbeiderprofiler",
+      "Dobbeltklikk på en enhet for å åpne eksternt skrivebord. Klikk på oppgavetavlen eller leveransene på skrivebordene for å se detaljer.",
+      "Fordel medarbeidere etter stilling, fagområder og preferanser. Bytt scene, belysning og dekorasjoner."
     ],
     "nl-NL": [
-      "Workflows en apparaattoewijzing",
-      "Maak workflows in natuurlijke taal. Na bevestiging worden ze op een ingesteld tijdstip of bij een gebeurtenis uitgevoerd.",
-      "Bekijk apparaatmogelijkheden, buildmachtigingen, uitvoeringsgeschiedenis en dienststatus."
+      "Kantoor en teamprofielen",
+      "Dubbelklik op een apparaat om het externe bureaublad te openen. Klik op het taakbord of op de opgeleverde bestanden op de bureaus voor details.",
+      "Deel teamleden in op basis van functie, specialismen en voorkeuren. Pas de scène, verlichting en decoratie aan."
     ],
     "pa": [
-      "ਵਰਕਫਲੋ ਅਤੇ ਜੰਤਰਾਂ ਨੂੰ ਕੰਮ ਦੀ ਵੰਡ",
-      "ਆਮ ਬੋਲੀ ਵਿੱਚ ਵਰਕਫਲੋ ਬਣਾਓ। ਪੁਸ਼ਟੀ ਤੋਂ ਬਾਅਦ ਇਹ ਤੈਅ ਸਮੇਂ ਜਾਂ ਘਟਨਾ ਵਾਪਰਨ ’ਤੇ ਚੱਲੇਗਾ।",
-      "ਜੰਤਰ ਦੀਆਂ ਸਮਰੱਥਾਵਾਂ, ਬਿਲਡ ਦੀ ਮਨਜ਼ੂਰੀ, ਚੱਲਣ ਦਾ ਰਿਕਾਰਡ ਅਤੇ ਸੇਵਾ ਦੀ ਸਥਿਤੀ ਵੇਖੋ।"
+      "ਦਫ਼ਤਰ ਅਤੇ ਟੀਮ ਮੈਂਬਰਾਂ ਦੇ ਪ੍ਰੋਫ਼ਾਈਲ",
+      "ਰਿਮੋਟ ਡੈਸਕਟਾਪ ਖੋਲ੍ਹਣ ਲਈ ਜੰਤਰ ’ਤੇ ਦੋ ਵਾਰ ਕਲਿੱਕ ਕਰੋ। ਵੇਰਵੇ ਵੇਖਣ ਲਈ ਟਾਸਕ ਬੋਰਡ ਜਾਂ ਦਫ਼ਤਰੀ ਮੇਜ਼ ’ਤੇ ਰੱਖੇ ਮੁਕੰਮਲ ਕੰਮ ’ਤੇ ਕਲਿੱਕ ਕਰੋ।",
+      "ਭੂਮਿਕਾ, ਮੁਹਾਰਤਾਂ ਅਤੇ ਤਰਜੀਹਾਂ ਮੁਤਾਬਕ ਟੀਮ ਮੈਂਬਰਾਂ ਨੂੰ ਕੰਮ ਦਿਓ। ਦ੍ਰਿਸ਼, ਰੌਸ਼ਨੀ ਅਤੇ ਸਜਾਵਟ ਬਦਲ ਸਕਦੇ ਹੋ।"
     ],
     "pl-PL": [
-      "Przepływy pracy i przydział obliczeń",
-      "Twórz przepływy pracy, opisując je w języku naturalnym. Po potwierdzeniu uruchomią się o wybranym czasie lub po wystąpieniu zdarzenia.",
-      "Sprawdzaj możliwości urządzeń, uprawnienia do kompilacji, historię uruchomień i stan usług."
+      "Biuro i profile członków zespołu",
+      "Kliknij dwukrotnie urządzenie, aby otworzyć pulpit zdalny. Kliknij tablicę zadań lub efekt pracy na biurku członka zespołu, aby zobaczyć szczegóły.",
+      "Przydzielaj pracę według ról, specjalizacji i preferencji członków zespołu. Zmieniaj scenerię, oświetlenie i dekoracje."
     ],
     "pt-BR": [
-      "Fluxos de trabalho e distribuição de processamento",
-      "Crie fluxos de trabalho em linguagem natural. Após a confirmação, eles são executados em horários definidos ou quando ocorre um evento.",
-      "Consulte as capacidades dos dispositivos, as permissões de compilação, o histórico de execuções e o status dos serviços."
+      "Escritório e perfis da equipe",
+      "Clique duas vezes em um dispositivo para abrir a Área de trabalho remota. Clique no quadro de tarefas ou em uma entrega sobre uma mesa do escritório para ver os detalhes.",
+      "Organize a equipe por função, especialidades e preferências. Altere o cenário, a iluminação e a decoração."
     ],
     "pt-PT": [
-      "Fluxos de trabalho e distribuição de processamento",
-      "Crie fluxos de trabalho em linguagem natural. Após a confirmação, são executados de acordo com um horário ou em resposta a um evento.",
-      "Consulte as capacidades dos dispositivos, as permissões de compilação, o histórico de execuções e o estado dos serviços."
+      "Escritório e perfis da equipa",
+      "Faça duplo clique num dispositivo para abrir o Ambiente de trabalho remoto. Clique no quadro de tarefas ou numa entrega sobre uma secretária do escritório para ver os detalhes.",
+      "Organize a equipa por função, especialidades e preferências. Altere o cenário, a iluminação e a decoração."
     ],
     "ro-RO": [
-      "Fluxuri de lucru și repartizarea sarcinilor de calcul",
-      "Creează fluxuri de lucru în limbaj natural. După confirmare, se vor executa la ora stabilită sau la apariția unui eveniment.",
-      "Vezi capacitățile dispozitivelor, autorizarea compilării, istoricul execuțiilor și starea serviciilor."
+      "Biroul și profilurile echipei",
+      "Fă dublu clic pe un dispozitiv pentru a deschide desktopul la distanță. Pentru detalii, fă clic pe panoul de sarcini sau pe lucrările livrate de pe mesele din birou.",
+      "Organizează echipa după roluri, specializări și preferințe. Poți schimba scena, iluminarea și decorațiunile."
     ],
     "ru-RU": [
-      "Рабочие процессы и распределение вычислений",
-      "Создавайте рабочие процессы на естественном языке. После подтверждения они запускаются по расписанию или по событию.",
-      "Проверяйте возможности устройств, разрешения на сборку, историю запусков и состояние служб."
+      "Офис и профили сотрудников",
+      "Дважды щёлкните устройство, чтобы открыть удалённый рабочий стол. Чтобы увидеть подробности, нажмите на доску задач или на результат работы на столе сотрудника.",
+      "Распределяйте сотрудников по должностям, навыкам и предпочтениям. Меняйте сцены, освещение и украшения."
     ],
     "sk-SK": [
-      "Pracovné postupy a prideľovanie výpočtov",
-      "Vytvárajte pracovné postupy pomocou opisu v prirodzenom jazyku. Po potvrdení sa spustia v určenom čase alebo pri zadanej udalosti.",
-      "Pozrite si možnosti zariadení, povolenia na zostavenie, históriu spustení a stav služieb."
+      "Kancelária a profily členov tímu",
+      "Dvojitým kliknutím na zariadenie otvoríte vzdialenú pracovnú plochu. Kliknutím na nástenku úloh alebo výsledok práce na stole člena tímu zobrazíte podrobnosti.",
+      "Prideľujte prácu členom tímu podľa roly, odborného zamerania a preferencií. Meňte scény, osvetlenie a výzdobu."
     ],
     "sl-SI": [
-      "Poteki dela in razporejanje dela med naprave",
-      "Opišite potek dela v naravnem jeziku. Po potrditvi se bo izvedel ob določenem času ali dogodku.",
-      "Preglejte zmogljivosti naprav, odobritve za gradnjo, zapise o izvedbah in stanje storitev."
+      "Pisarna in profili članov ekipe",
+      "Dvokliknite napravo, da odprete oddaljeno namizje. Za podrobnosti kliknite tablo z nalogami ali izdelke na pisarniških mizah.",
+      "Razporedite člane ekipe glede na vlogo, znanje in želje. Zamenjate lahko prizor, osvetlitev in okraske."
     ],
     "so-SO": [
-      "Habraacyada shaqada iyo qaybinta hawlaha xisaabinta",
-      "Luqad caadi ah ku abuur habraacyada shaqada. Marka la xaqiijiyo waxaa loo fulin karaa waqtiga la cayimay ama marka dhacdo timaaddo.",
-      "Eeg awoodda qalabka, oggolaanshaha dhisidda, diiwaanka fulinta iyo xaaladda adeegyada."
+      "Xafiiska iyo xogta xubnaha kooxda",
+      "Laba jeer guji qalabka si aad u furto miiska shaqada ee fog. Guji looxa hawlaha ama shaqooyinka la soo gudbiyay ee saaran miisaska xafiiska si aad u aragto faahfaahinta.",
+      "Kooxda u habee iyadoo la raacayo xilalka, takhasusyada iyo doorbidyada xubnaha. Waxaad beddeli kartaa muuqaalka, iftiinka iyo qurxinta."
     ],
     "sq-AL": [
-      "Rrjedhat e punës dhe shpërndarja e detyrave llogaritëse",
-      "Krijo rrjedha pune me gjuhë të natyrshme. Pas konfirmimit ato ekzekutohen sipas orarit ose kur ndodh një ngjarje.",
-      "Shiko aftësitë e pajisjeve, autorizimin e kompilimit, historikun e ekzekutimeve dhe gjendjen e shërbimeve."
+      "Zyra dhe profilet e ekipit",
+      "Kliko dy herë mbi një pajisje për të hapur desktopin në distancë. Kliko mbi tabelën e detyrave ose mbi punimet e dorëzuara në tryezat e zyrës për të parë hollësitë.",
+      "Organizo ekipin sipas rolit, specializimeve dhe preferencave. Mund të ndryshosh skenën, ndriçimin dhe dekorimet."
     ],
     "sr-RS": [
-      "Радни токови и расподела рада на уређаје",
-      "Опишите радни ток природним језиком. Након потврде извршава се у одређено време или на одређени догађај.",
-      "Прегледајте могућности уређаја, одобрења за изградњу, записе о извршавању и стање услуга."
+      "Канцеларија и профили чланова тима",
+      "Двапут кликните на уређај да бисте отворили удаљену радну површину. За детаље кликните на таблу са задацима или резултате рада на столовима у канцеларији.",
+      "Распоредите чланове тима према улози, стручности и жељеним алатима и уређајима. Мењајте сцену, осветљење и украсе."
     ],
     "sv-SE": [
-      "Arbetsflöden och enhetstilldelning",
-      "Skapa arbetsflöden med naturligt språk. Efter bekräftelse körs de vid angivna tidpunkter eller händelser.",
-      "Se enheternas funktioner, byggbehörigheter, körningshistorik och tjänstestatus."
+      "Kontor och medarbetarprofiler",
+      "Dubbelklicka på en enhet för att öppna fjärrskrivbordet. Klicka på uppgiftstavlan eller leveranserna på skrivborden för att se detaljer.",
+      "Fördela medarbetare efter yrkesroll, specialområden och önskemål. Byt scen, belysning och dekorationer."
     ],
     "sw-TZ": [
-      "Mtiririko wa kazi na ugawaji wa kazi kwa vifaa",
-      "Unda mtiririko wa kazi kwa lugha ya kawaida. Baada ya kuthibitisha, utaendeshwa kulingana na muda au tukio.",
-      "Tazama uwezo wa vifaa, ruhusa za kujenga programu, rekodi za utekelezaji na hali ya huduma."
+      "Ofisi na wasifu wa wanatimu",
+      "Bofya kifaa mara mbili ili kufungua eneo-kazi la mbali. Bofya ubao wa kazi au kazi zilizowasilishwa zilizo juu ya meza za ofisi ili uone maelezo.",
+      "Wapangie wanatimu kazi kulingana na nafasi, utaalamu na mapendeleo yao. Unaweza kubadili mandhari, mwangaza na mapambo."
     ],
     "ta-IN": [
-      "பணிப்பாய்வுகளும் கணிப்புப் பணி ஒதுக்கீடும்",
-      "இயல்பான மொழியில் பணிப்பாய்வுகளை உருவாக்கவும். உறுதிப்படுத்தியதும் குறிப்பிட்ட நேரத்தில் அல்லது நிகழ்வின்போது அவை இயங்கும்.",
-      "சாதனத் திறன்கள், கட்டமைப்பு அனுமதிகள், இயக்கப் பதிவுகள் மற்றும் சேவை நிலையைக் காணலாம்."
+      "அலுவலகமும் குழு உறுப்பினர்களின் சுயவிவரங்களும்",
+      "தொலைநிலை டெஸ்க்டாப்பைத் திறக்கச் சாதனத்தை இருமுறை கிளிக் செய்யவும். விவரங்களைக் காணப் பணிப் பலகையையோ அலுவலக மேசைகளில் உள்ள ஒப்படைப்புகளையோ கிளிக் செய்யவும்.",
+      "பொறுப்பு, நிபுணத்துவம் மற்றும் விருப்பங்களுக்கு ஏற்ப குழு உறுப்பினர்களுக்குப் பணிகளை ஒதுக்கலாம். காட்சி, ஒளியமைப்பு மற்றும் அலங்காரங்களை மாற்றலாம்."
     ],
     "te-IN": [
-      "వర్క్‌ఫ్లోలు, కంప్యూటింగ్ పని కేటాయింపు",
-      "సహజ భాషలో వర్క్‌ఫ్లోలను సృష్టించండి. నిర్ధారించిన తర్వాత సమయం లేదా ఈవెంట్ ఆధారంగా అమలవుతాయి.",
-      "పరికర సామర్థ్యాలు, బిల్డ్ అనుమతులు, అమలు రికార్డులు, సేవా స్థితిని చూడండి."
+      "కార్యాలయం, బృంద సభ్యుల ప్రొఫైల్‌లు",
+      "రిమోట్ డెస్క్‌టాప్ తెరవడానికి పరికరంపై రెండుసార్లు క్లిక్ చేయండి. వివరాలు చూడటానికి పని బోర్డుపై లేదా కార్యాలయ బల్లలపై ఉన్న పని ఫలితాలపై క్లిక్ చేయండి.",
+      "పాత్రలు, నైపుణ్యాలు, ప్రాధాన్యతల ప్రకారం బృంద సభ్యులకు పనులు కేటాయించండి. దృశ్యం, వెలుతురు, అలంకరణలు మార్చవచ్చు."
     ],
     "th-TH": [
-      "เวิร์กโฟลว์และการจัดสรรงานให้อุปกรณ์",
-      "สร้างเวิร์กโฟลว์ด้วยภาษาธรรมชาติ เมื่อยืนยันแล้ว ระบบจะทำงานตามเวลาหรือเหตุการณ์ที่กำหนด",
-      "ดูความสามารถของอุปกรณ์ สิทธิ์บิลด์ บันทึกการทำงาน และสถานะบริการ"
+      "สำนักงานและโปรไฟล์สมาชิกทีม",
+      "ดับเบิลคลิกอุปกรณ์เพื่อเปิดเดสก์ท็อประยะไกล คลิกบอร์ดงานหรือผลงานบนโต๊ะทำงานเพื่อดูรายละเอียด",
+      "จัดทีมตามตำแหน่ง ความเชี่ยวชาญ และความต้องการ พร้อมเปลี่ยนฉาก แสง และของตกแต่งได้"
     ],
     "tl": [
-      "Workflow at pamamahagi ng trabaho",
-      "Gumawa ng workflow gamit ang natural na wika. Pagkatapos kumpirmahin, tatakbo ito ayon sa oras o kaganapan.",
-      "Tingnan ang mga kakayahan ng device, pahintulot sa build, tala ng pagpapatakbo at status ng serbisyo."
+      "Opisina at mga profile ng miyembro ng team",
+      "I-double click ang device para buksan ang remote desktop. I-click ang board ng mga gawain o ang mga isinumiteng gawa sa mesa ng opisina para makita ang mga detalye.",
+      "Italaga ang mga miyembro ayon sa tungkulin, kasanayan at mga kagustuhan. Puwede mong palitan ang eksena, ilaw at mga dekorasyon."
     ],
     "tr-TR": [
-      "İş akışları ve cihazlara görev dağıtımı",
-      "İş akışlarını doğal dille oluşturun. Onayınızdan sonra belirli zamanlarda veya olaylar üzerine çalışırlar.",
-      "Cihaz yeteneklerini, derleme izinlerini, çalıştırma kayıtlarını ve hizmet durumunu görüntüleyin."
+      "Ofis ve ekip üyesi profilleri",
+      "Uzak masaüstünü açmak için cihaza çift tıklayın. Ayrıntılar için görev panosuna veya ofis masalarındaki çalışmalara tıklayın.",
+      "Ekip üyelerini rollerine, uzmanlıklarına ve tercihlerine göre görevlendirin. Sahneyi, aydınlatmayı ve süsleri değiştirebilirsiniz."
     ],
     "uk-UA": [
-      "Робочі процеси й розподіл обчислень",
-      "Створюйте робочі процеси природною мовою. Після підтвердження вони запускаються за розкладом або за подією.",
-      "Перевіряйте можливості пристроїв, дозволи на збирання, історію запусків і стан служб."
+      "Офіс і профілі працівників",
+      "Двічі клацніть пристрій, щоб відкрити віддалений робочий стіл. Щоб переглянути подробиці, натисніть дошку завдань або результат роботи на столі працівника.",
+      "Розподіляйте працівників за посадами, навичками й уподобаннями. Змінюйте сцени, освітлення й оздоблення."
     ],
     "ur": [
-      "ورک فلو اور کمپیوٹنگ کے کاموں کی تقسیم",
-      "عام زبان میں ورک فلو بنائیں۔ تصدیق کے بعد یہ مقررہ وقت یا واقعے کے مطابق چلیں گے۔",
-      "آلات کی صلاحیتیں، بلڈ کی اجازتیں، اجرا کا ریکارڈ اور سروس کی حالت دیکھیں۔"
+      "دفتر اور ٹیم کے ارکان کے پروفائل",
+      "ریموٹ ڈیسک ٹاپ کھولنے کے لیے آلے پر ڈبل کلک کریں۔ تفصیلات کے لیے کاموں کے بورڈ یا دفتر کی میزوں پر رکھے ہوئے مکمل کام پر کلک کریں۔",
+      "عہدے، مہارت اور ترجیحات کے مطابق ارکان کو کام سونپیں۔ منظر، روشنی اور سجاوٹ بھی بدل سکتے ہیں۔"
     ],
     "vi-VN": [
-      "Quy trình làm việc và điều phối tính toán",
-      "Tạo quy trình làm việc bằng ngôn ngữ tự nhiên. Sau khi xác nhận, quy trình sẽ chạy theo thời gian hoặc sự kiện.",
-      "Xem khả năng của thiết bị, quyền dựng dự án, lịch sử chạy và trạng thái dịch vụ."
+      "Văn phòng và hồ sơ thành viên",
+      "Nhấp đúp vào thiết bị để mở máy tính từ xa. Nhấp vào bảng công việc hoặc kết quả bàn giao trên bàn làm việc để xem chi tiết.",
+      "Bố trí thành viên theo vai trò, chuyên môn và tùy chọn ưu tiên. Bạn có thể thay đổi khung cảnh, ánh sáng và đồ trang trí."
     ]
   }
 }
