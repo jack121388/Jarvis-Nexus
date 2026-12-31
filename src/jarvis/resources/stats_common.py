@@ -81,9 +81,21 @@ class Nvidia:
             lib = ct.WinDLL("nvml.dll", winmode=0x800)  # System32 only
         else:
             machine = platform.machine()
-            if machine not in ("x86_64", "aarch64") or not Path("/dev/nvidiactl").exists():
+            # WSL's GPU bridge supplies its own driver library and has no
+            # /dev/nvidiactl. Only try fixed, system-managed library locations.
+            candidates = []
+            if machine in ("x86_64", "aarch64") and Path("/dev/nvidiactl").exists():
+                candidates.extend((f"/usr/lib/{machine}-linux-gnu", "/usr/lib64", "/usr/lib"))
+            if Path("/dev/dxg").exists():
+                candidates.append("/usr/lib/wsl/lib")
+            for folder in candidates:
+                try:
+                    lib = ct.CDLL(folder + "/libnvidia-ml.so.1")
+                    break
+                except OSError:
+                    continue
+            else:
                 return
-            lib = ct.CDLL(f"/usr/lib/{machine}-linux-gnu/libnvidia-ml.so.1")
         self._shutdown = bind(lib, "nvmlShutdown", ct.c_int)
         self.device = ct.c_void_p()
         get = bind(lib, "nvmlDeviceGetHandleByIndex_v2", ct.c_int, ct.c_uint, ct.c_void_p)
@@ -107,6 +119,7 @@ class Nvidia:
         stats = (ct.c_uint * 2)()
         memory = _GpuMemory()
         temp = ct.c_uint()
+        clock = ct.c_uint()
         for symbol, args, emit in (
             ("nvmlDeviceGetName", [name, len(name)],
              lambda: {"gpu_name": name.value.decode("utf-8", "replace")}),
@@ -116,6 +129,10 @@ class Nvidia:
              lambda: {"vram_total": memory.total, "vram_used": memory.used}),
             ("nvmlDeviceGetTemperature", [0, ct.byref(temp)],
              lambda: {"gpu_temp_c": temp.value}),
+            # NVML_CLOCK_GRAPHICS gives the current clock in MHz. Neither
+            # the board's maximum nor the memory clock is an equivalent.
+            ("nvmlDeviceGetClockInfo", [0, ct.byref(clock)],
+             lambda: {"gpu_mhz": clock.value}),
         ):
             method = getattr(self.lib, symbol, None)
             if method and method(self.device, *args) == 0:

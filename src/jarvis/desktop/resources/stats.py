@@ -230,9 +230,13 @@ class Page(QWidget):
             block.addWidget(second)
             toolbar.addLayout(block, weight)
         toolbar.addSpacing(6)
+        self.process_toggle = tool("queue", "", self._toggle_processes)
+        self.process_toggle.setCheckable(True)
+        self.process_toggle.setChecked(True)
         self.pause = tool("pause", "", self._pause)
         self.pause.setCheckable(True)
         self.refresh = tool("refresh", "", self._fetch)
+        toolbar.addWidget(self.process_toggle)
         toolbar.addWidget(self.pause)
         toolbar.addWidget(self.refresh)
         layout.addLayout(toolbar)
@@ -402,6 +406,16 @@ class Page(QWidget):
         if not self.pause.isChecked():
             self._fetch()
 
+    def _toggle_processes(self):
+        self._cancel()
+        # Drop an in-flight reply as well as the rendered names. Turning the
+        # table off means no process enumeration on subsequent snapshots.
+        if self.samples.live:
+            self.samples.live[-1]["processes"] = []
+        self._draw()
+        if not self.pause.isChecked():
+            self._fetch()
+
     def _metric(self, button):
         self.key = button.key
         self.chart.clear_cursor()
@@ -411,7 +425,7 @@ class Page(QWidget):
         self.span = list(RANGES)[index]
         self.chart.clear_cursor()
         self._chart()
-        if self.samples.request_size(self.span):
+        if not self.pause.isChecked() and self.samples.request_size(self.span):
             self._fetch()
 
     def _fetch(self):
@@ -427,6 +441,7 @@ class Page(QWidget):
         self._pending = False
         self._header()
         count = self.samples.request_size(self.span)
+        processes = self.process_toggle.isChecked()
         call = self.hub.call
         started = monotonic()
 
@@ -435,7 +450,7 @@ class Page(QWidget):
                 return None
             with pinned({role: binding}):
                 before = monotonic()
-                raw, _ = call(role, "stats.snapshot", {"processes": True, "history": count})
+                raw, _ = call(role, "stats.snapshot", {"processes": processes, "history": count})
                 elapsed = monotonic() - before
             return snapshot(raw), elapsed
 
@@ -449,6 +464,8 @@ class Page(QWidget):
                 return
             if result and result[0]:
                 data, history = result[0]
+                if not processes:
+                    data["processes"] = []
                 self.samples.add(data, history, count)
                 self.latency = result[1]
                 self.error = ""
@@ -474,6 +491,10 @@ class Page(QWidget):
         enabled = bool(self._source and not self._source[2] and not self._closed)
         self.retry.setEnabled(enabled and not pending)
         self.refresh.setEnabled(enabled and not pending)
+        self.process_toggle.setEnabled(enabled)
+        process_tip = tr("隐藏进程并停止请求进程信息") if self.process_toggle.isChecked() else tr("显示活跃进程")
+        self.process_toggle.setToolTip(process_tip)
+        self.process_toggle.setAccessibleName(process_tip)
         self.pause.setEnabled(enabled and (bool(row) or paused))
         self.pause.setIcon(icon("play" if paused else "pause"))
         self.pause.setToolTip(tr("恢复自动刷新") if paused else tr("暂停自动刷新"))
@@ -484,7 +505,7 @@ class Page(QWidget):
             name = ""
         self.system.display(" · ".join(s for s in (name, platform, row.get("arch")) if s))
         if row:
-            self.power.display(tr("已运行 {}", uptime(row)) + "   ·   " + battery(row))
+            self.power.display("   ·   ".join(filter(None, (tr("已运行 {}", uptime(row)), battery(row)))))
         else:
             last = self.hub.last_seen(self.role) if not self._closed else 0
             self.power.display(tr("上次在线 {}", stamp(last, "yyyy-MM-dd HH:mm:ss")) if last else DASH)
@@ -512,13 +533,23 @@ class Page(QWidget):
         self.glyph.name = {"denied": "shield", "offline": self.role, "": "effort"}.get(self.error, "alert")
         self.glyph.update()
         self.notice.setText(error_text(self.error) if self.error else tr("正在读取设备数据…"))
-        for button in self.buttons.values():
+        for key, button in self.buttons.items():
+            if key in ("frequency", "battery"):
+                fields = [name for name, _, _ in METRICS[key][2]]
+                available = any(name in item for item in rows for name in fields) or any(
+                    name in item for item in self.samples.archive.values() for name in fields)
+                button.setVisible(available)
+                if not available and key == self.key:
+                    self.key = "cpu"
+                    self.buttons["cpu"].setChecked(True)
+                    self.chart.clear_cursor()
             button.display(rows)
         self._chart()
-        processes = row.get("processes", [])
+        requested = self.process_toggle.isChecked()
+        processes = row.get("processes", []) if requested else []
         self.processes.display(processes)
         self.processes.setVisible(bool(processes))
-        self.no_processes.setVisible(not processes)
+        self.no_processes.setVisible(requested and not processes)
 
     def _chart(self):
         row = self.samples.live[-1] if self.samples.live else {}
@@ -529,8 +560,12 @@ class Page(QWidget):
             "network": tr("设备收发速度"),
             "memory": tr("物理内存使用率"),
             "temp": tr("设备报告的传感器读数"),
+            "frequency": tr("设备报告的 CPU 和 GPU 频率"),
+            "battery": tr("电池剩余电量"),
         }
         hint = tr("容量仅统计系统盘，健康状态取系统报告中最差的一项。") if self.key == "disk" else ""
+        if self.key in ("cpu", "gpu", "frequency", "temp") and row.get("os", "").startswith("Windows"):
+            hint = tr("部分硬件监控传感器每分钟更新一次。")
         self.hardware.display(descriptions[self.key], hint)
         self.chart.display(self.key, self.samples.window(self.span), self.span)
         self.readings.display(self.key, row)

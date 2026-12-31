@@ -6,6 +6,7 @@ import ctypes as ct
 import os
 from pathlib import Path
 import sys
+import time
 
 from .stats_common import Nvidia, Probe, Process, bind
 from .stats_windows_gpu import Counters
@@ -98,6 +99,7 @@ class Windows(Probe):
         self._frequency = bind(power, "CallNtPowerInformation", _DWORD, ct.c_int, _PTR,
                                _DWORD, _PTR, _DWORD)
         self.sensors = {}
+        self.sensors_at = None
         self.nvidia = Nvidia.available()
         try:
             self.counters = Counters(gpu=self.nvidia is None)
@@ -128,8 +130,11 @@ class Windows(Probe):
         if self._power_status(ct.byref(power)):
             if power.ac in (0, 1):
                 out["ac_power"] = bool(power.ac)
-            if power.flags != 255 and not power.flags & 128:
-                out["battery_charging"] = bool(power.flags & 8)
+            if power.flags == 255 or not power.flags & 128:
+                # 255 marks the status flags as unknown. BatteryLifePercent
+                # has a separate sentinel and may still be a valid reading.
+                if power.flags != 255:
+                    out["battery_charging"] = bool(power.flags & 8)
                 if power.percent <= 100:
                     out["battery_pct"] = power.percent
 
@@ -154,13 +159,23 @@ class Windows(Probe):
             self._free_table(pointer)
 
     def _performance(self, out):
-        out.update(self.sensors)
         if self.counters:
             self.counters.read(out)
 
     def _gpu(self, out):
         if self.nvidia:
             self.nvidia.read(out)
+        # WMI is queried only by the background thread. Reject stale readings
+        # after sleep and never transfer a sensor between graphics adapters.
+        sensors, at = self.sensors, self.sensors_at
+        if at is None or not 0 <= time.monotonic() - at <= 65:
+            return
+        if "cpu_temp_c" in sensors:
+            out["cpu_temp_c"] = sensors["cpu_temp_c"]
+        if sensors.get("gpu_name") and sensors["gpu_name"] == out.get("gpu_name"):
+            for key in ("gpu_mhz", "gpu_temp_c"):
+                if key in sensors and key not in out:
+                    out[key] = sensors[key]
 
     def processes(self):
         snapshot = self._snapshot(2, 0)  # TH32CS_SNAPPROCESS
@@ -191,8 +206,12 @@ class Windows(Probe):
 
     def health(self):
         from .stats_windows_wmi import read_sensors
-        self.sensors = {}
-        health, self.sensors = read_sensors()
+        # PDH can switch between adapters on hybrid laptops. A clock read by
+        # a separate provider cannot be safely matched there by model alone.
+        adapters = self.counters.adapters if self.counters else []
+        adapter = adapters[0][1] if len(adapters) == 1 else None
+        health, self.sensors = read_sensors(adapter)
+        self.sensors_at = time.monotonic()
         self.health_interval = 60 if self.sensors else 300
         return health
 

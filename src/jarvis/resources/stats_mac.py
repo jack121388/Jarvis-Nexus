@@ -113,11 +113,11 @@ class Mac(Probe):
         count = _UINT(len(ticks))
         if not self._stats(self.host, 3, ticks, ct.byref(count)) and count.value == 4:
             out["cpu_ticks"] = sum(ticks) - ticks[2], sum(ticks)
-        # Some machines expose no current clock. Do not use the maximum or
-        # infer frequency from the processor's trade name.
+        # hw.cpufrequency is a nominal frequency, not a live per-core reading.
+        # Keep it out of the live clock series, including on Intel Macs.
         hz = self._integer(b"hw.cpufrequency")
         if hz:
-            out["cpu_mhz"] = hz / 1e6
+            out["cpu_base_mhz"] = hz / 1e6
 
     def _memory(self, out):
         pages = (_UINT * 64)()

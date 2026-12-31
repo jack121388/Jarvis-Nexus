@@ -118,10 +118,15 @@ class Registry:
             name = _text(values["model"])
             pct = _number(stats, "Device Utilization %", "GPU Core Utilization %", "GPU Activity(%)")
             temp = _number(stats, "Temperature(C)", "GPU Temperature (C)")
+            # Only use current clocks with explicit units. A bare "Clock"
+            # can be a power state index or a memory clock on other drivers.
+            mhz = _number(stats, "GPU Core Clock(MHz)", "GPU Core Clock (MHz)",
+                          "GPU Clock (MHz)", "GPU Frequency (MHz)")
             # Unified system memory is not a dedicated VRAM pool.
             total = _number(stats, "vramTotalBytes", "VRAM Total Bytes")
             used = _number(stats, "vramUsedBytes", "VRAM Used Bytes")
-            reading = dict(gpu_pct=pct, gpu_temp_c=temp, vram_total=total, vram_used=used)
+            reading = dict(gpu_pct=pct, gpu_temp_c=temp, gpu_mhz=mhz,
+                           vram_total=total, vram_used=used)
             if name:
                 reading["gpu_name"] = name
             cards.append(reading)

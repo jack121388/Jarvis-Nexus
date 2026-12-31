@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import deque
 import ctypes as ct
+from heapq import nlargest
 from pathlib import Path
 import re
 import sys
@@ -18,7 +19,7 @@ _HISTORY = 24 * 60
 _REFRESH = 1.0
 _LIMIT = 20
 _NUMERIC = (
-    "cpu_pct", "cpu_mhz", "cpu_temp_c", "gpu_pct", "gpu_temp_c", "system_temp_c",
+    "cpu_pct", "cpu_mhz", "cpu_temp_c", "gpu_pct", "gpu_mhz", "gpu_temp_c", "system_temp_c",
     "vram_used", "vram_total", "mem_used", "mem_total", "disk_used", "disk_total",
     "disk_read_bps", "disk_write_bps", "net_up_bps", "net_down_bps", "battery_pct",
 )
@@ -44,7 +45,7 @@ def _probe():
 
 
 def _display(value, process=False):
-    if not isinstance(value, str) or (process and _UNSAFE_NAME.search(value)):
+    if not isinstance(value, str) or (process and (not value.isprintable() or _UNSAFE_NAME.search(value))):
         return None
     clean = "".join(c for c in value if c.isprintable()).strip()
     return clean[:64 if process else 128] or None
@@ -57,9 +58,16 @@ def _number(key, value):
         return round(value, 1) if value <= 200 else None
     if value < 0 or (key.endswith("_pct") and value > 100):
         return None
-    if not value and (key.endswith("_total") or key in ("cpu_mhz", "cpu_count")):
+    if key.endswith("_mhz") and not 0.01 <= value <= 100000:
         return None
-    return round(value, 2) if key.endswith(("_pct", "_mhz")) else round(value)
+    if not value and (key.endswith("_total") or key == "cpu_count"):
+        return None
+    rounded = round(value, 2) if key.endswith(("_pct", "_mhz")) else round(value)
+    # A byte over a whole minute or a single process tick on a many-core
+    # host can round to zero. Preserve the measured fraction for the UI.
+    if value > 0 and not rounded and key.endswith(("_pct", "_bps")):
+        return value
+    return rounded
 
 
 def _rates(previous, current, elapsed):
@@ -81,12 +89,23 @@ class _Meter:
     def __init__(self):
         self.previous = {}
         self.at = None
+        self.wall = None
         self.proc_at = None
         self.totals = {}
 
     def measure(self, raw, now, wall):
         last = self.previous
         elapsed = now - self.at if self.at is not None else 0
+        if self.wall is not None and (
+                elapsed <= 0 or elapsed > 2 * _MINUTE or wall < self.wall
+                or abs((wall - self.wall) - elapsed) > 5):
+            # Sleep and clock corrections can leave counters and elapsed
+            # time covering different intervals. Start a fresh baseline.
+            last = {}
+            self.totals.clear()
+            self.proc_at = None
+            for key in ("cpu_pct", "net_up_bps", "net_down_bps", "disk_read_bps", "disk_write_bps"):
+                raw.pop(key, None)
         if "cpu_ticks" in last and "cpu_ticks" in raw:
             busy, total = raw["cpu_ticks"]
             prev_busy, prev_total = last["cpu_ticks"]
@@ -98,9 +117,10 @@ class _Meter:
         ):
             if source in raw:
                 raw[keys[0]], raw[keys[1]] = _rates(last.get(source), raw[source], elapsed)
-        self.at = now
+        self.at, self.wall = now, wall
         self.previous = {k: raw[k] for k in ("cpu_ticks", "net_counts", "disk_counts") if k in raw}
-        result = {key: _number(key, raw.get(key)) for key in (*_NUMERIC, "cpu_count", "uptime_s")}
+        result = {key: _number(key, raw.get(key)) for key in
+                  (*_NUMERIC, "cpu_count", "cpu_base_mhz", "uptime_s")}
         for prefix in ("vram", "mem", "disk"):
             total, used = result[prefix + "_total"], result[prefix + "_used"]
             if total is not None and used is not None and used > total:
@@ -112,25 +132,29 @@ class _Meter:
 
     def processes(self, rows, count, now):
         elapsed = now - self.proc_at if self.proc_at is not None else 0
-        totals, result = {}, []
+        totals = {}
+        # Keep at most the visible rows. Only CPU counters, keyed by process
+        # creation time as well as PID, need to survive to the next scan.
+        visible = nlargest(_LIMIT, self._process_rows(rows, count, elapsed, totals),
+                           key=lambda row: (row["cpu_pct"] or 0, row["mem_bytes"] or 0))
+        self.totals, self.proc_at = totals, now
+        return visible
+
+    def _process_rows(self, rows, count, elapsed, totals):
         for p in rows:
             name = _display(p.name, process=True)
-            if not name or p.pid <= 0:
+            if not name or type(p.pid) is not int or not 0 < p.pid < 2**32:
                 continue
             key = (p.pid, p.started)
             previous = self.totals.get(key)
             pct = None
-            if p.seconds is not None:
+            if type(p.seconds) in (int, float) and 0 <= p.seconds < 2**64:
                 totals[key] = p.seconds
                 if previous is not None and p.seconds >= previous and count and elapsed > 0:
                     pct = min(100, 100 * (p.seconds - previous) / (elapsed * count))
             memory = _number("mem_bytes", p.rss)
             if pct is not None or memory is not None:
-                result.append(dict(pid=p.pid, name=name, cpu_pct=_number("cpu_pct", pct),
-                                   mem_bytes=memory))
-        self.totals, self.proc_at = totals, now
-        result.sort(key=lambda row: (row["cpu_pct"] or 0, row["mem_bytes"] or 0), reverse=True)
-        return result[:_LIMIT]
+                yield dict(pid=p.pid, name=name, cpu_pct=_number("cpu_pct", pct), mem_bytes=memory)
 
 
 class _Session:
@@ -158,7 +182,7 @@ class _Session:
         if self.meter.at is None or now - self.meter.at >= _REFRESH:
             raw = self.probe.sample()
             self.latest = self.meter.measure(raw, time.monotonic(), time.time())
-            if self.meter.proc_at is not None and now - self.meter.proc_at > 10:
+            if self.meter.proc_at is None or now - self.meter.proc_at > 10:
                 self.top = []
                 self.meter.totals.clear()
                 self.meter.proc_at = None

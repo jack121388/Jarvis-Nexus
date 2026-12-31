@@ -38,6 +38,47 @@ def _temperatures(directory):
             yield label.lower(), value / 1000
 
 
+def _gpu_clock(card, node, sensors, vendor):
+    """Read the active graphics clock. Never pick a maximum from a DPM table."""
+    if vendor == 0x8086:
+        for path in (card / "gt_act_freq_mhz", card / "gt/gt0/rps_act_freq_mhz",
+                     node / "tile0/gt0/freq0/act_freq"):
+            value = _int(path)
+            if value and value > 0:
+                return value
+    for sensor in sensors:
+        # amdgpu's freq1 is the graphics clock. On other drivers only use
+        # a labelled channel. freq2 can be VRAM rather than the GPU core.
+        label = _text(sensor / "freq1_label").casefold()
+        if label in ("sclk", "gfxclk", "gpu", "graphics") or (
+                not label and _text(sensor / "name") == "amdgpu"):
+            hz = _int(sensor / "freq1_input")
+            if hz and hz > 0:
+                return hz / 1e6
+    if vendor == 0x1002:
+        for line in _text(node / "pp_dpm_sclk").splitlines():
+            active = re.fullmatch(r"\s*\d+:\s*(\d+(?:\.\d+)?)\s*MHz\s*\*\s*", line, re.I)
+            if active:
+                return float(active[1])
+    return None
+
+
+def _battery_level(batteries):
+    """Only combine packs with a common, measured energy basis."""
+    if not batteries:
+        return None
+    if len(batteries) == 1:
+        percent = _int(batteries[0] / "capacity")
+        if percent is not None and 0 <= percent <= 100:
+            return percent
+    # Charge (Ah) alone cannot weight multiple packs at different voltages.
+    for unit in (("energy", "charge") if len(batteries) == 1 else ("energy",)):
+        readings = [(_int(p / (unit + "_now")), _int(p / (unit + "_full"))) for p in batteries]
+        if all(full and now is not None and 0 <= now <= full for now, full in readings):
+            return 100 * sum(now for now, _ in readings) / sum(full for _, full in readings)
+    return None
+
+
 class Linux(Probe):
     readers = ("_cpu", "_memory", "_disk", "_network", "_temperatures", "_gpu", "_power", "_uptime")
 
@@ -55,8 +96,8 @@ class Linux(Probe):
         self.nvidia = Nvidia.available()
 
     def _cpu(self, out):
-        row = _text(self.proc / "stat").splitlines()[0].split()
-        if row[0] == "cpu" and len(row) >= 5:
+        row = _text(self.proc / "stat").partition("\n")[0].split()
+        if len(row) >= 5 and row[0] == "cpu":
             # guest/guest_nice are already included in user/nice.
             ticks = [int(x) for x in row[1:9]]
             total = sum(ticks)
@@ -68,7 +109,7 @@ class Linux(Probe):
             key, value = key.strip(), value.strip()
             if key in ("model name", "Hardware", "Processor"):
                 out.setdefault("cpu_name", value)
-            elif key == "cpu MHz":
+            elif key == "cpu MHz" and re.fullmatch(r"\d+(?:\.\d+)?", value):
                 clocks.append(float(value))
         if not out.get("cpu_name"):
             out["cpu_name"] = _text(self.sys / "devices/soc0/machine")
@@ -160,7 +201,7 @@ class Linux(Probe):
     def _gpu(self, out):
         if self.nvidia:
             self.nvidia.read(out)
-            if out.get("gpu_name") or "gpu_pct" in out:
+            if any(key in out for key in ("gpu_name", "gpu_pct", "gpu_mhz", "vram_total", "gpu_temp_c")):
                 return
         choices = []
         for card in (self.sys / "class/drm").glob("card[0-9]*"):
@@ -173,8 +214,12 @@ class Linux(Probe):
             if not name and vendor is not None and product is not None:
                 make = {0x10de: "NVIDIA", 0x1002: "AMD", 0x8086: "Intel"}.get(vendor, f"{vendor:04x}")
                 name = f"{make} 0x{product:04x}"
-            temps = [v for sensor in node.glob("hwmon/hwmon*") for _, v in _temperatures(sensor)]
+            sensors = list(node.glob("hwmon/hwmon*"))
+            # Do not display memory junction temperatures as GPU core readings.
+            temps = [v for sensor in sensors for label, v in _temperatures(sensor)
+                     if label in ("", "edge", "gpu", "core", "gpu core", "graphics")]
             reading = dict(gpu_name=name, gpu_pct=_int(node / "gpu_busy_percent"),
+                           gpu_mhz=_gpu_clock(card, node, sensors, vendor),
                            vram_used=_int(node / "mem_info_vram_used"),
                            vram_total=_int(node / "mem_info_vram_total"),
                            gpu_temp_c=max(temps, default=None))
@@ -183,22 +228,26 @@ class Linux(Probe):
             out.update(max(choices, key=lambda a: (a["gpu_pct"] is not None, a["vram_total"] or 0)))
 
     def _power(self, out):
-        external = []
+        external, batteries, states = [], [], []
         for supply in sorted((self.sys / "class/power_supply").glob("*")):
             if _text(supply / "scope") == "Device":
                 continue
             kind = _text(supply / "type")
-            if kind == "Battery" and "battery_pct" not in out and _int(supply / "present") != 0:
-                out["battery_pct"] = _int(supply / "capacity")
-                state = _text(supply / "status")
-                if state in ("Charging", "Discharging", "Full", "Not charging"):
-                    out["battery_charging"] = state == "Charging"
+            if kind == "Battery" and _int(supply / "present") != 0:
+                batteries.append(supply)
+                states.append(_text(supply / "status"))
             elif kind == "Mains" or kind.startswith("USB"):
                 value = _int(supply / "online")
                 if value in (0, 1):
                     external.append(bool(value))
         if external:
             out["ac_power"] = any(external)
+        if batteries:
+            out["battery_pct"] = _battery_level(batteries)
+            if "Charging" in states:
+                out["battery_charging"] = True
+            elif all(state in ("Discharging", "Full", "Not charging") for state in states):
+                out["battery_charging"] = False
 
     def processes(self):
         for folder in self.proc.iterdir():

@@ -58,6 +58,10 @@ class _Plot:
         elif self.unit == "B/s":
             peak = max(samples, default=0)
             self.high = 2 ** math.ceil(math.log2(max(1024, peak)))
+        elif self.unit == "MHz":
+            peak = max(samples, default=0)
+            step = 100 if peak <= 1000 else 500
+            self.high = max(step, step * math.ceil(peak / step))
         self.rect = QRectF()
         self.paths = []
 
@@ -186,17 +190,20 @@ class MetricButton(QAbstractButton):
                 _draw(p, QRectF(x, h / 2 - 30, width, 18), self.title, leading)
                 p.setFont(face(self, 16, True))
                 primary = self.short if p.fontMetrics().horizontalAdvance(self.value) > width else self.value
+                if p.fontMetrics().horizontalAdvance(primary) > width:
+                    p.setFont(face(self, 13, True))
                 _draw(p, QRectF(x, h / 2 - 12, width, 23), primary, leading)
                 p.setFont(face(self, 12))
                 _draw(p, QRectF(x, h / 2 + 12, width, 18), self.note, leading, note_tone)
             else:
                 p.setFont(face(self, 13, True))
                 limit = min(w - 64, p.fontMetrics().horizontalAdvance(self.short) + 2)
-                y = h / 2 - 19
+                y = h / 2 - (19 if h >= 40 else 9.5)
                 _draw(p, QRectF(12 if rtl else w - limit - 12, y, limit, 19), self.short, leading)
                 _draw(p, QRectF(limit + 19 if rtl else 12, y, w - limit - 31, 19), self.title, leading)
-                p.setFont(face(self, 12))
-                _draw(p, QRectF(12, y + 20, w - 24, 18), self.note, leading, note_tone)
+                if h >= 40:
+                    p.setFont(face(self, 12))
+                    _draw(p, QRectF(12, y + 20, w - 24, 18), self.note, leading, note_tone)
 
 
 class Timeline(QWidget):

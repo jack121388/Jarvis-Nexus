@@ -12,6 +12,7 @@ from .stats_common import bind
 _PTR, _UINT, _TEXT = ct.c_void_p, ct.c_uint32, ct.c_wchar_p
 _DOUBLE = 0x200 | 0x8000  # PDH_FMT_DOUBLE | PDH_FMT_NOCAP100
 _MORE_DATA = 0x800007D2
+_ENGINE = re.compile(r"(luid_0x[a-f0-9]+_0x[a-f0-9]+_phys_\d+)_eng_(\d+)_")
 
 
 class _Value(ct.Structure):
@@ -65,15 +66,24 @@ def adapters():
     return sorted(choices, reverse=True)
 
 
-def _busy(items, luid):
+def _engine_loads(items, luids):
     # Multiple processes contribute to one engine. Summing all engines would
     # instead overstate use when, for example, decode and 3D run in parallel.
-    totals = {}
+    # Fold the PDH array in one pass. Do not keep its per-process names or
+    # rescan the entire array for every adapter in a hybrid system.
+    totals = {luid: {} for luid in luids}
     for name, usage in items:
-        match = re.search(r"(luid_0x[a-f0-9]+_0x[a-f0-9]+_phys_\d+)_eng_(\d+)_", name.lower())
-        if match and match[1] == luid:
-            totals[match[2]] = totals.get(match[2], 0) + usage
-    return min(100, max(totals.values())) if totals else None
+        if not math.isfinite(usage) or usage < 0:
+            continue
+        match = _ENGINE.search(name.lower())
+        if match and match[1] in totals:
+            engines = totals[match[1]]
+            engines[match[2]] = engines.get(match[2], 0) + usage
+    return {key: min(100, max(engines.values())) for key, engines in totals.items() if engines}
+
+
+def _busy(items, luid):
+    return _engine_loads(items, (luid,)).get(luid)
 
 
 class Counters:
@@ -145,11 +155,11 @@ class Counters:
             out["system_temp_c"] = max(temps)
         if self.adapters:
             memory_values = {key.lower(): v for key, v in self._items("memory")}
-            engines = list(self._items("gpu"))
+            engines = _engine_loads(self._items("gpu"), (a[2] for a in self.adapters))
             # Hybrid graphics can enumerate extra DXGI adapters with no
             # corresponding WDDM counters. Match all values by the same LUID.
             for memory, name, luid, _ in self.adapters:
-                usage = _busy(engines, luid)
+                usage = engines.get(luid)
                 if luid in memory_values or usage is not None:
                     out.update(gpu_name=name, gpu_pct=usage, vram_total=memory or None,
                                vram_used=memory_values.get(luid))

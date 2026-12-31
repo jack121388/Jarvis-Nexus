@@ -15,16 +15,18 @@ RANGES = {60: "1 分钟", 3600: "1 小时", 86400: "24 小时"}
 METRICS = {
     "cpu": ("CPU", "%", (("cpu_pct", "使用率", "blue"),)),
     "memory": ("内存", "%", (("mem_pct", "使用率", "violet"),)),
-    "gpu": ("GPU", "%", (("gpu_pct", "使用率", "teal"),)),
+    "gpu": ("GPU", "%", (("gpu_pct", "使用率", "teal"), ("vram_pct", "显存", "violet"))),
+    "frequency": ("频率", "MHz", (("cpu_mhz", "CPU", "blue"), ("gpu_mhz", "GPU", "teal"))),
     "disk": ("磁盘", "B/s", (("disk_read_bps", "读取", "ochre"),
                             ("disk_write_bps", "写入", "blue"))),
     "network": ("网络", "B/s", (("net_down_bps", "下载", "teal"),
                                ("net_up_bps", "上传", "violet"))),
     "temp": ("温度", "°C", (("cpu_temp_c", "CPU", "rose"), ("gpu_temp_c", "GPU", "teal"),
                            ("system_temp_c", "系统", "blue"))),
+    "battery": ("电池", "%", (("battery_pct", "电量", "teal"),)),
 }
 _FIELDS = (
-    "ts", "uptime_s", "cpu_count", "cpu_pct", "cpu_mhz", "gpu_pct",
+    "ts", "uptime_s", "cpu_count", "cpu_pct", "cpu_mhz", "cpu_base_mhz", "gpu_pct", "gpu_mhz",
     "mem_used", "mem_total", "vram_used", "vram_total", "disk_used", "disk_total",
     "disk_read_bps", "disk_write_bps", "net_down_bps", "net_up_bps",
     "cpu_temp_c", "gpu_temp_c", "system_temp_c", "battery_pct",
@@ -51,15 +53,24 @@ def _counters(raw):
         if key.endswith("_pct"):
             value = number(raw.get(key), 0, 100)
         elif key.endswith("_temp_c"):
-            value = number(raw.get(key), -273.15, 1000)
+            value = number(raw.get(key), -100, 200)
+        elif key.endswith("_mhz"):
+            value = number(raw.get(key), 0.01, 100000)
+        elif key == "cpu_count":
+            value = number(raw.get(key), 1, 65536)
+            if type(value) is not int:
+                continue
         else:
-            value = number(raw.get(key))
+            value = number(raw.get(key), 1 if key.endswith("_total") else 0, 2**64 - 1)
         if value is not None:
             row[key] = value
-    for resource in ("disk", "mem"):
+    for resource in ("disk", "mem", "vram"):
         used, total = row.get(resource + "_used"), row.get(resource + "_total")
-        if total and used is not None and used <= total:
-            row[resource + "_pct"] = 100 * (used / total)
+        if total and used is not None:
+            if used <= total:
+                row[resource + "_pct"] = 100 * (used / total)
+            else:
+                row.pop(resource + "_used")
     return row
 
 
@@ -138,7 +149,10 @@ class Samples:
         if span == 60 or not self.live:
             return list(self.live)
         end = self.live[-1]["ts"]
-        return [v for t, v in self.archive.items() if end - span <= t < end] + [self.live[-1]]
+        # Preserve the first seconds of a new grant in the longer views. A
+        # minute of live samples is available before a minute of history is.
+        first = self.live[0]["ts"]
+        return [v for t, v in self.archive.items() if end - span <= t < first] + list(self.live)
 
 
 def quantity(value, unit, digits=1):
@@ -186,26 +200,41 @@ def uptime(data):
     return tr("{} 天 {}", days, clock) if days else clock
 
 
+def _power_state(data):
+    if data.get("battery_charging"):
+        return tr("充电中")
+    if data.get("ac_power"):
+        return tr("外接电源")
+    if data.get("ac_power") is False and data.get("battery_pct") is not None:
+        return tr("使用电池")
+    return ""
+
+
 def battery(data):
     pct = quantity(data.get("battery_pct"), "%", 0)
-    state = ""
-    if data.get("battery_charging"):
-        state = tr("充电中")
-    elif data.get("ac_power"):
-        state = tr("外接电源")
-    elif data.get("ac_power") is False and pct != DASH:
-        state = tr("使用电池")
-    return " · ".join(i for i in (tr("电量 {}", pct), state) if i)
+    level = tr("电量 {}", pct) if pct != DASH else ""
+    return " · ".join(i for i in (level, _power_state(data)) if i)
 
 
 def summary(key, row):
     """Primary and secondary readings for the selector and spoken labels."""
     if key == "cpu":
-        return quantity(row.get("cpu_pct"), "%"), quantity(row.get("cpu_mhz"), "MHz")
+        clock = quantity(row.get("cpu_mhz"), "MHz")
+        if clock == DASH and row.get("cpu_base_mhz"):
+            clock = tr("标称 {}", quantity(row["cpu_base_mhz"], "MHz"))
+        return quantity(row.get("cpu_pct"), "%"), clock
     if key == "memory":
         return quantity(row.get("mem_pct"), "%"), volume(row, "mem")
     if key == "gpu":
-        return quantity(row.get("gpu_pct"), "%"), row.get("gpu_name") or DASH
+        main = quantity(row.get("gpu_pct"), "%")
+        if main == DASH and "vram_pct" in row:
+            main = tr("显存 {}", quantity(row["vram_pct"], "%"))
+        return main, row.get("gpu_name") or DASH
+    if key == "frequency":
+        return ("CPU " + quantity(row.get("cpu_mhz"), "MHz"),
+                "GPU " + quantity(row.get("gpu_mhz"), "MHz"))
+    if key == "battery":
+        return quantity(row.get("battery_pct"), "%", 0), _power_state(row) or DASH
     if key == "disk":
         return tr("系统盘 {}", quantity(row.get("disk_pct"), "%")), tr("磁盘健康 {}", health(row))
     if key == "network":
@@ -222,12 +251,18 @@ def details(key, row):
     values = [(tr(label), quantity(row.get(name), unit), tone) for name, label, tone in series]
     if key == "cpu":
         count = row.get("cpu_count")
-        values.extend(((tr("频率"), quantity(row.get("cpu_mhz"), "MHz"), None),
+        base = "cpu_mhz" not in row and "cpu_base_mhz" in row
+        values.extend(((tr("标称频率") if base else tr("频率"),
+                        quantity(row.get("cpu_base_mhz" if base else "cpu_mhz"), "MHz"), None),
                        (tr("逻辑处理器"), str(int(count)) if count else DASH, None),
                        (tr("温度"), quantity(row.get("cpu_temp_c"), "°C"), None)))
     elif key == "gpu":
-        values.extend(((tr("显存"), volume(row, "vram"), None),
+        label, pct, tone = values[1]
+        values[1] = (tr("显存 {}", pct) if pct != DASH else label, volume(row, "vram"), tone)
+        values.extend(((tr("频率"), quantity(row.get("gpu_mhz"), "MHz"), None),
                        (tr("温度"), quantity(row.get("gpu_temp_c"), "°C"), None)))
+    elif key == "battery":
+        values.append((tr("供电状态"), _power_state(row) or DASH, None))
     elif key == "memory":
         used, total = row.get("mem_used"), row.get("mem_total")
         free = total - used if used is not None and total and used <= total else None

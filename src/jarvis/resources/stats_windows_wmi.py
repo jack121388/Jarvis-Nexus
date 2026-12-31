@@ -97,12 +97,36 @@ class _Reader:
             return rows
 
 
-def _sensors(reader):
+def _gpu_sensors(reader, namespace, adapter):
+    """Require exactly one matching hardware record, never guess by index."""
+    hardware = reader.read(
+        namespace, "SELECT Identifier, Name FROM Hardware WHERE HardwareType='GpuAmd' "
+        "OR HardwareType='GpuIntel' OR HardwareType='GpuNvidia'", ("Identifier", "Name"))
+    matches = [key for key, name in hardware if isinstance(key, str) and key.startswith("/")
+               and isinstance(name, str) and name.casefold().strip() == adapter.casefold().strip()]
+    if len(matches) != 1:
+        return {}
+    fields = {}
+    rows = reader.read(
+        namespace, "SELECT Parent, SensorType, Name, Value FROM Sensor "
+        "WHERE SensorType='Clock' OR SensorType='Temperature'", ("Parent", "SensorType", "Name", "Value"))
+    for parent, kind, label, value in rows:
+        if parent != matches[0] or type(value) not in (float, int):
+            continue
+        if kind == "Clock" and label in ("GPU Core", "GPU Clock") and 0 < value <= 100000:
+            fields["gpu_mhz"] = value
+        elif kind == "Temperature" and label in ("GPU Core", "GPU Temperature") and 0 < value < 200:
+            fields["gpu_temp_c"] = value
+    return fields
+
+
+def _sensors(reader, adapter=None):
     disks = reader.read(r"ROOT\Microsoft\Windows\Storage",
                         "SELECT HealthStatus FROM MSFT_PhysicalDisk", ("HealthStatus",))
     status = worst_health({0: "ok", 1: "warning", 2: "critical"}.get(value) for value, in disks)
     # Do not use ACPI thermal zones as a stand-in for CPU temperature. A CPU
     # package temperature is optional when a monitor already exposes one.
+    result = {}
     for namespace in (r"ROOT\LibreHardwareMonitor", r"ROOT\OpenHardwareMonitor"):
         readings = reader.read(namespace,
                                "SELECT Identifier, Value FROM Sensor WHERE SensorType='Temperature'",
@@ -110,12 +134,18 @@ def _sensors(reader):
         cpu = [value for key, value in readings if isinstance(key, str)
                and key.lower().startswith(("/intelcpu/", "/amdcpu/", "/cpu/"))
                and type(value) in (float, int) and 0 < value < 200]
-        if cpu:
-            return status, {"cpu_temp_c": max(cpu)}
-    return status, {}
+        if cpu and "cpu_temp_c" not in result:
+            result["cpu_temp_c"] = max(cpu)
+        if adapter and readings and "gpu_name" not in result:
+            gpu = _gpu_sensors(reader, namespace, adapter)
+            if gpu:
+                result.update(gpu, gpu_name=adapter)
+        if "cpu_temp_c" in result and (not adapter or "gpu_name" in result):
+            break
+    return status, result
 
 
-def read_sensors():
+def read_sensors(adapter=None):
     ole = ct.WinDLL("ole32", winmode=0x800)
     initialize = bind(ole, "CoInitializeEx", _LONG, _PTR, _LONG)
     finish = bind(ole, "CoUninitialize", None)
@@ -124,6 +154,6 @@ def read_sensors():
     try:
         reader = _Reader(ole)
         with _release(reader.locator):
-            return _sensors(reader)
+            return _sensors(reader, adapter)
     finally:
         finish()
