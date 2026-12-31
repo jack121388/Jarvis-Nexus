@@ -212,6 +212,14 @@ class Gateway:
             self.inbox.need_number = True
         stripped = handoff.classic(text.strip())
         verb, args = handoff.command(stripped)
+        if source is None and verb == "relay_cancel" and not args:
+            # Revoke before checking queue capacity. A blocked sender must
+            # not extend access merely because no reply slot is available.
+            with self.store.lock:
+                if not self._authorized() or not self.valid(hook, expires):
+                    return False
+                relay.retire(self.store)
+                self.store.tick()
         revoke = source is None and stripped == "/撤销下载"
         if revoke:
             # Revoke on authenticated receipt, even if a switch, a full
@@ -229,6 +237,8 @@ class Gateway:
         if count >= (32 if stripped == "/停止" or verb == "relay_cancel" else 31):
             return False
         if stripped in ("/停止", "/新对话"):
+            # A later upload in the same poll can become the new selection.
+            # Do not invalidate that newer choice again in the worker.
             self.inbox.need_number = True
             self.inbox.offer = None
         if count >= 28 and not command and not revoke:
@@ -252,12 +262,7 @@ class Gateway:
                 text = verb
                 if verb in relay.ACTIONS.values():
                     if verb == "relay_cancel":
-                        # Revoke on authenticated receipt. A slow provider or
-                        # expired reply hook must not extend the other role's access.
-                        with self.store.lock:
-                            self.session.handoff.authorize(self.peer)
-                            relay.invalidate(self.store.db)
-                            self.store.tick()
+                        control["revoked"] = True
                     # A downgrade understands this barrier and returns a
                     # fixed error. Never treat a queued code as a prompt.
                     text = "switch"
@@ -510,7 +515,6 @@ class Gateway:
             if row["file_task"]:
                 self.inbox.purge(json.loads(row["file_task"])["cutoff"])
             with self.lock, self.db as db:
-                self.inbox.need_number = True
                 self.inbox.offer = None
                 db.execute("DELETE FROM pending WHERE chat IS NOT NULL AND route IS NOT NULL")
                 # Older turns still receive a reply through their own hook.
@@ -525,7 +529,6 @@ class Gateway:
                 if tuple(current) != expected or self.session.handoff.route(self.peer) != row["route"]:
                     raise PhoneError(handoff.STALE)
             with self.lock, self.db as db:
-                self.inbox.need_number = True
                 self.inbox.offer = None
                 db.execute("""DELETE FROM mobile_inbox WHERE rid IN
                               (SELECT rid FROM pending WHERE rowid<? AND command=? AND chat IS NULL)""",
@@ -612,6 +615,46 @@ class Gateway:
         db.executemany("DELETE FROM pending WHERE rid=?", ((item["rid"],) for item in cancelled))
         return cancelled
 
+    def _claim_query(self, row, notice=None):
+        """Under the queue transaction, combine an automatic reply with the
+        next matching private query. Later explicit requests remain available.
+        """
+        if row["detached"] or row["stop_requested"]:
+            return row, ""
+        # While the question is open, _next also skips queued prompts.
+        # At completion, a pending prompt can advance the selected turn.
+        query = self.db.execute("""
+            SELECT * FROM pending WHERE chat IS NULL AND (command OR NOT ?)
+            ORDER BY CASE WHEN body='/停止' THEN 0 ELSE 1 END,rowid LIMIT 1
+        """, (bool(notice),)).fetchone()
+        if not query or not self.valid(query["hook"], query["expires"]):
+            return row, ""
+        current = row["chat"], row["turn"]
+        if notice and query["command"] == handoff.COMMAND and query["body"] == "question":
+            try:
+                plan = json.loads(query["handoff"])
+            except (ValueError, TypeError):
+                return row, ""
+            if (not isinstance(plan, dict) or (plan.get("chat"), plan.get("turn")) != current
+                    or plan.get("route") != row["route"]):
+                return row, ""
+        elif query["command"] != 1 or query["body"] != ("/状态" if notice else "/结果"):
+            return row, ""
+        if relay.is_route(row["route"]) and query["route"] != row["route"]:
+            return row, ""
+        try:
+            with self.store.lock:
+                session = self.session
+                if session._current(self.peer) != current or session.handoff.route(self.peer) != row["route"]:
+                    return row, ""
+                if notice and session.notice(*current) != notice:
+                    return row, ""
+                prefix = session.handoff.heading(self.peer) if query["body"] == "/状态" else ""
+        except PhoneError:
+            return row, ""
+        self.db.execute("DELETE FROM pending WHERE rid=?", (query["rid"],))
+        return query, prefix
+
     def _notify_question(self, row):
         notice = self.session.notice(row["chat"], row["turn"])
         if not notice:
@@ -630,10 +673,12 @@ class Gateway:
             db.execute("UPDATE pending SET notified=1,question_ids=? WHERE rid=?",
                        (json.dumps([*seen, question_id]), row["rid"]))
             notices.replied(db, row["turn"], question_id)
-        # Legacy queues recorded only a boolean. Do not re-announce an
-        # already claimed notice on upgrade.
-        if seen or not pending["notified"]:
-            self._reply(row, note)
+            # Legacy queues recorded only a boolean. Do not re-announce an
+            # already claimed notice on upgrade.
+            if not seen and pending["notified"]:
+                return
+            recipient, prefix = self._claim_query(row, notice)
+        self._reply(recipient, prefix + note)
 
     def _step(self, row, *, waiting=None):
         """Return a wait reason only if the original chat is temporarily busy."""
@@ -742,9 +787,12 @@ class Gateway:
         # An HTTP timeout can mean the reply arrived. Never automatically
         # resend ambiguous deliveries. The owner can explicitly use /结果.
         cancelled = []
+        recipient = row
         with self.lock, self.db as db:
             if row["chat"] and fresh and reply:
                 notices.replied(db, row["turn"])
+                if not failed:
+                    recipient, _ = self._claim_query(row)
             db.execute("DELETE FROM pending WHERE rid=?", (rid,))
             if failed and not row["detached"] and not row["stop_requested"]:
                 if not row["command"] or (row["command"] == handoff.COMMAND and row["chat"]):
@@ -756,7 +804,7 @@ class Gateway:
             self.receipts.set()
         if cancelled and reply:
             reply += f"已取消 {len(cancelled)} 条排队消息。"
-        sent = self._reply(row, reply if fresh else None)
+        sent = self._reply(recipient, reply if fresh else None)
         if row["command"] == mobile.COMMAND:
             self.inbox.listed(rid, sent)
         if cancelled and not fresh:
@@ -781,6 +829,15 @@ class Gateway:
                         text = relay.EXPIRED
             except PhoneError:
                 text = relay.EXPIRED
+            if text == relay.EXPIRED and row["chat"]:
+                # A queued private command may already own the same expiry
+                # message. Prefer its fresh hook over a second automatic alert.
+                with self.lock:
+                    error = json.dumps(dict(action="blocked", error=relay.EXPIRED))
+                    if any(self.valid(*hook) for hook in self.db.execute(
+                            "SELECT hook,expires FROM pending WHERE command=? AND body='blocked' AND handoff=?",
+                            (handoff.COMMAND, error))):
+                        return False
         if self._authorized() and self.valid(row["hook"], row["expires"]):
             ok = text and self.reply(row["hook"], row["expires"], text)
             self.report("sent" if ok else "send_failed")

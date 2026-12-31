@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from . import _mobile_relay as relay
-from .handoff import Handoff, STALE, review_focus
+from .handoff import Handoff, STALE, UNBOUND, review_focus
 from .phone_questions import check
 from ..values import require, validate_request_id
 
@@ -20,6 +20,7 @@ _STATUS = {
     "running": "这轮任务正在执行。",
     "queued": "这轮任务已排队。",
     "waiting_device": "这轮任务正在等待设备上线。",
+    "unbound": UNBOUND,
     "paused": "这轮任务已暂停。发送 /恢复 查看继续方式。",
     "review": "这轮任务需要核对结果。发送 /恢复 查看当前状态。",
     "waiting": _QUESTION,
@@ -59,7 +60,7 @@ def set_peer(store, channel, peer, *, stop=None, closed=None, generation=""):
         if hasattr(store, "db") and hasattr(store, "_has_table") and store._has_table("channel_focus"):
             # Any transition, even unbind followed by the same credentials,
             # permanently retires both halves of a pending or active relay.
-            relay.invalidate(store.db)
+            relay.retire(store)
         store._channel_stops[channel] = flags
         if unchanged:
             return
@@ -190,6 +191,21 @@ class Session:
         validate_request_id(peer)
         return _current(self.store.db, self._table, self._channel, peer)
 
+    def deferred_authorized(self, cid, tid):
+        return turn_authorized(self.store, self._channel, cid, tid)
+
+    def relay_followup(self, peer, cid, tid):
+        # The initiating phone still owns its last result. Do not expose a
+        # receiver's later text, question, file or selection to that phone.
+        head = self.store._head_id(cid)
+        if not head or head == tid:
+            return False
+        return bool(self.store.db.execute(f"""
+            SELECT 1 FROM {self._table} r JOIN channel_dispatch d ON d.turn=?
+            WHERE r.peer=? AND r.current=1 AND r.chat=? AND r.turn=?
+            AND d.channel<>? AND d.ticket GLOB 'relay-*'
+        """, (head, peer, cid, tid, self._channel)).fetchone())
+
     def _current(self, peer):
         if self.handoff.live is not None:
             self.handoff.authorize(peer)
@@ -218,7 +234,10 @@ class Session:
             # A single phone poll can contain a stop followed by a new task.
             # A phone stop never dismisses a question from a desktop turn.
             stopping = after_stop and active and active.id == tid
-            return cid, bool(active and not stopping and active.pending_question())
+            waiting = bool(active and not stopping and active.pending_question())
+            if waiting:
+                check(not self.relay_followup(peer, cid, tid), relay.FOLLOWUP)
+            return cid, waiting
 
     def submit(self, peer: str, rid: str, text: str, *, recover_only=False,
                expected_chat=_CURRENT_CHAT, can_start=None, files=None,
@@ -368,7 +387,9 @@ class Session:
         """, (self._channel, cid, tid, peer, peer, self.handoff.generation)).fetchone():
             return "missing", self._missing
         active = self.store.running.get(cid)
-        task_state = self.handoff.task_state(cid, tid)
+        task_state = self.handoff.task_state(cid, tid, display=True)
+        if task_state == "unbound":
+            return task_state, UNBOUND
         if active and active.id == tid:
             if active.is_set():
                 return "stopping", None
@@ -423,6 +444,8 @@ class Session:
             current = self._current(peer)
             if not current:
                 return self._missing
+            if self.relay_followup(peer, *current):
+                return relay.FOLLOWUP
             notice = self.handoff.notice(peer, *current) if self.handoff.live is not None else None
             state = self._read(*current)[0]
             return self.handoff.heading(peer) + (notice[1] if notice else _STATUS.get(state, self._missing))

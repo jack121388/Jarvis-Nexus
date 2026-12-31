@@ -23,6 +23,7 @@ HELP = ("手机接续桌面对话\n"
         "/status、/result、/stop、/new、/help 同样可用。")
 STALE = "对话已更新、已归档或无法访问。请发送 /对话 重新选择，或发送 /默认。"
 BUSY = "正在切换对话，这条消息未执行。请等切换确认后重新发送。"
+UNBOUND = "任务的设备或接管授权已变化，无法自动继续。请在桌面端核对这轮任务。"
 WAITING = ("这条消息未执行，也未排队。发送 /问题 查看问题和回答格式。"
            "若问题来自桌面端的新任务，请先发送 /对话 接管该轮任务。")
 _LEGACY = {"/help": "/帮助", "/status": "/状态", "/stop": "/停止", "/result": "/结果", "/new": "/新对话"}
@@ -40,7 +41,8 @@ _ACTIONS = {
 }
 _STATUS = {"running": "执行中", "waiting_user": "待回答或核对", "waiting_device": "等待设备",
            "paused": "已暂停", "queued": "排队中", "failed": "未完成", "completed": "已完成",
-           "cancelled": "已取消", "done": "已完成", "error": "未完成", "stopped": "已停止"}
+           "cancelled": "已取消", "done": "已完成", "error": "未完成", "stopped": "已停止",
+           "unbound": "授权已变化"}
 _DEVICES = {"windows": "Windows", "mac": "Mac", "server": "服务器"}
 _SIZE = 8
 
@@ -180,7 +182,7 @@ class Handoff:
         return row["ticket"] + ":" + row["turn"] if row else None
 
     def release(self, peer):
-        relay.invalidate(self.store.db)
+        relay.retire(self.store)
         return self.store.db.execute("DELETE FROM channel_focus WHERE channel=? AND peer=? AND generation=?",
                                      (self.channel, peer, self.generation)).rowcount
 
@@ -247,7 +249,7 @@ class Handoff:
         target = _DEVICES.get(row["target"])
         device = " · 目标 " + target if target else ""
         active = self.store.running.get(row["chat"])
-        state = self.task_state(row["chat"], row["turn"]) or row["status"]
+        state = self.task_state(row["chat"], row["turn"], display=True) or row["status"]
         if active and active.pending_question():
             state = "waiting_user"
         return _title(row) + " " + _STATUS.get(state, "未知") + project + device
@@ -259,13 +261,24 @@ class Handoff:
             return f"#{focus['turn'][:8]} 「{_label(chat['title'])}」\n"
         return ""
 
-    def task_state(self, cid, tid):
+    def task_state(self, cid, tid, *, display=False):
         # Store may have sealed an interrupted turn as 'stopped' while the
         # task center still owns its deferred restart or a result review.
         if self.store._has_table("task_center"):
-            row = self.store.db.execute("SELECT status FROM task_center WHERE id=? AND chat=? AND kind='turn'",
+            row = self.store.db.execute("SELECT status,code,control,device,submitted FROM task_center "
+                                        "WHERE id=? AND chat=? AND kind='turn'",
                                         (tid, cid)).fetchone()
-            return row[0] if row else None
+            if not row:
+                return None
+            state = row["status"]
+            if display and state in ("queued", "waiting_device", "waiting_user"):
+                # A lost selection can precede Task Center's transition to
+                # 'unbound'. Only the original dispatch can still be woken.
+                if (row["code"] == "unbound" or row["control"] == "changed"
+                        or (state in ("queued", "waiting_device") and row["device"] == self.channel
+                            and not row["submitted"] and not self.session.deferred_authorized(cid, tid))):
+                    return "unbound"
+            return state
 
     def _question(self, cid, tid):
         active = self.store.running.get(cid)
@@ -353,6 +366,9 @@ class Handoff:
                         skip -= 1
                         continue
                     state = _STATUS.get(item["status"], "未知")
+                    if (item.get("kind") == "turn" and item["status"] in ("queued", "waiting_device", "waiting_user")
+                            and self.task_state(item["chat"], item["turn"], display=True) == "unbound"):
+                        state = _STATUS["unbound"]
                     if item.get("kind") == "queued":
                         state = "桌面待发消息 · " + state + "（请在桌面端核对）"
                     elif item.get("kind") == "agent":
@@ -380,8 +396,9 @@ class Handoff:
         target = rows[0]["target"] or "auto"
         check(self._binding(target) == plan["binding"], STALE)
         active = self.store.running.get(cid)
-        state = self.task_state(cid, tid)
-        watch = (cid, tid) if (active and active.id == tid) or state in ("queued", "waiting_device") else None
+        state = self.task_state(cid, tid, display=True)
+        watch = (cid, tid) if state != "unbound" and (
+            (active and active.id == tid) or state in ("queued", "waiting_device")) else None
         prior = self.focus(peer)
         if watch and prior and (prior["chat"], prior["turn"]) == watch and prior["binding"] == plan["binding"]:
             # Refreshing the reply hook for a waiting job must not invalidate
@@ -394,12 +411,16 @@ class Handoff:
                 ticket=excluded.ticket,chat=excluded.chat,turn=excluded.turn,
                 target=excluded.target,binding=excluded.binding
         """, (self.channel, peer, self.generation, rid, cid, tid, target, plan["binding"]))
-        relay.invalidate(self.store.db)
+        relay.retire(self.store)
         self.store.tick()
         text = "已接管 " + self._describe(rows[0])
         notice = self.notice(peer, cid, tid)
         if notice:
             text += "\n" + notice[1]
+        elif state == "unbound":
+            text += "\n" + UNBOUND
+        elif state in ("queued", "waiting_device"):
+            text += "\n发送 /状态 查看进度，或发送 /停止 取消任务。"
         elif state in ("paused", "waiting_user"):
             text += "\n发送 /恢复 核对任务后继续。"
         elif self.store.db.execute("SELECT 1 FROM outbox WHERE chat=? AND paused=1 LIMIT 1", (cid,)).fetchone():
@@ -464,6 +485,10 @@ class Handoff:
         check(task["chat"] == cid and task["turn"] == tid and task["kind"] == "turn", STALE)
         if "continue" not in task["actions"]:
             check(not plan["confirmation"], changed)
+            with self.store.lock:
+                bound()
+                if self.task_state(cid, tid, display=True) == "unbound":
+                    return Reply(UNBOUND)
             return Reply("当前状态为" + _STATUS.get(task["status"], "未知") +
                          "。暂时不能恢复，请发送 /状态 查看进度，或在桌面端核对任务。")
         scope = (peer, self.generation, cid, tid, route or "", task["version"])
@@ -540,6 +565,8 @@ class Handoff:
             current = self.session._current(peer)
             check(current and tuple(current) == (cid, tid) and self.route(peer) == plan["route"], STALE)
             if action == "question":
+                if self.session.relay_followup(peer, cid, tid):
+                    return Reply(relay.FOLLOWUP)
                 notice = self.notice(peer, cid, tid)
                 return Reply(notice[1] if notice else "当前没有等待回答的问题。")
             check(action in ("answer", "choose"), STALE)

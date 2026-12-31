@@ -20,6 +20,7 @@ HELP = ("/接续码 在接收端获取口令，按提示在本人另一端确认
 DENIED = "无法确认转接。请在两端发送 /默认，核对原对话已完成，再从接收端发送 /接续码。"
 EXPIRED = "转接已失效。请发送 /默认 返回你的手机对话，或重新申请转接。"
 TEXT_ONLY = "手机转接仅支持文字。请在原渠道或桌面端处理附件和交付文件。"
+FOLLOWUP = "这段对话已由转接端继续。请在转接端或桌面端核对最新任务和提问。"
 ACTIONS = {
     "/接续码": "relay_code", "/relaycode": "relay_code",
     "/转接": "relay_offer", "/relay": "relay_offer",
@@ -66,6 +67,13 @@ def invalidate(db):
     # Binding changes can precede creation of the first Session.
     if db.execute("SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name='mobile_relay'").fetchone():
         db.execute("DELETE FROM temp.mobile_relay")
+
+
+def retire(store):
+    # A code request can still be in the other phone's queue. Retiring
+    # this process-local nonce also cancels grants not yet issued.
+    invalidate(store.db)
+    store._relay_epoch = secrets.token_hex(16)
 
 
 def _owner(store, role):
@@ -157,6 +165,10 @@ def plan(handoff, peer, verb, args):
     action = dict(action=verb)
     if verb in ("relay_code", "relay_cancel"):
         check(not args, DENIED)
+        if verb == "relay_code":
+            if not hasattr(handoff.store, "_relay_epoch"):
+                handoff.store._relay_epoch = secrets.token_hex(16)
+            action["epoch"] = handoff.store._relay_epoch
         return action
     if verb == "relay_offer":
         match = re.fullmatch(r"(JXR1-[0-9a-f]{32})\s+(?:确认|confirm)", args, re.I)
@@ -176,12 +188,16 @@ def execute(handoff, peer, rid, plan):
     store, channel, generation = handoff.store, handoff.channel, handoff.generation
     db, action = store.db, plan["action"]
     if action == "relay_cancel":
-        invalidate(db)
+        # Older queues still need the revocation. A new receipt already
+        # revoked, and must not cancel a newer flow while replying.
+        if not plan.get("revoked"):
+            retire(store)
         return "已撤销转接和未使用的口令。已提交的任务不会停止。发送 /默认 返回手机对话。", None
     check(generation and not handoff.focus(peer), DENIED)
     if action == "relay_code":
         # Do not disclose whether the other provider is configured or has
         # conversations. A binding change retires even an unused challenge.
+        check(plan.get("epoch") and plan["epoch"] == getattr(store, "_relay_epoch", None), EXPIRED)
         check(not _live(store, "active"), DENIED)
         source = _OTHER[channel]
         code = "JXR1-" + secrets.token_hex(16)

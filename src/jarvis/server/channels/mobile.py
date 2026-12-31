@@ -9,7 +9,7 @@ import sqlite3
 import time
 from typing import NamedTuple
 
-from . import media, mobile_files
+from . import _mobile_relay as relay, media, mobile_files
 from .media import MAX_AI, MAX_MEDIA, require
 from .phone_questions import PhoneError
 from ...resources.protocol import ResourceError
@@ -207,6 +207,9 @@ class Inbox:
                 task.update(mobile_files.device(g.store, args))
                 require(action != "fetch" or task["path"], "usage")
             elif action == "result":
+                with g.store.lock:
+                    if relay.is_route(g.session.handoff.route(g.peer)):
+                        raise PhoneError(relay.TEXT_ONLY)
                 if not args:
                     self.offer = None
                 offered = None
@@ -219,6 +222,8 @@ class Inbox:
             return task
         except ResourceError as exc:
             return dict(action="error", code=exc.code)
+        except PhoneError:
+            raise
         except (AttributeError, ValueError, TypeError, OSError):
             return dict(action="error", code="invalid")
 
