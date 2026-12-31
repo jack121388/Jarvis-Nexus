@@ -48,6 +48,7 @@ ARCHIVE = Path.cwd() / "Jarvis-Server-Linux.tar.gz"
 PREVIOUS = {
     "2.4.0": "81fd8482ebaa9b8648cb50079c918aae72ee7d53d282d28a6e05b8d2f417b8fb",
     "2.5.0": "6148e559f082ca78871344f9105bfdb55c9d3071eac060176f6f63cd996aa131",
+    "2.6.0": "d23b06f44a412bc64558330a5b3b5a57a8620ad26b1ad91c6e87d4803911e8d5",
 }
 Release = namedtuple("Release", "version tree build")
 HEX = re.compile("[a-f0-9]{64}")
