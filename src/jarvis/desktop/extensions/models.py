@@ -15,6 +15,7 @@ from ..i18n import bind, tr
 from ..remote.access import scope_of
 from ..tasks._center_view import Button, Caption
 from ..workflows._flow_panel import control
+from ._media import MediaDialog
 from .provider_view import AUTO, CAPABILITIES, LIMIT, Editor, Menu, catalog, image_file
 
 
@@ -69,6 +70,7 @@ class Page(QWidget):
         self._context = self._session()
         self._revision = self._pending = self._picture = self._loading = None
         self._profiles = {}
+        self._media_dialog = self._media_receipt = None
         self._notice = ""
         self._generation = 0
 
@@ -82,11 +84,13 @@ class Page(QWidget):
         self.remove = control("trash", "删除模型")
         self.reload = control("refresh", "刷新", self.refresh)
         self.create = Button("添加模型", "plus")
+        self.media = Button("OmniGen 图片与视频", "image")
+        _Click(self.media, self._media_target, self._open_media)
         _Click(self.edit, self._manual, lambda: self._edit(True))
         _Click(self.remove, self._manual, self._remove)
         _Click(self.create, self._target, self._edit)
         header.addWidget(self.models, 1)
-        for button in (self.edit, self.remove, self.reload, self.create):
+        for button in (self.edit, self.remove, self.reload, self.create, self.media):
             header.addWidget(button)
         column.addLayout(header)
         self.destination = Caption(muted=True)
@@ -181,6 +185,10 @@ class Page(QWidget):
 
     def _forget(self):
         ask = self._active_ask()
+        current = self._session()
+        if (self.s.authorization_lost or self.w.s is not self.s
+                or self._media_receipt and current and self._media_receipt[0] != current[:-1]):
+            self._media_receipt = None
         self._context = self._revision = self._pending = None
         self._profiles.clear()
         self._clear()
@@ -197,6 +205,7 @@ class Page(QWidget):
         if not self.closed:
             QObject.disconnect(self._connection)
             self._forget()
+            self._media_receipt = None
             self.closed = True
 
     def _ready(self):
@@ -206,6 +215,32 @@ class Page(QWidget):
     def _target(self):
         if self._ready() and self._revision is not None:
             return self._context, self._revision, self.models.currentData()
+
+    def _media_target(self):
+        if self._ready():
+            return self._context
+
+    def _open_media(self):
+        context = self._media_target()
+        if not context:
+            return
+        self._modal = True
+        self._render()
+        dialog = self._media_dialog = MediaDialog(self, context)
+
+        def finished():
+            if isValid(self) and self._media_dialog is dialog:
+                self._media_dialog = None
+                # A disappearing page already invalidated its context. Do not refresh it.
+                if self._context is None:
+                    self._modal = False
+                else:
+                    self._end_modal()
+            if isValid(dialog):
+                dialog.deleteLater()
+
+        dialog.finished.connect(finished)
+        dialog.open()
 
     def _question(self):
         target = self._target()
@@ -250,6 +285,8 @@ class Page(QWidget):
 
     def refresh_language(self):
         self._choices(self.models.currentData())
+        if self._media_dialog is not None:
+            self._media_dialog.refresh_language()
         self._render()
 
     def refresh_theme(self):
@@ -300,6 +337,7 @@ class Page(QWidget):
         self.actions.setVisible(usable)
         self.empty.setVisible(not usable)
         self.reload.setEnabled(self._ready())
+        self.media.setEnabled(bool(self._media_target()))
         self.create.setEnabled(active and len(self._profiles) < LIMIT)
         self.models.setEnabled(active and bool(self._profiles))
         self.edit.setVisible(bool(self._profiles))
