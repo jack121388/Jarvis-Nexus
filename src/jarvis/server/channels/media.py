@@ -92,11 +92,16 @@ def request(host, path, check, *, body=None, headers=None, limit=65536, delivery
         if response.status == 413:
             raise ResourceError("too_large")
         if response.status != 200:
-            raise ResourceError("uncertain" if delivery and response.status >= 500 else "provider")
+            ambiguous = response.status >= 500 or response.status == 408 or 200 <= response.status < 300
+            raise ResourceError("uncertain" if delivery and ambiguous else "provider")
+        # The platform may already have accepted the final user-visible send.
+        # Malformed or oversized acknowledgements cannot prove a rejection.
+        invalid = "uncertain" if delivery else "provider"
+        overflow = "too_large" if not delivery and limit > 65536 else invalid
         length = response.getheader("Content-Length")
         if length is not None:
-            require(re.fullmatch("[0-9]{1,18}", length), "provider")
-            require(int(length) <= limit, "too_large" if limit > 65536 else "provider")
+            require(re.fullmatch("[0-9]{1,18}", length), invalid)
+            require(int(length) <= limit, overflow)
         output = bytearray()
         deadline = time.monotonic() + 90
         while True:
@@ -108,7 +113,7 @@ def request(host, path, check, *, body=None, headers=None, limit=65536, delivery
             if not chunk:
                 break
             output.extend(chunk)
-            require(len(output) <= limit, "too_large" if limit > 65536 else "provider")
+            require(len(output) <= limit, overflow)
         if length is not None and int(length) != len(output):
             raise ConnectionError
         return bytes(output), response.getheader("x-encrypted-param")

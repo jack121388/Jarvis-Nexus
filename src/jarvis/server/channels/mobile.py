@@ -107,7 +107,9 @@ class Inbox:
         self.g = gateway
         self.cache = OrderedDict()
         self.offer = None
-        self.need_number = False
+        # A retained inbox can predate a rejected upload or a chat switch.
+        # Until a fresh upload arrives, select older items explicitly.
+        self.need_number = True
         self.next_purge = 0
 
     def plan(self, rid, text, source, recipient, now, expires):
@@ -192,8 +194,7 @@ class Inbox:
     def live(self, row):
         g = self.g
         require(not g.ending() and g.valid(row["hook"], row["expires"]) and g.peer, "cancelled")
-        if hasattr(g.store, "channel_peers"):
-            require(g.store.channel_peers.get(g.channel) == g.peer, "denied")
+        require(g._authorized(), "denied")
         if g._stop_waiting.is_set():
             with g.lock:
                 require(not g.db.execute("SELECT 1 FROM pending WHERE body='/停止' AND rowid>?",
@@ -294,7 +295,7 @@ class Inbox:
             if action == "save":
                 name, data = self._read(task["ids"][0], device.live)
                 self._claim(row)
-                target = device.save(name, data)
+                target = device.save(name, data, can_abort=g._authorized)
                 label = {"windows": "Windows", "mac": "Mac", "server": "服务器"}[device.role]
                 count = len(data)
                 return f"已保存到 {label} 的 {target}，共 {count} 字节。"

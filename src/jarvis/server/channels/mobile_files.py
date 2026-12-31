@@ -47,20 +47,26 @@ def _path(role, value):
 
 class Device:
     def __init__(self, store, task, check):
-        self.api = store.resources
+        self.store, self.api = store, store.resources
         self.role, self.binding = task["role"], task["binding"]
         self.epoch = task["epoch"]
         self.path, self.check = task["path"], check
 
-    def live(self):
-        self.check()
+    def _registered(self):
+        require(self.store.resources is self.api, "denied")
         require(self.api.binding(self.role) == self.binding, "changed")
         require(self.api.epoch == self.epoch and self.api.available(self.role), "denied")
+
+    def live(self):
+        self.check()
+        self._registered()
         return True
 
     def call(self, action, raw=b"", **params):
         self.live()
-        with protocol.pinned({self.role: self.binding}):
+        # Recheck a cancelled/expired phone request during long RPCs and
+        # before an in-process file endpoint publishes its staged file.
+        with protocol.pinned({self.role: self.binding}), protocol.guarded(self.live):
             return self.api.call(self.role, "files." + action, params, raw)
 
     def describe(self, limit=MAX_MEDIA):
@@ -92,7 +98,7 @@ class Device:
         info = self.describe()
         return info[0], b"".join(self.blocks(info))
 
-    def save(self, name, data):
+    def save(self, name, data, *, can_abort=None):
         path = self.path
         if path.casefold() in _SHORTCUTS:
             roots, _ = self.call("roots")
@@ -110,14 +116,24 @@ class Device:
                 block = data[offset:offset + _CHUNK]
                 ack, _ = self.call("write", block, transfer=transfer, offset=offset)
                 require(ack["offset"] == offset + len(block), "changed")
-            self.live()
+            done, _ = self.call("commit", transfer=transfer, sha256=hashlib.sha256(data).hexdigest())
         except Exception:
-            # Only abort our newly allocated staging file. Never touch a
-            # published file, even when a commit response is lost.
-            with suppress(OSError, ResourceError):
-                self.call("abort", transfer=transfer)
+            # Expiry and /stop must prevent publication, but shouldn't strand
+            # private bytes on disk. Only abort this transfer under the same
+            # owner and device registration. Installed files are never removed.
+            def cleanup_allowed():
+                if can_abort is None:
+                    self.check()
+                else:
+                    require(can_abort(), "denied")
+                self._registered()
+                return True
+
+            with suppress(OSError, ResourceError), protocol.pinned({self.role: self.binding}), \
+                    protocol.guarded(cleanup_allowed):
+                cleanup_allowed()
+                self.api.call(self.role, "files.abort", {"transfer": transfer}, b"")
             raise
-        done, _ = self.call("commit", transfer=transfer, sha256=hashlib.sha256(data).hexdigest())
         require(done["name"] == name and done["size"] == len(data) and done["kind"] == "file", "uncertain")
         return done["path"]
 

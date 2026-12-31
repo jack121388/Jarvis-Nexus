@@ -52,6 +52,8 @@ class Source:
                 and g.peer == self.peer and g.store.channel_peers.get(self.channel) == self.peer
                 and g.store.resources is self.device.api
                 and time.time_ns() // 1_000_000 < self.expires, "denied")
+        if hasattr(g.store, "channel_generations"):
+            require(g.store.channel_generations.get(self.channel) == self.generation, "denied")
         return g
 
     def _visible(self):
