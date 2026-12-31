@@ -14,7 +14,7 @@ from .actions import NewChatGuard, _keep_visible
 from .connections import Account, Devices, Mobile
 from .devices import device_status
 from .preferences import General
-from .setting_controls import RefreshButton, rule
+from .setting_controls import RefreshButton, SettingsButton, bind_choice, rule
 
 
 _SECTIONS = {
@@ -68,29 +68,22 @@ class Settings(QDialog):
                 self.group_title.setContentsMargins(11, 0, 6, 6)
                 self.group_title.setStyleSheet("font-size: 12px; font-weight: 500;")
                 side.addWidget(self.group_title)
-            button = QPushButton()
+            button = SettingsButton()
             button.setObjectName("settings_" + key)
             button.setIconSize(QSize(18, 18))
             button.setCheckable(True)
-            button.setAutoDefault(False)
-            button.setCursor(Qt.PointingHandCursor)
-            # The whole painted row is clickable. Native button insets on
-            # macOS otherwise overlap adjacent rows until the first restyle.
-            button.setAttribute(Qt.WA_LayoutUsesWidgetRect)
             button.setMinimumHeight(39)
             button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             button.installEventFilter(self)
-            button.clicked.connect(lambda checked=False, key=key: self.select(key))
+            bind_choice(button, lambda key=key: self._selected(key))
             self.group.addButton(button)
             self.buttons[key] = button
             side.addWidget(button)
         side.addStretch(1)
-        self.status = QPushButton()
+        self.status = SettingsButton()
         self.status.setObjectName("serverIndicator")
-        self.status.setAutoDefault(False)
-        self.status.setAttribute(Qt.WA_LayoutUsesWidgetRect)
+        bind(self.status, "accessibleDescription", "设备与权限")
         self.status.setMinimumHeight(34)
-        self.status.setCursor(Qt.PointingHandCursor)
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.status.clicked.connect(lambda: self.select("devices"))
         side.addWidget(self.status)
@@ -150,9 +143,17 @@ class Settings(QDialog):
             return General(self)
         return {"account": Account, "devices": Devices, "mobile": Mobile}[key](self)
 
+    def _selected(self, key):
+        # select() also checks the button when opened from the menu.
+        if key != self.current:
+            self.select(key)
+
     def select(self, key):
         if key not in self.pages:
             page = self._make_page(key)
+            if sys.platform == "darwin":
+                for button in page.findChildren(QPushButton):
+                    button.setFocusPolicy(Qt.StrongFocus)
             self.pages[key] = page
             self.stack.addWidget(page)
         self.current = key
@@ -200,6 +201,8 @@ class Settings(QDialog):
 
     def _navigation(self):
         self.title.setText(tr(_SECTIONS[self.current][0]))
+        if self.current in self.pages:
+            self.pages[self.current].setAccessibleName(self.title.text())
         self.reload.setAccessibleDescription(self.title.text())
         for key, (source, symbol) in _SECTIONS.items():
             button = self.buttons[key]
@@ -238,9 +241,6 @@ class Settings(QDialog):
 
     def eventFilter(self, widget, event):
         if event.type() == QEvent.KeyPress and not event.modifiers() and widget in self.buttons.values():
-            if event.key() in (Qt.Key_Return, Qt.Key_Enter):
-                widget.click()
-                return True
             if event.key() in (Qt.Key_Up, Qt.Key_Down):
                 keys = list(self.buttons.values())
                 delta = 1 if event.key() == Qt.Key_Down else -1

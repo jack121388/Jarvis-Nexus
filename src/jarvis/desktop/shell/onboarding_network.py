@@ -15,6 +15,7 @@ from ..i18n import bind, labeled, tr
 from ..design import icon, tool
 from ..services import credentials, provision
 from ..services.transport import normalize_base
+from .setting_controls import bind_choice
 
 
 def label(text="", muted=False):
@@ -86,12 +87,14 @@ class _Action(QPushButton):
             super().setText(text)
 
 
-def button(text, action, primary=False):
+def button(text, action=None, primary=False):
     item = _Action()
     item.setText(text)
     item.setAutoDefault(False)
+    item.setFocusPolicy(Qt.StrongFocus)
     item.setProperty("primary", primary)
-    item.clicked.connect(action)
+    if action is not None:
+        item.clicked.connect(action)
     item.setMinimumHeight(36)
     item.setCursor(Qt.CursorShape.PointingHandCursor)
     return item
@@ -188,8 +191,9 @@ class Connection(QWidget):
             ("pair", "devices", "配对这台电脑"),
             ("manual", "link", "手动输入地址"),
         ):
-            item = labeled(button, caption, lambda checked, key=mode: self.show_mode(key))
+            item = labeled(button, caption)
             item.setCheckable(True)
+            bind_choice(item, lambda key=mode: self._selected(key))
             item.setProperty("flat", True)
             item.setIcon(icon(symbol, 16))
             self.group.addButton(item)
@@ -261,6 +265,16 @@ class Connection(QWidget):
 
     def _address_rejected(self):
         self.dialog._localized_message("请在“配对这台电脑”中粘贴一次性配对码。", True)
+
+    def _selected(self, mode):
+        if mode == self.mode:
+            return
+        # A stale accessible action must not reopen the form during a
+        # connection check or change modes under a consent prompt.
+        if not self.isVisible() or not self.isEnabled() or self.dialog.step != 0:
+            self.options[self.mode].setChecked(True)
+            return
+        self.show_mode(mode)
 
     def show_mode(self, mode, *, translate=False):
         if not translate:

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 from ..i18n import bind, tr
 from ..design import color, icon, protect_ime, tool
 from .keymap import portable
+from .setting_controls import SettingsButton
 
 
 def _native(key):
@@ -21,6 +22,7 @@ def _button(name, text, callback, primary=False):
     button = QPushButton(text)
     button.setObjectName(name)
     button.setAutoDefault(False)
+    button.setFocusPolicy(Qt.StrongFocus)
     button.setCursor(Qt.PointingHandCursor)
     button.setProperty("primary", primary)
     button.clicked.connect(lambda _: callback())
@@ -308,10 +310,12 @@ class ShortcutPage(QWidget):
         self.clear = self.recorder.addAction(icon("x", 16, "muted"), QLineEdit.ActionPosition.TrailingPosition)
         self.clear.triggered.connect(lambda: self.recorder.assign())
         self.recorder.hide()
-        self.by_key = _button("shortcutByKey", "", self._switch)
+        self.by_key = SettingsButton()
+        self.by_key.setObjectName("shortcutByKey")
         self.by_key.setMinimumWidth(50)
         self.by_key.setMinimumHeight(35)
         self.by_key.setCheckable(True)
+        self.by_key.toggled.connect(self._switch)
         bind(self.by_key, 'toolTip', "切换命令名称和按键查找")
         bind(self.by_key, 'accessibleName', "按键查找")
         for field in (self.query, self.recorder):

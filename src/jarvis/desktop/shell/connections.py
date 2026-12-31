@@ -4,8 +4,9 @@ from datetime import datetime
 import sys
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QAccessible
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QMessageBox, QSizePolicy, QVBoxLayout,
+    QAccessibleWidget, QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QMessageBox, QSizePolicy, QVBoxLayout,
 )
 from shiboken6 import isValid
 
@@ -110,6 +111,33 @@ class Account(_Connections):
         self._usage()
 
 
+class _SharingAccessibility(QAccessibleWidget):
+    """Only an explicit accessible action may change a local sharing grant."""
+
+    def state(self):
+        state = super().state()
+        if self.isValid():
+            state.checkable = True
+            state.checked = self.widget().isChecked()
+            state.pressed = self.widget().isDown()
+        return state
+
+    def actionNames(self):
+        if not self.isValid() or not self.widget().isEnabled():
+            return []
+        return [self.toggleAction(), self.pressAction(), *super().actionNames()]
+
+    def doAction(self, name):
+        if not self.isValid():
+            return
+        if name in (self.toggleAction(), self.pressAction()):
+            button = self.widget()
+            if button.isVisible() and button.isEnabled() and not button.isDown():
+                button.click()
+            return
+        super().doAction(name)
+
+
 class Devices(_Connections):
     def __init__(self, dialog):
         super().__init__(dialog)
@@ -165,13 +193,18 @@ class Devices(_Connections):
         self._asking = self._save_failed = False
         title = "允许已配对设备远程控制本机"
         toggle = QCheckBox()
+        # Native Toggle normally calls setChecked(), just like a refresh.
+        # Route explicit actions through click() and leave state sync passive.
+        self._sharing_access = _SharingAccessibility(toggle, QAccessible.Role.CheckBox)
+        QAccessible.registerAccessibleInterface(self._sharing_access)
         toggle.setObjectName("allowRemoteControl")
         toggle.setFocusPolicy(Qt.StrongFocus)
         toggle.setCursor(Qt.PointingHandCursor)
         toggle.setStyleSheet("QCheckBox::indicator { width: 18px; height: 18px; }")
         bind(toggle, "accessibleName", title)
-        NewChatGuard(toggle, lambda: (self.s.connection_epoch, toggle.isChecked()))
-        # Refreshes can change the check mark. Only a click writes a local grant.
+        self._sharing_context = self._sharing_press = None
+        NewChatGuard(toggle, lambda: (self._sharing_target(), toggle.isChecked()))
+        toggle.pressed.connect(self._begin_sharing)
         toggle.clicked.connect(self._set_sharing)
         self.sharing = self.row(title, toggle, symbol="desktop", divider=False)
         self.sharing.note.show()
@@ -216,8 +249,22 @@ class Devices(_Connections):
             # Let macOS finish transferring focus out of System Settings.
             QTimer.singleShot(150, self, lambda: self._refresh_sharing(check=True))
 
+    def _sharing_target(self):
+        remote = getattr(self.w, "remote", None)
+        if not self._asking and getattr(remote, "sharing_supported", False):
+            s = self.s
+            return (remote, s.api, s.api.base, s.connection_epoch, s.data.get("device"),
+                    s.data.get("initialProject"), s.data.get("desktopScope"),
+                    remote.sharing_requested, remote.can_enable_sharing)
+
+    def _begin_sharing(self):
+        self._sharing_press = self._sharing_context
+
     def _set_sharing(self, enabled):
-        if self.sharing.isVisible() and self.w.remote.sharing_supported:
+        pressed, self._sharing_press = self._sharing_press, None
+        if (pressed is not None and pressed == self._sharing_target()
+                and self.sharing.control.isVisible() and self.sharing.control.isEnabled()
+                and enabled != self.w.remote.sharing_requested):
             self._save_failed = not self.w.remote.set_sharing_enabled(enabled)
             if getattr(self.w, "resource_hub", None):
                 self.w.resource_hub.refresh()
@@ -228,25 +275,25 @@ class Devices(_Connections):
             return
         remote = getattr(self.w, "remote", None)
         supported = getattr(remote, "sharing_supported", False)
+        self._sharing_context = self._sharing_target()
         self.resource_note.setVisible(bool(supported and remote.sharing_requested and
                                            not remote.revocation_pending and self.s.data.get("resources")))
         legacy = (not supported and self.s.online and self.s.data.get("device") in ("windows", "mac")
                   and not self.s.data.get("desktopScope"))
         self._sharing_rule.setVisible(supported or legacy)
         self.sharing.setVisible(supported or legacy)
+        self.sharing.control.setChecked(bool(supported and remote.sharing_requested))
         if not supported:
             self._permission = None
             self._save_failed = False
             self.permissions.hide()
             if legacy:
                 note = reason("unavailable") + " " + tr("请先核对服务器版本")
-                self.sharing.control.setChecked(False)
                 self.sharing.control.setEnabled(False)
                 self.sharing.control.setAccessibleDescription(note)
                 self.sharing.note.setStyleSheet("")
                 self.sharing.note.setText(note)
             return
-        self.sharing.control.setChecked(remote.sharing_requested)
         self.sharing.control.setToolTip(tr("共享文件和设备资源"))
         self.sharing.control.setEnabled(remote.can_enable_sharing or remote.sharing_requested)
         if self._asking:

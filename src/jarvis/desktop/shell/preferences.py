@@ -10,7 +10,7 @@ from ..design import apply_theme, color, confirm_action, protect_ime, tool
 from ..i18n import bind, labeled, selector, tr
 from .actions import NewChatGuard, _button
 from .agent_names import AgentNames
-from .setting_controls import LanguageChoice, Page, ThemeChoice
+from .setting_controls import LanguageChoice, Page, SettingsButton, ThemeChoice, bind_choice
 from .updates import UpdateControl
 
 
@@ -311,8 +311,8 @@ class General(Page):
             choice = ThemeChoice(mode, source)
             choice.setChecked(mode == theme)
             self.themes.addButton(choice)
+            bind_choice(choice, lambda choice=choice: self._theme(choice))
             options.addWidget(choice, 1)
-        self.themes.buttonClicked.connect(self._theme)
         self.content.addLayout(options)
         self.content.addSpacing(16)
         self.language = selector(self, dialog.refresh_language, factory=LanguageChoice)
@@ -327,12 +327,13 @@ class General(Page):
         segment.setContentsMargins(3, 3, 3, 3)
         current = "steer" if settings.value("follow") == "steer" else "queue"
         for value, source in (("queue", "加入队列"), ("steer", "引导当前任务")):
-            option = labeled(_button, source, lambda value=value: self._follow(value))
+            option = labeled(SettingsButton, source)
             option.setObjectName("follow_" + value)
             bind(option, "accessibleDescription", "任务运行时按 Enter")
             option.setCheckable(True)
             option.setChecked(current == value)
             self.follow.addButton(option)
+            bind_choice(option, lambda value=value: self._follow(value))
             segment.addWidget(option)
         self.enter = self.row("任务运行时按 Enter", self.segments)
         self.enter.note.show()

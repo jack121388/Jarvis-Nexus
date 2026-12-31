@@ -6,7 +6,7 @@ from PySide6.QtCore import QEvent, QLocale, QPoint, QRect, QSize, Qt, QTimer, QV
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractButton, QApplication, QBoxLayout, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QScrollArea, QSizePolicy, QStyle, QStyleOptionToolButton,
+    QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy, QStyle, QStyleOptionToolButton,
     QToolButton, QVBoxLayout, QWidget, QWidgetAction,
 )
 
@@ -31,6 +31,38 @@ def caption(text="", *, secondary=False):
     if secondary:
         widget.setProperty("note", True)
     return widget
+
+
+class SettingsButton(QPushButton):
+    """A keyboard target without a dialog-wide default action."""
+
+    def __init__(self, text=""):
+        super().__init__(text)
+        self.setAutoDefault(False)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setCursor(Qt.PointingHandCursor)
+        # Use the painted row, excluding native macOS button insets.
+        self.setAttribute(Qt.WA_LayoutUsesWidgetRect)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and event.modifiers() in (Qt.NoModifier, Qt.KeypadModifier):
+            if not event.isAutoRepeat():
+                self.click()
+            return
+        super().keyPressEvent(event)
+
+
+def bind_choice(button, selected):
+    # Accessible Toggle changes the checked state without emitting clicked.
+    # Only the newly checked member of an exclusive group should act.
+    def changed(checked):
+        if checked:
+            if button.isVisible() and not button.hasFocus():
+                # Qt keeps the last focused member in the group's tab order.
+                button.setFocus(Qt.TabFocusReason)
+            selected()
+
+    button.toggled.connect(changed)
 
 
 class Page(QScrollArea):
@@ -223,7 +255,7 @@ class ThemeChoice(QAbstractButton):
         return QSize(156, 104 + self.label_height)
 
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Enter, Qt.Key_Return) and not event.modifiers():
+        if event.key() in (Qt.Key_Enter, Qt.Key_Return) and event.modifiers() in (Qt.NoModifier, Qt.KeypadModifier):
             if not event.isAutoRepeat():
                 self.click()
             return
