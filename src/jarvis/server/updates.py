@@ -57,7 +57,7 @@ def _transient(error):
         return isinstance(error, ssl.SSLEOFError)
     if isinstance(error, socket.gaierror):
         return error.errno in (socket.EAI_AGAIN, 11002) or getattr(error, "winerror", None) == 11002
-    return (isinstance(error, (ConnectionError, TimeoutError, http.client.IncompleteRead))
+    return (isinstance(error, (ConnectionError, TimeoutError, socket.timeout, http.client.IncompleteRead))
             or isinstance(error, OSError) and (error.errno in _NETWORK_ERRORS
                                                or getattr(error, "winerror", None) in _NETWORK_ERRORS))
 

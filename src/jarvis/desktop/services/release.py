@@ -55,7 +55,7 @@ def _transient(error):
         return isinstance(error, ssl.SSLEOFError)
     if isinstance(error, socket.gaierror):
         return error.errno in (socket.EAI_AGAIN, 11002) or getattr(error, "winerror", None) == 11002
-    return (isinstance(error, (ConnectionError, TimeoutError, http.client.IncompleteRead))
+    return (isinstance(error, (ConnectionError, TimeoutError, socket.timeout, http.client.IncompleteRead))
             or isinstance(error, OSError) and (error.errno in _NETWORK_ERRORS
                                                or getattr(error, "winerror", None) in _NETWORK_ERRORS))
 
@@ -196,7 +196,8 @@ class _Reader(io.RawIOBase):
             self.sock.settimeout(min(0.25, left))
             try:
                 return self.sock.recv_into(buffer)
-            except TimeoutError:
+            except (TimeoutError, socket.timeout):
+                # Python 3.9 raises a separate socket.timeout for each poll.
                 continue
 
     def close(self):
