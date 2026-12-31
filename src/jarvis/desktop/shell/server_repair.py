@@ -7,7 +7,8 @@ from PySide6.QtCore import Qt
 
 from ..design import motion_enabled
 from ..i18n import labeled, tr
-from ..services import server_repair as service
+from ..services import server_repair as service, server_upgrade
+from ..services.release import _version
 from .actions import NewChatGuard
 from .onboarding_deploy import _Consent
 from .onboarding_network import label
@@ -42,8 +43,25 @@ class ServerRepairControl(SettingsButton):
 
     def refresh_ui(self):
         peer = _connection(self.updates, repair=True)
-        note = (tr("检查 Ubuntu 服务器连接和传输所需的系统库。安装前会单独确认。") if peer
-                else tr("请通过 HTTPS 连接受支持的 Ubuntu 服务器。"))
+        server = self.updates.server
+        if self.owner.job:
+            note = tr("正在检查服务器运行库…") if self.owner.job.repair else tr("正在升级服务器…")
+        elif self.owner.after is not None:
+            note = tr("正在核对服务器版本…")
+        elif not server:
+            note = tr("等待服务器连接")
+        elif not server.version:
+            note = server.label()
+        elif _version(server.version) > _version(server_upgrade.BUNDLED_VERSION):
+            note = tr("请先完成桌面端更新。")
+        elif _version(server.version) < _version(server_upgrade.MIN_SERVER_VERSION):
+            note = tr("请将服务器更新至 {} 或更高版本。", server_upgrade.MIN_SERVER_VERSION)
+        elif not peer:
+            note = tr("请通过 HTTPS 连接已配对的服务器。")
+        elif self.updates.stage in ("downloading", "preparing"):
+            note = tr("请先完成桌面端更新。")
+        else:
+            note = tr("检查 Ubuntu 服务器连接和传输所需的系统库。安装前会单独确认。")
         self.setText(tr("检查运行库…"))
         self.note.setText(note)
         self.setAccessibleDescription(note)
