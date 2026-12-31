@@ -7,20 +7,22 @@ channel_focus survives restart or downgrade, never the grant.
 
 import hashlib
 import hmac
+import json
 import re
 import secrets
 import time
 
-from .phone_questions import PhoneError, check
+from .phone_questions import PhoneError, check, signature
 from ...resources.protocol import ResourceError
 
 
-HELP = ("/接续码 在接收端获取口令，按提示在本人另一端确认。仅限已完成且没有桌面轮次的默认手机对话\n"
+HELP = ("/接续码 在接收端获取口令，按提示在本人另一端确认。首次转接仅限已完成且没有桌面轮次的默认手机对话\n"
+        "转接失效后，同一接收端可重新申请，双方确认后用 /问题 获取新的问题码\n"
         "/撤销转接 随时撤销。英文命令 /relaycode、/relay、/acceptrelay、/unrelay")
-DENIED = "无法确认转接。请在两端发送 /默认，核对原对话已完成，再从接收端发送 /接续码。"
-EXPIRED = "转接已失效。请发送 /默认 返回你的手机对话，或重新申请转接。"
+DENIED = "无法确认转接。请核对两端绑定和默认对话。首次转接需先完成原对话，再从接收端发送 /接续码。"
+EXPIRED = "转接已失效。发送 /接续码 请本人另一端重新确认，或发送 /默认 返回你的手机对话。"
 TEXT_ONLY = "手机转接仅支持文字。请在原渠道或桌面端处理附件和交付文件。"
-FOLLOWUP = "这段对话已由转接端继续。请在转接端或桌面端核对最新任务和提问。"
+FOLLOWUP = "这段对话已由转接端继续。请在转接端或桌面端核对最新任务和提问。转接失效时，请在原接收端发送 /接续码 重新申请。"
 ACTIONS = {
     "/接续码": "relay_code", "/relaycode": "relay_code",
     "/转接": "relay_offer", "/relay": "relay_offer",
@@ -28,6 +30,7 @@ ACTIONS = {
     "/撤销转接": "relay_cancel", "/unrelay": "relay_cancel",
 }
 _OTHER = {"dingtalk": "weixin", "weixin": "dingtalk"}
+_TABLES = {"weixin": "weixin_turns", "dingtalk": "dingtalk_turns"}
 _LABEL = {"weixin": "微信", "dingtalk": "钉钉"}
 _PROOF_TTL = 300
 _GRANT_TTL = 900
@@ -52,7 +55,7 @@ def prepare(db):
         slot INTEGER PRIMARY KEY CHECK(slot=1), phase TEXT NOT NULL, expires REAL NOT NULL,
         receiver TEXT NOT NULL, peer TEXT NOT NULL, generation TEXT NOT NULL,
         source TEXT NOT NULL, owner TEXT, origin TEXT, proof TEXT, ticket TEXT,
-        chat TEXT, turn TEXT, target TEXT, binding TEXT)""")
+        chat TEXT, turn TEXT, target TEXT, binding TEXT, selection TEXT)""")
     db.execute("""CREATE TEMP TRIGGER IF NOT EXISTS retire_relay_archive
         AFTER UPDATE OF archived ON main.chats WHEN NEW.archived=1 BEGIN
             DELETE FROM mobile_relay WHERE chat=NEW.id;
@@ -114,16 +117,82 @@ def _digest(token):
     return hashlib.sha256(token.lower().encode("ascii")).hexdigest()
 
 
+def _stamp(*items):
+    return hashlib.sha256(json.dumps(items).encode()).hexdigest()
+
+
+def _renewal(handoff, row, current, head):
+    """Prove this is the same receiver's own delegated head, never a new source."""
+    store, cid = handoff.store, current["id"]
+    receiver = row["receiver"]
+    table = _TABLES[receiver]
+    check(store._has_table(table), DENIED)
+    receipt = store.db.execute(f"""
+        SELECT t.content,d.ticket FROM {table} r
+        JOIN turns t ON t.id=r.turn AND t.chat=r.chat AND t.device=?
+        JOIN channel_dispatch d ON d.turn=t.id AND d.channel=t.device AND d.peer=r.peer
+        WHERE r.chat=? AND r.turn=? AND r.peer=? AND r.current=0 AND d.generation=?
+    """, (receiver, cid, head, row["peer"], row["generation"])).fetchone()
+    check(receipt and isinstance(receipt["ticket"], str)
+          and re.fullmatch(r"relay-[0-9a-f]{32}", receipt["ticket"]), DENIED)
+    try:
+        body = json.loads(receipt["content"])
+    except (ValueError, RecursionError, TypeError):
+        raise PhoneError(DENIED) from None
+    state = current["status"]
+    check(isinstance(body, dict) and body.get("state") == state and not body.get("files")
+          and body.get("target", current["target"]) == current["target"], DENIED)
+    # A desktop answer or steer can join a phone-authored turn without
+    # changing its device or ID. Do not extend a grant to mixed authorship.
+    for key in ("replies", "steers"):
+        entries = body.get(key, [])
+        check(isinstance(entries, list) and all(isinstance(entry, dict)
+              and entry.get("device") == receiver and not entry.get("files") for entry in entries), DENIED)
+
+    target, task = current["target"] or "auto", None
+    if store._has_table("task_center"):
+        task = store.db.execute("""
+            SELECT status,code,target,binding,sender_binding FROM task_center
+            WHERE id=? AND chat=? AND kind='turn' AND turn=id AND device=?
+            AND submitted=1 AND control='' AND successor='' AND code<>'unbound'
+        """, (head, cid, receiver)).fetchone()
+        # Auto placement may have pinned a concrete machine since the
+        # original approval. Keep that pin live for the renewed selection.
+        check(task and (target == "auto" or target == task["target"])
+              and (not task["sender_binding"] or store.tasks
+                   and store.tasks._binding(receiver) == task["sender_binding"]), DENIED)
+        target = task["target"]
+    check(target in ("auto", "server", "windows", "mac"), DENIED)
+    binding = handoff._binding(target)
+    check(not task or task["binding"] == binding, DENIED)
+    active = store.running.get(cid)
+    question = None
+    if state == "running":
+        check(getattr(active, "id", None) == head
+              and (not task or task["status"] in ("running", "waiting_user")), DENIED)
+        pending = active.pending_question()
+        check(pending, DENIED)
+        question = (signature(pending), pending["id"])
+    elif state == "stopped":
+        # Store closes live questions on restart. Only expose the checkpoint
+        # for review. No answer, dispatch or engine call is replayed here.
+        check(not active and (task and task["status"] == "waiting_user" and task["code"] in ("uncertain", "review")
+                              or not task and body.get("_legacyInterrupted") is True), DENIED)
+    else:
+        check(state == "done" and not active and (not task or task["status"] == "completed"), DENIED)
+    return target, binding, _stamp(current["turn"], current["target"], receipt["ticket"], state, question)
+
+
 def _source(handoff, row):
-    """Only the original owner's completed default, never a branch or delegated chat."""
+    """Anchor every approval in the original owner's completed default receipt."""
     store, db = handoff.store, handoff.store.db
     source, owner, generation = row["source"], row["owner"], row["origin"]
-    table = {"weixin": "weixin_turns", "dingtalk": "dingtalk_turns"}[source]
+    table = _TABLES[source]
     if not store._has_table(table):
         raise PhoneError(DENIED)
     current = db.execute(f"""
-        SELECT c.id,c.target,t.id AS turn FROM {table} r
-        JOIN chats c ON c.id=r.chat AND c.archived=0 AND c.status='done'
+        SELECT c.id,c.target,c.status,t.id AS turn FROM {table} r
+        JOIN chats c ON c.id=r.chat AND c.archived=0
         JOIN turns t ON t.id=r.turn AND t.chat=c.id AND t.device=?
         JOIN channel_dispatch d ON d.turn=t.id AND d.ticket=''
         WHERE r.peer=? AND r.current=1 AND d.channel=? AND d.peer=? AND d.generation=?
@@ -136,19 +205,22 @@ def _source(handoff, row):
         AND NOT EXISTS(
             SELECT 1 FROM turns x LEFT JOIN channel_dispatch p ON p.turn=x.id WHERE x.chat=c.id
             AND (p.turn IS NULL OR x.device IS NOT p.channel OR NOT (
-                (p.channel=? AND p.peer=? AND p.generation=?) OR
+                (p.channel=? AND p.peer=? AND p.generation=? AND p.ticket='') OR
                 (p.channel=? AND p.peer=? AND p.generation=? AND p.ticket GLOB 'relay-*'))))
     """, (source, owner, source, owner, generation, source, source, source, owner, generation,
           row["receiver"], row["peer"], row["generation"])).fetchone()
-    check(current and store._head_id(current["id"]) == current["turn"]
-          and current["id"] not in store.running
-          and handoff.task_state(current["id"], current["turn"]) in (None, "completed"), DENIED)
-    target = current["target"] or "auto"
+    check(current and handoff.task_state(current["id"], current["turn"]) in (None, "completed"), DENIED)
+    head = store._head_id(current["id"])
     try:
-        binding = handoff._binding(target)
+        if head == current["turn"]:
+            check(current["status"] == "done" and current["id"] not in store.running, DENIED)
+            target, selection = current["target"] or "auto", ""
+            binding = handoff._binding(target)
+        else:
+            target, binding, selection = _renewal(handoff, row, current, head)
     except (PhoneError, ResourceError):
         raise PhoneError(DENIED) from None
-    return current["id"], current["turn"], target, binding
+    return current["id"], head, target, binding, selection
 
 
 def _prove(handoff, peer, phase, proof):
@@ -175,7 +247,7 @@ def plan(handoff, peer, verb, args):
         check(match, DENIED)
         action["proof"] = _digest(match[1])
         row = _prove(handoff, peer, "challenge", action["proof"])
-        action["selection"] = list(_source(handoff, row))
+        action["selection"] = _stamp(*_source(handoff, row))
     else:
         check(verb == "relay_accept" and re.fullmatch(r"JXR2-[0-9a-f]{32}", args, re.I), DENIED)
         action["proof"] = _digest(args)
@@ -193,7 +265,12 @@ def execute(handoff, peer, rid, plan):
         if not plan.get("revoked"):
             retire(store)
         return "已撤销转接和未使用的口令。已提交的任务不会停止。发送 /默认 返回手机对话。", None
-    check(generation and not handoff.focus(peer), DENIED)
+    # Keep the expired receiver's tombstone until *both* approvals succeed.
+    # A new code alone must not restore access or redirect an ordinary prompt.
+    focus = handoff.focus(peer)
+    check(generation and (not focus or (
+          action in ("relay_code", "relay_accept") and is_route(focus["ticket"])
+          and focus["target"] == "relay" and focus["chat"] is None and focus["turn"] is None)), DENIED)
     if action == "relay_code":
         # Do not disclose whether the other provider is configured or has
         # conversations. A binding change retires even an unused challenge.
@@ -206,26 +283,32 @@ def execute(handoff, peer, rid, plan):
                       VALUES(1,'challenge',?,?,?,?,?,?,?,?)""",
                    (time.monotonic() + _PROOF_TTL, channel, peer, generation, source,
                     *_owner(store, source), _digest(code)))
-        return (f"请在本人{_LABEL[source]}私聊中用 /结果 核对默认对话。确认允许{_LABEL[channel]}查看答复、"
-                f"继续同一对话并共享后续上下文后，5 分钟内在那里发送\n/转接 {code} 确认\n"
+        return (f"请在本人{_LABEL[source]}私聊中用 /结果 核对默认对话。若最新一轮由本端转接后发起，将重新接入该轮。"
+                f"确认允许{_LABEL[channel]}查看答复、回答提问并共享后续上下文后，5 分钟内在那里发送\n/转接 {code} 确认\n"
                 "仅支持文字，消息不会自动转发。口令请勿分享。"), None
     if action == "relay_offer":
         row = _prove(handoff, peer, "challenge", plan["proof"])
         selection = _source(handoff, row)
-        check(list(selection) == plan["selection"], DENIED)
+        check(_stamp(*selection) == plan["selection"], DENIED)
+        _prove(handoff, peer, "challenge", plan["proof"])
         code = "JXR2-" + secrets.token_hex(16)
         db.execute("""UPDATE temp.mobile_relay SET phase='approved',expires=?,proof=?,
-                      chat=?,turn=?,target=?,binding=?""",
+                      chat=?,turn=?,target=?,binding=?,selection=?""",
                    (time.monotonic() + _PROOF_TTL, _digest(code), *selection))
         return (f"已确认转接。请在本人{_LABEL[row['receiver']]}私聊中于 5 分钟内发送\n/接续 {code}\n"
                 "接续后 15 分钟内可查看答复并继续对话。发送 /撤销转接 可提前收回。口令请勿分享。"), None
     check(action == "relay_accept", DENIED)
     row = _prove(handoff, peer, "approved", plan["proof"])
-    check(_source(handoff, row) == tuple(row[k] for k in ("chat", "turn", "target", "binding")), DENIED)
-    ticket = _PREFIX + rid
+    check(_source(handoff, row) == tuple(row[k] for k in ("chat", "turn", "target", "binding", "selection")), DENIED)
+    _prove(handoff, peer, "approved", plan["proof"])
+    # A reused provider message ID must never revive a previous dispatch,
+    # queued answer, reply hook or deferred engine submission.
+    ticket = _PREFIX + secrets.token_hex(16)
+    if focus:
+        db.execute("DELETE FROM channel_focus WHERE channel=? AND ticket=?", (channel, focus["ticket"]))
     db.execute("""INSERT INTO channel_focus(channel,peer,generation,ticket,chat,turn,target,binding)
                   VALUES(?,?,?,?,NULL,NULL,'relay','')""", (channel, peer, generation, ticket))
     db.execute("""UPDATE temp.mobile_relay SET phase='active',expires=?,proof=NULL,ticket=?""",
                (time.monotonic() + _GRANT_TTL, ticket))
-    return ("已接续 15 分钟。发送 /结果 查看答复，或直接发文字继续。新消息会写入原对话，"
+    return ("已接续 15 分钟。发送 /问题 获取当前问题码，/结果 查看答复。任务中断时请先用 /恢复 核对。新消息会写入原对话，"
             "不会自动转发，也不会更换两端的默认对话。发送 /默认 退出。"), ticket + ":" + row["turn"]
