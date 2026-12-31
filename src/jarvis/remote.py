@@ -1,23 +1,26 @@
-"""Authenticated desktop signaling and local engine message validation."""
+"""Authenticated ICE signaling and local engine message validation."""
 from __future__ import annotations
 
+import base64
 import ipaddress
 import json
 import math
 import re
 import select
 import struct
-from time import monotonic
+from time import monotonic, time
 import unicodedata
 
 MAX_SIGNAL = 256 * 1024
 MAX_PACKET = MAX_SIGNAL + 1
 MAX_JSON = 8192
+MAX_DATA = 12 * 1024  # Application payload, excluding the local D tag.
 MAX_WIDTH, MAX_HEIGHT = 2560, 1600
 DIRECT_HEADER = "X-Jarvis-Desktop-Direct"
-DIRECT_CAPABILITY = "crossdesk/2"
+DIRECT_CAPABILITY = "crossdesk/3"
 _LENGTH = struct.Struct("!I")
-_TAILNETS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+_LAN = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+_SPECIAL = (ipaddress.IPv4Network("192.0.0.0/24"), ipaddress.IPv4Network("192.88.99.0/24"))
 _ID = re.compile(r"[a-f0-9]{32}")
 _KIND = re.compile(r"[a-z]{1,20}")
 INPUT_TYPES = frozenset(("move", "button", "wheel", "key", "text", "release"))
@@ -68,34 +71,71 @@ def parse(packet: bytes) -> dict:
     return _parse(packet)
 
 
-def _address(value):
-    _check(isinstance(value, str) and "%" not in value)
-    address = ipaddress.ip_address(value)
-    _check(str(address) == value and any(address in net for net in _TAILNETS))
+def _lan(address):
+    return any(address in net for net in _LAN)
+
+
+def _address(value, *, local=False):
+    _check(isinstance(value, str) and 7 <= len(value) <= 15)
+    try:
+        address = ipaddress.IPv4Address(value)
+    except ValueError:
+        raise ValueError("Invalid ICE address") from None
+    # is_global can include multicast and special anycast addresses. Keep
+    # the exclusion list consistent with MiniRTC across Python versions.
+    public = address.is_global and not address.is_multicast and all(address not in net for net in _SPECIAL)
+    _check(str(address) == value and (public or (local and _lan(address))))
     return address
 
 
-def validate_direct(direct, *, local=None, remote=None) -> dict:
-    """Bind a one-call grant to the authenticated Tailnet socket endpoints."""
-    _check(isinstance(direct, dict) and len(direct) == 5)
+def _ice_servers(ice, here, there, session):
+    """Accept only this deployment's short-lived coturn configuration."""
+    _check(isinstance(ice, dict) and len(ice) == 7 and type(ice.get("version")) is int
+           and ice["version"] == 1 and ice.get("id") == session)
+    public = _address(ice.get("local_public_address"))
+    relay = _address(ice.get("relay_address"))
+    _check(here == public or _lan(here))
+    _check(type(ice.get("allow_lan")) is bool and (not ice["allow_lan"] or public == there))
+    expires, now = ice.get("expires_at"), int(time())
+    _check(type(expires) is int and now + 5 < expires <= now + 3900)
+    servers = ice.get("servers")
+    _check(isinstance(servers, list) and len(servers) == 2)
+    stun, turn = servers
+    # The Linux peer can use its own interface when the public relay IP
+    # is NATed onto that same server. No arbitrary LAN relay is allowed.
+    host = str(relay)
+    if public == relay and _lan(here) and stun == {"urls": f"stun:{here}:3478"}:
+        host = str(here)
+    _check(stun == {"urls": f"stun:{host}:3478"})
+    _check(isinstance(turn, dict) and len(turn) == 4 and type(turn.get("expires_at")) is int
+           and turn["expires_at"] == expires and turn.get("urls") ==
+           [f"turn:{host}:3478?transport=udp", f"turn:{host}:3478?transport=tcp"])
+    username, credential = turn.get("username"), turn.get("credential")
+    _check(isinstance(username, str) and username.startswith(f"{expires}:")
+           and _ID.fullmatch(username.split(":", 1)[1]))
+    _check(isinstance(credential, str) and re.fullmatch(r"[0-9A-Za-z+/]{27}=", credential)
+           and base64.b64encode(base64.b64decode(credential)).decode("ascii") == credential)
+
+
+def validate_direct(direct, *, local=None, remote=None, data_only=None) -> dict:
+    """Bind one grant to an authenticated peer, session and channel purpose."""
+    _check(isinstance(direct, dict) and len(direct) == 8)
     ids = [direct.get(name) for name in ("local_id", "remote_id", "session_id")]
     _check(all(isinstance(value, str) and _ID.fullmatch(value) for value in ids) and len(set(ids)) == 3)
-    here = _address(direct.get("local_address"))
+    _check(type(direct.get("data_only")) is bool and type(direct.get("relay_only")) is bool)
+    _check(data_only is None or direct["data_only"] is data_only)
+    here = _address(direct.get("local_address"), local=True)
     there = _address(direct.get("remote_address"))
-    _check(here.version == there.version and here != there)
-    _check(local is None or here == _address(local))
+    _check(local is None or here == _address(local, local=True))
     _check(remote is None or there == _address(remote))
+    _ice_servers(direct.get("ice"), here, there, ids[2])
     return direct
 
 
-def _candidate(value, address):
-    """MiniRTC direct mode admits one UDP host component, with no extensions."""
-    _check(isinstance(value, str) and value.isascii() and 0 < len(value) <= 2048)
-    fields = value.removesuffix("\r\n").split(" ")
-    _check(len(fields) == 8 and re.fullmatch(r"(?:a=)?candidate:[!-~]{1,32}", fields[0]))
-    _check(fields[1] == "1" and fields[2] in ("UDP", "udp") and fields[6:] == ["typ", "host"])
-    _check(fields[3].isdecimal() and int(fields[3]) <= 0xffffffff)
-    _check(_address(fields[4]) == address and fields[5].isdecimal() and 0 < int(fields[5]) <= 65535)
+_CANDIDATE = re.compile(
+    r"a=candidate:[A-Za-z0-9+/_-]{1,32} 1 UDP ([1-9][0-9]{0,9}) "
+    r"([0-9.]{7,15}) ([1-9][0-9]{0,4}) typ (host|srflx|relay)"
+)
 
 
 def _ufrag(value):
@@ -106,8 +146,12 @@ def _ufrag(value):
 class _Signals:
     """One ICE generation. No raw SDP or credentials are logged."""
 
-    def __init__(self, address, description):
+    def __init__(self, address, description, direct):
         self.address = _address(address)
+        self.relay = _address(direct["ice"]["relay_address"])
+        self.lan = direct["ice"]["allow_lan"]
+        self.relay_only = direct["relay_only"]
+        self.data_only = direct["data_only"]
         self.description = description
         self.seq = self.total = self.candidates = 0
         self.ufrag = None
@@ -115,10 +159,11 @@ class _Signals:
 
     def _sdp(self, value):
         # The native engine verifies the codec, DTLS fingerprint and SRTP.
-        # Check the embedded network endpoints here as well as trickled ICE.
+        # The peer can supply network endpoints only via trickle ICE.
         _check(isinstance(value, str) and value.isascii() and 0 < len(value) <= 128 * 1024
                and "\x00" not in value)
         ufrag = None
+        data_only = False
         for line in value.split("\n"):
             line = line.removesuffix("\r")
             _check("\r" not in line)
@@ -126,20 +171,32 @@ class _Signals:
                 current = _ufrag(line.removeprefix("a=ice-ufrag:"))
                 _check(ufrag is None or current == ufrag)
                 ufrag = current
-            elif line.startswith("a=candidate:"):
-                self._candidate(line)
+            elif line.startswith("a=x-minirtc-data-only:"):
+                _check(not data_only and line == "a=x-minirtc-data-only:required")
+                data_only = True
             elif line.startswith("c="):
-                fields = line.split()
-                _check(len(fields) == 3 and fields[0] == "c=IN" and fields[1] in ("IP4", "IP6"))
-                _check(fields[2] in ("0.0.0.0", "::") or _address(fields[2]) == self.address)
-            elif line.startswith("a=remote-candidates:"):
+                _check(line == "c=IN IP4 0.0.0.0")
+            elif line.startswith(("a=candidate:", "a=remote-candidates:")):
                 raise ValueError("Unexpected remote candidates")
-        _check(ufrag is not None)
+        _check(ufrag is not None and data_only == self.data_only)
         return ufrag
 
     def _candidate(self, value):
-        _check(self.candidates < 128)
-        _candidate(value, self.address)
+        # The native adapter strips raddr/rport and all other extensions.
+        # Neither a related address nor a second component may be signaled.
+        _check(self.candidates < 128 and isinstance(value, str))
+        candidate = _CANDIDATE.fullmatch(value)
+        _check(candidate and int(candidate[1]) <= 0xffffffff)
+        ip = _address(candidate[2], local=self.lan)
+        port, kind = int(candidate[3]), candidate[4]
+        if kind == "relay":
+            _check(ip == self.relay and 49160 <= port <= 49259)
+        else:
+            _check(not self.relay_only and port <= 65535)
+            # The broker sees public exits only. MiniRTC additionally
+            # checks the local interface and subnet before using LAN hosts.
+            _check(ip == self.address or (self.lan and kind == "host" and _lan(ip)
+                                           and ip.packed[-1] not in (0, 255)))
         self.candidates += 1
 
     def accept(self, event, size):
@@ -167,10 +224,11 @@ class SignalFlow:
 
     def __init__(self, direct, *, viewer: bool):
         validate_direct(direct)
+        _check(type(viewer) is bool)
         self.session = direct["session_id"]
         self.viewer = viewer
-        self.local = _Signals(direct["local_address"], "offer" if viewer else "answer")
-        self.remote = _Signals(direct["remote_address"], "answer" if viewer else "offer")
+        self.local = _Signals(direct["ice"]["local_public_address"], "offer" if viewer else "answer", direct)
+        self.remote = _Signals(direct["remote_address"], "answer" if viewer else "offer", direct)
 
     @property
     def described(self):

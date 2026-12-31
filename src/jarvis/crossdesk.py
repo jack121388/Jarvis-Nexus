@@ -1,13 +1,14 @@
-"""One short-lived CrossDesk peer per authenticated desktop session.
+"""One CrossDesk peer per authenticated desktop or data session.
 
 Jarvis owns device authorization and the visible sharing controls. The peer
-owns its ICE socket, SRTP media, reliable actions and platform desktop. Only
-descriptions and ICE candidates may cross the Jarvis signaling connection.
+owns ICE and SRTP. An independent data peer never opens a display or takes
+input. Only descriptions and ICE candidates cross the signaling connection.
 """
 from __future__ import annotations
 
 from collections import deque
 from contextlib import suppress
+from copy import deepcopy
 import os
 from pathlib import Path
 import stat
@@ -19,6 +20,7 @@ from time import monotonic
 
 from . import remote
 
+MAX_DATA = remote.MAX_DATA
 _LENGTH = struct.Struct("!I")
 _FRAME = struct.Struct("!IHH")
 _MAX_FRAME = 1 + _FRAME.size + remote.MAX_WIDTH * remote.MAX_HEIGHT * 4
@@ -59,12 +61,16 @@ def available() -> bool:
         return False
 
 
-def _environment(path, extra):
+def _environment(path, extra, *, data_only=False):
     # In particular, do not export access tokens, proxy settings, plugin
     # paths, PyInstaller state or a login desktop into the media process.
+    if data_only and extra is not None:
+        raise ValueError
     if sys.platform == "linux":
-        if (not isinstance(extra, dict) or extra.keys() != _LINUX_ENV
-                or extra["JARVIS_X11_OWNER_PID"] != str(os.getpid())):
+        if data_only:
+            extra = {"LANG": "C.UTF-8"}
+        elif (not isinstance(extra, dict) or extra.keys() != _LINUX_ENV
+              or extra["JARVIS_X11_OWNER_PID"] != str(os.getpid())):
             raise ValueError
         env = dict(extra, PATH="/usr/bin:/bin")
         modules = path.parent
@@ -95,17 +101,18 @@ def _read(stream, length):
     return data
 
 
-def _receive(stream, viewer):
+def _receive(stream, viewer, data_only=False):
     size, = _LENGTH.unpack(_read(stream, 4))
     kind = _read(stream, 1)
-    if kind == b"F" and viewer and 9 < size <= _MAX_FRAME:
+    if kind == b"F" and viewer and not data_only and 9 < size <= _MAX_FRAME:
         header = _read(stream, _FRAME.size)
         seq, width, height = _FRAME.unpack(header)
         if (not seq or (width | height) & 1 or not 64 <= width <= remote.MAX_WIDTH
                 or not 64 <= height <= remote.MAX_HEIGHT or size != 9 + width * height * 4):
             raise ValueError
         return kind + header + _read(stream, size - 9)
-    if ((kind == b"S" and 1 < size <= remote.MAX_PACKET) or
+    if ((kind == b"D" and data_only and 1 < size <= MAX_DATA + 1) or
+            (kind == b"S" and 1 < size <= remote.MAX_PACKET) or
             (kind == b"J" and 1 < size <= remote.MAX_JSON)):
         return kind + _read(stream, size - 1)
     raise ValueError
@@ -115,14 +122,18 @@ class Engine:
     """Poll from the grant owner. No pipe I/O or process waits on its UI thread."""
 
     def __init__(self, direct: dict, *, viewer: bool, control: bool, env=None):
-        remote.validate_direct(direct)
-        if type(viewer) is not bool or type(control) is not bool:
+        # Keep the validated ICE settings intact through asynchronous spawn.
+        direct = remote.validate_direct(deepcopy(direct))
+        self._data_only = direct["data_only"]
+        self._relay_only = direct["relay_only"]
+        if type(viewer) is not bool or type(control) is not bool or (control and self._data_only):
             raise ValueError
         if not available():
             raise FileNotFoundError
         path = _program()
-        environment = _environment(path, env)
+        environment = _environment(path, env, data_only=self._data_only)
         self._viewer = viewer
+        self._connected = False
         self._cv = threading.Condition()
         self._in, self._out = deque(), deque()
         self._in_size = self._out_size = 0
@@ -132,7 +143,7 @@ class Engine:
         self._lease = None
         self._owner = monotonic()
         self._stats = {}
-        start = dict(direct=dict(direct), viewer=viewer, control=control)
+        start = dict(direct=direct, viewer=viewer, control=control)
         threading.Thread(target=self._run, args=(path, environment, start),
                          name="Jarvis CrossDesk", daemon=True).start()
 
@@ -161,10 +172,24 @@ class Engine:
 
     def send(self, packet: bytes):
         if not isinstance(packet, bytes) or not (
-                (packet.startswith(b"J") and 1 < len(packet) <= remote.MAX_JSON) or
+                (self._data_only and self._connected and packet.startswith(b"D") and 1 < len(packet) <= MAX_DATA + 1) or
+                (not self._data_only and packet.startswith(b"J") and 1 < len(packet) <= remote.MAX_JSON) or
                 (packet.startswith(b"S") and 1 < len(packet) <= remote.MAX_PACKET)):
             raise ValueError
         self._enqueue(packet)
+
+    def try_send_data(self, payload: bytes) -> bool:
+        """Queue an untagged payload. On False poll receive() for end before retrying."""
+        if not self._data_only or not isinstance(payload, bytes) or not 1 <= len(payload) <= MAX_DATA:
+            raise ValueError
+        with self._cv:
+            # Leave room for trickled ICE and lease traffic. The owner also
+            # bounds unacknowledged bytes across the underlying reliable peer.
+            if (self._reason or not self._connected or len(self._out) >= 128
+                    or self._out_size + 1 + len(payload) > 512 * 1024):
+                return False
+            self._enqueue(b"D" + payload)
+            return True
 
     def _enqueue(self, packet, *, first=False):
         with self._cv:
@@ -174,14 +199,14 @@ class Engine:
                     return
                 # The first startup may wait for the OS loader. Only actions
                 # and frame acknowledgements require an interactive deadline.
-                startup = first or packet.startswith(b"S")
+                urgent = not first and packet.startswith(b"J")
                 append = self._out.appendleft if first else self._out.append
-                append((packet, monotonic() + (10 if startup else 2)))
+                append((packet, monotonic() + (2 if urgent else 10)))
                 self._out_size += len(packet)
                 self._cv.notify_all()
 
     def capture(self):
-        if self._viewer:
+        if self._viewer or self._data_only:
             raise ValueError
         with self._cv:
             if not self._reason:
@@ -200,6 +225,8 @@ class Engine:
                         self._frame_count -= 1
                     else:
                         self._in_size -= len(packet)
+                        if self._data_only:
+                            self._cv.notify_all()
                     return packet
             if self._end:
                 code, self._end = self._end, ""
@@ -217,12 +244,14 @@ class Engine:
         try:
             with stream:
                 while not self._reason:
-                    packet = _receive(stream, self._viewer)
+                    packet = _receive(stream, self._viewer, self._data_only)
                     with self._cv:
                         if self._reason:
                             return
                         picture = packet.startswith(b"F")
                         discardable = picture
+                        if packet.startswith(b"D") and not self._connected:
+                            raise ValueError
                         if packet.startswith(b"J"):
                             event = remote.parse(packet)
                             if event["type"] == "end":
@@ -232,14 +261,33 @@ class Engine:
                                 self._ping = None
                                 continue
                             if event["type"] == "stats":
+                                if (not self._connected or event.get("path") not in ("direct", "relay")
+                                        or (self._relay_only and event["path"] != "relay")
+                                        or event.get("srtp") is not True
+                                        or (self._data_only and ("codec" in event or "backend" in event))):
+                                    raise ValueError
                                 self._stats = event
                                 continue
+                            if event == {"type": "connected"} and not self._connected:
+                                self._connected = True
+                            elif self._data_only:
+                                # A data peer cannot request capture, painting
+                                # acknowledgements, keyboard or mouse actions.
+                                raise ValueError
                             if event["type"] == "visible":
                                 if (not self._viewer or len(event) != 3 or type(event.get("value")) is not bool
                                         or type(event.get("seq")) is not int or not 0 <= event["seq"] <= 0xffffffff):
                                     raise ValueError
                                 self._discard_pictures()
                             discardable = event["type"] == "cursor"
+                        if self._data_only:
+                            # Absorb short scheduling stalls by applying
+                            # backpressure on the pipe. The lease watchdog
+                            # still closes a peer whose owner stopped polling.
+                            self._cv.wait_for(lambda: self._reason or (
+                                len(self._in) < 256 and self._in_size + len(packet) <= 1024 * 1024))
+                            if self._reason:
+                                return
                         if picture:
                             self._frame_count += 1
                         else:
@@ -247,7 +295,7 @@ class Engine:
                         if self._frame_count > 2 or len(self._in) >= 256 or self._in_size > 1024 * 1024:
                             self._stop("network")
                             return
-                        self._in.append((packet, monotonic() + 2, discardable))
+                        self._in.append((packet, monotonic() + (10 if self._data_only else 2), discardable))
         except (ValueError, TypeError, KeyError, OverflowError):
             self._stop("protocol")
         except (OSError, EOFError, MemoryError):
@@ -259,14 +307,17 @@ class Engine:
         with self._cv:
             while not self._reason:
                 now = monotonic()
-                if self._out:
+                # A continuously busy data pipe must still run its watchdog.
+                # Initial setup and queued desktop inputs keep their priority.
+                due = self._ping is None and now >= self._next_ping
+                if self._out and not (due and self._out[0][0].startswith(b"D")):
                     packet, deadline = self._out.popleft()
                     if now >= deadline:
                         self._stop("timeout")
                         break
                     self._out_size -= len(packet)
                     return packet
-                if self._ping is None and now >= self._next_ping:
+                if due:
                     self._ping = now
                     self._next_ping = now + 1
                     return remote.message("ping")

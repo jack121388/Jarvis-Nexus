@@ -1,0 +1,104 @@
+"""One long-lived MiniRTC data peer, with mutual-TLS signaling and revocation."""
+from __future__ import annotations
+
+from contextlib import suppress
+import select
+import socket
+from time import monotonic
+
+from .. import crossdesk, remote
+from .channels import Channels
+
+
+UPGRADE = "Jarvis-Link/1"
+# Multiplexer operation numbers occupy the low part of the first octet.
+_HELLO = b"\xf0"
+_ALIVE = b"\xf1"
+
+
+def run(sock, direct, *, client, accept, active, publish):
+    """Publish only a fully connected data plane. Never replay an interrupted stream."""
+    remote.validate_direct(direct, data_only=True)
+    flow = remote.SignalFlow(direct, viewer=client)
+    nonce = bytes.fromhex(direct["session_id"])
+    hello = _HELLO + bytes((int(client),)) + nonce
+    expected = _HELLO + bytes((int(not client),)) + nonce
+    engine = crossdesk.Engine(direct, viewer=client, control=False)
+    channels = Channels(client=client, accept=accept)
+    sock.settimeout(4)
+    connected = sent = received = ready = False
+    last_signal = last_data = last_ping = last_heartbeat = monotonic()
+    deadline = last_signal + 35
+    try:
+        while active():
+            now = monotonic()
+            if (not ready and now >= deadline) or now - last_signal >= 16:
+                raise TimeoutError("Device signaling timeout")
+            if ready and now - last_data > 20:
+                raise TimeoutError("Device data timeout")
+            if now - last_ping >= 4:
+                remote.send(sock, remote.message("ping"))
+                last_ping = now
+            if select.select([sock], [], [], 0)[0]:
+                packet = remote.receive(sock, deadline=now + 4)
+                last_signal = monotonic()
+                if packet.startswith(b"S"):
+                    flow.check(packet, incoming=True)
+                    engine.send(packet)
+                else:
+                    event = remote.parse(packet)
+                    if event == {"type": "ping"}:
+                        remote.send(sock, remote.message("pong"))
+                    elif event.get("type") == "end":
+                        return
+                    elif event != {"type": "pong"}:
+                        raise ValueError("Unexpected signaling event")
+
+            for _ in range(48):
+                packet = engine.receive()
+                if packet is None:
+                    break
+                if packet.startswith(b"S"):
+                    flow.check(packet, incoming=False)
+                    remote.send(sock, packet)
+                elif packet.startswith(b"D"):
+                    if not connected:
+                        raise ValueError("Premature data")
+                    last_data = monotonic()
+                    data = packet[1:]
+                    if not received:
+                        if data != expected:
+                            raise ValueError("Wrong device session")
+                        received = True
+                    elif data != _ALIVE:
+                        channels.receive(data)
+                else:
+                    event = remote.parse(packet)
+                    if event.get("type") == "end":
+                        raise ConnectionError("Device engine ended", event.get("code"))
+                    if connected or event != {"type": "connected"} or not flow.described:
+                        raise ValueError("Unexpected engine event")
+                    connected = True
+            if connected and not sent:
+                sent = engine.try_send_data(hello)
+            if sent and received and not ready:
+                if not active():
+                    return
+                publish(channels, engine)
+                ready = True
+                last_heartbeat = monotonic()
+            if ready:
+                if now - last_heartbeat >= 4 and engine.try_send_data(_ALIVE):
+                    last_heartbeat = now
+                channels.pump(engine.try_send_data, timeout=0.008)
+            else:
+                select.select([sock], [], [], 0.01)
+    finally:
+        try:
+            publish(None, None)
+        finally:
+            channels.close()
+            engine.close()
+            with suppress(OSError):
+                sock.settimeout(0.25)
+                remote.send(sock, remote.message("end", code="ended"))
