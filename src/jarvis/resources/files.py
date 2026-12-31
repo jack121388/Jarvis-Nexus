@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 
 from . import files_desktop, files_staging, protocol
 from .files_native import snapshot
@@ -107,19 +108,30 @@ class Service:
         except (ValueError, OverflowError):
             raise ResourceError("invalid") from None
 
+    def _location(self, path):
+        path = self.access.path(str(path))
+        if sys.platform == "darwin":
+            # Opening a shortcut can trigger a macOS privacy prompt. Use
+            # only the parent handle and non-following metadata here.
+            info = metadata(path)
+            require(kind(info) == "dir", "denied")
+            return path, info
+        with directory(path) as folder:
+            return folder.path, folder.info
+
     def _roots(self):
         home = self.access.home
         result = {"items": [], "home": "", "desktop": "", "downloads": ""}
         for path in files_desktop.roots():
             try:
-                with directory(self.access.path(str(path))) as folder:
-                    result["items"].append(entry(path, folder.info))
+                location, info = self._location(path)
+                result["items"].append(entry(location, info))
             except (OSError, ResourceError):
                 continue
         for name, path in files_desktop.shortcuts(home).items():
             try:
-                with directory(self.access.path(str(path))) as folder:
-                    result[name] = str(folder.path)
+                location, _ = self._location(path)
+                result[name] = str(location)
             except (OSError, ResourceError):
                 continue
         return result

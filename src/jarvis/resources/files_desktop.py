@@ -24,15 +24,9 @@ if os.name == "nt":
 def roots():
     if os.name == "nt":
         return files_windows.drives()
-    result = [Path("/")]
-    if sys.platform == "darwin":
-        volumes = Path("/Volumes")
-        with suppress(OSError, ResourceError):
-            with directory(volumes) as folder, folder.scan() as scan:
-                for child in scan:
-                    if not child.name.startswith(".") and len(result) < 64:
-                        result.append(volumes / child.name)
-    return result
+    # List mounted disks only when the user visits /Volumes. A mount can
+    # require consent or block on an unavailable network filesystem.
+    return [Path("/"), Path("/Volumes")] if sys.platform == "darwin" else [Path("/")]
 
 
 def shortcuts(home):
