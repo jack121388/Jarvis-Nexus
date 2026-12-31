@@ -108,12 +108,14 @@ class Prompt(QDialog):
     """A modeless decision, scoped to one persisted conflict token."""
 
     def __init__(self, manager, job, parent):
-        # Cocoa returns keyboard focus to the transient parent. Between two
-        # queued prompts the active window can briefly be unset.
+        # Keep a chain of modeless prompts transient to the resource window.
+        # Between two queued prompts the active window can briefly be unset.
         resource = getattr(manager.hub, "dialog", None)
+        active = QApplication.activeWindow()
+        returning = getattr(manager, "_prompt_owner", None)
         if (isinstance(resource, QWidget) and isValid(resource) and resource.isVisible()
                 and resource.isEnabled() and not resource.isMinimized()
-                and QApplication.activeWindow() in (None, resource)):
+                and (active in (None, resource) or (active is parent and returning is resource))):
             parent = resource
         super().__init__(parent)
         self.manager = manager
@@ -164,10 +166,43 @@ class Prompt(QDialog):
             self.manager.resolve(self.group, choice, self.batch.isChecked(), token=self.token)
         self.accept()
 
+    @staticmethod
+    def _can_return(manager, owner):
+        return (owner is not None and isValid(owner) and not manager.closed
+                and owner is getattr(manager.hub, "dialog", None)
+                and owner.isVisible() and owner.isEnabled() and not owner.isMinimized()
+                and QApplication.applicationState() == Qt.ApplicationActive
+                and not QApplication.activeModalWidget() and not QApplication.activePopupWidget())
+
+    def _handoff(self, owner):
+        # AppKit may give chat keyboard focus when the prompt disappears.
+        # Hide it before done emits signals so a finished handler opening
+        # another window or deliberately switching to chat always wins.
+        manager = self.manager
+        visible = {w for w in QApplication.topLevelWindows() if w.isVisible()}
+        self.hide()
+        # A window shown by a hide handler may still be awaiting activation.
+        if (manager._dialog is not self or not self._can_return(manager, owner)
+                or any(w.isVisible() and w not in visible for w in QApplication.topLevelWindows())):
+            return
+        main = getattr(manager.hub, "window", None)
+        focus = QApplication.focusWindow()
+        active = QApplication.activeWindow()
+        if (isinstance(main, QWidget) and isValid(main) and active in (None, main)
+                and (not (focus and focus.isVisible()) or focus is main.windowHandle())):
+            # A queued successor can be constructed before Qt delivers this
+            # activation. Carry the owner through that queue turn only.
+            if active is main and getattr(manager, "_pending", None):
+                manager._prompt_owner = owner
+            owner.raise_()
+            owner.activateWindow()
+
     def done(self, result):
         owner, manager = self.parentWidget(), self.manager
-        follow = (owner is not None and owner is getattr(manager.hub, "dialog", None)
-                  and QApplication.activeWindow() is self)
+        follow = QApplication.activeWindow() is self and self._can_return(manager, owner)
+        if (follow and QApplication.platformName() == "cocoa"
+                and QApplication.focusWindow() in (None, self.windowHandle())):
+            self._handoff(owner)
         super().done(result)
         if not follow or not isValid(owner):
             return
@@ -176,16 +211,18 @@ class Prompt(QDialog):
             # Let a new prompt or a deliberate change of window win. Qt keeps
             # the focused pane and its selection when the shell reactivates.
             focus = QApplication.focusWindow()
-            if (not manager.closed and manager._dialog is None and manager.hub.dialog is owner
-                    and owner.isVisible() and owner.isEnabled() and not owner.isMinimized()
-                    and QApplication.applicationState() == Qt.ApplicationActive
+            if (manager._dialog is None and Prompt._can_return(manager, owner)
                     and QApplication.activeWindow() is None and QApplication.focusWidget() is None
-                    and not (focus and focus.isVisible())
-                    and not QApplication.activeModalWidget() and not QApplication.activePopupWidget()):
+                    and not (focus and focus.isVisible())):
                 owner.activateWindow()
 
-        # A finished slot may have queued a competing window activation.
-        QTimer.singleShot(0, owner, lambda: QTimer.singleShot(0, owner, restore))
+        def settle():
+            if getattr(manager, "_prompt_owner", None) is owner:
+                manager._prompt_owner = None
+            # A finished slot may have queued a competing window activation.
+            QTimer.singleShot(0, owner, restore)
+
+        QTimer.singleShot(0, owner, settle)
 
     def refresh_language(self):
         job = self.job
