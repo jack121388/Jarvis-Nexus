@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import time
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QItemSelectionModel, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit,
@@ -209,6 +209,7 @@ class Page(QWidget):
         self.list.header().setStretchLastSection(False)
         self.list.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.list.currentItemChanged.connect(self._details)
+        self.list.itemSelectionChanged.connect(self._selection_changed)
         self.list.itemActivated.connect(self._activate)
         layout.addWidget(self.list, 1)
         self.panel = QWidget()
@@ -258,7 +259,6 @@ class Page(QWidget):
         return button
 
     def refresh_language(self):
-        selected = self._selected()
         self.manager.refresh_language()
         self.list.setHeaderLabels([tr(label) for label in ("名称", "设备", "状态", "进度", "速度", "预计剩余")])
         self.list.setAccessibleName(tr("传输队列"))
@@ -267,19 +267,30 @@ class Page(QWidget):
         _caption(self.clear, "trash", "清除已结束记录")
         _caption(self.cancel, "cancel", "取消传输")
         _caption(self.folder, "folderOpen", "打开目标文件夹")
-        self.rows.clear()
-        self.list.clear()
-        self.refresh()
-        if selected and selected["id"] in self.rows:
-            self.list.setCurrentItem(self.rows[selected["id"]][0])
+        self.refresh(force=True)
 
     def _tick(self):
         if self.isVisible() and self.manager.busy():
             self.refresh()
 
+    def _selection_changed(self):
+        # Accessibility clients can select a row without moving Qt's keyboard cursor.
+        rows = self.list.selectedItems()
+        if len(rows) == 1 and rows[0] is not self.list.currentItem():
+            self.list.setCurrentItem(rows[0], 0, QItemSelectionModel.NoUpdate)
+        else:
+            self._details()
+
     def _selected(self):
-        row = self.list.currentItem()
-        return self.manager.jobs.get(row.data(0, Qt.UserRole)) if row else None
+        rows = self.list.selectedItems()
+        if len(rows) != 1 or rows[0] is not self.list.currentItem():
+            return None
+        return self.manager.jobs.get(rows[0].data(0, Qt.UserRole))
+
+    def _sole_active(self, role=""):
+        groups = [group for group, job in self.manager.jobs.items()
+                  if job["status"] in ACTIVE and (not role or role in (job["source"], job["target"]))]
+        return groups[0] if len(groups) == 1 else None
 
     def _browse(self):
         job = self._selected()
@@ -294,9 +305,9 @@ class Page(QWidget):
         if job and job["status"] not in FINISHED:
             self.manager.cancel(job["id"])
 
-    def _activate(self, *_):
+    def _activate(self, row=None, *_):
         job = self._selected()
-        if not job:
+        if not job or (row is not None and row is not self.list.currentItem()):
             return
         state, group = job["status"], job["id"]
         if state in WAITING:
@@ -351,7 +362,7 @@ class Page(QWidget):
         _caption(self.action, glyph, text)
         self._fit()
 
-    def refresh(self):
+    def refresh(self, *, force=False):
         if self.closed:
             return
         jobs = self.manager.jobs
@@ -359,14 +370,17 @@ class Page(QWidget):
             if group not in jobs:
                 item, _ = self.rows.pop(group)
                 self.list.takeTopLevelItem(self.list.indexOfTopLevelItem(item))
+        new_active = None
         for group, job in jobs.items():
             if group not in self.rows:
+                if job["status"] in ACTIVE:
+                    new_active = group
                 row = QTreeWidgetItem()
                 row.setData(0, Qt.UserRole, group)
                 self.list.insertTopLevelItem(0, row)
                 self.rows[group] = row, None
             row, previous = self.rows[group]
-            if previous is job and job["status"] not in ACTIVE:
+            if not force and previous is job and job["status"] not in ACTIVE:
                 continue
             ratio, amount, speed, eta = _stats(job)
             progress = amount if job["phase"] == "scan" else f"{math.floor(ratio * 100)}%"
@@ -386,7 +400,13 @@ class Page(QWidget):
         self.list.setVisible(bool(jobs))
         self.clear.setEnabled(any(job["status"] in FINISHED for job in jobs.values())
                               and not self.manager.unavailable)
-        if jobs and not self.list.currentItem():
+        # Follow a newly added transfer once. Progress updates must never
+        # pull the selection away from a result the user chose afterwards.
+        selected = self._selected()
+        if (new_active and (not selected or selected["status"] in FINISHED)
+                and self._sole_active() == new_active):
+            self.list.setCurrentItem(self.rows[new_active][0])
+        elif jobs and not self.list.currentItem():
             self.list.setCurrentItem(self.list.topLevelItem(0))
         self._details()
 
@@ -407,9 +427,12 @@ class Page(QWidget):
         self._fit()
 
     def select(self, role):
+        active = self._sole_active(role)
         for index in range(self.list.topLevelItemCount()):
             row = self.list.topLevelItem(index)
             job = self.manager.jobs[row.data(0, Qt.UserRole)]
+            if active and job["id"] != active:
+                continue
             if not role or role in (job["source"], job["target"]):
                 self.list.setCurrentItem(row)
                 break
