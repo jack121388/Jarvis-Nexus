@@ -17,6 +17,10 @@ _HELLO = b"\xf0"
 _ALIVE = b"\xf1"
 
 
+class _Inactive(Exception):
+    """The owner retired this session during signaling or publication."""
+
+
 def run(sock, direct, *, client, accept, active, publish, mode="legacy", approval=None):
     """Publish only a fully connected data plane. Never replay an interrupted stream."""
     if (mode == "file") != (approval is not None):
@@ -27,12 +31,21 @@ def run(sock, direct, *, client, accept, active, publish, mode="legacy", approva
     nonce = bytes.fromhex(direct["session_id"])
     hello = _HELLO + bytes((int(client),)) + nonce
     expected = _HELLO + bytes((int(not client),)) + nonce
-    engine = crossdesk.Engine(direct, viewer=client, control=False)
     channels = Channels(client=client, accept=accept, mode=mode)
     sock.settimeout(4)
+    engine = crossdesk.Engine(direct, viewer=client, control=False)
     connected = sent = received = ready = False
     last_signal = last_data = last_ping = last_heartbeat = monotonic()
     deadline = last_signal + 35
+
+    def check():
+        if not active():
+            raise _Inactive
+
+    def signal(packet):
+        remote.send(sock, packet)
+        check()  # A blocked signaling write may outlive the data grant.
+
     try:
         while active():
             now = monotonic()
@@ -41,7 +54,7 @@ def run(sock, direct, *, client, accept, active, publish, mode="legacy", approva
             if ready and now - last_data > 20:
                 raise TimeoutError("Device data timeout")
             if now - last_ping >= 4:
-                remote.send(sock, remote.message("ping"))
+                signal(remote.message("ping"))
                 last_ping = now
             if ready and approval is not None and challenge is None:
                 # A normal heartbeat cannot authorize a final file publication.
@@ -49,9 +62,12 @@ def run(sock, direct, *, client, accept, active, publish, mode="legacy", approva
                 if challenge is not None:
                     if not isinstance(challenge, str) or not re.fullmatch("[0-9a-f]{32}", challenge):
                         raise ValueError("Invalid publication check")
-                    remote.send(sock, remote.message("ping", id=challenge))
+                    signal(remote.message("ping", id=challenge))
             if select.select([sock], [], [], 0)[0]:
-                packet = remote.receive(sock, deadline=now + 4)
+                # Observe cancellation between fragments and after the final
+                # read, before passing a late file proof to the copy worker.
+                packet = remote.receive(sock, deadline=now + 4, check=check)
+                check()
                 last_signal = monotonic()
                 if packet.startswith(b"S"):
                     flow.check(packet, incoming=True)
@@ -59,7 +75,7 @@ def run(sock, direct, *, client, accept, active, publish, mode="legacy", approva
                 else:
                     event = remote.parse(packet)
                     if event == {"type": "ping"}:
-                        remote.send(sock, remote.message("pong"))
+                        signal(remote.message("pong"))
                     elif challenge and event == {"type": "pong", "id": challenge}:
                         approval.approve(challenge)
                         challenge = ""
@@ -74,7 +90,7 @@ def run(sock, direct, *, client, accept, active, publish, mode="legacy", approva
                     break
                 if packet.startswith(b"S"):
                     flow.check(packet, incoming=False)
-                    remote.send(sock, packet)
+                    signal(packet)
                 elif packet.startswith(b"D"):
                     if not connected:
                         raise ValueError("Premature data")
@@ -99,9 +115,9 @@ def run(sock, direct, *, client, accept, active, publish, mode="legacy", approva
             if connected and not sent:
                 sent = engine.try_send_data(hello)
             if sent and received and not ready:
-                if not active():
-                    return
+                check()
                 publish(channels, engine)
+                check()
                 ready = True
                 last_heartbeat = monotonic()
             if ready:
@@ -110,12 +126,16 @@ def run(sock, direct, *, client, accept, active, publish, mode="legacy", approva
                 channels.pump(engine.try_send_data, timeout=0.008)
             else:
                 select.select([sock], [], [], 0.01)
+    except _Inactive:
+        return
     finally:
         try:
             publish(None, None)
         finally:
-            channels.close()
-            engine.close()
+            try:
+                channels.close()
+            finally:
+                engine.close()
             with suppress(OSError):
                 sock.settimeout(0.25)
                 remote.send(sock, remote.message("end", code="ended"))

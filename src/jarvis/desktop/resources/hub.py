@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from collections import deque
-from contextvars import copy_context
+from contextvars import ContextVar, copy_context
+from dataclasses import dataclass, field
 import json
 import logging
 from pathlib import Path
@@ -28,6 +29,14 @@ from .transfers import Manager
 _ROUTES = ("server", "connected", "direct", "relay")
 _MOVE = "application/x-jarvis-queue-id"
 _PATHS = "application/x-jarvis-paths+json"
+_calls = ContextVar("resource_job_calls", default=None)
+
+
+@dataclass(repr=False)
+class _Calls:
+    hub: Hub
+    pins: dict[str, str]
+    used: set[str] = field(default_factory=set)
 
 
 class Hub(QObject):
@@ -84,6 +93,13 @@ class Hub(QObject):
         return self._seen.get(role, 0)
 
     def call(self, role, action, params, data=b""):
+        calls = _calls.get()
+        if calls is not None and calls.hub is self:
+            # A destination absent at submit time cannot be supplied by a
+            # newly paired device while the job waits for a free worker.
+            if role not in calls.pins:
+                raise ResourceError("offline")
+            calls.used.add(role)
         return self.host.call(role, action, params, data)
 
     def refresh(self):
@@ -143,7 +159,8 @@ class Hub(QObject):
             return
         identities = {role: ident for role in protocol.ROLES if (ident := self.binding(role))}
         with self._lock:
-            job = (weakref.ref(owner), copy_context(), self.host.epoch, identities, work, done, failed)
+            calls = _Calls(self, identities)
+            job = (weakref.ref(owner), copy_context(), self.host.epoch, calls, work, done, failed)
             if len(self._jobs) >= 64:
                 self._resolved.emit((job, None, "busy"))
                 return
@@ -158,9 +175,13 @@ class Hub(QObject):
                     self._resolved.emit((job, None, "busy"))
 
     @staticmethod
-    def _run(work, pins):
-        with protocol.pinned(pins):
-            return work()
+    def _run(work, calls):
+        token = _calls.set(calls)
+        try:
+            with protocol.pinned(calls.pins):
+                return work()
+        finally:
+            _calls.reset(token)
 
     def _drain(self):
         while True:
@@ -169,12 +190,12 @@ class Hub(QObject):
                     self._workers -= 1
                     return
                 job = self._jobs.popleft()
-            _, context, epoch, pins, work, _, _ = job
+            _, context, epoch, calls, work, _, _ = job
             result, error = None, ""
             try:
                 if epoch != self.host.epoch:
                     raise ResourceError("denied")
-                result = context.run(self._run, work, pins)
+                result = context.run(self._run, work, calls)
             except ResourceError as exc:
                 error = exc.code
             except Exception as exc:
@@ -189,12 +210,17 @@ class Hub(QObject):
     @Slot(object)
     def _finish(self, completion):
         job, result, error = completion
-        ref, _, epoch, _, _, done, failed = job
+        ref, _, epoch, calls, _, done, failed = job
         obj = ref()
         if self._closed or obj is None or not isValid(obj):
             return
-        if not error and epoch != self.host.epoch:
-            error = "denied"
+        if not error:
+            # Qt can deliver this completion after a registration change.
+            # Preserve unrelated receipts, including server-only operations.
+            if epoch != self.host.epoch or (calls.used and not self.host.enabled):
+                error = "denied"
+            elif any(self.binding(role) != calls.pins[role] for role in calls.used):
+                error = "changed"
         if error:
             failed(error)
         else:
