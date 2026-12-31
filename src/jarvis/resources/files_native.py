@@ -65,6 +65,9 @@ if os.name == "nt":
     _set = _kernel.SetFileInformationByHandle
     _set.argtypes = (w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD)
     _set.restype = w.BOOL
+    _set_time = _kernel.SetFileTime
+    _set_time.argtypes = (w.HANDLE, w.LPVOID, w.LPVOID, w.LPVOID)
+    _set_time.restype = w.BOOL
     _close = _kernel.CloseHandle
     _close.argtypes = (w.HANDLE,)
     _close.restype = w.BOOL
@@ -162,6 +165,7 @@ def win_fd(path, kind):
         "pin": (0x81, 3), "stat": (0x80, 7), "read": (0x80000000, 1),
         "append": (0xc0000000, 1), "create": (0xc0000000, 1),
         "move": (0x10080, 1), "move_dir": (0x10081, 1),
+        "publish": (0x10180, 1),  # move + FILE_WRITE_ATTRIBUTES
     }[kind]
     value = win_path(path)
     handle = _create(value, access, share, None, 1 if kind == "create" else 3, 0x02200000, None)
@@ -194,6 +198,24 @@ def win_move(fd, target):
     ctypes.memmove(ctypes.addressof(buf) + _Rename.name.offset, encoded, len(encoded))
     if not _set(msvcrt.get_osfhandle(fd), 3, buf, len(buf)):  # FileRenameInfo
         raise ctypes.WinError(ctypes.get_last_error())
+
+
+def win_restore_creation(fd, birth_ns):
+    """Restore only the pinned file's creation time, in 100 ns ticks since 1601."""
+    ticks = ctypes.c_uint64(birth_ns // 100 + 116444736000000000)
+    if not _set_time(msvcrt.get_osfhandle(fd), ctypes.byref(ticks), None, None):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
+def win_close_record(fd):
+    """Finish this file's pending USN record while the rename handle is pinned."""
+    stamp, count = ctypes.c_int64(), w.DWORD()
+    if not _control(msvcrt.get_osfhandle(fd), 0x900ef, None, 0, ctypes.byref(stamp),
+                    ctypes.sizeof(stamp), ctypes.byref(count), None):  # FSCTL_WRITE_USN_CLOSE_RECORD
+        raise ctypes.WinError(ctypes.get_last_error())
+    if count.value != ctypes.sizeof(stamp):
+        raise ResourceError("uncertain")
+    return stamp.value
 
 
 def win_erase(fd):

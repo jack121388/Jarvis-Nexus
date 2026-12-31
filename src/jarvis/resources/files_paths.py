@@ -30,6 +30,8 @@ _SECRET_DIRS = frozenset((".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker"
                           ".codex", ".secrets", ".password-store", ".trash", ".trashes",
                           "$recycle.bin", "system volume information"))
 _DEVICES = re.compile(r"(?:CON|PRN|AUX|NUL|CLOCK\$|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³])", re.I)
+_TRANSACTION_FILE = re.compile(
+    r"\.jarvis-(?:snapshot-[0-9a-f]{32}\.(?:tmp|bak)|xfer-[0-9a-f]{32}\.(?:part|bak))")
 
 
 def require(condition, code="invalid"):
@@ -173,6 +175,33 @@ def verify(info, expected):
     return info
 
 
+def _check_publication(fd, before, folder, target, *, publish):
+    # NTFS may tunnel the previous occupant's creation time to a new name.
+    # Receipts and rollback journals already contain the original identity.
+    # Repair only the verified object while the same handle excludes writers
+    # and renames. Never write attributes through a reopened destination.
+    held = native.snapshot(fd)
+    require(before.st_ino and os.path.samestat(before, held)
+            and before.st_mode == held.st_mode and before.st_nlink == held.st_nlink
+            and before.st_size == held.st_size and before.st_mtime_ns == held.st_mtime_ns
+            and before.st_file_attributes == held.st_file_attributes, "uncertain")
+    verify(folder.stat(target), version(held))
+    # On Python < 3.12 Windows exposes creation time as st_ctime_ns.
+    birth = getattr(before, "st_birthtime_ns", before.st_ctime_ns)
+    if getattr(held, "st_birthtime_ns", held.st_ctime_ns) != birth:
+        require(publish, "uncertain")
+        native.win_restore_creation(fd, birth)
+    # A normal close can advance the USN. Complete that record now, so a
+    # same-size edit between close and stat cannot pass as our own rename.
+    stamp = native.win_close_record(fd) if held.change_stamp is not None else None
+    held = native.snapshot(fd)
+    require(held.change_stamp == stamp
+            and getattr(held, "st_birthtime_ns", held.st_ctime_ns) == birth, "uncertain")
+    expected = version(held)
+    verify(folder.stat(target), expected)
+    return expected
+
+
 def entry(path, info):
     category = kind(info)
     result = dict(path=str(path), name=path.name or path.anchor, kind=category,
@@ -260,16 +289,33 @@ class Directory:
         self.check()
         if dest is not self:
             dest.check()
+        pinned = None
         if os.name == "nt":
-            mode = "move_dir" if kind(self.stat(name)) == "dir" else "move"
+            # Only private stages and backups are published through the
+            # same Directory. Ordinary rename requests open a separate dest.
+            publish = dest is self and _TRANSACTION_FILE.fullmatch(name) is not None
+            internal = publish or (dest is self and _TRANSACTION_FILE.fullmatch(target) is not None)
+            if publish:
+                mode = "publish"
+            else:
+                mode = "move_dir" if kind(self.stat(name)) == "dir" else "move"
             with native.win_fd(self.path / name, mode) as fd:
                 before = verify(native.snapshot(fd), expected)
+                if internal:
+                    regular(before)
                 native.win_move(fd, dest.path / target)
+                if internal:
+                    try:
+                        pinned = _check_publication(fd, before, dest, target, publish=publish)
+                    except (OSError, ResourceError):
+                        raise ResourceError("uncertain") from None
         else:
             before = verify(self.stat(name), expected)
             native.exclusive_move(self.fd, name, dest.fd, target)
         try:
             after = dest.stat(target)
+            if pinned is not None:
+                verify(after, pinned)
         except (OSError, ResourceError):
             raise ResourceError("uncertain") from None
         if (identity(before) != identity(after) or before.st_mode != after.st_mode
