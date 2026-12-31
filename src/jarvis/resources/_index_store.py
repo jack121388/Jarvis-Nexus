@@ -128,12 +128,22 @@ class Store:
                                     db.execute("INSERT INTO image_terms(image_terms) VALUES('rebuild')")
                             # Old snippets predate the credential and slide
                             # filters. Never serve them during the first rescan.
-                            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                            version = db.execute("PRAGMA user_version").fetchone()[0]
+                            if version == 0:
                                 if self.state(db)["content"]:
                                     self._clear(db)
                                     db.execute("""UPDATE state SET revision=revision+1,
                                                   last_scan=0, skipped=0, limited=0""")
-                                db.execute("PRAGMA user_version=1")
+                            elif version == 1 and self.state(db)["content"]:
+                                # Invalidate only old PowerPoint extractions. An empty
+                                # version can neither match a file nor pass verification
+                                # before the next scan. Preserve all grants and OCR.
+                                changed = db.execute("""UPDATE documents SET version=''
+                                    WHERE ext IN ('pptx','pptm','ppsx','potx')""")
+                                if changed.rowcount:
+                                    db.execute("UPDATE state SET last_scan=0")
+                            if version < 2:
+                                db.execute("PRAGMA user_version=2")
                             db.commit()
                             self.ready = True
                 yield db

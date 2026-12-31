@@ -45,18 +45,26 @@ _COLORS = {
     "landscape": "横版 横向 横屏 landscape", "portrait": "竖版 竖向 纵向 竖屏 portrait", "square": "正方形 square",
 }
 _ALIASES = {word: tag for tag, words in _COLORS.items() for word in words.split()}
-_COLOR = re.compile(r"(?<![a-z])(" + "|".join(sorted(_ALIASES, key=len, reverse=True)) +
+_COLOR = re.compile(r"(?<![a-z])(?:(?:背景(?:颜色|色)?|底色)\s*[是为:]?\s*)?(" +
+                    "|".join(sorted(_ALIASES, key=len, reverse=True)) +
                     r")(?![a-z])(?:[ -]*(?:的?背景|底色|底图|底|back(?:ground|drop)))?")
+_CN_NUMBER = r"(?:[0-9]{1,2}|[一二三]?十[一二三四五六七八九]?|[一二三四五六七八九])"
+_END_DAY = re.compile(rf"({_CN_NUMBER})\s*[日号]")
 _DATE = re.compile(
-    r"(?P<absolute>(?:19|20|21)[0-9]{2}(?:[-/.年][0-9]{1,2}(?:[-/.月][0-9]{1,2}[日号]?|月)?|年))"
-    r"|(?P<recent>(?:过去|近|最近|last\s+|past\s+)\s*([0-9]{1,3}|[一二两三四五六七八九十])"
-    r"\s*(天|日|周|个月|月|days?|weeks?|months?))"
-    r"|(?P<relative>今天|今日|昨天|昨日|前天|(?:上上?|本|这)(?:个?月|(?:个?星期|周)[一二三四五六日天]?)|去年|今年|"
+    r"(?P<calendar>(?:(?P<year>(?:19|20|21)[0-9]{2}\s*年|前年|去年|今年)\s*)?"
+    rf"(?<![0-9])(?P<month>{_CN_NUMBER})\s*月份?|(?P<relative_month>(?:上上?|本|这)个?月份?))"
+    rf"(?:\s*(?P<day>{_CN_NUMBER})\s*[日号]|(?(year)(?P<bare_day>[0-9]{{1,2}})(?![0-9a-z])))?"
+    r"|(?P<absolute>(?:19|20|21)[0-9]{2}(?:[-/.年][0-9]{1,2}(?:[-/.月][0-9]{1,2}[日号]?|月)?|年))"
+    r"|(?P<recent>(?:过去|近|最近|last\s+|past\s+)\s*(?P<count>[0-9]{1,3}|[一二两三四五六七八九十])"
+    r"\s*(?P<unit>天|日|周|个月|月|days?|weeks?|months?))"
+    r"|(?P<relative>今天|今日|昨天|昨日|前天|(?:上上?|本|这)(?:个?星期|周)[一二三四五六日天]?|前年|去年|今年|"
     r"(?<![a-z])(?:today|yesterday|(?:this|last)\s+(?:week|month|year))(?![a-z]))")
 _RANGE_KEYS = {f"{kind}_{end}" for kind in ("created", "modified") for end in ("from", "to")}
 _FIELDS = ("name", "body", "description")
 _PRODUCTS = ("产品介绍", "产品简介", "产品演示", "产品概述", "产品展示", "产品说明", "product overview",
              "product introduction", "product pitch", "product presentation")
+# Two-line slide titles are stored with a single space between paragraphs.
+_PRODUCTS += tuple("产品 " + phrase[2:] for phrase in _PRODUCTS if phrase.startswith("产品"))
 
 
 def classify(path):
@@ -73,16 +81,43 @@ def _month(day, delta):
     return date(year, month + 1, min(day.day, calendar.monthrange(year, month + 1)[1]))
 
 
-def _dates(match, today):
+def _numeral(value):
+    if value.isascii():
+        return int(value)
+    digits = "〇一二三四五六七八九"
+    tens, sep, ones = value.replace("两", "二").partition("十")
+    if not sep:
+        return digits.index(tens)
+    return 10 * digits.index(tens or "一") + digits.index(ones or "〇")
+
+
+def _dates(match, today, anchor=None):
     day = timedelta(days=1)
+    if match["calendar"]:
+        if relative := match["relative_month"]:
+            start = _month(today.replace(day=1), -relative.count("上"))
+        else:
+            month = _numeral(match["month"])
+            # A bare month means its most recent occurrence. The second
+            # month of a range inherits the first year, including rollovers.
+            if year := match["year"]:
+                year = int(year[:4]) if year[0].isdigit() else today.year - ("今年", "去年", "前年").index(year)
+            elif anchor:
+                year = anchor.year + int(month < anchor.month)
+            else:
+                year = today.year - int(month > today.month)
+            start = date(year, month, 1)
+        if value := match["day"] or match["bare_day"]:
+            start = start.replace(day=_numeral(value))
+            return start, start + day
+        return start, _month(start, 1)
     if match["absolute"]:
         parts = [int(x) for x in re.findall(r"[0-9]+", match[0])]
         start = date(*(parts + [1] * (3 - len(parts))))
         return start, (_month(start, 12) if len(parts) == 1 else
                        _month(start, 1) if len(parts) == 2 else start + day)
     if match["recent"]:
-        value, unit = match[3], match[4]
-        count = int(value) if value.isascii() else "〇一二三四五六七八九十".index(value.replace("两", "二"))
+        count, unit = _numeral(match["count"]), match["unit"]
         require(count > 0)
         end = today + day
         if unit in ("月", "个月") or unit.startswith("month"):
@@ -92,7 +127,7 @@ def _dates(match, today):
     if text in ("今天", "今日", "昨天", "昨日", "前天", "today", "yesterday"):
         offset = 2 if text == "前天" else int(text not in ("今天", "今日", "today"))
         return today - offset * day, today - (offset - 1) * day
-    back = 2 if text.startswith("上上") else int(text.startswith(("上", "去", "last")))
+    back = 2 if text.startswith(("上上", "前年")) else int(text.startswith(("上", "去", "last")))
     if "周" in text or "星期" in text or text.endswith("week"):
         start = today - (today.weekday() + 7 * back) * day
         if text[-1] in "一二三四五六日天":
@@ -105,9 +140,16 @@ def _dates(match, today):
     return start, _month(start, 1)
 
 
-def _period(match, today):
+def _period(match, today, other=None):
     try:
-        return tuple(datetime.combine(day, datetime.min.time()).timestamp() for day in _dates(match, today))
+        start, end = _dates(match, today)
+        if other:
+            if other.re is _END_DAY:
+                end = start.replace(day=_numeral(other[1])) + timedelta(days=1)
+            else:
+                end = _dates(other, today, start)[1]
+            require(end > start)
+        return tuple(datetime.combine(day, datetime.min.time()).timestamp() for day in (start, end))
     except (OverflowError, ValueError, OSError):
         raise ResourceError("invalid") from None
 
@@ -148,7 +190,7 @@ class Query:
         self.args.extend(args)
 
     def _term(self, fields, *words):
-        if not words[0]:
+        if not words[0] or (fields, words) in self.terms:
             return
         require(len(self.terms) < 32)
         self.terms.append((fields, words))
@@ -180,29 +222,31 @@ class Query:
             self._term(_FIELDS, text[1:-1])
             return
         if match := _DATE.search(text):
-            start, end = _period(match, today)
-            tail = text[match.end():]
+            tail, other = text[match.end():], None
             if separator := re.match(r"\s*(?:至|到|~|—|through|to)\s*", tail):
-                if other := _DATE.match(tail, separator.end()):
-                    end = _period(other, today)[1]
-                    require(end > start)
+                other = _DATE.match(tail, separator.end())
+                if not other and (match["calendar"] or match["absolute"]):
+                    other = _END_DAY.match(tail, separator.end())
+                if other:
                     tail = tail[other.end():]
+            start, end = _period(match, today, other)
             columns = ("mtime", "created")
-            if re.search(r"修改|更改|编辑|更新|保存|modified|edited|updated", text):
+            if re.search(r"修改|更改|改[过的了]|编辑|更新|保存|modified|edited|updated", text):
                 columns = ("mtime",)
             elif re.search(r"创建|新建|生成|created", text):
                 columns = ("created",)
             self._add("(" + " OR ".join(f"({col}>=? AND {col}<?)" for col in columns) + ")",
                       *((start, end) * len(columns)))
             text = text[:match.start()].removesuffix("从") + " " + re.sub(r"^['’]s\b", "", tail)
-            text = re.sub(r"(?:修改|更改|编辑|更新|保存|创建|新建|生成|制作|完成)(?:时间)?|做过|做的|写的|"
+            text = re.sub(r"(?:修改|更改|编辑|更新|保存|创建|新建|生成|制作|完成)(?:时间|过)?|[做写改][过的了]|"
                           r"\b(?:modified|edited|updated|created|made|from|in|during|on)\b", " ", text)
         text = re.sub(r"\bproduct[ -](?:pitch|introduction|overview)\b", " 产品介绍 ", text)
         if match := _KIND.search(text):
             self._add("kind=?", match.lastgroup)
             text = text[:match.start()] + " " + text[match.end():]
         text = self._colors(text)
-        text = re.sub(r"^(?:(?:请|麻烦|给我|帮我|帮忙|我想|我要|我|查找|搜索|找出|找到|找一下|找找|找|"
+        text = re.sub(r"^(?:(?:请|麻烦|给我|帮我|帮忙|我想|我要|我|找出|找到|找找|搜搜|"
+                      r"(?:查找|搜索|找)(?:一?下)?|[搜查]一?下|"
                       r"please |find |show |search |me |for )\s*)+", "", text.strip())
         text = re.sub(r"(?:那一?|这一?|一)(?:个|份|张|本|套|些)|关于|包含|带有|"
                       r"\b(?:the|a|an|with|that|my)\b", " ", text)
@@ -230,7 +274,7 @@ class Query:
         return sql + " ORDER BY mtime DESC, id DESC LIMIT ?", args + [max(64, self.limit + 1)]
 
     def describe(self, row):
-        matched, at = set(), None
+        matched, at, description_at = set(), None, None
         for fields, words in self.terms:
             for column in fields:
                 for word in words:
@@ -239,9 +283,13 @@ class Query:
                         matched.add({"body": "content", "description": "tags"}.get(column, column))
                         if column == "body" and at is None:
                             at = pos
+                        elif column == "description" and description_at is None:
+                            description_at = pos
                         break
-        start = max(0, (at or 0) - 50)
         snippet = row["original"] or row["body"]
+        if at is None and description_at is not None:
+            snippet, at = row["description"], description_at
+        start = max(0, (at or 0) - 50)
         return dict(type=row["kind"], tags=row["tags"].split(), matched=sorted(matched),
                     snippet=("…" if start else "") + snippet[start:start + 180] +
                             ("…" if len(snippet) > start + 180 else ""))
