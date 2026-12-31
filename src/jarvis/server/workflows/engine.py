@@ -26,11 +26,13 @@ def _authorize(callback):
 class Workflows:
     def __init__(self, store):
         from .dispatch import Dispatch
+        from .exchange import Exchange
         from .maintenance import Maintenance
         from .scheduler import Scheduler
 
         self.store, self.db = store, store.db
         self.repo = Repository(store)
+        self.exchange = Exchange(self)
         self.dispatch = Dispatch(store)
         self.maintenance = Maintenance(store)
         self.scheduler = Scheduler(self.repo, self.dispatch)
@@ -158,6 +160,7 @@ class Workflows:
                     VALUES(?,?,?,?,?,?,?,?,?,?,?)
                 """, (*fields, now, fid))
             else:
+                self.exchange.archive(flow)
                 self.db.execute("""
                     UPDATE workflows SET owner=?,pins=?,generation=?,version=?,name=?,
                         definition=?,trigger=?,count=?,updated=?,enabled=0,state='{}',
