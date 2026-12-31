@@ -1,0 +1,37 @@
+#!/usr/bin/python3 -IBS
+"""Start the packaged viewer with its private PySide runtime."""
+import os
+from pathlib import Path
+import sys
+
+
+def platform():
+    if sys.argv[1:] == ["--check"]:
+        return "offscreen"
+    if sys.argv[1:]:
+        sys.exit("用法 / Usage: jarvis-remote [--check]")
+    display = os.environ.get("DISPLAY")
+    wayland = os.environ.get("WAYLAND_DISPLAY")
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if display and os.environ.get("QT_QPA_PLATFORM") == "xcb":
+        return "xcb"
+    if wayland and (os.path.isabs(wayland) or (runtime and os.path.isabs(runtime))):
+        try:
+            if (Path(runtime or "/") / wayland).is_socket():
+                return "wayland"
+        except OSError:
+            pass
+    if display:
+        return "xcb"
+    sys.exit("请在图形桌面中打开 Jarvis。 / Open Jarvis in an X11 or Wayland session.")
+
+
+os.umask(0o077)
+os.environ["QT_QPA_PLATFORM"] = platform()
+for name in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QT_QPA_GENERIC_PLUGINS"):
+    os.environ.pop(name, None)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib" / "jarvis-remote"))
+
+from jarvis.desktop.linux_viewer import main
+
+raise SystemExit(main())

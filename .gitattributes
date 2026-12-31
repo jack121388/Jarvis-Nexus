@@ -1,6 +1,7 @@
 * text=auto eol=lf
 *.exe binary
 *.dmg binary
+*.deb binary
 *.tar.gz binary
 *.tar.xz binary
 *.ico binary
