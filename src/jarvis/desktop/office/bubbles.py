@@ -253,7 +253,8 @@ class Bubbles:
         tip = 5 if compact else _clamp(round(w / 86), 6, 12)
         bottom = floor(head.y() - 2 - tip)
         space = floor((bottom - bounds.top() - (12 if pixels == 14 else 14)) / round(pixels * 1.38))
-        if (space < 1 and not (speech.reporting or speech.speaking)) or right - left < 60:
+        if right - left < 60 or (space < 1 and speech.face is None and not speech.speaking
+                                and not speech.reporting):
             return None
 
         def place(card, bottom):
@@ -309,14 +310,14 @@ class Bubbles:
                             line.box.translated(right - line.box.right(), 0)), key=overlap)
             return min((card, line), key=lambda c: overlap(c.box))
         if space < 1:
-            # Two visitors in the top row can both be too close to the
-            # hardware shelf for a normal line. Their clocks wait for a
-            # visible card, so give each a scrollable line above the head.
+            # A wide, short panel can leave the top row just shy of a
+            # full-size line. Keep seated updates reachable on hover too.
             size = 14 if head.y() - bounds.top() >= 33 else 12
             card = self._card(speech, size, min(21 * size, right - left), 1)
             if size == 12:
                 card.box.setHeight(18)
-            return place(card, max(bounds.top() + card.box.height(), bottom))
+            place(card, max(bounds.top() + card.box.height(), bottom))
+            return card if speech.speaking or self._clear_of_staff(card) else None
         card = place(self._card(speech, pixels, min(21 * pixels, right - left), min(space, 4)), bottom)
         if speech.moving and not speech.speaking:
             # A passing update can yield for the few frames where two

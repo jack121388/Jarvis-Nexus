@@ -215,6 +215,14 @@ class _Completion:
     updated: float
     published: bool
     status: str = "done"
+    started: float = 0.
+
+    def followed_by(self, worker):
+        # Child starts are whole Unix seconds, while the store timestamps
+        # a completion with fractions. Another job can start in that same
+        # second. Require two distinct known starts to resolve the overlap.
+        return (worker.started > self.updated or
+                (0 < self.started < worker.started == int(self.updated) and worker.updated > self.updated))
 
 
 @dataclass
@@ -442,12 +450,12 @@ class _Stage:
             for worker in snapshot.workers:
                 self._add(worker, fresh=True)
             # Historical completions must not play on open or reconnect.
-            self._finished = {w.key: _Completion(w.turn, w.updated, True, w.status)
+            self._finished = {w.key: _Completion(w.turn, w.updated, True, w.status, w.started)
                               for w in (*snapshot.reports, *snapshot.endings)}
             self._arrange(fresh=True)
-            return
+            return True
         if snapshot == previous:
-            return
+            return False
         # The chat watch can advance before the separately polled agent
         # list. Expire old handoffs even if the following turn runs for
         # a long time. Visits already on the floor remain scheduled.
@@ -462,6 +470,13 @@ class _Stage:
         if snapshot.turn and (snapshot.busy or snapshot.receiving or snapshot.workers):
             self._live_turns[snapshot.turn] = t
         self._snapshot = snapshot
+        # The boss's words and typing dots are painted directly by the view.
+        # Do not reseat staff or reschedule visits for each streamed fragment.
+        if (snapshot.turn == previous.turn and snapshot.busy == previous.busy
+                and snapshot.devices == previous.devices and snapshot.workers == previous.workers
+                and snapshot.reports == previous.reports and snapshot.endings == previous.endings
+                and snapshot.withheld == previous.withheld):
+            return False
         if blocked := snapshot.withheld - previous.withheld:
             self._withhold(blocked)
         for actor in self._actors.values():
@@ -488,11 +503,11 @@ class _Stage:
                 continue
             if actor and not actor.leaving:
                 continue
-            # A follow-up may start and finish between two polls. Only a
-            # start after the previous completion proves it is another job.
+            # A follow-up may start and finish between two polls.
             job = self._finished.get(key)
+            followup = job and job.followed_by(worker)
             same_job = (job and job.turn == worker.turn and job.status == worker.status
-                        and worker.started <= job.updated)
+                        and not followup)
             if (worker.turn != snapshot.turn and worker.turn not in self._live_turns
                     and not (actor and actor.worker.turn == worker.turn)):
                 continue
@@ -502,14 +517,14 @@ class _Stage:
                 if worker.status == "done":
                     self._result(actor, worker, job)
                 continue
-            self._finished[key] = _Completion(worker.turn, worker.updated, bool(worker.text), worker.status)
+            self._finished[key] = _Completion(worker.turn, worker.updated, bool(worker.text),
+                                              worker.status, worker.started)
             # Unresolved metadata alone is not evidence that work took place.
             if not actor and worker.status in _ENDED and (worker.status == "unknown" or not worker.started):
                 continue
             fast = not actor or actor.worker.turn != worker.turn or bool(actor.seat_time)
             actor = actor or self._add(worker)
-            if worker.status == "done" and (actor.worker.turn != worker.turn
-                                             or job and worker.started > job.updated):
+            if worker.status == "done" and (actor.worker.turn != worker.turn or followup):
                 # Both edges of a short follow-up can land in one read.
                 actor.return_to_desk()
                 fast = True
@@ -522,7 +537,7 @@ class _Stage:
                 # A failed delivery may revoke an earlier success before its
                 # queued report is shown. Preserve unrelated visits.
                 last = actor.visits[-1] if actor.visits else None
-                if (job and job.status == "done" and worker.started <= job.updated and last
+                if (job and job.status == "done" and not followup and last
                         and last.final and last.turn == job.turn == worker.turn):
                     actor.visits.pop()
                     if last.peer == "boss":
@@ -540,6 +555,7 @@ class _Stage:
                 if (worker.turn, worker.key) in missing:
                     self._add(worker).leaving = True
         self._arrange()
+        return True
 
     def _arrange(self, fresh=False):
         # A worker retains their chair until they are outside the room.
@@ -633,9 +649,10 @@ class _Stage:
         home = self._homes[person.key]
         desk = ((home.lane, 318), (home.lane, home.y), (home.x, home.y)), "sit", home.scale
         visit = actor.visits[0] if actor.visits else None
-        # Preserve a brief seated frame even when entry, work and completion
-        # arrive together. Only real terminal states replay this transition.
-        if actor.seat_time > 0 and (not actor.leaving or visit or actor.worker.status in _ENDED):
+        # Finish an observed arrival before leaving. If the roster dropped
+        # this worker before a terminal state reached us, the chair stays
+        # idle with no invented result. Explicit withdrawals bypass the walk.
+        if actor.seat_time > 0:
             return desk
         if person.key in plan.hosts:
             # Stay at (or return to) the desk while receiving a colleague.
@@ -793,8 +810,8 @@ class Engine:
             self._project()
 
     def sync(self, snapshot: Snapshot, t, *, animate=True):
-        self._stage.sync(snapshot, t, animate=animate)
-        self._project()
+        if self._stage.sync(snapshot, t, animate=animate):
+            self._project()
 
     def step(self, t):
         if self._stage.step(t):

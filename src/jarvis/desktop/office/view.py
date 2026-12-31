@@ -325,7 +325,8 @@ class OfficeView(QWidget):
             if self.state is not None:
                 self._clear()
             return
-        state = snapshot(self.s, self.feed, self._receiving, order=self._ambience.order, loads=self._load.sync())
+        state = snapshot(self.s, self.feed, self._receiving, order=self._ambience.order,
+                         loads=self._load.sync(), previous=self.state)
         if self.state and (self.state.chat != state.chat or self.state.origin != state.origin):
             self._clear()
             self._load.sync()
@@ -565,6 +566,10 @@ class OfficeView(QWidget):
 
     def _draw_staff(self, painter):
         t = self._time
+        projection = painter.transform()
+        viewport = QRectF(self.rect())
+        world = projection.inverted()[0].mapRect(viewport.adjusted(-1, -1, 1, 1))
+        left_edge, top_edge, right_edge, bottom_edge = world.getCoords()
         # Sort by feet so a visitor walking down an aisle passes in front
         # of the row behind them. The boss's desktop covers the lap.
         layers = [(d.y, d, None) for d in self.engine.desks]
@@ -572,6 +577,12 @@ class OfficeView(QWidget):
         for _, desk, person in sorted(layers, key=lambda layer: layer[0]):
             item = desk or person
             x, y, scale = round(item.x), round(item.y), item.scale
+            # At high zoom most of a large team is outside the viewport.
+            # Include both desk orientations, the monitor glow and every
+            # walking frame. The simulation and speech bookmarks stay live.
+            if (x + 112 * scale < left_edge or x - 112 * scale > right_edge
+                    or y + 16 * scale < top_edge or y - 68 * scale > bottom_edge):
+                continue
             base = painter, x, y, scale, item.direction, item.style
             if desk:
                 draw_desk(*base, desk.occupied, desk.busy, t, online=desk.online, overloaded=desk.overloaded)
@@ -585,12 +596,12 @@ class OfficeView(QWidget):
                     draw_desk(*base, True, person.pose == "work", t, front=True)
                 box = QRectF(-19, -58, 38, 61)
             hit = QRectF(x + box.x() * scale, y + box.y() * scale, box.width() * scale, box.height() * scale)
-            visible = painter.transform().mapRect(hit)
+            visible = projection.mapRect(hit)
             if person and visible.width() < 2:
                 # In a crowded room a head can be narrower than a mouse
                 # pixel. Allow for rounding without stealing the next seat.
                 visible.adjust(-.25, -.25, .25, .25)
-            visible = visible.intersected(QRectF(self.rect()))
+            visible = visible.intersected(viewport)
             if not visible.isEmpty():
                 self._hits.append((visible, item.key))
                 if person and self._recipient == item.key:

@@ -1,7 +1,7 @@
 """Project the current conversation and the shared agent feed into one office."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ...agent_names import MAX_AVATAR
 from ..i18n import labels, tr
@@ -53,6 +53,7 @@ class Snapshot:
     endings: tuple[Worker, ...] = ()
     origin: tuple = ()
     withheld: frozenset = frozenset()
+    _checked: frozenset = field(default_factory=frozenset, compare=False, repr=False)
 
 
 _SLOTS = labels({"windows": "Windows", "server": "服务器 · 公共区", "mac": "Mac"})
@@ -104,11 +105,11 @@ def _caption(text):
     return ""
 
 
-def _activity(row):
+def _activity(row, caption=_caption):
     # Only translate protocol labels. Preserve the worker's actual public
     # commentary verbatim. Never consult task, command, output or prompt.
-    text = _caption(row.get("activity"))
-    if not text or row["status"] == "waiting":
+    text = "" if row["status"] == "waiting" else caption(row.get("activity"))
+    if not text:
         return tr(_STATES[row["status"]])
     if text in _ACTIVITIES:
         return tr(text)
@@ -175,7 +176,7 @@ def _reply(turn):
     return ""
 
 
-def snapshot(session, feed, receiving=False, *, order=(), loads=None) -> Snapshot:
+def snapshot(session, feed, receiving=False, *, order=(), loads=None, previous=None) -> Snapshot:
     """Read only the selected chat. The feed itself spans all projects."""
     data = session.data
     binding = getattr(session, "_binding", None)
@@ -222,13 +223,35 @@ def snapshot(session, feed, receiving=False, *, order=(), loads=None) -> Snapsho
     connected_feed = feed.available and not feed.error and feed.s is session
     if connected_feed and hasattr(feed, "current"):
         connected_feed = feed.current(session)
+    origin = id(api), getattr(session, "connection_epoch", 0), getattr(feed, "generation", 0), connected_feed
+    # The main reply can stream much faster than the roster. Reuse only
+    # exact strings that passed the excerpt filter in this office. Never
+    # cache a rejected string, visibility decision or entire feed record.
+    same_office = previous and previous.chat == chat and previous.origin == origin
+    known_text = previous._checked if same_office else ()
+    checked = set()
+
+    def caption(text):
+        if isinstance(text, str) and (text in known_text or text in checked or _caption(text)):
+            checked.add(text)
+            return text
+        return ""
+
     known = set(data.get("turnIds") or ()) | {turn}
     hidden = {item["id"] for item in turns if not _public(item) or item.get("chat", chat) != chat}
+    # The agent list is bounded, so an absent worker may still have a
+    # pending visit. An explicit removal from the chat's full history,
+    # however, must also withdraw that turn's queued words and portraits.
+    if same_office and "turnIds" in data and previous.turn and previous.turn not in known:
+        hidden.add(previous.turn)
     withheld = {(key, "") for key in hidden}
     rows = []
     if connected_feed:
         for row in feed.agents:
-            if row["chat"] != chat or row["turn"] in hidden or ("turnIds" in data and row["turn"] not in known):
+            if row["chat"] != chat or row["turn"] in hidden:
+                continue
+            if "turnIds" in data and row["turn"] not in known:
+                withheld.add((row["turn"], ""))
                 continue
             if not _public(row):
                 withheld.add((row["turn"], row["id"]))
@@ -248,7 +271,7 @@ def snapshot(session, feed, receiving=False, *, order=(), loads=None) -> Snapsho
         if peer != "boss" and (peer == key or ((row["turn"], peer) not in active and not delivered)):
             peer = ""
         if status in _ACTIVE:
-            text = _activity(row)
+            text = _activity(row, caption)
             destination = workers
         elif status == "done":
             # Keep the public result even after the server's brief signal
@@ -257,10 +280,10 @@ def snapshot(session, feed, receiving=False, *, order=(), loads=None) -> Snapsho
             # agent's full result, where the rest of the list is visible.
             # A top-level preview supplies the words only. Leave the contact
             # and delivery time to the verified report above.
-            caption = _caption(row.get("report") or row.get("completionPreview"))
+            result = caption(row.get("report") or row.get("completionPreview"))
             # List markers may run straight into an opening CJK quote.
             # Preserve decimal numbers and version strings in actual text.
-            text = re.sub(r"^\d{1,9}[.)](?:\s+(?=\S)|(?=[「『“]))", "", caption, count=1)
+            text = re.sub(r"^\d{1,9}[.)](?:\s+(?=\S)|(?=[「『“]))", "", result, count=1)
             destination = reports
         elif status in ("error", "stopped", "unknown"):
             text, destination, peer = tr(_STATES[status]), endings, ""
@@ -274,7 +297,7 @@ def snapshot(session, feed, receiving=False, *, order=(), loads=None) -> Snapsho
             device = targets.get(row["turn"])
         if not isinstance(device, str) or device not in keys:
             device = "server"
-        name = _caption(row["name"]) or _caption(row["role"]) or tr("子 Agent")
+        name = caption(row["name"]) or caption(row["role"]) or tr("子 Agent")
         assigned_name = bool(row.get("alias") and name == row["alias"])
         if not assigned_name and name == "子 Agent " + key[:6]:
             name = tr("子 Agent") + " " + key[:6]
@@ -287,6 +310,5 @@ def snapshot(session, feed, receiving=False, *, order=(), loads=None) -> Snapsho
         destination.append(Worker(key, name, device, status, text, row["updated"],
                                   peer, row.get("peerAt", 0.0) if peer else 0.0, row["turn"],
                                   row.get("started") or 0., assigned_name, avatar, employee, observed))
-    origin = id(api), getattr(session, "connection_epoch", 0), getattr(feed, "generation", 0), connected_feed
     return Snapshot(chat, devices, tuple(workers), boss, tuple(reports), busy, turn,
-                    receiving, thinking, tuple(endings), origin, frozenset(withheld))
+                    receiving, thinking, tuple(endings), origin, frozenset(withheld), frozenset(checked))
