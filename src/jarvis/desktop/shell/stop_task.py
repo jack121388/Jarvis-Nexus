@@ -4,11 +4,11 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from PySide6.QtCore import QRect, Qt
-from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QPushButton, QVBoxLayout
 from shiboken6 import isValid
 
+from ..dialog_widgets import WrappedLabel
 from ..i18n import bind, labeled, project_name, tr
 from ..services.changes import version
 
@@ -74,20 +74,6 @@ def confirm(parent, s, expected, notify, *, valid=lambda: True):
         notify(tr("任务状态已变化，请重新选择"))
         return
     _Confirm(parent, s, expected, note, current, notify).open()
-
-
-class WrappedLabel(QLabel):
-    # Ordinary word wrap can clip identifiers that contain no spaces.
-    _flags = int(Qt.TextWordWrap) | int(Qt.TextWrapAnywhere)
-
-    def heightForWidth(self, width):
-        rect = QRect(0, 0, width - 6, 10000)
-        return self.fontMetrics().boundingRect(rect, self._flags, self.text()).height()
-
-    def paintEvent(self, event):
-        with QPainter(self) as painter:
-            painter.setPen(self.palette().windowText().color())
-            painter.drawText(self.rect().adjusted(0, 0, -6, 0), self._flags, self.text())
 
 
 class _Confirm(QDialog):

@@ -3,12 +3,13 @@ import re
 from unicodedata import normalize
 from uuid import uuid4
 
-from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtCore import QObject, Qt
 from PySide6.QtWidgets import (
-    QBoxLayout, QDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QProgressBar,
-    QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+    QDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QProgressBar,
+    QPushButton, QVBoxLayout, QWidget,
 )
 
+from ..dialog_widgets import NewChatGuard, _ActionRow, _Panel, _keep_visible
 from ..i18n import bind, labeled, project_name, tr
 from ..design import color, icon, protect_ime
 from ..services.changes import version
@@ -47,102 +48,6 @@ def _button(label, clicked, primary=False):
     return button
 
 
-def _keep_visible(dialog):
-    screen = dialog.screen().availableGeometry()
-    frame = dialog.frameGeometry()
-    x = max(screen.left(), min(frame.left(), screen.right() - frame.width() + 1))
-    y = max(screen.top(), min(frame.top(), screen.bottom() - frame.height() + 1))
-    if (x, y) != (frame.left(), frame.top()):
-        dialog.move(x, y)
-
-
-class _ActionRow(QWidget):
-    """Stack groups when translations or font scaling exhaust a row."""
-
-    def __init__(self):
-        super().__init__()
-        self.row = QHBoxLayout(self)
-        self.row.setContentsMargins(0, 0, 0, 0)
-        self.row.setSpacing(8)
-        self.row.setSizeConstraint(QHBoxLayout.SetNoConstraint)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-
-    def arrange(self, width):
-        row = self.row
-        required = sum(row.itemAt(i).sizeHint().width() for i in range(row.count()))
-        stack = required + (row.count() - 1) * row.spacing() > width
-        target = QBoxLayout.TopToBottom if stack else QBoxLayout.LeftToRight
-        if target != row.direction():
-            row.setDirection(target)
-            self.updateGeometry()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.arrange(event.size().width())
-
-    def event(self, event):
-        if event.type() == QEvent.Type.LayoutRequest:
-            self.arrange(self.width())
-        return super().event(event)
-
-
-class _Panel(QDialog):
-    """Keep the footer in reach even on a scaled display or a long translation."""
-
-    def __init__(self, parent, title, width):
-        super().__init__(parent)
-        self.setWindowTitle(title)
-        root = QVBoxLayout(self)
-        self.compact = parent.screen().availableGeometry().height() < 580
-        inset = 10 if self.compact else 14
-        root.setContentsMargins(18, inset, 18, inset)
-        root.setSpacing(8 if self.compact else 12)
-        self.area = QScrollArea()
-        self.area.setFocusPolicy(Qt.NoFocus)
-        self.area.setWidgetResizable(True)
-        self.area.setFrameShape(QScrollArea.NoFrame)
-        root.addWidget(self.area, 1)
-        body = QWidget()
-        self.content = QVBoxLayout(body)
-        self.content.setContentsMargins(2, 2, 6, 2)
-        self.content.setSpacing(9 if self.compact else 14)
-        self.content.setAlignment(Qt.AlignTop)
-        self.area.setWidget(body)
-        body.setAutoFillBackground(False)
-        self.preferred_width = width
-
-    def fit(self):
-        self.ensurePolished()
-        available = self.screen().availableGeometry()
-        margins = self.layout().contentsMargins()
-        gutter = margins.left() + margins.right()
-        minimum = self.content.minimumSize().width() + gutter + self.area.verticalScrollBar().sizeHint().width()
-        self.setMinimumWidth(min(max(420, minimum), available.width() - 32))
-        width = min(self.width() if self.isVisible() else self.preferred_width, available.width() - 32)
-        width = max(width, self.minimumWidth())
-        for row in self.findChildren(_ActionRow):
-            inner = self.content.contentsMargins()
-            row.arrange(width - gutter - inner.left() - inner.right())
-        self.content.invalidate()
-        height = self.content.totalHeightForWidth(width - gutter)
-        height = max(height, self.content.minimumSize().height())
-        height += self.layout().minimumSize().height() - self.area.minimumSizeHint().height()
-        if self.isVisible():
-            height = max(self.height(), height)
-        self.resize(width, min(height, available.height() - 56))
-        if self.isVisible():
-            _keep_visible(self)
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        _keep_visible(self)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if self.isVisible():
-            _keep_visible(self)
-
-
 def _footer(dialog, *buttons):
     row = QHBoxLayout()
     for button in buttons:
@@ -155,34 +60,6 @@ def _footer(dialog, *buttons):
 def _new(w, pid=""):
     w.s.new_chat(pid)
     w.compose.focus_input()
-
-
-class NewChatGuard(QObject):
-    """Cancel a held button if its project changed before release."""
-
-    def __init__(self, button, project):
-        super().__init__(button)
-        self.project = project
-        self.pressed = None
-        button.installEventFilter(self)
-
-    def eventFilter(self, button, event):
-        kind = event.type()
-        if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick, QEvent.Type.MouseButtonRelease):
-            if event.button() != Qt.LeftButton:
-                return False
-        elif kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
-            if event.key() != Qt.Key_Space or event.isAutoRepeat():
-                return False
-        else:
-            return False
-        if kind in (QEvent.Type.MouseButtonRelease, QEvent.Type.KeyRelease):
-            if self.pressed != self.project():
-                button.setDown(False)
-            self.pressed = None
-        else:
-            self.pressed = self.project()
-        return False
 
 
 def _active(w, key):

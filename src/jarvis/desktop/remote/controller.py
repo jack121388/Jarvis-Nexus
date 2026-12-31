@@ -38,7 +38,7 @@ class DesktopSharing(QObject):
         self._binding = self._listening = None
         self._stream = self._viewer = self._previous = None
         self._view_target = None
-        self._opening_offer = None
+        self._opening_offer = self._file_claim = None
         self._bar = self._engine = self._screen = None
         self._screen_links = []
         self._connected = self._painted = False
@@ -149,6 +149,8 @@ class DesktopSharing(QObject):
     def _refresh(self):
         binding = self._identity()
         if binding != self._binding:
+            if self._file_claim is not None:
+                self._file_claim.set()
             self._binding = binding
             if binding and not binding[-1]:
                 self._local_grant = None
@@ -168,6 +170,26 @@ class DesktopSharing(QObject):
         if binding and not self._poll.isActive():
             self._listen()
 
+    def file_available(self, claim=None):
+        # A passive long poll is not an incoming call. It must keep declining
+        # requests throughout the chooser, review and transfer.
+        return bool(self._file_claim is claim and (claim is None or not claim.is_set())
+                    and self._valid() and self.s.online and not self.window._locked
+                    and self._opening_offer is None and self._stream is None
+                    and self._viewer is None and self._bar is None and self._engine is None
+                    and self._screen is None and not self._connected and not self._painted)
+
+    def reserve_file(self, claim):
+        if claim is None or claim.is_set() or not self.file_available():
+            return False
+        self._file_claim = claim
+        return True
+
+    def release_file(self, claim):
+        if claim is not None and self._file_claim is claim:
+            claim.set()
+            self._file_claim = None
+
     def can_close(self):
         return not self._viewer or self._viewer.can_disconnect()
 
@@ -175,6 +197,8 @@ class DesktopSharing(QObject):
         if self._closed:
             return
         self._closed = True
+        if self._file_claim is not None:
+            self._file_claim.set()
         self._refresh()
         if self._previous:
             self._previous.close()
@@ -207,7 +231,9 @@ class DesktopSharing(QObject):
                     and type(req.get("remaining")) is int and 0 < req["remaining"] <= 45):
                 self._again(650 if req == {} else 4000)
                 return
-            if not self.sharing_enabled or not access.enabled(*self._local_grant, expected=self._consent):
+            if self._file_claim is not None:
+                self._decline(req, "unready")
+            elif not self.sharing_enabled or not access.enabled(*self._local_grant, expected=self._consent):
                 self._enabled = False
                 self._decline(req, "declined")
             elif not crossdesk.available():
@@ -232,7 +258,8 @@ class DesktopSharing(QObject):
 
     def _host_allowed(self):
         peer = self._opening_offer["from"] if self._opening_offer else self._peer
-        return (self.sharing_enabled and self._offer_revoked is not None and not self._offer_revoked.is_set()
+        return (self._file_claim is None and self.sharing_enabled
+                and self._offer_revoked is not None and not self._offer_revoked.is_set()
                 and (peer in _PEERS or (peer == "linux" and linux_available(self.s))))
 
     def _decline(self, offer, reason_code):
@@ -293,7 +320,7 @@ class DesktopSharing(QObject):
                 return
             _activated(self._viewer)
             return
-        if self._bar or self._stream or self._opening_offer:
+        if self._file_claim is not None or self._bar or self._stream or self._opening_offer:
             self.window.notify(reason("busy"))
             return
         if companion:
@@ -317,6 +344,9 @@ class DesktopSharing(QObject):
             previous, self._previous = self._previous, None
             previous.destroyed.disconnect(self._forget)
             previous.close()
+        # Closing the previous viewer may dispatch a nested Settings action.
+        if self._file_claim is not None:
+            return
         if companion:
             viewer = Viewer(selected.platform, False, self.window, companion=selected.label)
         else:
@@ -375,6 +405,9 @@ class DesktopSharing(QObject):
             self.window.open_resources(kind, self._peer)
 
     def _start(self, key, request):
+        if self._file_claim is not None:
+            self._end("unready")
+            return
         if isinstance(self._view_target, DesktopHost):
             stream = Stream(self.s.api.base, self.s.api.token, request, self, companion=True)
         else:
@@ -574,7 +607,7 @@ class DesktopSharing(QObject):
     def _apply(self, event):
         # The native peer checks the painted grant and the exact FIFO entry.
         # The local UI separately owns the stop bar and screen permissions.
-        if not self._approved:
+        if self._file_claim is not None or not self._approved:
             raise ValueError
         event = remote.validate_input(event)
         # The local stop bar stays on the primary screen. The host's own

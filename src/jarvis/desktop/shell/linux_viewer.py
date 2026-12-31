@@ -3,17 +3,21 @@
 from math import ceil
 import re
 import sys
+import threading
 from time import monotonic, time
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import QFrame, QMessageBox, QVBoxLayout
+from PySide6.QtWidgets import QApplication, QFrame, QMessageBox, QVBoxLayout
 
+from ...link.file_offer import LinuxFileRef
 from ..design import color
 from ..i18n import bind, tr
 from ..remote.sharing import linux_available
 from ..services.credentials import parse_linux_invite
+from ..services.host_peer import sponsor_peer
 from ._private_clip import PrivateCopy
 from .actions import NewChatGuard, _button
+from .host_file import FileDialog, _interactive
 from .pairing import _CLIP_TAG
 
 
@@ -239,12 +243,21 @@ class LinuxViewer(QFrame):
     def __init__(self, page):
         super().__init__()
         self.s = page.s
+        self.w = getattr(page, "w", None)
+        self._file_dialog = self._file_claim = self._file_snapshot = None
         if not hasattr(self.s, "_linux_registration"):
             self.s._linux_registration = _Registration(self.s)
         self.link = self.s._linux_registration
         self._confirmation = None
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
+        self.files = _button("收发文件…", self._files)
+        self.files.setObjectName("linuxViewerFiles")
+        self.files.setAccessibleName("与 Linux 收发文件")
+        self.files.setFocusPolicy(Qt.StrongFocus)
+        NewChatGuard(self.files, self._file_target)
+        column.addWidget(self.files)
+        self.files.hide()
         self.primary = _button("", self._activate)
         self.cancel = _button("", self.link.cancel)
         bind(self.cancel, "text", "撤销配对码")
@@ -278,12 +291,70 @@ class LinuxViewer(QFrame):
     def _target(self):
         return self.link.target(), self.link.owner, self.link.identifier, self.link.busy
 
+    def _file_ref(self):
+        status = self.link.status
+        if (self.link.target() and status["registered"] and status["sponsor"] == self.s.data["device"]):
+            return LinuxFileRef.from_status(status)
+
+    def _file_target(self, claim=None):
+        ref = self._file_ref()
+        remote = getattr(self.w, "remote", None)
+        if (ref is not None and remote is not None and self.w.s is self.s
+                and not self.w._closed and not self.w._locked and self.isVisible()
+                and not self.window().isMinimized() and not self._confirmation
+                and remote.file_available(claim)):
+            return self.link.target(), ref, remote
+
+    def _files(self):
+        target = self._file_target()
+        if (not target or self._file_dialog or not self.files.isVisible() or not self.files.isEnabled()
+                or not self.window().isActiveWindow() or QApplication.activeModalWidget() not in (None, self.window())
+                or not _interactive()):
+            return
+        _, ref, remote = target
+        claim = threading.Event()
+
+        def current():
+            if (self._file_dialog is box and not claim.is_set() and self._file_target(claim) == target):
+                return True
+            claim.set()
+            return False
+
+        def acquire():
+            if not current():
+                raise ValueError
+            return sponsor_peer(self.s.api.base, self.s.api.token, ref, claim)
+
+        def finish():
+            claim.set()
+            remote.release_file(claim)
+            if self._file_dialog is box:
+                self._file_dialog = self._file_claim = self._file_snapshot = None
+                box.deleteLater()
+                self.refresh_ui()
+
+        box = FileDialog(self.window(), "Linux", acquire, current, viewer_pair=True)
+        if self._file_target() != target or not remote.reserve_file(claim):
+            box.deleteLater()
+            return
+        self._file_dialog, self._file_claim, self._file_snapshot = box, claim, target
+        box.finished.connect(finish)
+        box.destroyed.connect(lambda *_: remote.release_file(claim))
+        self.refresh_ui()
+        if current():
+            box.open()
+        else:
+            finish()
+
     def _dismiss(self):
+        if self._file_dialog:
+            self._file_claim.set()
+            self._file_dialog.reject()
         if self._confirmation:
             self._confirmation[0].reject()
 
     def _activate(self):
-        if not self.primary.isVisible() or self._confirmation:
+        if not self.primary.isVisible() or self._confirmation or self._file_dialog:
             return
         if self.link.identifier:
             return self.link.copy()
@@ -298,13 +369,14 @@ class LinuxViewer(QFrame):
         if target[2]:
             box.setObjectName("confirmRevokeLinux")
             box.setText(tr("解除与 {} 的配对？", "Linux"))
-            box.setInformativeText(tr("将断开 Linux 的远程桌面连接并撤销访问权限。Windows 和 Mac 之间的授权不变。"))
+            box.setInformativeText("将断开 Linux 的远程桌面和文件传输，并撤销访问权限。Windows 和 Mac 之间的授权不变。")
             proceed = box.addButton(tr("解除配对"), QMessageBox.DestructiveRole)
         else:
             box.setObjectName("confirmInviteLinux")
             box.setText(tr("允许 Linux 远程控制桌面？"))
             box.setInformativeText(
                 tr("持有配对码的人可控制服务器桌面。本机开启共享时，对方也能查看本机各屏幕，用键盘和鼠标操作应用和文件。权限持续到解除配对。")
+                + "\n\n支持收发文件时，双方须逐份确认。文件传输不会开放目录或工作区。"
                 + "\n\n" + tr("新配对码会替换未使用的 Linux 配对码，有效期 5 分钟。"))
             proceed = box.addButton(tr("生成一次性配对码"), QMessageBox.AcceptRole)
         cancel = box.addButton(tr("取消"), QMessageBox.RejectRole)
@@ -324,12 +396,19 @@ class LinuxViewer(QFrame):
         link = self.link
         if self._confirmation and self._confirmation[1] != link.target():
             self._dismiss()
+        if self._file_dialog and self._file_target(self._file_claim) != self._file_snapshot:
+            self._dismiss()
         registered = bool(link.status and link.status["registered"])
+        supported = self._file_ref() is not None
+        can_open = bool(supported and self._file_target() and _interactive())
+        self.files.setVisible(supported)
+        self.files.setEnabled(can_open)
         active = bool(link.identifier)
         self.cancel.setVisible(active)
         self.cancel.setEnabled(bool(link.owner and not link.busy))
         self.primary.setVisible(not active or bool(link._code))
-        self.primary.setEnabled(bool(link.owner and not link.busy and (not active or link.status is not None)))
+        self.primary.setEnabled(bool(not self._file_dialog and link.owner and not link.busy
+                                     and (not active or link.status is not None)))
         self.row.title.setBuddy(self.cancel if self.primary.isHidden() else self.primary)
         if active:
             label = tr("复制配对码")
@@ -347,9 +426,15 @@ class LinuxViewer(QFrame):
             note += "\n" + tr("可控制服务器桌面，也可在 {} 开启共享时控制其桌面。", name)
             if sys.platform == "win32" and sponsor == self.s.data["device"]:
                 note += "\n" + tr("连接本机前，请先关闭设置窗口。")
+            if supported:
+                detail = ("文件需双方逐份确认，收发时无法使用远程桌面。"
+                          if can_open or self._file_dialog else "请结束远程桌面会话并解锁本机后再收发文件。")
+                self.files.setAccessibleDescription(detail)
+                self.files.setToolTip(detail)
+                note += "\n" + detail
         else:
             label = tr("配对 Linux")
-            note = tr("可配对一台 Linux 电脑，仅限远程桌面。")
+            note = "可配对一台 Linux 电脑使用远程桌面。支持收发文件时，每份文件都需双方确认。"
         if self.s.authorization_lost:
             note = tr("设备授权已失效")
         elif not self.s.online or not self.s.api.token:

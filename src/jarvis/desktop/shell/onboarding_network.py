@@ -2,102 +2,19 @@
 from __future__ import annotations
 
 from pathlib import Path
-import threading
 
-from PySide6.QtCore import QObject, QRegularExpression, QSize, Qt, Signal, Slot
-from PySide6.QtGui import QRegularExpressionValidator, QTextLayout, QTextOption
+from PySide6.QtCore import QRegularExpression, Qt
+from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (
-    QBoxLayout, QButtonGroup, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QSizePolicy, QVBoxLayout, QWidget,
+    QButtonGroup, QFileDialog, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget,
 )
 
+from ..dialog_widgets import ActionRow, Job, button, label
 from ..i18n import bind, labeled, tr
 from ..design import icon, tool
 from ..services import credentials, provision
 from ..services.transport import normalize_base
 from .setting_controls import bind_choice
-
-
-def label(text="", muted=False):
-    item = QLabel(text)
-    item.setTextFormat(Qt.TextFormat.PlainText)
-    item.setWordWrap(True)
-    policy = item.sizePolicy()
-    policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
-    item.setSizePolicy(policy)
-    item.setProperty("muted", muted)
-    return item
-
-
-class ActionRow(QHBoxLayout):
-    """Stack actions only when their translated captions no longer fit."""
-
-    def minimumSize(self):
-        # Let the parent shrink far enough to trigger a change of direction.
-        size = super().minimumSize()
-        return QSize(0, size.height())
-
-    def setGeometry(self, rect):
-        items = [self.itemAt(i) for i in range(self.count())]
-        for item in items:
-            widget = item.widget()
-            if isinstance(widget, _Action) and not item.isEmpty():
-                widget.wrap(rect.width())
-        widths = [item.sizeHint().width() for item in items if not item.isEmpty()]
-        required = sum(widths) + self.spacing() * (len(widths) - 1)
-        direction = (QBoxLayout.Direction.TopToBottom if required > rect.width()
-                     else QBoxLayout.Direction.LeftToRight)
-        if self.direction() != direction:
-            self.setDirection(direction)
-        super().setGeometry(rect)
-
-
-class _Action(QPushButton):
-    """Keep the original caption available to live language switching."""
-
-    def setText(self, text):
-        self._caption = text
-        super().setText(text)
-
-    def text(self):
-        return self._caption
-
-    def wrap(self, width):
-        available = width - 28 - (0 if self.icon().isNull() else self.iconSize().width() + 5)
-        metrics = self.fontMetrics()
-        text = self._caption
-        if available > 0 and metrics.horizontalAdvance(text) > available:
-            # A translated word can exceed the entire viewport. Use Qt's line
-            # breaks so even unspaced scripts and long words remain readable.
-            layout = QTextLayout(text, self.font())
-            option = QTextOption()
-            option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
-            layout.setTextOption(option)
-            # QTextLine reports offsets in UTF-16 code units.
-            encoded = text.encode("utf-16-le")
-            lines = []
-            layout.beginLayout()
-            while (line := layout.createLine()).isValid():
-                line.setLineWidth(available)
-                start = 2 * line.textStart()
-                lines.append(encoded[start:start + 2 * line.textLength()].decode("utf-16-le").strip())
-            layout.endLayout()
-            text = "\n".join(lines)
-        if text != super().text():
-            super().setText(text)
-
-
-def button(text, action=None, primary=False):
-    item = _Action()
-    item.setText(text)
-    item.setAutoDefault(False)
-    item.setFocusPolicy(Qt.StrongFocus)
-    item.setProperty("primary", primary)
-    if action is not None:
-        item.clicked.connect(action)
-    item.setMinimumHeight(36)
-    item.setCursor(Qt.CursorShape.PointingHandCursor)
-    return item
 
 
 def heading(text):
@@ -113,61 +30,6 @@ def field(name, placeholder, length):
     item.setMaxLength(length)
     item.setMinimumHeight(38)
     return item
-
-
-class Job(QObject):
-    """Only deliver results on the GUI thread while the originating page owns this job."""
-
-    _event = Signal(object, bool, object)
-
-    def __init__(self, parent):
-        super().__init__(parent)
-        self._cancel = None
-        self._event.connect(self._deliver, Qt.ConnectionType.QueuedConnection)
-
-    @property
-    def running(self):
-        return self._cancel is not None
-
-    def stop(self):
-        if self._cancel is not None:
-            self._cancel.set()
-            self._cancel = self._done = self._progress = None
-
-    def run(self, task, done, progress=None, *, daemon=False):
-        self.stop()
-        cancel = self._cancel = threading.Event()
-        self._done, self._progress = done, progress
-
-        def send(value, final=False):
-            if not cancel.is_set():
-                try:
-                    self._event.emit(cancel, final, value)
-                except RuntimeError:
-                    cancel.set()
-
-        def work():
-            try:
-                result = task(send, cancel)
-            except Exception:
-                # Never include subprocess arguments, credentials or output in errors.
-                result = None
-            send(result, True)
-
-        try:
-            threading.Thread(target=work, name="Jarvis setup", daemon=daemon).start()
-        except RuntimeError:
-            send(None, True)
-
-    @Slot(object, bool, object)
-    def _deliver(self, ticket, final, value):
-        if ticket is not self._cancel:
-            return
-        callback = self._done if final else self._progress
-        if final:
-            self.stop()
-        if callback:
-            callback(value)
 
 
 class Connection(QWidget):

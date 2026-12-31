@@ -17,10 +17,14 @@ from PySide6.QtWidgets import (
 )
 
 from .. import crossdesk
+from ..link.file_offer import LinuxFileRef
 from . import VERSION
 from .design import apply_theme, color, confirm_action, icon, tool
+from .dialog_widgets import NewChatGuard
 from .i18n import bind, initialize, selector, tr
+from .linuxview.local import interactive
 from .linuxview.session import ViewerSession
+from .remote.file_dialog import FileDialog
 from .remote.viewer import Viewer, reason
 from .services.linux_service import LinuxService, ViewerError, invitation_base
 
@@ -216,6 +220,8 @@ class RemoteWindow(QWidget):
         super().__init__()
         self._service = service
         self._job = self._session = None
+        self._file_dialog = self._file_ref = None
+        self._file_safe = False
         self._status = {}
         self._error = self._preview = ""
         self._paired = self._closed = self._finished = False
@@ -314,6 +320,12 @@ class RemoteWindow(QWidget):
         self._mode.addItem(icon("desktop"), tr("仅查看"), False)
         bind(self._mode, "accessibleName", "远程桌面")
         choices.addWidget(self._mode)
+        self._file = _button(self._files)
+        self._file.setObjectName("linuxViewerFiles")
+        NewChatGuard(self._file, self._file_target)
+        choices.addWidget(self._file)
+        self._file_note = _label(muted=True)
+        choices.addWidget(self._file_note)
         body.addWidget(self._choices)
         self._notice = _label()
         body.addWidget(self._notice)
@@ -364,7 +376,7 @@ class RemoteWindow(QWidget):
             QApplication.sendEvent(self._session.viewer, QEvent(QEvent.LanguageChange))
 
     def start(self):
-        if self._closed or self._job or self._session:
+        if self._closed or self._job or self._session or self._file_dialog:
             return
         self._paired = self._service.has_credentials()
         if self._paired:
@@ -394,7 +406,7 @@ class RemoteWindow(QWidget):
             self._run(invite)
 
     def _refresh(self):
-        if self._paired and not (self._closed or self._job or self._session):
+        if self._paired and not (self._closed or self._job or self._session or self._file_dialog):
             self._run(None)
 
     def _run(self, invite):
@@ -412,7 +424,8 @@ class RemoteWindow(QWidget):
     def _received(self, cancel, result, code):
         if self._closed or cancel is not self._job:
             return
-        self._job = None
+        self._job = self._file_ref = None
+        self._file_safe = False
         self._error = code
         if not self._paired or code == "missing":
             was_pairing = not self._paired
@@ -428,6 +441,10 @@ class RemoteWindow(QWidget):
                     and isinstance(online, dict) and set(online) == {sponsor, "server"}
                     and all(type(value) is bool for value in online.values())):
                 self._status = result
+                ref = getattr(self._service, "file_ref", None)
+                if type(ref) is LinuxFileRef:
+                    self._file_ref = ref
+                    self._file_safe = interactive()
                 self._poll.start(15000)
             else:
                 self._error = "protocol"
@@ -440,7 +457,7 @@ class RemoteWindow(QWidget):
             self._invite.setFocus()
 
     def _forget_credentials(self):
-        if self._closed or self._session or self._job or not self._paired:
+        if self._closed or self._file_dialog or self._session or self._job or not self._paired:
             return
         self._poll.stop()
         if not confirm_action(self, tr("清除本机配对"),
@@ -461,8 +478,67 @@ class RemoteWindow(QWidget):
         if not self._paired:
             self._invite.setFocus()
 
+    def _file_target(self):
+        sponsor = self._status.get("sponsor")
+        ref = self._file_ref
+        if (self._closed or self._job or self._session or not self._paired
+                or not self.isVisible() or self.isMinimized() or sponsor not in ("windows", "mac")
+                or type(ref) is not LinuxFileRef or self._service.file_ref is not ref):
+            return None
+        # Equal bindings from a later poll must not inherit this button press.
+        return self._service, self._service.base, sponsor, id(ref)
+
+    def _files(self):
+        target = self._file_target()
+        if (not target or self._file_dialog or not self._file.isVisible() or not self._file.isEnabled()
+                or QApplication.activeModalWidget() or not self.isActiveWindow()):
+            return
+        if not interactive():
+            self._file_safe = False
+            self._render()
+            return
+        if not crossdesk.available():
+            self._error = "unsupported"
+            self._render()
+            return
+        if self._file_target() != target:
+            return
+        service, _, sponsor, _ = target
+        ref = self._file_ref
+
+        def current():
+            return self._file_dialog is box and self._file_ref is ref and self._file_target() == target
+
+        def acquire():
+            if not current():
+                raise ValueError
+            try:
+                return service.file_peer(ref)
+            except ViewerError:
+                raise ValueError from None
+
+        def finish():
+            if self._file_dialog is not box:
+                return
+            service.stop_file()
+            self._file_dialog = self._file_ref = None
+            self._status = {}
+            box.deleteLater()
+            self._refresh()
+
+        name = "Windows" if sponsor == "windows" else "Mac"
+        box = FileDialog(self, name, acquire, current, interactive=interactive, viewer_pair=True)
+        self._poll.stop()
+        self._file_dialog = box
+        box.finished.connect(finish)
+        self._render()
+        if current():
+            box.open()
+        else:
+            finish()
+
     def _open(self, key):
-        if (self._closed or self._session or self._job or not self._paired
+        if (self._closed or self._file_dialog or self._session or self._job or not self._paired
                 or key not in ("server", self._status.get("sponsor"))
                 or self._status.get("online", {}).get(key) is not True):
             return
@@ -512,10 +588,13 @@ class RemoteWindow(QWidget):
         pairing = not self._paired
         idle = self._job is None
         active = self._session is not None
+        enabled = idle and self._file_dialog is None
+        files = self._file_ref is not None and bool(self._status) and not active
         self._title.setText(tr("配对这台电脑") if pairing else tr("远程桌面") if active else tr("选择设备"))
         self._detail.setText(
             tr("在已连接的 Windows 或 Mac 上打开 Jarvis，前往“设置 → 设备与权限 → Linux 远程桌面”。生成配对码后，在 5 分钟内粘贴到这里。")
-            if pairing else tr("仅可连接授权电脑和服务器的远程桌面。"))
+            if pairing else "可连接授权电脑和服务器的远程桌面，文件仅可与授权电脑收发。"
+            if files else tr("仅可连接授权电脑和服务器的远程桌面。"))
         self._invite.setVisible(pairing)
         self._invite.setEnabled(idle)
         self._confirm.setVisible(pairing)
@@ -527,11 +606,24 @@ class RemoteWindow(QWidget):
         self._choices.setVisible(bool(self._status) and not active)
         if self._status:
             sponsor, online = self._status["sponsor"], self._status["online"]
-            self._host.describe(sponsor, online[sponsor], idle)
-            self._server.describe("server", online["server"], idle)
+            self._host.describe(sponsor, online[sponsor], enabled)
+            self._server.describe("server", online["server"], enabled)
+        self._mode.setEnabled(enabled)
+        self._file.setVisible(files)
+        self._file_note.setVisible(files and not self._file_safe)
+        self._file.setEnabled(files and enabled and self._file_safe)
+        if files:
+            peer = "Windows" if sponsor == "windows" else "Mac"
+            self._file.setText(f"与 {peer} 收发文件…")
+            self._file.setAccessibleName(self._file.text())
+            tip = ("请在两台电脑上同时打开收发文件，双方逐份确认。"
+                   if self._file_safe else "无法确认本地桌面已解锁。请检查登录会话和锁屏服务后刷新。")
+            self._file_note.setText(tip)
+            self._file.setToolTip(tip)
+            self._file.setAccessibleDescription(tip)
         for button in (self._refresh_button, self._forget):
             button.setVisible(self._paired and not active)
-            button.setEnabled(idle)
+            button.setEnabled(enabled)
         self._resume.setVisible(active)
         self._disconnect.setVisible(active)
         if active:
@@ -557,9 +649,21 @@ class RemoteWindow(QWidget):
         if changed and note and self.isVisible() and QAccessible.isActive():
             QAccessible.updateAccessibility(QAccessibleAnnouncementEvent(self, note))
 
+    def hideEvent(self, event):
+        if self._file_dialog:
+            self._file_dialog.reject()
+        super().hideEvent(event)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.WindowStateChange and self.isMinimized() and self._file_dialog:
+            self._file_dialog.reject()
+
     def shutdown(self):
         self._closed = True
         self._poll.stop()
+        if self._file_dialog:
+            self._file_dialog.reject()
         if self._job:
             self._job.set()
         self._invite.setText("")
@@ -597,11 +701,15 @@ def _launch(temporary=""):
         # The transport is imported lazily on the first connection. Check that
         # it was packaged, without a credential lookup, network request or peer.
         from .remote.stream import Stream
+        if sys.platform == "linux":
+            from PySide6.QtDBus import QDBusConnection
+            if not callable(QDBusConnection.systemBus):
+                return 1
 
         window.ensurePolished()
         viewer = Viewer("server", True, window)
         viewer.ensurePolished()
-        healthy = (callable(Stream) and viewer.centralWidget() is not None
+        healthy = (callable(Stream) and callable(FileDialog) and viewer.centralWidget() is not None
                    and not app.windowIcon().pixmap(32).isNull()
                    and (sys.platform != "linux" or crossdesk.available()))
         viewer.close()
