@@ -25,7 +25,7 @@ from ..resources.host import Host, supported
 from .channels.enrollment import Enrollment
 from .desktop_relay import DesktopHub
 from .codex.engine import Engine, EngineError
-from .identity import Gate
+from .identity import Gate, PairingInProgress
 from .codex.login import DeviceLogin
 from .conversations.store import ChangeConflict, CompactConflict, Store
 from .tasks import Tasks
@@ -573,9 +573,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond({"ok": True})
                 if path == "/api/link/invite":
                     req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
-                    result = gate.invite(self.client_address, req)
+                    try:
+                        result = gate.invite(self.client_address, req)
+                    except PairingInProgress:
+                        return self.respond({"error": "正在登记设备，请刷新后核对配对状态。"}, code=409)
                     if result is None:
-                        return self.respond({"error": "该设备已登记"}, code=409)
+                        return self.respond({"error": "设备已登记。要撤销授权，请解除配对。"}, code=409)
+                    if req.get("action") == "cancel":
+                        # Older servers could acknowledge a consumed code while
+                        # its registration was still being written.
+                        result = dict(result, cancelled=True)
                     return self.respond(result)
                 if path in ("/api/desktop", "/api/desktop/stream"):
                     require(device in ("windows", "mac"))
@@ -727,6 +734,8 @@ class Handler(BaseHTTPRequestHandler):
                                          taskCenter=1 if device in ("mac", "windows") else 0,
                                          workflows=1 if device in ("mac", "windows") else 0,
                                          workflowGithubFetch=1 if device in ("mac", "windows") else 0,
+                                         workflowArtifacts=int(device in ("mac", "windows")
+                                                               and self.server.store.resources.enabled),
                                          extensions=1 if device in ("mac", "windows") else 0,
                                          employees=1 if device in ("mac", "windows") else 0,
                                          resources={role: supported(role) for role in ("server", "windows", "mac")}
@@ -757,6 +766,12 @@ class Handler(BaseHTTPRequestHandler):
                                          channels=self.server.channels.status()), build=True)
             if path == "/api/agents":
                 require(not dest.fragment)
+                if "officeChat" in q:
+                    require("officeTurn" in q and all(len(v) == 1 for v in q.values()))
+                    scope = q.pop("officeChat")[0], q.pop("officeTurn")[0], q.pop("previousTurn", [None])[0]
+                    require(not q or set(q) == {"chat", "id"})
+                    detail = (q["chat"][0], q["id"][0]) if q else ()
+                    return self.respond(store.read_agents(*detail, office=scope))
                 if q:
                     require(set(q) == {"chat", "id"} and all(len(v) == 1 for v in q.values()))
                     return self.respond(store.read_agents(q["chat"][0], q["id"][0]))
