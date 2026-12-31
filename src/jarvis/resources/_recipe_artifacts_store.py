@@ -64,15 +64,17 @@ def prune(db):
     now = int(time.time())
     stale = """SELECT receipt FROM artifact_sets AS s WHERE size>0 AND
         (expires<=? OR created>? OR NOT EXISTS (
-            SELECT 1 FROM grants AS g JOIN artifact_opt_in AS a ON a.grant_id=g.id
-            WHERE g.id=s.grant_id))"""
+            SELECT 1 FROM artifact_opt_in AS a WHERE a.grant_id=s.grant_id AND
+            (EXISTS (SELECT 1 FROM grants WHERE id=a.grant_id) OR
+             EXISTS (SELECT 1 FROM recipe_sources WHERE id=a.grant_id))))"""
     if db.execute(stale, (now, now)).fetchone() is None:
         return
     db.execute("BEGIN IMMEDIATE")
     for row in db.execute(stale, (now, now)).fetchall():
         _retire(db, row["receipt"])
     db.execute("DELETE FROM artifact_opt_in WHERE NOT EXISTS "
-               "(SELECT 1 FROM grants WHERE id=grant_id)")
+               "(SELECT 1 FROM grants WHERE id=grant_id) AND NOT EXISTS "
+               "(SELECT 1 FROM recipe_sources WHERE id=grant_id)")
     db.commit()
 
 

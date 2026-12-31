@@ -37,6 +37,18 @@ _ERRORS = {
 }
 
 
+def _revision(row):
+    source = row["source"]
+    return " · ".join(x for x in ("GitHub", source["repo"], source["branch"], source["commit"]) if x)
+
+
+def _detail(row):
+    lines = [tr(_NAMES[row["recipe"]]), row["root"]]
+    if "source" in row:
+        lines.extend((_revision(row), "SHA-256  " + row["digest"]))
+    return "\n".join(lines)
+
+
 def _label(muted=False):
     label = QLabel()
     label.setProperty("muted", muted)
@@ -183,6 +195,8 @@ class Page(QWidget):
         layout.addWidget(self.list, 1)
         self.path = _line("本机项目目录")
         layout.addWidget(self.path)
+        self.revision = _line("GitHub 审核版本")
+        layout.addWidget(self.revision)
         self.usage = _label(True)
         layout.addWidget(self.usage)
         bottom = QHBoxLayout()
@@ -297,9 +311,12 @@ class Page(QWidget):
             self.list.clear()
             for entry in self._state.get("items", []):
                 when = QDateTime.fromSecsSinceEpoch(entry["approved"]).toString("yyyy-MM-dd HH:mm")
-                row = QTreeWidgetItem([Path(entry["root"]).name, tr(_NAMES[entry["recipe"]]), when])
+                label = Path(entry["root"]).name
+                if "source" in entry:
+                    label = "GitHub · " + label + " · " + entry["source"]["commit"][:12]
+                row = QTreeWidgetItem([label, tr(_NAMES[entry["recipe"]]), when])
                 row.setData(0, Qt.UserRole, entry)
-                row.setToolTip(0, "<qt>" + escape(entry["root"]) + "</qt>")
+                row.setToolTip(0, "<qt>" + escape(_detail(entry)).replace("\n", "<br>") + "</qt>")
                 row.setToolTip(1, tr(_NAMES[entry["recipe"]]))
                 self.list.addTopLevelItem(row)
                 if previous and previous["id"] == entry["id"]:
@@ -317,7 +334,7 @@ class Page(QWidget):
 
     def _renew(self):
         row = self._selected()
-        if row:
+        if row and "source" not in row:
             self._inspect(row["root"], row["recipe"])
 
     def _inspect(self, root, recipe):
@@ -342,7 +359,7 @@ class Page(QWidget):
             return
         confirmed = confirm_action(self, tr("清理本机成果"),
                                    tr("将删除此授权在本机保留的全部成果。运行回执和后续保留设置不变。已下载的副本不受影响。"),
-                                   tr("清理成果"), detail=tr(_NAMES[row["recipe"]]) + "\n" + row["root"])
+                                   tr("清理成果"), detail=_detail(row))
         if (confirmed and isValid(self) and not self._closed and scope == self._current()
                 and row == self._selected()):
             self._submit(lambda service: service.clear_local(row["id"]),
@@ -352,10 +369,12 @@ class Page(QWidget):
         scope, row = self._scope, self._selected()
         if not row:
             return
-        confirmed = confirm_action(self, tr("撤销本机执行权限"),
-                                   tr("此操作会停止正在运行的任务并清除本机保留的成果。已下载的副本不受影响。后续运行需要重新批准。"),
-                                   tr("撤销权限"), detail=tr(_NAMES[row["recipe"]]) + "\n" + row["root"])
-        if confirmed and isValid(self) and not self._closed and scope == self._current():
+        notice = (tr("撤销后会停止执行并删除此版本在本机保留的源码和成果。项目目录和已下载的副本不受影响。")
+                  if "source" in row else
+                  tr("此操作会停止正在运行的任务并清除本机保留的成果。已下载的副本不受影响。后续运行需要重新批准。"))
+        confirmed = confirm_action(self, tr("撤销本机执行权限"), notice, tr("撤销权限"), detail=_detail(row))
+        if (confirmed and isValid(self) and not self._closed and scope == self._current()
+                and row == self._selected()):
             self._submit(lambda service: service.revoke_local(row["id"]),
                          lambda _: self._refresh("已撤销本机执行权限。"), "正在撤销权限…")
 
@@ -367,7 +386,14 @@ class Page(QWidget):
         self.recipe.setEnabled(bool(enabled and available))
         self.add.setEnabled(bool(enabled and available))
         self.reload.setEnabled(ready)
-        self.renew.setEnabled(bool(enabled and row and row["recipe"] in available))
+        source = bool(row and "source" in row)
+        self.renew.setVisible(not source)
+        self.renew.setEnabled(bool(enabled and row and not source and row["recipe"] in available))
+        value = _revision(row) if source else ""
+        self.revision.setText(value)
+        self.revision.setCursorPosition(0)
+        self.revision.setToolTip(value)
+        self.revision.setVisible(source)
         usage = row.get("retention", {}) if row else {}
         self.clear.setEnabled(bool(ready and usage.get("groups")))
         self.revoke.setEnabled(bool(ready and row))
@@ -381,6 +407,8 @@ class Page(QWidget):
                         usage["groups"], f'{usage["bytes"]:,}', when)
         elif usage.get("enabled"):
             detail = tr("已开启成果保留，暂无可读取的成果。")
+        elif source:
+            detail = tr("已保留审核过的源码，不保留构建成果。")
         else:
             detail = tr("仅记录检查结果和数量。重新审核时可开启成果保留。") if row else ""
         self.usage.setText(detail)
@@ -398,6 +426,8 @@ class Page(QWidget):
             text = tr(_ERRORS["unsupported"])
         elif row and row["recipe"] not in available:
             text = tr("这项操作需要的系统工具当前不可用。")
+        elif source:
+            text = tr("本机保留已审核的源码。仅在工作流中核对并批准其他版本。")
         elif not row:
             text = tr("本机尚未批准任何项目。请选择操作，再选择项目目录。")
         else:
@@ -420,6 +450,7 @@ class Page(QWidget):
         self.clear.setText(tr("清理成果"))
         self.revoke.setText(tr("撤销权限"))
         self.path.setAccessibleName(tr("本机项目目录"))
+        self.revision.setAccessibleName(tr("GitHub 审核版本"))
         self.path.setPlaceholderText(tr("选择项目后显示完整目录"))
         self._populate()
 

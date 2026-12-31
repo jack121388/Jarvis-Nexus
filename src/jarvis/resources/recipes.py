@@ -13,9 +13,10 @@ import threading
 import time
 
 from . import _recipe_artifacts as artifacts, _recipe_artifacts_store as vault
-from . import _recipe_runner, protocol
+from . import _recipe_runner, _reviewed_sources as reviewed, _workflow_source as wire, protocol
 from ._recipe_artifacts_capture import Capture
-from ._recipe_sources import RECIPES, capture, project, system_tools, tools_for
+from ._recipe_sources import RECIPES, Snapshot, capture, project, project_identity, system_tools, tools_for
+from ._reviewed_sources import SourceProposal
 from .files_paths import directory, regular, require
 from .protocol import ResourceError
 
@@ -41,6 +42,11 @@ _TERMINAL = {"completed": ("verified",), "failed": ("recipe_failed",),
 
 def _sha(*items):
     return sha256("\0".join(items).encode()).hexdigest()
+
+
+def _source_stamp(identity, frame_sha, tools):
+    return _sha("jarvis.github.v1", identity, frame_sha, _recipe_runner._WORKER,
+                *(part for tool in tools for part in tool))
 
 
 def _result(status, code="", count=0):
@@ -138,6 +144,7 @@ class Service:
                                "UNIQUE(owner,server,root,recipe))")
                     db.execute("CREATE TABLE IF NOT EXISTS receipts ("
                                "id TEXT PRIMARY KEY, scope TEXT, status TEXT, code TEXT, count INTEGER)")
+                    reviewed.initialize(db)
                     vault.initialize(db, enable=enable_storage)
                     if prune:
                         vault.prune(db)
@@ -168,9 +175,11 @@ class Service:
                 tools_for(recipe, tools)
                 available.append(recipe)
         with self._database(prune=True) as db:
-            rows = db.execute("SELECT id,root,recipe,digest,files,approved FROM grants "
-                              "WHERE owner=? AND server=? ORDER BY approved DESC,id LIMIT 64",
-                              session[:2]).fetchall()
+            rows = [dict(r) for r in db.execute(
+                "SELECT id,root,recipe,digest,files,approved FROM grants "
+                "WHERE owner=? AND server=? ORDER BY approved DESC,id LIMIT 65", session[:2])]
+            rows.extend(reviewed.local_entries(db, session))
+            rows.sort(key=lambda r: (-r["approved"], r["id"]))
             usage = {r["id"]: vault.summary(db, r["id"]) for r in rows} if retention else {}
             self._live(session, enabled=False)
         items = []
@@ -210,6 +219,89 @@ class Service:
                             snapshot.omitted, tools, previous)
         return proposal, snapshot
 
+    def _inspect_source(self, review):
+        # Like a local folder approval, only a deliberate action in this host
+        # can create trust. A server request can supply an identity, never code.
+        require(not any(map(protocol.registration, protocol.ROLES)), "denied")
+        session = self._session()
+        require(self._scans.acquire(blocking=False), "busy")
+        try:
+            frame = wire.encode_review(review)
+            require(review.role == self.role and (review.owner, review.server) == session[:2], "changed")
+            path = project(self.root, review.root)
+            require(str(path) == review.root, "changed")
+            identity = project_identity(path)
+            tools = tools_for(review.recipe, system_tools())
+            stamp = _source_stamp(identity, sha256(frame).hexdigest(), tools)
+            with self._database() as db:
+                previous = reviewed.previous(db, session, review)
+                prior, baseline = reviewed.baseline(db, session, self.role, review)
+            self._live(session)
+            return SourceProposal(session, review, tools, stamp, previous, baseline, prior), frame, identity
+        finally:
+            self._scans.release()
+
+    def inspect_source(self, review):
+        """Return the local tool and revision comparison. No files or grants are changed."""
+        return self._inspect_source(review)[0]
+
+    def approve_source(self, proposal, *, retain=False):
+        require(type(proposal) is SourceProposal and type(retain) is bool)
+        session, review = proposal.session, proposal.review
+        self._live(session)
+        current, frame, identity = self._inspect_source(review)
+        require(current == proposal, "changed")
+        with self._database(write=True, enable_storage=True, prune=True) as db:
+            self._live(session)
+            prior = reviewed.previous(db, session, review)
+            require(prior == proposal.previous and reviewed.latest(db, review) == proposal.baseline_id, "changed")
+            if prior:
+                vault.clear(db, prior, revoke=True)
+                db.execute("DELETE FROM recipe_sources WHERE id=?", (prior,))
+            require(reviewed.count(db, session) < 64, "limit")
+            grant = secrets.token_hex(16)
+            reviewed.insert(db, grant, proposal, frame)
+            if retain:
+                db.execute("INSERT INTO artifact_opt_in VALUES(?)", (grant,))
+            require(project_identity(Path(review.root)) == identity, "changed")
+            self._live(session)
+        return grant
+
+    def _selected_grant(self, db, session, root, recipe, pin, *, receipt=None):
+        if pin:
+            row = reviewed.grant(db, session, root, recipe, pin)
+            if row and (not receipt or db.execute(
+                    "SELECT 1 FROM artifact_sets WHERE receipt=? AND grant_id=?",
+                    (receipt, row["id"])).fetchone()):
+                return row
+        # Preserves locally captured, digest-matched workflows and their
+        # existing receipts even if a source approval was added later.
+        return self._grant(db, session, root, recipe)
+
+    def _prepare(self, session, path, recipe, grant, pin, deadline):
+        if "frame_sha" not in grant.keys():
+            return self._capture(session, path, recipe, grant["id"], deadline)
+        require(pin and self._scans.acquire(blocking=False), "busy")
+        try:
+            self._live(session)
+            identity = project_identity(path)
+            with self._database() as db:
+                review, frame_sha = reviewed.load(db, session, self.role, str(path), recipe,
+                                                  pin["origin"], grant["id"])
+            require(review.commit == pin["commit"] and review.digest == pin["digest"]
+                    and frame_sha == grant["frame_sha"], "changed")
+            tools = tools_for(recipe, system_tools())
+            stamp = _source_stamp(identity, frame_sha, tools)
+            snapshot = Snapshot(identity, review.digest, review.files, review.size, 0)
+            proposal = Proposal(session, str(path), recipe, snapshot.digest, stamp,
+                                tuple(name for name, _ in snapshot.files), snapshot.size,
+                                0, tools, grant["id"])
+            self._live(session)
+            require(time.monotonic() < deadline, "timeout")
+            return proposal, snapshot
+        finally:
+            self._scans.release()
+
     def inspect_local(self, root, recipe):
         """Compute the exact pending scope. Do not grant on a folder selection."""
         session = self._session()
@@ -233,8 +325,7 @@ class Service:
             if prior:
                 vault.clear(db, prior["id"], revoke=True)
                 db.execute("DELETE FROM grants WHERE id=?", (prior["id"],))
-            require(db.execute("SELECT count(*) FROM grants WHERE owner=? AND server=?",
-                               session[:2]).fetchone()[0] < 64, "limit")
+            require(reviewed.count(db, session) < 64, "limit")
             grant = secrets.token_hex(16)
             db.execute("INSERT INTO grants VALUES (?,?,?,?,?,?,?,?,?)",
                        (grant, *session[:2], proposal.root, proposal.recipe, proposal.digest,
@@ -252,8 +343,12 @@ class Service:
             self._live(session, enabled=False)
             cursor = db.execute("DELETE FROM grants WHERE id=? AND owner=? AND server=?",
                                 (grant, *session[:2]))
+            if not cursor.rowcount:
+                cursor = db.execute("DELETE FROM recipe_sources WHERE id=? AND owner=? AND server=?",
+                                    (grant, *session[:2]))
             require(cursor.rowcount == 1, "changed")
             vault.clear(db, grant, revoke=True)
+            self._live(session, enabled=False)
 
     def clear_local(self, grant):
         """Purge retained bytes. This cannot grant access, revoke or repeat a command."""
@@ -261,8 +356,9 @@ class Service:
         require(type(grant) is str and _TOKEN.fullmatch(grant))
         with self._database(write=True) as db:
             self._live(session, enabled=False)
-            require(db.execute("SELECT 1 FROM grants WHERE id=? AND owner=? AND server=?",
-                               (grant, *session[:2])).fetchone(), "changed")
+            require(db.execute("SELECT 1 FROM grants WHERE id=? AND owner=? AND server=? UNION ALL "
+                               "SELECT 1 FROM recipe_sources WHERE id=? AND owner=? AND server=?",
+                               (grant, *session[:2]) * 2).fetchone(), "changed")
             count = vault.clear(db, grant)
             self._live(session, enabled=False)
         return count
@@ -302,7 +398,7 @@ class Service:
         if action == "capabilities":
             state = self.local_state()
             available = state["available"]
-            approved = {row["recipe"] for row in state["items"]}
+            approved = {row["recipe"] for row in state["items"] if "source" not in row}
             return {"available": available, "approved": [r for r in available if r in approved]}
         recipe = params["recipe"]
         require(type(recipe) is str and recipe in RECIPES)
@@ -311,14 +407,14 @@ class Service:
         pin = params.get("snapshot")
         if action == "check":
             with self._database() as db:
-                row = self._grant(db, session, root, recipe)
+                row = self._selected_grant(db, session, root, recipe, pin)
             if not row:
                 return {"approved": False}
             try:
-                proposal, _ = self._capture(session, path, recipe, row["id"],
+                proposal, _ = self._prepare(session, path, recipe, row, pin,
                                             time.monotonic() + _INSPECT_SECONDS)
                 with self._database() as db:
-                    current = self._grant(db, session, root, recipe)
+                    current = self._selected_grant(db, session, root, recipe, pin)
                 approved = row == current and proposal.stamp == row["stamp"]
                 if pin and row == current and proposal.digest != pin["digest"]:
                     return {"approved": False, "reason": "github_source_mismatch"}
@@ -347,9 +443,10 @@ class Service:
                 vault.match(db, key, ticket)
             if action in _READ:
                 require(previous and previous["status"] == "completed", "not_found")
-                grant = self._grant(db, session, root, recipe)
+                grant = self._selected_grant(db, session, root, recipe, pin, receipt=key)
                 result = vault.fetch(db, key, params, *session[:2], grant, previous["count"])
-                require(grant == self._grant(db, session, root, recipe), "denied")
+                require(grant == self._selected_grant(db, session, root, recipe, pin, receipt=key),
+                        "denied")
                 self._live(session)
                 return result
         if previous or action == "status":
@@ -414,9 +511,9 @@ class Service:
                 if ticket:
                     vault.match(db, key, ticket)
                 return prior
-            grant = self._grant(db, session, str(path), recipe)
+            grant = self._selected_grant(db, session, str(path), recipe, pin)
         require(grant, "denied")
-        proposal, snapshot = self._capture(session, path, recipe, grant["id"], start + _INSPECT_SECONDS)
+        proposal, snapshot = self._prepare(session, path, recipe, grant, pin, start + _INSPECT_SECONDS)
         require(proposal.stamp == grant["stamp"], "changed")
         # Check again on the immutable, locally captured bytes handed to the
         # runner. Approval can have changed since the earlier check RPC.
@@ -429,7 +526,7 @@ class Service:
                 if ticket:
                     vault.match(db, key, ticket)
                 return prior
-            require(grant == self._grant(db, session, str(path), recipe), "changed")
+            require(grant == self._selected_grant(db, session, str(path), recipe, pin), "changed")
             self._reserve(db, key, scope)
             if ticket:
                 vault.reserve(db, key, ticket, grant)
@@ -446,8 +543,10 @@ class Service:
                 return
             if launch:
                 require(tools_for(recipe, system_tools()) == proposal.tools, "changed")
+                if "frame_sha" in grant.keys():
+                    require(project_identity(path) == snapshot.identity, "changed")
             with self._database() as current:
-                require(grant == self._grant(current, session, str(path), recipe), "denied")
+                require(grant == self._selected_grant(current, session, str(path), recipe, pin), "denied")
             self._live(session)
             next_grant = time.monotonic() + .05
 
@@ -476,7 +575,7 @@ class Service:
 
         # A cancellation must not erase evidence of a possible side effect.
         with self._database(write=True, prune=collected is not None) as db:
-            if grant != self._grant(db, session, str(path), recipe):
+            if grant != self._selected_grant(db, session, str(path), recipe, pin):
                 result = _result("uncertain", "revoked")
             if result["status"] == "completed" and collected is not None:
                 vault.publish(db, key, collected, manifest, committing)

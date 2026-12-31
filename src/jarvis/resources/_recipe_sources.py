@@ -191,6 +191,30 @@ def source_digest(hashes):
     return digest.hexdigest()
 
 
+def _local_folder(folder):
+    _ordinary(folder.info)
+    if hasattr(os, "ST_LOCAL"):
+        require(os.fstatvfs(folder.fd).f_flag & os.ST_LOCAL, "denied")
+    elif sys.platform == "darwin":
+        # Darwin statfs64 exposes MNT_LOCAL even when statvfs lacks ST_LOCAL.
+        import ctypes
+        import struct
+        libc = ctypes.CDLL(None)
+        fstatfs = getattr(libc, "fstatfs$INODE64", libc.fstatfs)
+        data = ctypes.create_string_buffer(4096)
+        require(fstatfs(folder.fd, data) == 0 and struct.unpack_from("=I", data, 64)[0] & 0x1000,
+                "denied")
+
+
+def project_identity(path):
+    """Bind an isolated revision to its project without inspecting the working tree."""
+    _local(path)
+    with directory(path) as folder:
+        _local_folder(folder)
+        folder.check()
+        return folder.id
+
+
 def capture(path, recipe, check):
     """Consume only the content later staged. Never execute from the live tree."""
     check()
@@ -204,18 +228,7 @@ def capture(path, recipe, check):
         require(depth <= 24, "limit")
         check()
         with directory(current) as folder:
-            _ordinary(folder.info)
-            if hasattr(os, "ST_LOCAL"):
-                require(os.fstatvfs(folder.fd).f_flag & os.ST_LOCAL, "denied")
-            elif sys.platform == "darwin":
-                # Darwin statfs64 exposes MNT_LOCAL even when statvfs lacks ST_LOCAL.
-                import ctypes
-                import struct
-                libc = ctypes.CDLL(None)
-                fstatfs = getattr(libc, "fstatfs$INODE64", libc.fstatfs)
-                data = ctypes.create_string_buffer(4096)
-                require(fstatfs(folder.fd, data) == 0 and struct.unpack_from("=I", data, 64)[0] & 0x1000,
-                        "denied")
+            _local_folder(folder)
             if device is not None:
                 require(folder.info.st_dev == device, "denied")
             stamp = version(folder.info)
