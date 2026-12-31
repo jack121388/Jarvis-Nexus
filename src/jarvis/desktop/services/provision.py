@@ -21,7 +21,7 @@ from ..i18n import labels, tr
 from . import credentials
 
 
-_ARCHIVE_SHA256 = "95cae90602d4a567469632e012b7ed238b71f104823196ebc54bd2c01baf8233"
+_ARCHIVE_SHA256 = "ea4732b50e898391ac27134eee405a69764088899942d538681da18c76658e8d"
 _BOOTSTRAP_SHA256 = "11d450c1e1cca13a4adf21fe42eb7889576effb224f7fe83c1266c520b40e20f"
 _STAGES = labels({
     "system": "正在检查 Ubuntu 和部署权限…",
