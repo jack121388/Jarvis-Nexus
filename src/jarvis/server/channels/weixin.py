@@ -1,11 +1,12 @@
-"""Weixin owner-only text conversations over the iLink long poll."""
+"""Weixin owner-only conversations over the iLink long poll."""
 
 import random
 import sqlite3
 import time
 
-from . import ilink
+from . import ReplySender, ilink, weixin_media
 from .gateway import Gateway, identity
+from ...resources.protocol import ResourceError
 
 
 def _valid(token, expires):
@@ -14,7 +15,7 @@ def _valid(token, expires):
 
 
 def _row(message, config, peer, now):
-    """Only the scanning user's own finished text may reach the task queue."""
+    """Only one completed item from the scanning user may enter the queue."""
     if (not isinstance(message, dict) or message.get("from_user_id") != config["ilink_user_id"]
             or message.get("to_user_id", "") not in ("", config["ilink_bot_id"])
             or message.get("group_id", "") != "" or message.get("delete_time_ms")
@@ -33,12 +34,14 @@ def _row(message, config, peer, now):
     if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
         return None
     item = items[0]
-    if (type(item.get("type")) is not int or item["type"] != 1 or item.get("is_completed", True) is not True
-            or not isinstance(item.get("text_item"), dict)
-            or any(key.endswith("_item") and key != "text_item" for key in item)):
+    if (type(item.get("type")) is not int or item["type"] not in (1, 2, 4)
+            or item.get("is_completed", True) is not True):
+        return None
+    tag = {1: "text_item", 2: "image_item", 4: "file_item"}[item["type"]]
+    if not isinstance(item.get(tag), dict) or any(k.endswith("_item") and k != tag for k in item):
         return None
     # Quoted text (ref_msg) and voice transcripts never become instructions.
-    text = item["text_item"].get("text")
+    text = item["text_item"].get("text") if tag == "text_item" else "/附件"
     if not isinstance(text, str) or not 0 < len(text) <= 16384 or not text.strip() or "\0" in text:
         return None
     try:
@@ -51,11 +54,18 @@ def _row(message, config, peer, now):
     if type(mid) not in (int, str) or not str(mid).strip() or len(str(mid)) > 512:
         return None
     token = message.get("context_token")
-    # This is our local retention limit for a reply credential, not an API TTL.
+    # Keep the owner's reply window anchored to the original message time.
     expires = created + 86_400_000
     if not _valid(token, expires):
         return None
-    return identity(peer, str(mid)), text, token, expires
+    row = identity(peer, str(mid)), text, token, expires
+    if tag == "text_item":
+        return row
+    try:
+        source = weixin_media.incoming(item)
+    except ResourceError as exc:
+        source = {"error": exc.code}
+    return (*row, source)
 
 
 def _commit(gateway, page, config, stop):
@@ -93,8 +103,21 @@ def run(store, config, root, on_state, stop):
                 expired()
             return False
 
+    def notice(token, expires, text):
+        sender = ReplySender(stop, lambda: _valid(token, expires))
+        try:
+            response = ilink.send_item(config, token, {"type": 1, "text_item": {"text": text}}, sender)
+            if response is None:
+                return "failed"
+            return "accepted" if ilink.accepted(response) else "uncertain"
+        except ilink.Error as error:
+            if error.kind == "auth_error":
+                expired()
+            return "failed" if error.kind in ("api_error", "auth_error") else "uncertain"
+
     with Gateway(root, store, on_state, stop, channel="weixin", generation=generation,
-                 peer=peer, reply=reply, valid=_valid) as gateway:
+                 peer=peer, reply=reply, valid=_valid, send_notice=notice,
+                 media=weixin_media.Media(config, stop, expired)) as gateway:
         delay, timeout = 1, 35000
         while not stop.is_set():
             started = time.monotonic()

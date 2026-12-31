@@ -9,12 +9,14 @@ import threading
 import time
 from functools import cached_property
 
+from . import mobile, notices
 from .session import ConversationChanged, Session, SessionBusy, set_peer
+from ...resources.protocol import ResourceError
 
 
 _HELP = ("直接发文字开始工作，后续消息会在同一对话里依次处理。\n"
          "/状态 查看进度\n/停止 停止当前任务并取消排队\n/结果 取回最近一次答复\n"
-         "/新对话 开启新对话\n/帮助 查看这些命令")
+         "/新对话 开启新对话\n/文件 查看手机文件收发与 AI 附件用法\n/帮助 查看这些命令")
 _COMMANDS = {"/帮助", "/状态", "/停止", "/结果", "/新对话"}
 _QUESTION_BLOCKED = 2  # Internal reply only. Never store the attempted answer.
 
@@ -41,13 +43,17 @@ def _database(path):
 class Gateway:
     """Submit authenticated messages, then return each exact turn to its sender."""
 
-    def __init__(self, root, store, on_state, stop, *, channel, generation, peer, reply, valid):
+    def __init__(self, root, store, on_state, stop, *, channel, generation, peer, reply, valid,
+                 send_notice=None, media=None):
         if channel not in ("dingtalk", "weixin") or (channel == "weixin" and not peer):
             raise ValueError
         self.path = root / (channel + ".db")
         self.store, self.report, self.stop = store, on_state, stop
         self.channel, self.generation, self.peer = channel, generation, peer
         self.reply, self.valid = reply, valid
+        self.media = media
+        self.inbox = mobile.Inbox(self)
+        self.notices = notices.Delivery(self, send_notice or self._send_notice)
         self.lock = threading.Lock()
         self.wake = threading.Event()
         self._stop_waiting = threading.Event()
@@ -62,6 +68,7 @@ class Gateway:
         self.db = _database(self.path)
         try:
             self._prepare(self.db)
+            self.notices.thread.start()
             self.announcer.start()
             self.worker.start()
             return self
@@ -73,10 +80,16 @@ class Gateway:
         self.closed.set()
         self.wake.set()
         self.receipts.set()
-        for thread in (self.worker, self.announcer):
+        self.notices.wake.set()
+        for thread in (self.worker, self.announcer, self.notices.thread):
             if thread.ident is not None:
                 thread.join()
         self.db.close()
+        self.notices.context = None
+        self.inbox.cache.clear()
+
+    def _send_notice(self, hook, expires, text):
+        return "accepted" if self.reply(hook, expires, text) else "uncertain"
 
     def _prepare(self, db):
         db.row_factory = sqlite3.Row
@@ -90,6 +103,8 @@ class Gateway:
                 stop_requested INTEGER NOT NULL DEFAULT 0, receipt_pending INTEGER NOT NULL DEFAULT 0,
                 target_chat TEXT);
         """)
+        notices.prepare(db)
+        mobile.prepare(db)
         columns = {row["name"] for row in db.execute("PRAGMA table_info(pending)")}
         if "question_ids" not in columns:
             db.execute("ALTER TABLE pending ADD COLUMN question_ids TEXT")
@@ -100,6 +115,10 @@ class Gateway:
             db.execute("ALTER TABLE pending ADD COLUMN receipt_pending INTEGER NOT NULL DEFAULT 0")
         if "target_chat" not in columns:
             db.execute("ALTER TABLE pending ADD COLUMN target_chat TEXT")
+        if "file_task" not in columns:
+            db.execute("ALTER TABLE pending ADD COLUMN file_task TEXT")
+        if "file_claim" not in columns:
+            db.execute("ALTER TABLE pending ADD COLUMN file_claim INTEGER NOT NULL DEFAULT 0")
         polling = self.channel == "weixin"
         if polling:
             db.execute("CREATE TABLE IF NOT EXISTS progress(id INTEGER PRIMARY KEY, cursor TEXT NOT NULL)")
@@ -112,6 +131,8 @@ class Gateway:
                 db.execute("DELETE FROM pending")
                 db.execute("DELETE FROM binding")
                 db.execute("DELETE FROM seen")
+                db.execute("DELETE FROM notices")
+                db.execute("DELETE FROM mobile_inbox")
                 if polling:
                     db.execute("DELETE FROM progress")
                     db.execute("INSERT INTO binding VALUES(?,?)", (self.generation, self.peer))
@@ -130,6 +151,11 @@ class Gateway:
             """)
         set_peer(self.store, self.channel, self.peer, stop=self.stop)
         if self.peer:
+            # A queued delivery can survive restart. Reuse only a still-valid
+            # owner hook from this exact generation, never a previous binding.
+            recent = db.execute("SELECT hook,expires FROM pending ORDER BY expires DESC LIMIT 1").fetchone()
+            if recent and self.valid(*recent):
+                self.notices.remember(*recent)
             self.report("paired")
 
     @cached_property
@@ -140,7 +166,7 @@ class Gateway:
     def ending(self):
         return self.stop.is_set() or self.closed.is_set()
 
-    def _enqueue(self, rid, text, hook, expires, now, count):
+    def _enqueue(self, rid, text, hook, expires, now, count, source=None, recipient=None):
         if not self.db.execute("INSERT OR IGNORE INTO seen VALUES(?,?)", (rid, now)).rowcount:
             return False
         stripped = text.strip()
@@ -155,7 +181,13 @@ class Gateway:
             if self.db.execute("SELECT 1 FROM pending WHERE command=1 AND body IS NULL").fetchone():
                 return False
             command, text = True, None
-        target = None
+        target = task = None
+        if not command and (source is not None or mobile.command(stripped)):
+            task = self.inbox.plan(rid, stripped, source, recipient, now, expires)
+            if task["action"] != "analysis":
+                command = mobile.COMMAND
+        if stripped == "/新对话":
+            task = dict(action="reset", cutoff=mobile.cutoff(self.db))
         if not command:
             if self.db.execute("SELECT 1 FROM pending WHERE body='/新对话'").fetchone():
                 target = ""
@@ -164,15 +196,17 @@ class Gateway:
                 after_stop = self.db.execute("SELECT 1 FROM pending WHERE body='/停止'").fetchone() is not None
                 target, waiting = self.session.destination(self.peer, after_stop=after_stop)
                 if waiting:
-                    command, text = _QUESTION_BLOCKED, None
-        self.db.execute("INSERT INTO pending(rid,body,command,hook,expires,receipt_pending,target_chat) "
-                        "VALUES(?,?,?,?,?,?,?)",
-                        (rid, text.strip() if command and text else text, command, hook, expires, not command, target))
+                    command, text, task = _QUESTION_BLOCKED, None, None
+        receipt = not command or (command == mobile.COMMAND and task["action"] not in ("error", "list", "clear"))
+        self.db.execute("INSERT INTO pending(rid,body,command,hook,expires,receipt_pending,target_chat,file_task) "
+                        "VALUES(?,?,?,?,?,?,?,?)",
+                        (rid, text.strip() if command and text else text, command, hook, expires, receipt, target,
+                         json.dumps(task) if task else None))
         if stripped == "/停止":
             self._stop_waiting.set()
         return True
 
-    def accept(self, peer, rid, text, hook, expires, *, bind=False):
+    def accept(self, peer, rid, text, hook, expires, *, bind=False, source=None, recipient=None):
         """Atomically queue a push or ignore a duplicate. False withholds the ACK on shutdown."""
         if self.ending():
             return False
@@ -184,12 +218,14 @@ class Gateway:
                 return True
             count = db.execute("SELECT count(*) FROM pending").fetchone()[0]
             db.execute("DELETE FROM seen WHERE received<?", (now - 86400,))
-            if not self._enqueue(rid, "" if bind else text, hook, expires, now, count):
+            if not self._enqueue(rid, "" if bind else text, hook, expires, now, count, source, recipient):
                 return True
             if bind:
                 db.execute("INSERT INTO binding VALUES(?,?)", (self.generation, peer))
-                db.commit()
+            db.commit()
+            if bind:
                 self.peer = peer
+            self.notices.remember(hook, expires)
         if bind:
             set_peer(self.store, self.channel, peer, stop=self.stop)
         elif text.strip() == "/停止":
@@ -208,17 +244,22 @@ class Gateway:
         now = int(time.time())
         accepted = 0
         interrupt = False
+        latest = None
         with self.lock, self.db as db:
             if rows:
                 count = db.execute("SELECT count(*) FROM pending").fetchone()[0]
                 db.execute("DELETE FROM seen WHERE received<?", (now - 86400,))
                 for row in rows:
-                    if self._enqueue(*row, now, count + accepted):
+                    if self._enqueue(*row[:4], now, count + accepted, *row[4:]):
                         accepted += 1
                         interrupt = interrupt or row[1].strip() == "/停止"
+                        if latest is None or row[3] >= latest[1]:
+                            latest = row[2:4]
             db.execute("INSERT OR REPLACE INTO progress(id,cursor) VALUES(1,?)", (cursor,))
             db.commit()
             self.cursor = cursor
+            if latest:
+                self.notices.remember(*latest)
         if accepted:
             if interrupt:
                 self._interrupt()
@@ -299,6 +340,8 @@ class Gateway:
                     )))
                 ORDER BY CASE WHEN body='/停止' THEN 0 ELSE 1 END,rowid LIMIT 1
             """, (controls_only,)).fetchone()
+            if row and row["file_task"] and (row["receipt_pending"] or self.announcing == row["rid"]):
+                return None
             if row and not row["command"]:
                 # The query proves there is no queued stop. A later stop
                 # can revoke this selection while submit waits for Store.lock.
@@ -322,14 +365,19 @@ class Gateway:
             return _HELP
         if command == "/新对话":
             result = self.session.reset(self.peer)
+            if row["file_task"]:
+                self.inbox.purge(json.loads(row["file_task"])["cutoff"])
             with self.lock, self.db as db:
                 # Older turns still receive a reply through their own hook.
                 db.execute("UPDATE pending SET detached=1 WHERE chat IS NOT NULL")
             return result
         if command == "/停止":
             with self.lock, self.db as db:
-                cancelled = db.execute("DELETE FROM pending WHERE rowid<? AND chat IS NULL AND command=0",
-                                       (row["rowid"],)).rowcount
+                db.execute("""DELETE FROM mobile_inbox WHERE rid IN
+                              (SELECT rid FROM pending WHERE rowid<? AND command=? AND chat IS NULL)""",
+                           (row["rowid"], mobile.COMMAND))
+                cancelled = db.execute("DELETE FROM pending WHERE rowid<? AND chat IS NULL AND command IN (0,?)",
+                                       (row["rowid"], mobile.COMMAND)).rowcount
                 # The running turn still blocks new prompts until it finishes.
                 # Persist this boundary so its later 'stopped' result, even
                 # after a restart, cannot cancel messages sent after /停止.
@@ -395,6 +443,9 @@ class Gateway:
                         self._notify_question(row)
                     return
                 failed = not self.session.completed(row["chat"], row["turn"])
+            elif row["command"] == mobile.COMMAND:
+                if fresh:
+                    reply = self.inbox.execute(row)
             elif row["command"]:
                 if fresh and row["body"] == "/新对话" and self._waiting_before(row):
                     # Cancel messages intended for the rejected new chat, while
@@ -410,14 +461,21 @@ class Gateway:
             else:
                 # After a crash, an expired hook can still have a committed
                 # turn. Recover its receipt but never start an expired prompt.
-                accepted = self.session.submit(
-                    self.peer, rid, row["body"], recover_only=not fresh, expected_chat=row["target_chat"],
-                    can_start=lambda: (not self.ending() and not self._stop_waiting.is_set()
-                                       and self.valid(row["hook"], row["expires"])))
+                task = json.loads(row["file_task"]) if row["file_task"] else None
+                prompt = task["prompt"] if task else row["body"]
+                # Recover a committed attachment turn even after its temporary
+                # media descriptor expired. Never download a file for a replay.
+                accepted = self.session.submit(self.peer, rid, prompt, recover_only=True) if task else None
+                if not accepted:
+                    options = {"files": self.inbox.inputs(row, task)} if fresh and task else {}
+                    accepted = self.session.submit(
+                        self.peer, rid, prompt, recover_only=not fresh, expected_chat=row["target_chat"],
+                        can_start=lambda: (not self.ending() and not self._stop_waiting.is_set()
+                                           and self.valid(row["hook"], row["expires"])), **options)
                 if accepted:
                     chat, turn = accepted
                     with self.lock, self.db as db:
-                        db.execute("UPDATE pending SET chat=?,turn=?,body=NULL,notified=0 WHERE rid=?",
+                        db.execute("UPDATE pending SET chat=?,turn=?,body=NULL,file_task=NULL,notified=0 WHERE rid=?",
                                    (chat, turn, rid))
                         # Messages received together before the first turn
                         # was created belong to it, up to the next reset.
@@ -437,6 +495,14 @@ class Gateway:
         except ConversationChanged as error:
             failed = True
             reply = str(error)
+        except ResourceError as error:
+            failed = True
+            reply = mobile.error(error.code)
+        except (OSError, KeyError, TypeError):
+            if not row["file_task"]:
+                raise
+            failed = True
+            reply = mobile.error("io")
         except ValueError:
             failed = True
             reply = "暂时无法处理这条消息，请在 Jarvis 桌面端查看当前对话。"
@@ -478,6 +544,7 @@ class Gateway:
         while not self.ending():
             self.wake.clear()
             try:
+                self.inbox.purge()
                 with self.lock:
                     active = self.db.execute("""
                         SELECT * FROM pending WHERE chat IS NOT NULL AND NOT receipt_pending

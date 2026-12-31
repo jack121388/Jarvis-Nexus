@@ -500,8 +500,8 @@ def suggest(cwd: str, query: str) -> list[str]:
         return []
 
 
-def read_artifact(cwd: str, path: str) -> bytes:
-    """Return a visible project file only. All errors share a public message."""
+def visible_artifact(cwd: str, path: str):
+    """Select one visible regular file. Readers must still pin the descriptor."""
     try:
         if not isinstance(path, str) or not _allowed(path, mention=True):
             raise _Unavailable
@@ -525,7 +525,15 @@ def read_artifact(cwd: str, path: str) -> bytes:
                 parent /= part
                 if _ignored(parent, rules):
                     raise _Unavailable
-        payload = _read(file, 24 << 20)
+        return file
+    except (OSError, ValueError, _Unavailable):
+        raise ValueError("文件不存在、无法访问或超过 24 MB") from None
+
+
+def read_artifact(cwd: str, path: str) -> bytes:
+    """Return a visible project file only. All errors share a public message."""
+    try:
+        payload = _read(visible_artifact(cwd, path), 24 << 20)
         if _KEY.search(payload):
             raise _Unavailable
         return payload

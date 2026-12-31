@@ -1,0 +1,135 @@
+"""Bounded private HTTPS transport shared by the two official media APIs."""
+
+from http.client import HTTPException, HTTPSConnection
+import json
+import re
+import socket
+import time
+from urllib.parse import urlsplit
+
+from . import ReplyRejected, ReplySender
+from ...resources.protocol import ResourceError
+from ..projects import workspace
+from ..values import filename
+
+
+MAX_MEDIA = 20 * 1024 * 1024
+MAX_AI = 16 * 1024 * 1024
+
+
+def require(value, code="invalid"):
+    if not value:
+        raise ResourceError(code)
+
+
+def field(value, maximum=8192):
+    require(isinstance(value, str) and len(value) <= maximum and re.fullmatch(r"[!-~]+", value), "provider")
+    return value
+
+
+def size(value):
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,18}", value):
+        value = int(value)
+    require(type(value) is int and value >= 0)
+    require(value <= MAX_MEDIA, "too_large")
+    return value
+
+
+def safe_name(value):
+    try:
+        name = filename(value)
+    except ValueError:
+        raise ResourceError("invalid_name") from None
+    require(name == value and name.isprintable() and not name.endswith(".")
+            and workspace._allowed(name, mention=True)
+            and not re.fullmatch(r"CON|PRN|AUX|NUL|CLOCK\$|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]",
+                                 name.split(".", 1)[0].rstrip(" "), flags=re.I), "invalid_name")
+    return name
+
+
+def image_extension(data):
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    if data[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1"):
+        return "heic"
+    return ""
+
+
+def cdn_address(url, allowed):
+    """Do not follow redirects or forward any API credentials to the CDN."""
+    try:
+        parsed = urlsplit(field(url, 16384))
+        host = parsed.hostname
+        require(parsed.scheme == "https" and host and parsed.netloc in (host, host + ":443")
+                and re.fullmatch(r"[a-z0-9.-]+", host) and not parsed.fragment
+                and parsed.path.startswith("/") and not parsed.path.startswith("//")
+                and "\\" not in url and allowed(host, parsed.path), "provider")
+        return host, parsed.path + ("?" + parsed.query if parsed.query else "")
+    except ValueError:
+        raise ResourceError("provider") from None
+
+
+def request(host, path, check, *, body=None, headers=None, limit=65536, delivery=False):
+    """HTTPS to a fixed API or an allowlisted CDN. A final send is claimed once."""
+    check()
+    conn = HTTPSConnection(host, timeout=15)
+    try:
+        try:
+            conn.request("GET" if body is None else "POST", path, body=body, headers=headers or {})
+        except (ConnectionRefusedError, socket.gaierror):
+            raise ReplyRejected from None
+        response = conn.getresponse()
+        if response.status == 429:
+            raise ReplyRejected(response.getheader("Retry-After"))
+        if response.status in (401, 403):
+            raise ResourceError("provider_denied")
+        if response.status == 413:
+            raise ResourceError("too_large")
+        if response.status != 200:
+            raise ResourceError("uncertain" if delivery and response.status >= 500 else "provider")
+        length = response.getheader("Content-Length")
+        if length is not None:
+            require(re.fullmatch("[0-9]{1,18}", length), "provider")
+            require(int(length) <= limit, "too_large" if limit > 65536 else "provider")
+        output = bytearray()
+        deadline = time.monotonic() + 90
+        while True:
+            if not delivery:
+                check()
+            if time.monotonic() > deadline:
+                raise TimeoutError
+            chunk = response.read1(min(128 * 1024, limit + 1 - len(output)))
+            if not chunk:
+                break
+            output.extend(chunk)
+            require(len(output) <= limit, "too_large" if limit > 65536 else "provider")
+        if length is not None and int(length) != len(output):
+            raise ConnectionError
+        return bytes(output), response.getheader("x-encrypted-param")
+    except (OSError, HTTPException, ValueError):
+        raise ResourceError("uncertain" if delivery else "provider") from None
+    finally:
+        conn.close()
+
+
+def exchange(stop, check, host, path, **kwargs):
+    """One short retry for a refused connection or explicit short rate limit."""
+    result = ReplySender(stop, check).post(request, host, path, check, **kwargs)
+    if result is None:
+        raise ResourceError("provider")
+    return result
+
+
+def decode(data, *, delivery=False):
+    try:
+        value = json.loads(data.decode("utf-8"))
+        require(isinstance(value, dict), "uncertain" if delivery else "provider")
+        return value
+    except (ValueError, RecursionError):
+        raise ResourceError("uncertain" if delivery else "provider") from None

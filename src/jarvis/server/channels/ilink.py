@@ -181,16 +181,26 @@ def _parts(text):
         offset += len(part.encode("utf-8"))
 
 
-def sendmessage(config, context_token, text, *, can_send=None, stop=None):
-    """Only answer the confirmed owner. Never retry an uncertain delivery."""
+def send_item(config, context_token, item, sender):
+    """One private message to the owner established by QR enrollment."""
     owner = _field(config["ilink_user_id"], 512)
     token = _field(config["bot_token"], 4096)
     context = _field(context_token, 8192)
+    message = dict(from_user_id="", to_user_id=owner, client_id=secrets.token_hex(16),
+                   message_type=2, message_state=2, context_token=context, item_list=[item])
+    return sender.post(_request, config["baseurl"], "sendmessage", {"msg": message}, token=token)
+
+
+def accepted(result):
+    """A missing server ID cannot confirm acceptance of a proactive notice or file."""
+    mid = result.get("message_id") if isinstance(result, dict) else None
+    return type(mid) in (int, str) and str(mid).isascii() and str(mid).isdigit() and str(mid).strip("0") != ""
+
+
+def sendmessage(config, context_token, text, *, can_send=None, stop=None):
+    """Only answer the confirmed owner. Never retry an uncertain delivery."""
     sender = ReplySender(stop, can_send)
     for part in _parts(text):
-        message = dict(from_user_id="", to_user_id=owner, client_id=secrets.token_hex(16),
-                       message_type=2, message_state=2, context_token=context,
-                       item_list=[{"type": 1, "text_item": {"text": part}}])
-        if sender.post(_request, config["baseurl"], "sendmessage", {"msg": message}, token=token) is None:
+        if send_item(config, context_token, {"type": 1, "text_item": {"text": part}}, sender) is None:
             return False
     return True

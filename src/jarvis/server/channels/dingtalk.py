@@ -6,13 +6,15 @@ import sqlite3
 import time
 from functools import partial
 
-from . import stream
+from . import dingtalk_media, mobile, stream
 from .gateway import Gateway, identity
+from ...resources.protocol import ResourceError
 
 
-def _private_text(data, config):
+def _private(data, config):
     if (not isinstance(data, dict) or data.get("conversationType") != "1"
-            or data.get("msgtype") != "text" or data.get("robotCode") != config["clientId"]
+            or data.get("msgtype") not in ("text", "file", "picture")
+            or data.get("robotCode") != config["clientId"]
             or data.get("senderCorpId") != data.get("chatbotCorpId")
             or (config.get("corpId") and data.get("senderCorpId") != config["corpId"])):
         return None
@@ -20,10 +22,6 @@ def _private_text(data, config):
         value = data.get(field)
         if not isinstance(value, str) or not value.strip() or len(value) > 512:
             return None
-    body = data.get("text")
-    text = body.get("content") if isinstance(body, dict) else None
-    if not isinstance(text, str) or not 0 < len(text) <= 16384 or not text.strip() or "\0" in text:
-        return None
     created = data.get("createAt")
     if type(created) is not int or not -60_000 <= int(time.time() * 1000) - created <= 300_000:
         return None
@@ -31,17 +29,41 @@ def _private_text(data, config):
     if (type(expires) is not int or expires >= 2 ** 63
             or not stream.valid_webhook(data.get("sessionWebhook"), expires)):
         return None
+    return True
+
+
+def _private_text(data, config):
+    if not _private(data, config) or data["msgtype"] != "text":
+        return None
+    body = data.get("text")
+    text = body.get("content") if isinstance(body, dict) else None
+    if not isinstance(text, str) or not 0 < len(text) <= 16384 or not text.strip() or "\0" in text:
+        return None
     return text
 
 
 def _receive(gateway, data, config):
     # Keep the pairing secret out of both the queue and conversation history.
     try:
+        if not _private(data, config):
+            return
+        recipient = [data["senderCorpId"], data["senderStaffId"], data["conversationId"]]
+        peer = identity(gateway.generation, *recipient)
+        rid = identity(peer, data["msgId"])
+        if data["msgtype"] != "text":
+            if peer != gateway.peer or data.get("text"):
+                return
+            try:
+                source = dingtalk_media.incoming(data)
+            except ResourceError as exc:
+                source = {"error": exc.code}
+            if not gateway.accept(peer, rid, "/附件", data["sessionWebhook"], data["sessionWebhookExpiredTime"],
+                                  source=source):
+                raise ConnectionError
+            return
         text = _private_text(data, config)
         if text is None:
             return
-        peer = identity(gateway.generation, data["senderCorpId"], data["senderStaffId"], data["conversationId"])
-        rid = identity(peer, data["msgId"])
         stripped = text.strip()
         words = stripped.split(None, 1)
         bind = words[0] == "绑定"
@@ -55,7 +77,9 @@ def _receive(gateway, data, config):
                 return
         elif words[0] == "/绑定" or local or desktop:
             return
-        if not gateway.accept(peer, rid, text, data["sessionWebhook"], data["sessionWebhookExpiredTime"], bind=bind):
+        extra = {"recipient": recipient} if mobile.command(text) in ("fetch", "result") else {}
+        if not gateway.accept(peer, rid, text, data["sessionWebhook"], data["sessionWebhookExpiredTime"],
+                              bind=bind, **extra):
             raise ConnectionError
     except (ValueError, TypeError):
         return
@@ -68,6 +92,7 @@ def _receive(gateway, data, config):
 def run(store, config, root, on_state, stop):
     generation = identity(config["clientId"], config.get("corpId", ""), config["pairHash"])
     with Gateway(root, store, on_state, stop, channel="dingtalk", generation=generation, peer=None,
-                 reply=partial(stream.reply, stop=stop), valid=stream.valid_webhook) as gateway:
+                 reply=partial(stream.reply, stop=stop), valid=stream.valid_webhook,
+                 media=dingtalk_media.Media(config, stop, generation)) as gateway:
         stream.run(config["clientId"], config["clientSecret"],
                    lambda data: _receive(gateway, data, config), on_state, stop)

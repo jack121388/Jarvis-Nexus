@@ -118,7 +118,7 @@ class Session:
             return current["chat"], bool(active and not stopping and active.pending_question())
 
     def submit(self, peer: str, rid: str, text: str, *, recover_only=False,
-               expected_chat=_CURRENT_CHAT, can_start=None) -> tuple[str, str] | None:
+               expected_chat=_CURRENT_CHAT, can_start=None, files=None) -> tuple[str, str] | None:
         validate_request_id(peer)
         validate_request_id(rid)
         require(isinstance(text, str) and text.strip(), "请输入消息。")
@@ -157,6 +157,14 @@ class Session:
                 req["project"] = store.unscoped
 
             def bind(db, chat, turn):
+                if files:
+                    # This callback shares the transaction that publishes the
+                    # turn. The destination may have changed while staging.
+                    live = self._current(peer)
+                    if ((live["chat"] if live else "") != req.get("chat", "")
+                            or store.channel_peers.get(self._channel) != peer
+                            or (can_start is not None and not can_start())):
+                        raise ConversationChanged("附件未提交。请核对对话和绑定后重新发送。")
                 db.execute(f"UPDATE {self._table} SET current=0 WHERE peer=? AND current=1", (peer,))
                 db.execute(f"INSERT INTO {self._table}(request_id,peer,chat,turn,current) VALUES(?,?,?,?,1)",
                            (rid, peer, chat, turn))
@@ -164,7 +172,17 @@ class Session:
             # A slow store lock may have outlived the reply credential.
             if can_start is not None and not can_start():
                 return None
+            if files:
+                req["files"] = files
+                if current:
+                    req["expectedTurn"] = store._head_id(current["chat"])
+            else:
+                store.send(req, self._channel, on_accept=bind)
+        if files:
+            # Never wait on upload slots while owning Store.lock. Other
+            # uploaders need it to commit and relinquish their slots.
             store.send(req, self._channel, on_accept=bind)
+        with store.lock:
             accepted = store.db.execute(f"SELECT chat,turn FROM {self._table} WHERE request_id=? AND peer=?",
                                         (rid, peer)).fetchone()
             require(accepted, "未能确认这条消息，请在 Jarvis 桌面端检查。")
@@ -236,6 +254,17 @@ class Session:
                 return self._missing
             state, answer = self._read(*current)
             return answer or _STATUS[state]
+
+    def output(self, peer: str):
+        """Only a completed mobile turn can nominate deliverables."""
+        with self.store.lock:
+            current = self._current(peer)
+            if not current or self.store.channel_peers.get(self._channel) != peer:
+                return None
+            state, answer = self._read(*current)
+            if state == "done":
+                project = self.store._chat(current["chat"])["project"]
+                return current["chat"], current["turn"], self.store.project_path(project), answer
 
     def stop(self, peer: str, *, expected: tuple[str, str] | None = None) -> str:
         with self.store.lock:

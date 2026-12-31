@@ -284,6 +284,9 @@ def _watch(store, directory, root, shutdown, channel):
 
 def start(store, directory, root):
     """Start alongside the HTTP listener. The server owns the database lease."""
+    from . import download_http
+
+    close_downloads = download_http.start(store, directory)
     shutdown = threading.Event()
     watchers = []
     for channel in ("dingtalk", "weixin"):
@@ -297,6 +300,7 @@ def start(store, directory, root):
 
     def close():
         shutdown.set()
+        close_downloads()
         for watcher in watchers:
             watcher.join(timeout=3)
 

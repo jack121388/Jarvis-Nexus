@@ -3,6 +3,23 @@
 import time
 
 
+def queue_notice(store, channel, key, text):
+    """Schedule a one-off notice with the current channel owner."""
+    from .notices import queue_notice as enqueue
+    return enqueue(store, channel, key, text)
+
+
+def enqueue_notice(root, channel, key, text, *, expected_peer=None):
+    """Local CLI equivalent, using the server's private channel database."""
+    from .notices import enqueue_notice as enqueue
+    return enqueue(root, channel, key, text, expected_peer=expected_peer)
+
+
+def notice_status(root, channel, key):
+    from .notices import notice_status as check
+    return check(root, channel, key)
+
+
 class ReplyRejected(Exception):
     """The provider explicitly refused this part or no connection was made."""
 

@@ -1,0 +1,174 @@
+"""Bound-owner notices. Only local operators can enqueue, never an AI answer."""
+
+import argparse
+from contextlib import closing
+import hashlib
+import json
+from pathlib import Path
+import re
+import sqlite3
+import sys
+import threading
+import time
+
+
+def prepare(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS notices(
+        id TEXT PRIMARY KEY, peer TEXT NOT NULL, created INTEGER NOT NULL,
+        body TEXT, status TEXT NOT NULL)""")
+
+
+def _expire(db, now):
+    # Keep a receipt beyond the message lifetime, without retaining its body.
+    db.execute("UPDATE notices SET body=NULL,status='expired' WHERE status='queued' AND created<=?",
+               (now - 7 * 86400,))
+    db.execute("DELETE FROM notices WHERE created<=?", (now - 90 * 86400,))
+
+
+def queue_notice(store, channel, key, text):
+    with store.lock:
+        peer = store.channel_peers.get(channel)
+    if not peer:
+        return "unbound"
+    return enqueue_notice(store.root, channel, key, text, expected_peer=peer)
+
+
+def enqueue_notice(root, channel, key, text, *, expected_peer=None):
+    """Queue one short plain-text notice. A repeated key never replays a claim."""
+    if (not isinstance(text, str) or not text.strip() or "\0" in text
+            or len(text.encode("utf-8")) > 3000):
+        raise ValueError("invalid notice")
+    return _notice(root, channel, key, text, expected_peer)
+
+
+def notice_status(root, channel, key):
+    return _notice(root, channel, key, None, None)
+
+
+def _notice(root, channel, key, text, expected_peer):
+    from .gateway import _database
+
+    if (channel not in ("weixin", "dingtalk") or not isinstance(key, str)
+            or not re.fullmatch(r"[A-Za-z0-9_.:@/-]{1,160}", key)):
+        raise ValueError("invalid notice key")
+    path = Path(root) / (channel + ".db")
+    if not path.exists():
+        return "unbound"
+    if path.parent.resolve() != path.parent.absolute():
+        raise PermissionError
+    with closing(_database(path)) as db, db:
+        db.execute("PRAGMA secure_delete=ON")
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='binding'").fetchone():
+            return "unbound"
+        row = db.execute("SELECT peer FROM binding").fetchall()
+        if len(row) != 1 or not row[0][0] or (expected_peer is not None and row[0][0] != expected_peer):
+            return "unbound"
+        peer = row[0][0]
+        token = hashlib.sha256((peer + "\0" + key).encode()).hexdigest()
+        prepare(db)
+        now = int(time.time())
+        _expire(db, now)
+        current = db.execute("SELECT status FROM notices WHERE id=? AND peer=?", (token, peer)).fetchone()
+        if current:
+            return current[0]
+        if text is None:
+            return "missing"
+        if db.execute("SELECT count(*) FROM notices WHERE status='queued'").fetchone()[0] >= 32:
+            return "full"
+        db.execute("INSERT INTO notices VALUES(?,?,?,?,'queued')", (token, peer, now, text))
+        return "queued"
+
+
+class Delivery:
+    """Use only a recently authenticated inbound hook of this live gateway."""
+
+    def __init__(self, gateway, deliver):
+        self.gateway = gateway
+        self.deliver = deliver
+        self.context = None
+        self.next_purge = 0
+        self.wake = threading.Event()
+        self.thread = threading.Thread(target=self._run, name=gateway.channel + "-notices", daemon=True)
+
+    def remember(self, hook, expires):
+        # Called under the channel lock, after the sender and generation check.
+        if not self.context or expires >= self.context[1]:
+            self.context = (hook, expires)
+            self.wake.set()
+
+    def _claim(self):
+        g = self.gateway
+        with g.lock, g.db as db:
+            if time.monotonic() >= self.next_purge:
+                _expire(db, int(time.time()))
+                self.next_purge = time.monotonic() + 3600
+            if not self.context or g.ending() or not g.peer:
+                return
+            if hasattr(g.store, "channel_peers") and g.store.channel_peers.get(g.channel) != g.peer:
+                return
+            if not g.valid(*self.context):
+                self.context = None
+                return
+            row = db.execute("""
+                SELECT id,body,created FROM notices n
+                JOIN binding b ON b.peer=n.peer AND b.generation=?
+                WHERE n.peer=? AND status='queued' ORDER BY n.rowid LIMIT 1
+            """, (g.generation, g.peer)).fetchone()
+            if not row:
+                return
+            if row["created"] <= time.time() - 7 * 86400:
+                _expire(db, int(time.time()))
+                return
+            # Death or timeout here must not replay a possibly delivered notice.
+            if db.execute("UPDATE notices SET body=NULL,status='uncertain' WHERE id=? AND status='queued'",
+                          (row["id"],)).rowcount:
+                return row, self.context
+
+    def _run(self):
+        g = self.gateway
+        while not g.ending():
+            self.wake.clear()
+            try:
+                claim = self._claim()
+                if claim:
+                    row, context = claim
+                    status = "uncertain"
+                    try:
+                        if not g.ending() and g.valid(*context):
+                            status = self.deliver(*context, row["body"])
+                    except Exception:
+                        # Never report a provider URL, credential or notice text.
+                        pass
+                    if status not in ("accepted", "failed"):
+                        status = "uncertain"
+                    with g.lock, g.db as db:
+                        db.execute("UPDATE notices SET status=? WHERE id=? AND peer=?",
+                                   (status, row["id"], g.peer))
+                    g.report("sent" if status == "accepted" else "send_failed")
+            except sqlite3.Error:
+                g.report("storage_error")
+            self.wake.wait(2)
+
+
+def main():
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--channel", required=True, choices=("weixin", "dingtalk"))
+    parser.add_argument("--key", required=True)
+    parser.add_argument("--status", action="store_true")
+    parser.add_argument("--root", type=Path, default=Path.home() / ".local/share/jarvis")
+    args = parser.parse_args()
+    try:
+        if args.status:
+            state = notice_status(args.root, args.channel, args.key)
+        else:
+            text = sys.stdin.buffer.read(3001).decode("utf-8")
+            state = enqueue_notice(args.root, args.channel, args.key, text)
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        state = "error"
+    print(json.dumps({"status": state}))
+    return 0 if state in ("accepted", "queued") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
