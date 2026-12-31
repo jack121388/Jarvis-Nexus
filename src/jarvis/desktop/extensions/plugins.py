@@ -4,7 +4,7 @@ from threading import Event, Thread
 from PySide6.QtCore import QObject, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
+    QAbstractItemView, QApplication, QDialog, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
     QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
@@ -483,6 +483,11 @@ class Page(QWidget):
         else:
             self._focus_detail()
 
+    def _foreground(self):
+        return (QApplication.applicationState() == Qt.ApplicationActive
+                and QApplication.activeWindow() is self.window()
+                and not QApplication.activeModalWidget() and not QApplication.activePopupWidget())
+
     def _start(self):
         ticket = self._target()
         if not ticket or not self.detail.allowed():
@@ -506,7 +511,8 @@ class Page(QWidget):
         args = (self._host, row["id"], row["revision"], self.detail.menu.currentData(), values, save_to)
         self.detail.show_result("")
         self._message("运行中", "accent")
-        self.stop.setFocus(Qt.OtherFocusReason)
+        if self._foreground():
+            self.stop.setFocus(Qt.OtherFocusReason)
         try:
             Thread(target=job.perform, args=args, daemon=True).start()
         except RuntimeError:
@@ -533,10 +539,15 @@ class Page(QWidget):
         row = self.detail.row
         if job.error:
             return self._load(row["id"], job.error, "error")
+        follow = self.stop.hasFocus()
         self._load(row["id"])
         if self.detail and self.detail.row == row:
             self.detail.show_result(job.output)
             self._message("已完成", "ok")
+            # Only transfer focus from the disappearing Stop button. A queued
+            # focus request could override a later choice in this or another window.
+            if follow and self._foreground():
+                self.detail.output.setFocus(Qt.OtherFocusReason)
             # Wait for the scroll area to account for the newly shown result.
             QTimer.singleShot(0, self, self._reveal_output)
         elif not self._status:
@@ -544,5 +555,4 @@ class Page(QWidget):
 
     def _reveal_output(self):
         if self.detail and self.detail.output.isVisible() and self._ready():
-            self.detail.output.setFocus(Qt.OtherFocusReason)
             self.scroll.verticalScrollBar().setValue(self.detail.output_title.y() - 8)

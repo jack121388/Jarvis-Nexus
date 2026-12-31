@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from ..chat.attachments import _Click
-from ..design import color, icon, protect_ime
+from ..design import color, exec_child_dialog, icon, protect_ime
 from ..i18n import bind, tr
 from ..tasks._center_view import Button, Caption
 from ..workflows._flow_panel import combo
@@ -104,7 +104,7 @@ def choose_path(parent, name, kind, extensions):
         if extensions:
             pattern = " ".join("*" + ext for ext in extensions.split())
             dialog.setNameFilter(name + " (" + pattern + ")")
-    accepted = dialog.exec() == QDialog.Accepted
+    accepted = exec_child_dialog(dialog) == QDialog.Accepted
     if not isValid(dialog):
         return ""
     selection = dialog.selectedFiles() if accepted else []
@@ -125,7 +125,7 @@ def choose_workbook(parent):
     dialog.setNameFilter(title + " (*.xlsx)")
     dialog.setDefaultSuffix("xlsx")
     dialog.selectFile("Data.xlsx")
-    accepted = dialog.exec() == QDialog.Accepted
+    accepted = exec_child_dialog(dialog) == QDialog.Accepted
     if not isValid(dialog):
         return ""
     selection = dialog.selectedFiles() if accepted else []

@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from functools import lru_cache
 from os.path import commonprefix
 
-from PySide6.QtCore import (QByteArray, QEasingCurve, QEvent, QObject, QPointF, QPropertyAnimation,
+from PySide6.QtCore import (QByteArray, QEasingCurve, QEvent, QEventLoop, QObject, QPointF, QPropertyAnimation,
                             QRectF, QRegularExpression, QSize, Qt, QTimer, QVariantAnimation, Signal)
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QIconEngine, QInputMethodEvent, QPainter, QPalette, QPixmap, QTextCursor, QTextDocument, QTextDocumentFragment
 from PySide6.QtSvg import QSvgRenderer
@@ -338,6 +338,37 @@ class ComposerMenu(QMenu):
         super().closeEvent(event)
 
 
+class _SheetLoop(QEventLoop):
+    def eventFilter(self, dialog, event):
+        # hide() does not emit finished. Minimizing the app is not dismissal.
+        if event.type() == QEvent.Hide and not event.spontaneous():
+            self.quit()
+        return False
+
+
+def exec_child_dialog(dialog):
+    """Let AppKit return a nested panel to its actual window."""
+    if QApplication.platformName() != "cocoa":
+        return dialog.exec()
+    parent = dialog.parentWidget()
+    if parent is None or not isinstance(parent.window(), QDialog):
+        return dialog.exec()
+    if (not parent.isVisible() or parent.window().isMinimized()
+            or QApplication.applicationState() != Qt.ApplicationActive):
+        return QDialog.Rejected
+    # Native exec() can run an application-wide panel and return to the main
+    # window. open() presents a sheet while retaining the page as its parent
+    # so revocation can still reject it. Keep the synchronous caller contract.
+    wait = _SheetLoop()
+    dialog.installEventFilter(wait)
+    dialog.finished.connect(wait.quit)
+    dialog.destroyed.connect(wait.quit)
+    dialog.open()
+    if isValid(dialog) and dialog.isVisible():
+        wait.exec(QEventLoop.DialogExec)
+    return dialog.result() if isValid(dialog) else QDialog.Rejected
+
+
 def confirm_action(parent, title, text, action, *, cancel="取消", detail=""):
     """Use explicit actions so a stray Y cannot activate Qt's default Yes shortcut."""
     cancel = tr(cancel)
@@ -352,7 +383,7 @@ def confirm_action(parent, title, text, action, *, cancel="取消", detail=""):
     back = box.addButton(cancel, QMessageBox.ButtonRole.RejectRole)
     box.setDefaultButton(back)
     box.setEscapeButton(back)
-    box.exec()
+    exec_child_dialog(box)
     if not isValid(box):
         return False
     confirmed = box.clickedButton() is proceed
