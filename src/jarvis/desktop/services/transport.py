@@ -18,7 +18,7 @@ from ..i18n import tr
 _RESOURCE = re.compile(r"[\w-]+(?:/[\w-]+)*", re.ASCII)
 _TOKEN = re.compile(r"[a-zA-Z0-9_-]{1,256}")
 _TIMEOUTS = {"watch": 30, "fork": 300, "profile": 120, "limits": 90, "export": 180,
-             "change-receipt": 4}
+             "change-receipt": 4, "models": 100}
 _DEVICE_ALERTS = {
     "SSLV3_ALERT_BAD_CERTIFICATE", "SSLV3_ALERT_CERTIFICATE_EXPIRED",
     "SSLV3_ALERT_CERTIFICATE_REVOKED", "SSLV3_ALERT_CERTIFICATE_UNKNOWN",

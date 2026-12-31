@@ -722,6 +722,8 @@ class Window(QMainWindow):
             return self.open_tasks()
         if action == "workflows":
             return self.open_workflows()
+        if action == "extensions":
+            return self.open_extensions()
         if action in ("new", "recall", "plan", "default", "find", "outline"):
             self.reveal_chat()
         if action in ("find", "outline") and self.s.cid:
@@ -731,6 +733,10 @@ class Window(QMainWindow):
     def open_workflows(self, kind="dashboard", workflow=""):
         from ..workflows.shell import open_workflows
         return open_workflows(self, kind, workflow)
+
+    def open_extensions(self, kind="teach"):
+        from ..extensions.shell import open_extensions
+        return open_extensions(self, kind)
 
     def open_tasks(self, kind="center", task=""):
         from ..tasks.shell import open_tasks

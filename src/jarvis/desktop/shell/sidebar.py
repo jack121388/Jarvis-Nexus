@@ -977,6 +977,7 @@ class Sidebar(QWidget):
         root.addWidget(nav("resources", "devices", "设备资源"))
         root.addWidget(nav("taskCenter", "tasks", "任务中心"))
         root.addWidget(nav("workflows", "branch", "工作流"))
+        root.addWidget(nav("extensions", "auto", "扩展"))
         new.installEventFilter(self)
         NewChatGuard(new, lambda: self.s.new_chat_project)
         if hasattr(w, "new_chat"):
