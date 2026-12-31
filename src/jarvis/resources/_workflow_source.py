@@ -4,9 +4,11 @@ from __future__ import annotations
 from base64 import b64decode, b64encode
 from dataclasses import dataclass
 from hashlib import sha256
+from itertools import count
 import json
 from pathlib import PurePosixPath, PureWindowsPath
 import re
+import secrets
 import struct
 import unicodedata
 
@@ -15,6 +17,10 @@ from .files_paths import require
 from .protocol import ResourceError, ROLES, valid_binding
 
 
+# Independent of login credentials. A closed dialog may still have an
+# in-flight request, so order openings within this desktop process.
+_CLIENT = secrets.token_hex(16)
+_ATTEMPTS = count(1)
 MAX_REVIEW = 35 << 20
 CHUNK = 512 << 10
 _ID = re.compile("[0-9a-f]{32}")
@@ -225,11 +231,14 @@ def _reply(reply):
 class SourceTransfer:
     """Fail closed on a changed plan, target, revision, archive or stale response."""
 
-    def __init__(self, run, step, role, owner, server):
+    def __init__(self, run, step, role, owner, server, *, cancellable=False):
         target, self._count, self._bytes = _target(run, step, role)
         require(valid_binding(owner) and valid_binding(server), "denied")
         self._target = dict(target, owner=owner, server=server)
         self._keys = {k: target[k] for k in ("run", "version", "step")}
+        require(type(cancellable) is bool)
+        if cancellable:
+            self._keys.update(client=_CLIENT, attempt=next(_ATTEMPTS), review=secrets.token_hex(16))
         self._token = self._hash = ""
         self._raw = bytearray()
         self._review = None
@@ -241,8 +250,20 @@ class SourceTransfer:
             return dict(self._keys, action="source")
         return dict(self._keys, action="source_read", token=self._token, offset=self.received)
 
-    def accept(self, reply):
+    def cancel_request(self):
+        # This can be sent before the first server-generated token arrives.
+        if "review" in self._keys:
+            return dict(self._keys, action="source_cancel")
+
+    def _checked(self, reply):
         _reply(reply)
+        if "review" not in self._keys:
+            return reply
+        require(reply.get("review") == self._keys["review"], "changed")
+        return {k: v for k, v in reply.items() if k != "review"}
+
+    def accept(self, reply):
+        reply = self._checked(reply)
         require(self._review is None)
         pending = reply.keys() == {"pending"}
         token = reply.get("pending" if pending else "token")
@@ -286,7 +307,7 @@ class SourceTransfer:
                     origin=review.origin, commit=review.commit)
 
     def confirm(self, reply):
-        _reply(reply)
+        reply = self._checked(reply)
         require(self._review is not None and reply.get("confirmed") is True
                 and reply == dict(_metadata(self._review), confirmed=True), "changed")
         return True

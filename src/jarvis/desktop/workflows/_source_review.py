@@ -47,7 +47,13 @@ class _Target:
     local: str
     server: str
     auth: bytes
+    cancellable: bool
     selection: tuple
+
+
+def _cancellable(data):
+    version = data.get("workflowSourceCancel")
+    return type(version) is int and version == 1
 
 
 def target(page, link):
@@ -71,7 +77,7 @@ def target(page, link):
     selection = (page._context, page._generation, flow["id"], flow["version"], run["id"], run["version"],
                  run["github_revision"], run["definition"], step)
     return _Target(hub, service, hub.host.epoch, role, flow["owner"], local, server,
-                   sha256(s.api.token.encode()).digest(), selection)
+                   sha256(s.api.token.encode()).digest(), _cancellable(s.data), selection)
 
 
 def _summary(proposal, rows):
@@ -137,6 +143,7 @@ class Review(QDialog):
         super().__init__(owner)
         self.owner, self.link, self.choice = owner, link, choice
         self.run = deepcopy(owner.detail.run)
+        self._sender = owner._identity(), owner.s.connection_epoch
         self.closed = False
         self._stop = Event()
         self._ticket = self._transfer = self.proposal = None
@@ -273,9 +280,31 @@ class Review(QDialog):
         self._wait.stop()
         self._discard()
 
+    def _release(self, transfer):
+        # Release only through the original enrollment. If credentials or the
+        # route changed, leave cleanup to the bounded server lease.
+        page, choice = self.owner, self.choice
+        if (not choice.cancellable or not isValid(page) or not isValid(page.w)
+                or page.w.s is not page.s or self._sender != (page._identity(), page.s.connection_epoch)):
+            return
+        s, hub = page.s, choice.hub
+        if (not s.online or s.authorization_lost or getattr(s, "_closed", False)
+                or getattr(s.api, "_closed", False) or not _cancellable(s.data)
+                or not isinstance(s.api.token, str) or sha256(s.api.token.encode()).digest() != choice.auth
+                or s._binding != s._identity(s.data) or getattr(page.w, "resource_hub", None) is not hub
+                or not isValid(hub) or getattr(hub, "_closed", False) or hub.host.epoch != choice.epoch
+                or hub.binding(choice.role) != choice.local or hub.binding("server") != choice.server):
+            return
+        body = transfer.cancel_request()
+        if body:
+            s.api.post("workflows", body, lambda _: None, lambda _: None)
+
     def _discard(self):
         self._deadline.stop()
+        transfer = self._transfer
         self._ticket = self._transfer = self.proposal = None
+        if transfer:
+            self._release(transfer)
         self.files.display({})
         self.trust.setChecked(False)
         self.retain.setChecked(False)
@@ -288,7 +317,7 @@ class Review(QDialog):
 
     def reject(self):
         # A grant that is already being written cannot truthfully be cancelled.
-        if self._phase != "saving":
+        if not self.closed and self._phase != "saving":
             super().reject()
 
     def _timeout(self):
@@ -350,7 +379,8 @@ class Review(QDialog):
         step = next(s for s in self.run["steps"] if source_link(self.run, s) == self.link)
         try:
             self._transfer = wire.SourceTransfer(self.run, step, self.choice.role,
-                                                 self.choice.local, self.choice.server)
+                                                 self.choice.local, self.choice.server,
+                                                 cancellable=self.choice.cancellable)
         except protocol.ResourceError as error:
             return self._fail(error.code)
         self._deadline.start(5 * 60_000)

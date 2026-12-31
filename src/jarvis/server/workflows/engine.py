@@ -65,7 +65,7 @@ class Workflows:
             document(req, 81920)
             action = req.get("action")
             require(type(action) is str, INVALID)
-            if action in ("source", "source_read", "source_confirm"):
+            if action in ("source", "source_read", "source_confirm", "source_cancel"):
                 require(callable(authorize), _DENIED)
                 return self.reviews.handle(device, req, authorize)
             if action in ("artifacts", "artifact_read"):

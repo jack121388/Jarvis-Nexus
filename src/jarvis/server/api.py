@@ -811,7 +811,9 @@ class Handler(BaseHTTPRequestHandler):
                                          workflowTasks=int(device in ("mac", "windows")
                                                            and bool(store.resources.binding(device))),
                                          workflowGithubFetch=1 if device in ("mac", "windows") else 0,
+                                         workflowSourceCancel=1 if device in ("mac", "windows") else 0,
                                          workflowGithubReview=1 if device in ("mac", "windows") else 0,
+                                         workflowGithubLarge=1 if device in ("mac", "windows") else 0,
                                          workflowArtifacts=int(device in ("mac", "windows")
                                                                and self.server.store.resources.enabled),
                                          extensions=1 if device in ("mac", "windows") else 0,
