@@ -569,6 +569,17 @@ class Page(QWidget):
             return False
         rows = reply["items"]
         positions = {row["id"]: i for i, row in enumerate(rows)}
+        if self._loaded and QApplication.mouseButtons():
+            # A press can start after the poll was sent. Leave rows in place
+            # until the next poll, but disarm a changed or removed target now.
+            item = selected_item(self.rows)
+            if item:
+                current = self.detail.task or item.data(ROLE)
+                index = positions.get(self._selected)
+                fields = ("version", "status", "actions", "review", "turn", "chat", "project")
+                if index is None or any(current.get(k) != rows[index].get(k) for k in fields):
+                    self._invalidate()
+            return True
         wanted = self._anchor or self._selected
         if wanted and wanted != anchor and wanted not in positions:
             # The user chose a different row while a busy list crossed a page boundary.
@@ -576,6 +587,7 @@ class Page(QWidget):
             return True
         self._issue = ""
         initial = not self._loaded
+        follow_top = not initial and not self._anchor and self._offset == reply["offset"] == 0
         self._loaded = True
         self._offset, self._total = reply["offset"], reply["total"]
         if self._counts != reply["counts"] and not self.status.view().isVisible():
@@ -605,7 +617,10 @@ class Page(QWidget):
                 if item.data(ROLE) != row:
                     self._describe(item, row)
             self.rows.setCurrentRow(index)
-            if marker in positions:
+            if follow_top and pos == bar.minimum():
+                # Follow the first page without changing the selected task.
+                self.rows.scrollToTop()
+            elif marker in positions:
                 item = self.rows.item(positions[marker])
                 self.rows.scrollToItem(item, QAbstractItemView.PositionAtTop)
                 bar.setValue(bar.value() - edge)
