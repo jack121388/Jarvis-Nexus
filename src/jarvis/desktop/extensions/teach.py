@@ -22,6 +22,7 @@ from . import lesson_model as model
 from . import lesson_view as view
 from . import teaching
 from .lesson_editor import StepEditor, choices, field, menu
+from .lesson_files_command import application
 from .lesson_run import Job
 from .lesson_store import Library, MAX_ITEMS, identity
 from .teaching_common import CANCELLED, MAX_SECONDS, TeachingError
@@ -55,7 +56,7 @@ class Page(QWidget):
         box.addWidget(self.tabs)
         self.refresh_language()
 
-    def _documents(self, recipe):
+    def _documents(self, recipe, *, source=""):
         panel = self.files
         if panel.job or panel.modal:
             return self.apps._feedback("请先停止进行中的任务")
@@ -69,7 +70,7 @@ class Page(QWidget):
             return
         self.tabs.setCurrentWidget(panel)
         if session == panel._identity():
-            panel.use_documents(recipe)
+            panel.use_documents(recipe, source=source)
 
     def refresh_language(self):
         for index, key in enumerate(("文件示范", "应用示范")):
@@ -548,7 +549,7 @@ class AppLessons(QWidget):
         if not self._ready():
             return
         try:
-            index, values = model.resolve(self._items, self.phrase.text() if prompt is None else prompt)
+            index, values, source = application(self._items, self.phrase.text() if prompt is None else prompt)
         except model.RowError as error:
             return self._feedback(tr("第 {} 组 · {}", error.row, tr(error.key)))
         except TeachingError as error:
@@ -562,9 +563,11 @@ class AppLessons(QWidget):
                 self._feedback(model.BAD_ARGUMENTS)
                 return
             self.batch.setPlainText(values)
+            if source:
+                return self._documents(source=source)
             self._preview()
 
-    def _documents(self):
+    def _documents(self, *, source=""):
         if not self._ready() or not self.open_documents:
             return
         try:
@@ -574,7 +577,7 @@ class AppLessons(QWidget):
             return self._feedback(tr("第 {} 组 · {}", error.row, tr(error.key)))
         except TeachingError as error:
             return self._feedback(error.key)
-        self.open_documents(recipe)
+        self.open_documents(recipe, source=source)
 
     def _retry(self):
         if self._retry_from is not None:

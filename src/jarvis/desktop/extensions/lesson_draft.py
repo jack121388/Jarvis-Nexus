@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import re
-import unicodedata
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
@@ -15,7 +13,7 @@ from ..workflows._editor_fields import label
 from . import lesson_files_engine as files
 from . import lesson_model as model
 from . import teaching
-from .lesson_files_command import command
+from .lesson_files_command import application, command
 from .lesson_store import Library, identity
 from .shell import open_extensions
 from .teaching_common import TeachingError
@@ -25,8 +23,6 @@ _CHANGED = "对话或本机示范已变化，请重新选择。"
 _BUSY = "请先处理扩展窗口中的编辑或未完成的操作，聊天输入已保留。"
 _GUIDE = "仅在本机预览，确认后才会执行。请核对步骤，未列出的操作不会执行。"
 _NONE = "找不到匹配的本机示范。可打开“教会 Jarvis”核对名称和参数。"
-_FILE_REQUEST = re.compile(r"文件夹|目录|多选文件|单个文件|这个文件|这份文件|导入文件|视频|\b(?:videos?|folder|directory|files?)\b|"
-                           r"(?<![a-z0-9_])(?:mp4|mov|m4v|txt|md|csv|tsv)\b|\binput\s*=", re.I)
 
 
 @dataclass(frozen=True)
@@ -34,14 +30,6 @@ class _Match:
     items: list
     index: int
     summary: str
-
-
-def _file_request(text, name):
-    phrase = unicodedata.normalize("NFKC", text).casefold()
-    if phrase == model.name_of(name):
-        return False
-    return (_FILE_REQUEST.search(phrase)
-            or any(tr(label).casefold() in phrase for label in ("文件夹", "多选文件", "导入文件", "视频")))
 
 
 def _matches(scope, text):
@@ -64,10 +52,10 @@ def _matches(scope, text):
                 if mode == "folder":
                     summary += "\n" + tr("可导入一个文件，或选择文件夹批量处理其中的 {} 文件。不含子文件夹。", ext)
             else:
-                pos, _ = model.resolve(items, text)
-                if _file_request(text, items[pos]["name"]):
-                    continue
+                pos, _, source = application(items, text)
                 summary = tr(teaching.APPS[items[pos]["app"]])
+                if source:
+                    summary += "  ·  " + source + " → DOCX"
             model.safe_labels(items[pos]["name"], items[pos]["steps"])
         except TeachingError as error:
             if not issue and error.key != model.NO_MATCH:

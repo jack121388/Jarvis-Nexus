@@ -6,20 +6,20 @@ import unicodedata
 
 from ..i18n import tr
 from . import lesson_files_engine as files
-from .lesson_model import NO_MATCH, name_of, resolve
-from .teaching_common import TeachingError
+from .lesson_model import BAD_ARGUMENTS, NO_MATCH, REPEAT as _REPEAT, name_of, resolve
+from .teaching_common import TeachingError, parameters
 
 
 _BAD = "操作参数无效"
 _PAIR = re.compile(r"([a-z_]+)\s*=\s*(\.?[a-z0-9]+°?)")
 _QUOTE = re.compile(r'[“「《"]([^”」》"]+)[”」》"]')
-_REPEAT = re.compile(r"上次(?:教给?你)?的(?:方法|方式|做法|操作|步骤|流程)|\blast (?:method|recipe|demonstration)\b")
 _GROUP = re.compile(r"文件夹|目录|\b(?:folder|directory)\b")
 _BATCH = re.compile(r"批量|这批|\bbatch\b")
 _MULTIPLE = re.compile(r"多选文件|选择多个文件(?!夹)|\b(?:selected|multiple) files\b")
 _SINGLE = re.compile(r"单个文件|这个文件(?!夹)|这份文件|导入文件(?!夹)|\b(?:this|single|one|import) file\b")
 _CONVERT = re.compile(
-    r"(?:转(?:换)?[为成]|导出为|保存为|\b(?:to|as)\s+(?=\.?(?:json|csv|tsv|crlf|lf|bom|txt|md|mp4|mov|m4v)\b))"
+    r"(?:转(?:换)?[为成]|导出为|导出(?=\s*\.?docx(?![a-z0-9_]))|保存为|"
+    r"\b(?:to|as)\s+(?=\.?(?:json|csv|tsv|crlf|lf|bom|txt|md|mp4|mov|m4v|docx)(?![a-z0-9_])))"
     r"\s*\.?([a-z0-9]+)(?![a-z0-9_])"
 )
 _DISPLAY = re.compile(r"(?:显示方向|display orientation)\s*(?:调为|设为|改为|to)?\s*(\d+)\s*(?:°|度|degrees?)")
@@ -43,6 +43,45 @@ _AMBIGUOUS_AUDIO = re.compile(
     r"first\s+\d+|last\s+\d+)\b"
 )
 _EXT = re.compile(r"(?<![a-z0-9_])(?:txt|md|csv|tsv|mp4|m4v|mov)(?![a-z0-9_])")
+_DOCX = re.compile(r"(?<![a-z0-9_])docx(?![a-z0-9_])")
+_FILE_REQUEST = re.compile(r"文件|目录|视频|(?a:\b(?:videos?|folder|directory|files?)\b|\binput\s*=)")
+
+
+def application(items, text):
+    """Resolve an app lesson to foreground review or an inert DOCX setup, never both."""
+    index, values = resolve(items, text)
+    row = items[index]
+    phrase = unicodedata.normalize("NFKC", text.strip()).casefold().rstrip(".。!")
+    if phrase == name_of(row["name"]):
+        return index, values, ""
+    if _DOCX.search(phrase):
+        # A document request must have one explicit destination. Never infer
+        # an input path or treat an unsupported conversion as a toolbar replay.
+        conversions = list(_CONVERT.finditer(phrase))
+        sources = set(_EXT.findall(phrase))
+        if (row["app"] not in ("word", "libreoffice") or len(conversions) != 1 or conversions[0][1] != "docx"
+                or len(_DOCX.findall(phrase)) != 1 or len(sources) > 1
+                or _NEGATION.search(phrase) or _AUDIO.search(phrase)
+                or tr("视频").casefold() in phrase or re.search(r"视频|(?a:\bvideos?\b)", phrase)):
+            raise TeachingError(NO_MATCH)
+        if not sources:
+            # An omitted input type can use the file panel default. Do not
+            # reinterpret an unrecognized format before the conversion as TXT.
+            before = phrase[:conversions[0].start()].rstrip(' ,”」》"')
+            if not (before.endswith(name_of(row["name"])) or before.endswith("上次示范")
+                    or any(alias.end() == len(before) for alias in _REPEAT.finditer(before))):
+                raise TeachingError(NO_MATCH)
+        source = "." + next(iter(sources), "txt")
+        if source not in files.TEXT:
+            raise TeachingError(NO_MATCH)
+        if parameters(row["steps"]) and not values:
+            raise TeachingError(BAD_ARGUMENTS)
+        return index, values, source
+    if (_FILE_REQUEST.search(phrase) or _EXT.search(phrase) or _CONVERT.search(phrase)
+            or _AUDIO.search(phrase) or _DISPLAY.search(phrase) or _TURN.search(phrase)
+            or any(tr(label).casefold() in phrase for label in ("文件夹", "多选文件", "导入文件", "视频"))):
+        raise TeachingError(NO_MATCH)
+    return index, values, ""
 
 
 def family(ext):
@@ -122,11 +161,9 @@ def _lesson(items, phrase):
         else:
             raise TeachingError(NO_MATCH)
     else:
-        context = _REPEAT.sub("上次教你的方法", phrase)
-        index, _ = resolve(items, context)
-        context = context.replace(name_of(items[index]["name"]), " ")
-    repeat = (_REPEAT.search(context) or localized and localized in context or "上次示范" in context
-              or re.search(r"\blast lesson\b", context))
+        index, _ = resolve(items, phrase)
+        context = phrase.replace(name_of(items[index]["name"]), " ")
+    repeat = (_REPEAT.search(context) or localized and localized in context or "上次示范" in context)
     if repeat:
         if index:
             raise TeachingError(NO_MATCH)
@@ -148,6 +185,8 @@ def command(items, text):
         raise TeachingError(_BAD)
     phrase, values = _split(phrase)
     index, context = _lesson(items, phrase)
+    if _DOCX.search(context):
+        raise TeachingError(NO_MATCH)
     ext, *defaults = files.parameters(items[index]["steps"])
     if "保留索引位置" in context:
         _set(values, "index", "keep")

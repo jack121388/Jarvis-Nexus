@@ -528,14 +528,14 @@ class FileLessonPanel(QWidget):
             self.name.setText(item["name"])
         self._render()
 
-    def use_documents(self, recipe):
-        if not self._target():
+    def use_documents(self, recipe, *, source=""):
+        if not self._target() or source and source not in files.TEXT:
             return
         self._reset()
         self._list(-1)
         self.mode = "documents"
         self.documents = recipe
-        self.ext = "." + recipe.targets[0].rsplit(".", 1)[1].lower() if recipe.targets else ".txt"
+        self.ext = "." + recipe.targets[0].rsplit(".", 1)[1].lower() if recipe.targets else source or ".txt"
         self._options()
         self._render()
         self._focus(self.multiple if len(recipe.styles) > 1 else self.single)

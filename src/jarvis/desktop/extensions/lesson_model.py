@@ -18,6 +18,8 @@ _ASSIGN = re.compile(r"([a-zA-Z_][a-zA-Z_0-9]{0,31})\s*=\s*([0-9]{1,8}|on|off|@p
 _PREVIOUS = "@prev 仅可用于计算器，从第二组开始引用上一组的结果。该结果须为不超过八位的非负整数。"
 _HEADER = "表头请填写全部参数名，每个参数只列一次。表头下方每行填写一组值。"
 _COLUMNS = re.compile("[,，\t]")
+REPEAT = re.compile(r"上次(?:教给?你)?的(?:方法|方式|做法|操作|步骤|流程)|"
+                    r"(?a:\blast\s+(?:lesson|method|recipe|demonstration)\b)")
 
 
 class RowError(TeachingError):
@@ -194,15 +196,21 @@ def resolve(items, text):
     if len(quoted) > 1 or any(c in quotes.sub("", folded) for c in '“「《"”」》'):
         raise TeachingError(NO_MATCH)
     exact = [i for i, item in enumerate(items) if folded == _key(item["name"])]
+    # A saved title can itself contain a last-taught phrase. Treat a quoted
+    # title literally, but reject a conflicting alias outside the quotation.
+    named = [i for i, item in enumerate(items) if _key(item["name"]) in quoted]
+    context = quotes.sub(" ", folded) if named else folded
     if exact:
         candidates = exact
-    elif (localized and localized in folded or "上次教你的方法" in folded
-          or "上次示范" in folded or folded in ("上次", "last")
-          or re.search(r"\blast lesson\b", folded)):
+    elif (localized and localized in context or REPEAT.search(context)
+          or "上次示范" in context or folded in ("上次", "last")):
         # A last-taught alias cannot silently win over a different named lesson.
-        if quoted and quoted[0] not in (localized, "上次教你的方法", "上次示范", "last lesson", _key(items[0]["name"])):
+        if named and named != [0]:
             raise TeachingError(NO_MATCH)
-        remaining = folded.replace("上次教你的方法", " ").replace("上次示范", " ").replace("last lesson", " ")
+        if (quoted and not REPEAT.fullmatch(quoted[0])
+                and quoted[0] not in (localized, "上次示范", _key(items[0]["name"]))):
+            raise TeachingError(NO_MATCH)
+        remaining = REPEAT.sub(" ", folded).replace("上次示范", " ")
         if localized:
             remaining = remaining.replace(localized, " ")
         if any(re.search(r"(?<![a-z0-9_])" + re.escape(_key(row["name"])) + r"(?![a-z0-9_])", remaining)
