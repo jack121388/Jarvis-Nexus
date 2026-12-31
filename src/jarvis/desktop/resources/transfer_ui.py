@@ -71,6 +71,12 @@ def _stats(job):
     ratio = done / total if total else 0
     if job["phase"] == "scan":
         return 0, tr("已发现 {} 项", job["count"]), speed, eta
+    if not total and job["count"] > 1:
+        # Empty files and directories still require work. position counts
+        # completed entries only during copy; later phases reuse the cursor.
+        count = job["count"]
+        copied = job["position"] if job["phase"] == "copy" else count
+        return copied / count, f"{copied} / {count}", speed, eta
     if job["status"] == "done":
         ratio = 1
     rate = job.get("speed", 0)

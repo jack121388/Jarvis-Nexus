@@ -827,9 +827,10 @@ class Pane(QWidget):
         elif command in ("copy", "cut"):
             self.hub.copy_paths(self.role, paths, move=command == "cut", versions=versions)
         elif command == "paste":
-            self.hub.paste_paths(self.role, self.path)
+            self.hub.paste_paths(self.role, self.path, self.binding, self.identity)
         elif command in ("copy_other", "move_other"):
-            self.page.transfer(self.role, paths, other.role, other.path, command == "move_other", versions)
+            self.page.transfer(self.role, paths, other.role, other.path, command == "move_other", versions,
+                               source_id=self.binding, target_id=other.binding, parent_id=other.identity)
         elif command in ("native_folder", "reveal"):
             role, folder, call = self.role, self.path, self.hub.call
 
@@ -850,13 +851,14 @@ class Pane(QWidget):
         else:
             self.hub.notify(tr("不支持打开链接或特殊文件"))
 
-    def drop(self, role, paths, directory, versions, untrusted):
+    def drop(self, role, paths, directory, versions, untrusted, *, source_id, parent_id):
         if untrusted:
-            context, source = self.context(), self.hub.binding(role)
+            context = self.context()
             text = tr("将 {} 上的 {} 项复制到 {}？", role_name(role), len(paths), role_name(self.role))
             detail = "\n".join(data.display(p) for p in paths[:3]) + "\n→ " + data.display(directory)
             if not confirm_action(self, tr("复制文件"), text, tr("复制"), detail=detail):
                 return False
-            if not isValid(self) or not self.current(context) or source != self.hub.binding(role):
+            if not isValid(self) or not self.current(context) or source_id != self.hub.binding(role):
                 return False
-        return self.page.transfer(role, paths, self.role, directory, versions=versions)
+        return self.page.transfer(role, paths, self.role, directory, versions=versions,
+                                  source_id=source_id, target_id=self.binding, parent_id=parent_id)

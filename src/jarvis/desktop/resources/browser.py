@@ -210,7 +210,13 @@ class Page(QWidget):
 
         self.hub.submit(self, work, finish, lambda code: finish(code=code))
 
-    def transfer(self, source, paths, target, folder, move=False, versions=None):
+    def transfer(self, source, paths, target, folder, move=False, versions=None, *,
+                 source_id, target_id, parent_id):
+        # Bind the queue to the actual folder shown in the pane. A new folder
+        # at the same path must not receive a pending copy or move.
+        if not parent_id or (source == target and source_id != target_id):
+            self.hub.notify(error_text("changed"))
+            return False
         if source == target:
             # Reject a folder copied into itself or a descendant before the
             # queue scans the whole tree. Ordinary name collisions still ask.
@@ -223,7 +229,8 @@ class Page(QWidget):
                     return False
         try:
             group = self.hub.files.enqueue(source, paths, target, folder, move=move, conflict="ask",
-                                           versions=versions)
+                                           versions=versions, parent_id=parent_id,
+                                           expected_pins={source: source_id, target: target_id})
         except ResourceError as exc:
             self.hub.notify(error_text(exc.code))
             return False

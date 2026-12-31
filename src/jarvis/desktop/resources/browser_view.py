@@ -402,6 +402,7 @@ class FileView(QTableView):
         self._destination = self.pane.context()
         self._drop = parse_drop(event.mimeData(), self.pane.hub.role)
         if self._drop and self.pane.ready() and event.possibleActions() & Qt.CopyAction:
+            self._source_id = self.pane.hub.binding(self._drop[0])
             self._hover = self._folder(event)
             event.setDropAction(Qt.CopyAction)
             event.accept()
@@ -413,8 +414,8 @@ class FileView(QTableView):
         index = self.indexAt(event.position().toPoint())
         item = self.item(index)
         if item and item["kind"] == "dir":
-            return index.row(), item["path"]
-        return -1, self.pane.path
+            return index.row(), item["path"], item.get("identity", "")
+        return -1, self.pane.path, self.pane.identity
 
     def dragMoveEvent(self, event):
         if (self._drop and self.pane.ready() and self.pane.current(self._destination)
@@ -442,20 +443,22 @@ class FileView(QTableView):
         if not valid or not event.possibleActions() & Qt.CopyAction:
             event.ignore()
             return
-        _, folder = self._hover
+        _, folder, parent_id = self._hover
         source, paths = payload
         internal = next((pane for pane in self.pane.page.panes if event.source() is pane.view), None)
         versions = None
         if internal is not None:
             state = internal.view.dragging
-            if not state or not internal.current(state[0]) or source != internal.role or list(state[1]) != paths:
+            if (not state or not internal.current(state[0]) or source != internal.role
+                    or self._source_id != internal.binding or list(state[1]) != paths):
                 event.ignore()
                 return
             versions = state[1]
         # The platform's MIME is untrusted. Only our live file views can
         # initiate a remote-to-remote copy without a separate confirmation.
         untrusted = internal is None and event.mimeData().hasFormat(MIME)
-        if self.pane.drop(source, paths, folder, versions, untrusted):
+        if self.pane.drop(source, paths, folder, versions, untrusted,
+                          source_id=self._source_id, parent_id=parent_id):
             event.setDropAction(Qt.CopyAction)
             event.accept()
         else:
@@ -465,7 +468,7 @@ class FileView(QTableView):
         super().paintEvent(event)
         if self._drop and self._hover is not None:
             rect = self.viewport().rect()
-            index, _ = self._hover
+            index = self._hover[0]
             if index >= 0:
                 row = self.visualRect(self.items.index(index, 0))
                 rect.setTop(row.top())

@@ -249,7 +249,7 @@ class Hub(QObject):
         self._copy = (marker, role, list(paths), identity, move, dict(versions or {}))
         QApplication.clipboard().setMimeData(mime)
 
-    def paste_paths(self, target, folder):
+    def paste_paths(self, target, folder, target_id, parent_id):
         if self._closed:
             return
         mime = QApplication.clipboard().mimeData()
@@ -263,13 +263,17 @@ class Hub(QObject):
                 if not urls or not all(url.isLocalFile() and not url.host() for url in urls):
                     raise ResourceError("invalid")
                 source, paths = self.role, [url.toLocalFile() for url in urls]
+                identity = self.binding(source)
                 if not all(Path(p).is_absolute() for p in paths):
                     raise ResourceError("invalid")
                 move, versions = False, None
             else:
                 self.notify(tr("请先复制文件或文件夹"))
                 return
-            self.files.enqueue(source, paths, target, folder, move=move, versions=versions)
+            if not parent_id or (source == target and identity != target_id):
+                raise ResourceError("changed")
+            self.files.enqueue(source, paths, target, folder, move=move, versions=versions,
+                               expected_pins={source: identity, target: target_id}, parent_id=parent_id)
             if move:
                 self._copy = None
             self.notify(tr("已添加到传输队列"))

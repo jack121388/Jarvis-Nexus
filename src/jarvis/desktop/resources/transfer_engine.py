@@ -267,11 +267,18 @@ class Engine:
         name = job.name if item.parent == -1 and job.name else path_module(item.path).basename(_path(item.path))
         path = _name(folder, name)
         existing = self._stat(job.target, path, True)
+        if not existing and self.store.reserved(job, path):
+            # A volume may distinguish spellings folded together by the
+            # queue. Recheck the earlier publication before offering only
+            # rename/skip. A missing original still stops the whole batch.
+            prior = self.store.destination(job, path)
+            require(prior and prior.destination != path and prior.installed, "changed")
+            existing = self._destination(prior)
         if existing:
             if not self._collision(item, path, existing):
                 return False
         else:
-            require(not job.choice and not self.store.reserved(job, path), "changed")
+            require(not job.choice, "changed")
             item.destination = path
         self.store.save(job, item)
         return True
@@ -400,6 +407,10 @@ class Engine:
         if item.state == "merged":
             current = self._stat(job.target, item.destination, True)
             require(current and current.get("identity") == item.installed, "changed")
+            # Unlike mkdir/begin, merging an existing directory sends no
+            # write with parentIdentity. Never adopt a replacement parent's
+            # child as the trusted destination for the rest of this tree.
+            require(self._stat(job.target, folder).get("identity") == parent_id, "changed")
             return
         if (job.move and job.target == job.source and item.parent == -1
                 and not item.replace and not job.transfer):
@@ -502,6 +513,7 @@ class Engine:
         info = self._stat(self.job.target, item.destination)
         require(info["kind"] == item.kind and
                 info["identity" if item.kind == "dir" else "version"] == item.installed, "changed")
+        return info
 
     def _check_move(self):
         job = self.job

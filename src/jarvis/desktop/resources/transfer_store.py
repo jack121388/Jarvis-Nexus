@@ -229,6 +229,11 @@ class Store:
                               (job.id, key(job.source, path))).fetchone()
         return Entry(**json.loads(row[0])) if row else None
 
+    def destination(self, job, path):
+        row = self.db.execute("SELECT data FROM entries WHERE job=? AND dst=?",
+                              (job.id, key(job.target, path))).fetchone()
+        return Entry(**json.loads(row[0])) if row else None
+
     def reserved(self, job, path):
         path = key(job.target, path)
         if self.db.execute("SELECT 1 FROM entries WHERE job=? AND dst=?", (job.id, path)).fetchone():
