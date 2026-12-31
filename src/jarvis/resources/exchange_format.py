@@ -82,7 +82,9 @@ def _step(step):
     elif action == "verify":
         _check(p in ({"path": None}, {"path": None, "sha256": None}))
     elif action in ("build", "test"):
-        _check(p.keys() == {"recipe", "root"} and p["root"] is None
+        _check((p.keys() == {"recipe", "root"} or
+                p.keys() == {"recipe", "root", "fetch"} and p["fetch"] == "github")
+               and p["root"] is None
                and p["recipe"] in ("python-" + action, "cmake-" + action))
     elif action == "service":
         _check(role == "server" and p.keys() == {"service", "operation"}
@@ -102,6 +104,8 @@ def check_package(package):
     graph = {}
     for index, step in enumerate(steps, 1):
         _step(step)
+        if "fetch" in step["params"]:
+            _check(package["trigger"]["kind"] == "github")
         key, needs = step["id"], step["needs"]
         _check(key == f"s{index}" and type(needs) is list and len(needs) < len(steps)
                and all(type(item) is str for item in needs) and len(set(needs)) == len(needs))

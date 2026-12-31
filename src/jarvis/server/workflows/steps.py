@@ -43,7 +43,8 @@ def validate(step):
                     "请输入 64 位十六进制的 SHA-256 校验值")
             params["sha256"] = expected.lower()
     elif action in ("build", "test"):
-        require(params.keys() == {"recipe", "root"}
+        require((params.keys() == {"recipe", "root"} or
+                 params.keys() == {"recipe", "root", "fetch"} and params["fetch"] == "github")
                 and params["recipe"] in ("python-" + action, "cmake-" + action), _CONFIG)
         params["root"] = path(role, params["root"])
     elif action == "service":
@@ -137,17 +138,63 @@ def _recipe_receipt(value):
 def _recipe(scope, verifying):
     ctx, state = scope.ctx, scope.state
     seq, sent = state.get("sequence", 0), state.get("sent", False)
+    pinned = scope.params.get("fetch") == "github"
+    fields = {"sequence", "sent", "snapshot"} if pinned else {"sequence", "sent"}
     if (type(seq) is not int or not 0 <= seq <= 2**31 - 1 or type(sent) is not bool
-            or (state and state.keys() != {"sequence", "sent"})):
+            or (state and (state.keys() != fields or pinned and type(state["snapshot"]) is not dict))):
         raise ResourceError("uncertain")
+    if not pinned:
+        return _submit_recipe(scope, verifying, seq, sent)
+    from . import _github_snapshot as github
+
+    if not state and verifying:
+        # A fresh fetch is a read, but leave it to the next execution lease.
+        return dict(status="ready")
+    try:
+        snapshot = github.for_step(ctx, state.get("snapshot"), protocol.authorized)
+    except github.Failure as exc:
+        return dict(status="failed", code=exc.code)
+    if not state:
+        scope.save(dict(sequence=seq, sent=False, snapshot=snapshot))
+    try:
+        result = _submit_recipe(scope, verifying, seq, sent, snapshot)
+    except ResourceError as exc:
+        if exc.code != "unsupported":
+            raise
+        # A downgraded host cannot reconcile an earlier submission.
+        result = (dict(status="waiting_user", code="uncertain") if sent else
+                  dict(status="failed", code="github_recipe_unsupported"))
+    if result["status"] != "ready":
+        result.setdefault("report", {}).update(source_files=snapshot["files"], source_bytes=snapshot["bytes"])
+    return result
+
+
+def _submit_recipe(scope, verifying, seq, sent, snapshot=None):
+    ctx = scope.ctx
+    options = dict(scope.params)
+    suffix = ""
+    if snapshot:
+        options.pop("fetch")
+        options["snapshot"] = {field: snapshot[field] for field in ("origin", "commit", "digest")}
+        suffix = "_pinned"
+
+    def save(sequence, submitted):
+        value = dict(sequence=sequence, sent=submitted)
+        if snapshot:
+            value["snapshot"] = snapshot
+        scope.save(value)
+
+    def approval(code="recipe_approval"):
+        return dict(status="waiting_user" if snapshot else "failed", code=code)
+
     key = hashlib.sha256(f"{ctx.key}:{seq}".encode()).hexdigest()[:32] if seq else ctx.key
-    params = dict(scope.params, key=key)
-    status, _ = scope.call(scope.role, "recipes.status", params)
+    params = dict(options, key=key)
+    status, _ = scope.call(scope.role, "recipes.status" + suffix, params)
     result = _recipe_receipt(status)
     if result is not None:
         # Only a definite failure plus a fresh, explicit retry grants a new key.
         if verifying and ctx.retry and result["status"] == "failed":
-            scope.save(dict(sequence=seq + 1, sent=False))
+            save(seq + 1, False)
             return dict(status="ready")
         return result
     if sent:
@@ -155,19 +202,26 @@ def _recipe(scope, verifying):
         raise ResourceError("uncertain")
     if verifying:
         return dict(status="ready")
-    approved, _ = scope.call(scope.role, "recipes.check", scope.params)
-    if approved.get("approved") is not True:
-        return dict(status="failed", code="recipe_approval")
-    scope.save(dict(sequence=seq, sent=True))
+    approved, _ = scope.call(scope.role, "recipes.check" + suffix, options)
+    if approved.get("approved") is not True or approved.keys() != {"approved"}:
+        if snapshot and approved.get("reason") == "github_source_mismatch":
+            return approval("github_source_mismatch")
+        if snapshot and approved.get("reason") == "unsupported":
+            return dict(status="failed", code="unsupported")
+        return approval()
+    save(seq, True)
     try:
-        value, _ = scope.call(scope.role, "recipes.run", params)
+        value, _ = scope.call(scope.role, "recipes.run" + suffix, params)
     except ResourceError as exc:
+        if snapshot and exc.code == "github_source_mismatch":
+            save(seq, False)
+            return approval("github_source_mismatch")
         if exc.code in ("offline", "busy", "denied", "unsupported", "changed", "limit"):
             # These are definite admission failures. A lost transport reply
             # instead reports uncertain and must be reconciled by status.
-            scope.save(dict(sequence=seq, sent=False))
+            save(seq, False)
             if exc.code in ("denied", "changed"):
-                return dict(status="failed", code="recipe_approval")
+                return approval()
         if exc.code in ("uncertain", "timeout", "io"):
             return dict(status="running", code="recipe_running", delay=3)
         raise

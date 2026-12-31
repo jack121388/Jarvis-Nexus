@@ -174,6 +174,23 @@ class Snapshot:
     omitted: int
 
 
+def omitted_name(name):
+    return name.startswith(".") or is_private_name(name) or name.casefold() in _SKIP
+
+
+def recipe_file(name, native):
+    suffix = Path(name).suffix
+    return suffix.lower() in _NATIVE if native else suffix == ".py"
+
+
+def source_digest(hashes):
+    """Bind exact relative names and bytes, independent of where files were read."""
+    digest = sha256()
+    for relative, fingerprint in sorted(hashes):
+        digest.update(relative.encode() + b"\0" + fingerprint)
+    return digest.hexdigest()
+
+
 def capture(path, recipe, check):
     """Consume only the content later staged. Never execute from the live tree."""
     check()
@@ -208,7 +225,7 @@ def capture(path, recipe, check):
                     require(seen <= 8192, "limit")
                     check()
                     name = component(entry.name)
-                    if name.startswith(".") or is_private_name(name) or name.casefold() in _SKIP:
+                    if omitted_name(name):
                         omitted += 1
                         continue
                     require(name.isprintable() and not _UNSAFE.search(name) and "\\" not in name, "denied")
@@ -222,8 +239,7 @@ def capture(path, recipe, check):
                         collect(item, depth + 1, info.st_dev)
                         continue
                     require(kind(info) == "file", "denied")
-                    if ((native and item.suffix.lower() not in _NATIVE)
-                            or (not native and item.suffix != ".py")):
+                    if not recipe_file(name, native):
                         omitted += 1
                         continue
                     regular(info)
@@ -250,9 +266,7 @@ def capture(path, recipe, check):
     require(included and (not native or "CMakeLists.txt" in included), "no_sources")
     if recipe == "python-test":
         require(any(Path(name).name.startswith("test") for name in included), "no_tests")
-    digest = sha256()
     files = tuple(sorted(included.items()))
-    for relative, data in files:
-        digest.update(relative.encode() + b"\0" + sha256(data).digest())
+    digest = source_digest((name, sha256(data).digest()) for name, data in files)
     check()
-    return Snapshot(identity, digest.hexdigest(), files, size, omitted)
+    return Snapshot(identity, digest, files, size, omitted)

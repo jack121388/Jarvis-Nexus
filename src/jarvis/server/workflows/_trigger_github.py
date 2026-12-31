@@ -1,4 +1,4 @@
-"""Read only the public branch head. Never follow redirects, inherit a proxy or send credentials."""
+"""Poll public branch heads and connect to fixed GitHub hosts without redirects or credentials."""
 from __future__ import annotations
 
 from collections import deque
@@ -15,6 +15,7 @@ from urllib.parse import quote
 
 
 _HOST = "api.github.com"
+_ARCHIVES = "codeload.github.com"
 _LIMIT = 128 * 1024
 _ERROR = "请使用有效的公开 GitHub 仓库和分支名称"
 _OWNER = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
@@ -65,9 +66,11 @@ def _check(allowed, deadline):
     return min(4.0, left)
 
 
-def _addresses():
+def _addresses(host=_HOST):
     # Connect to a checked numeric address. Do not resolve the host a second time.
-    answers = socket.getaddrinfo(_HOST, 443, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+    if host not in (_HOST, _ARCHIVES):
+        raise Unavailable("trigger_denied")
+    answers = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
     for family, _, _, _, address in answers[:16]:
         if family not in (socket.AF_INET, socket.AF_INET6) or address[1] != 443:
             continue
@@ -84,9 +87,10 @@ def _addresses():
         yield family, (str(ip), 443)
 
 
-def _connect(context, allowed, deadline):
+def _connect(context, allowed, deadline, *, archives=False):
     _check(allowed, deadline)
-    for family, address in _addresses():
+    host = _ARCHIVES if archives else _HOST
+    for family, address in (_addresses(host) if archives else _addresses()):
         with socket.socket(family, socket.SOCK_STREAM) as raw:
             raw.settimeout(_check(allowed, deadline))
             try:
@@ -95,7 +99,7 @@ def _connect(context, allowed, deadline):
                 continue
             raw.settimeout(_check(allowed, deadline))
             # Hostname verification and SNI use only the fixed official hostname.
-            return context.wrap_socket(raw, server_hostname=_HOST)
+            return context.wrap_socket(raw, server_hostname=host)
     raise Unavailable()
 
 

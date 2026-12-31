@@ -23,6 +23,8 @@ _RUN_SECONDS = 90
 _INSPECT_SECONDS = 20
 _ACTIONS = {"check": {"root", "recipe"}, "run": {"root", "recipe", "key"},
             "status": {"root", "recipe", "key"}, "capabilities": set()}
+_PINNED = {method + "_pinned": method for method in ("check", "run", "status")}
+_REVISION = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _KEY = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 _TOKEN = re.compile(r"[0-9a-f]{32}")
 _TERMINAL = {"completed": ("verified",), "failed": ("recipe_failed",),
@@ -235,9 +237,19 @@ class Service:
         require(source == "server", "denied")
         session = self._session()
         require(protocol.registration("server") == session[1], "denied")
-        require(type(action) is str and action in _ACTIONS, "unsupported")
-        require(type(params) is dict and set(params) == _ACTIONS[action]
+        require(type(action) is str and (action in _ACTIONS or action in _PINNED), "unsupported")
+        # Distinct methods force older endpoints to fail closed. A server can
+        # add a constraint to a local grant, never supply sources or grant one.
+        pinned = action in _PINNED
+        action = _PINNED.get(action, action)
+        fields = _ACTIONS[action] | ({"snapshot"} if pinned else set())
+        require(type(params) is dict and set(params) == fields
                 and type(data) is bytes and not data)
+        if pinned:
+            pin = params["snapshot"]
+            require(type(pin) is dict and pin.keys() == {"origin", "commit", "digest"}
+                    and protocol.valid_binding(pin["origin"]) and protocol.valid_binding(pin["digest"])
+                    and type(pin["commit"]) is str and _REVISION.fullmatch(pin["commit"]))
         try:
             result = self._handle(session, action, params)
             try:
@@ -260,6 +272,7 @@ class Service:
         require(type(recipe) is str and recipe in RECIPES)
         path = project(self.root, params["root"])
         root = str(path)
+        pin = params.get("snapshot")
         if action == "check":
             with self._database() as db:
                 row = self._grant(db, session, root, recipe)
@@ -270,23 +283,31 @@ class Service:
                                             time.monotonic() + _INSPECT_SECONDS)
                 with self._database() as db:
                     current = self._grant(db, session, root, recipe)
-                return {"approved": row == current and proposal.stamp == row["stamp"]}
+                approved = row == current and proposal.stamp == row["stamp"]
+                if pin and row == current and proposal.digest != pin["digest"]:
+                    return {"approved": False, "reason": "github_source_mismatch"}
+                return {"approved": approved}
             except ResourceError as exc:
                 if exc.code == "busy":
                     raise
+                if pin and exc.code == "unsupported":
+                    return {"approved": False, "reason": "unsupported"}
+                if pin and exc.code in ("no_sources", "no_tests"):
+                    return {"approved": False, "reason": "github_source_mismatch"}
                 return {"approved": False}
             except OSError:
                 return {"approved": False}
         require(type(params["key"]) is str and _KEY.fullmatch(params["key"]))
         key = _sha(*session[:2], params["key"])
-        scope = _sha(root, recipe)
+        scope = (_sha(root, recipe, "github", pin["origin"], pin["commit"], pin["digest"])
+                 if pin else _sha(root, recipe))
         with self._database() as db:
             previous = self._receipt(db, key, scope)
         if previous or action == "status":
             return previous or _result("missing")
         require(self._slot.acquire(blocking=False), "busy")
         try:
-            return self._run(session, key, scope, path, recipe)
+            return self._run(session, key, scope, path, recipe, pin)
         except Exception:
             # Once an intent exists, even a busy commit cannot prove that the
             # worker never started. Only the durable receipt can resolve it.
@@ -310,7 +331,7 @@ class Service:
                 and (1 <= count <= 1000000 if status == "completed" else count == 0), "io")
         return _result(status, code, count)
 
-    def _run(self, session, key, scope, path, recipe):
+    def _run(self, session, key, scope, path, recipe, pin=None):
         start = time.monotonic()
         with self._database() as db:
             prior = self._receipt(db, key, scope)
@@ -320,6 +341,10 @@ class Service:
         require(grant, "denied")
         proposal, snapshot = self._capture(session, path, recipe, grant["id"], start + _INSPECT_SECONDS)
         require(proposal.stamp == grant["stamp"], "changed")
+        # Check again on the immutable, locally captured bytes handed to the
+        # runner. Approval can have changed since the earlier check RPC.
+        if pin:
+            require(snapshot.digest == pin["digest"], "github_source_mismatch")
         with self._database(write=True) as db:
             self._live(session)
             prior = self._receipt(db, key, scope)
