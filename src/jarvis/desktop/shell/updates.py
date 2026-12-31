@@ -114,6 +114,12 @@ class _Installer:
             prefs.remove(_PENDING)
             prefs.sync()
             QMessageBox.warning(None, "Jarvis", tr("更新失败，已保留当前版本。"))
+            # Let the original client reopen after this warning and after the
+            # pending marker has been cleared. Only an unstarted handoff may retry.
+            resume = getattr(self.start, "resume", None)
+            if resume is not None:
+                with suppress(OSError, ValueError, RuntimeError):
+                    resume()
             return 1
         return 0
 
@@ -506,11 +512,15 @@ class Updates(QObject):
             return tr("未能检查更新，请稍后重试。")
         if self.stage == "failed":
             return tr("更新失败，已保留当前版本。")
-        if self.stage == "blocked":
-            return tr("请先结束远程桌面或等待当前操作完成。")
         if self.target:
-            return tr("发现新版本 Jarvis {}", self.target.version) + " · " + tr("更新完成后将自动重启 Jarvis。")
+            return self.offer_detail(tr("发现新版本 Jarvis {}", self.target.version))
         return ""
+
+    def offer_detail(self, versions):
+        text = versions + " · " + tr("更新完成后将自动重启 Jarvis。")
+        if self.stage == "blocked":
+            text += "\n" + tr("请先结束远程桌面或等待当前操作完成。")
+        return text
 
     def summary(self, label):
         lines = self.notes() if self.stage == "available" else ()
@@ -636,9 +646,9 @@ class UpdateControl(QPushButton):
         self.refresh_ui()
 
     def refresh_ui(self):
-        if self.updates.stage == "available":
+        if self.updates.target and self.updates.stage in ("available", "blocked"):
             versions = f"\u2066{VERSION} → {self.updates.target.version}\u2069"
-            text = versions + " · " + tr("更新完成后将自动重启 Jarvis。") + self.updates.summary(self.note)
+            text = self.updates.offer_detail(versions) + self.updates.summary(self.note)
         else:
             status = self.updates.detail()
             text = f"Jarvis {VERSION}" + (" · " + status if status else "")

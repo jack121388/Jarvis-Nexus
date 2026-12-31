@@ -112,6 +112,42 @@ try {
 """
 
 
+def _digest(path: Path) -> str:
+    sha = hashlib.sha256()
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
+
+
+def _resume_previous(app: Path, receipt: Path, old: str, original, env):
+    """Only after PowerShell failed to start. Match the supervisor's full receipt check."""
+    if (not os.path.samestat(original, app.stat()) or receipt.resolve(strict=True) != receipt
+            or not receipt.is_file() or receipt.stat().st_size > 1024 * 1024):
+        return
+    inventory = receipt.read_bytes()
+    if hashlib.sha256(inventory).hexdigest() != old:
+        return
+    rows = inventory.decode("utf-8-sig").splitlines()
+    if rows[:1] != ["Jarvis x64 payload 2"]:
+        return
+    main = False
+    with app.open("rb"):
+        for row in rows[1:]:
+            if not re.fullmatch(r"[0-9a-f]{64} (Jarvis\.exe|_internal\\[^:/]+)", row):
+                return
+            name = row[65:]
+            if "..\\" in name:
+                return
+            path = app.parent / name
+            if path.resolve(strict=True) != path or not path.is_file() or _digest(path) != row[:64]:
+                return
+            main |= name == "Jarvis.exe"
+        if main:
+            subprocess.Popen([str(app)], env=env, cwd=app.parent, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def _checked_package(installer: Path, digest: str) -> Path:
     folder = installer.parent
     if (installer.name != _NAME or not re.fullmatch(r"Jarvis-update-[a-z0-9_]{8,32}", folder.name)
@@ -120,11 +156,7 @@ def _checked_package(installer: Path, digest: str) -> Path:
             or not installer.is_file() or installer.stat().st_nlink != 1
             or not re.fullmatch("[0-9a-f]{64}", digest)):
         raise OSError("Invalid Windows update directory")
-    sha = hashlib.sha256()
-    with installer.open("rb") as file:
-        for chunk in iter(lambda: file.read(1024 * 1024), b""):
-            sha.update(chunk)
-    if sha.hexdigest() != digest:
+    if _digest(installer) != digest:
         raise OSError("Windows update package changed")
     return installer.resolve(strict=True)
 
@@ -149,6 +181,7 @@ def prepare(installer: Path, digest: str, version: str) -> Callable[[], None]:
     receipt = app.parent / ".setup" / "files.sha256"
     if receipt.resolve(strict=True) != receipt or not receipt.is_file() or receipt.stat().st_size > 1024 * 1024:
         raise OSError("Invalid installation receipt")
+    original = app.stat()
     old = hashlib.sha256(receipt.read_bytes()).hexdigest()
     package = _checked_package(installer, digest)
     kernel = ct.WinDLL("kernel32", winmode=0x800)
@@ -160,10 +193,11 @@ def prepare(installer: Path, digest: str, version: str) -> Callable[[], None]:
         raise OSError("Windows PowerShell unavailable")
 
     def start():
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI_", "JARVIS_UPDATE_"))}
-        env.update(PYINSTALLER_RESET_ENVIRONMENT="1", JARVIS_UPDATE_PARENT=str(os.getpid()),
-                   JARVIS_UPDATE_PACKAGE=str(package), JARVIS_UPDATE_APP=str(app),
-                   JARVIS_UPDATE_OLD=old, JARVIS_UPDATE_SHA256=digest, JARVIS_UPDATE_VERSION=version,
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI_", "JARVIS_UPDATE_"))}
+        clean["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        env = dict(clean, JARVIS_UPDATE_PARENT=str(os.getpid()), JARVIS_UPDATE_PACKAGE=str(package),
+                   JARVIS_UPDATE_APP=str(app), JARVIS_UPDATE_OLD=old, JARVIS_UPDATE_SHA256=digest,
+                   JARVIS_UPDATE_VERSION=version,
                    JARVIS_UPDATE_LANG=i18n.resolve(i18n._active).replace("-", "").lower())
         # PyInstaller's DLL search directory is inherited by child processes.
         if not kernel.SetDllDirectoryW(None):
@@ -172,6 +206,9 @@ def prepare(installer: Path, digest: str, version: str) -> Callable[[], None]:
             subprocess.Popen([str(shell), "-NoProfile", "-NoLogo", "-NonInteractive", "-Command", _SUPERVISOR],
                              env=env, cwd=directory.value, creationflags=subprocess.CREATE_NO_WINDOW,
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            start.resume = lambda: _resume_previous(app, receipt, old, original, clean)
+            raise
         finally:
             kernel.SetDllDirectoryW(sys._MEIPASS)
 
