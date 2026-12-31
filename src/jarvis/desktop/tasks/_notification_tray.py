@@ -16,7 +16,7 @@ CHANNELS = {"desktop": "本机系统通知", "weixin": "微信", "dingtalk": "�
 FREQUENCY = {30: "最多每 30 秒一次", 300: "最多每 5 分钟一次", 1800: "最多每 30 分钟一次"}
 EVENTS = {
     "accepted": "接收任务", "completed": "任务完成", "failed": "任务失败", "question": "等待回答",
-    "decision": "需要确认", "progress": "长任务进度", "device": "设备离线、上线或任务等待设备",
+    "decision": "需要确认", "progress": "长任务进度", "device": "设备上下线、任务等待设备、服务检查异常与恢复",
     "network": "连接中断与恢复", "disk": "磁盘空间不足与恢复", "memory": "内存不足与恢复",
     "workflow": "工作流完成、失败或等待复核",
 }
@@ -25,6 +25,8 @@ _LABELS = {
     "workflow_timeout": "工作流步骤已超时，请复核结果",
     "workflow_waiting": "工作流正在等待你复核",
     "failed": "任务失败", "workflow_failed": "工作流失败",
+    "service_attention": "服务异常或无法核验，请查看“服务维护”",
+    "service_clear": "服务检查已恢复正常",
     "disk_low": "磁盘空间不足", "memory_low": "可用内存不足",
     "waiting_device": "任务正在等待设备", "device_down": "设备已离线",
     "network_down": "设备数据连接中断", "completed": "任务已完成",
@@ -181,6 +183,8 @@ class Controller(QObject):
             alert = data.get("alert")
             text = message(alert)
             task = alert["task"] if text and alert.get("count", 1) == 1 else ""
+            maintenance = bool(text and alert.get("kind") in ("service_attention", "service_clear")
+                               and alert.get("count", 1) == 1 and not task)
             if self._announced:
                 if "network" not in self._settings["events"]:
                     self._announced = False
@@ -188,7 +192,7 @@ class Controller(QObject):
                     self._announced = False
                     text = tr("与 Jarvis 服务器的连接已恢复") + (" · " + text if text else "")
             if native and text and self._ready():
-                self._show(text, task)
+                self._show(text, "maintenance" if maintenance else task)
 
         s.api.post("notifications", {"action": "fetch", "native": native}, received, lambda _: received(None))
 
@@ -215,4 +219,7 @@ class Controller(QObject):
         if not self._closed and self._settings and self._scope == scope(self.s):
             if self.w.isMinimized():
                 self.w.showNormal()
-            self.w.open_tasks(kind="center" if task else "notifications", task=task)
+            if task == "maintenance":
+                self.w.open_workflows(kind="maintenance")
+            else:
+                self.w.open_tasks(kind="center" if task else "notifications", task=task)

@@ -16,6 +16,7 @@ LABELS = {
     "workflow_waiting": "工作流正在等待你复核",
     "failed": "任务失败",
     "workflow_failed": "工作流失败",
+    "service_attention": "服务异常或无法核验，请查看“服务维护”",
     "disk_low": "磁盘空间不足",
     "memory_low": "可用内存不足",
     "waiting_device": "任务正在等待设备",
@@ -23,6 +24,7 @@ LABELS = {
     "network_down": "设备数据连接中断",
     "completed": "任务已完成",
     "workflow_completed": "工作流已完成",
+    "service_clear": "服务检查已恢复正常",
     "device_up": "设备已上线",
     "network_up": "设备数据连接已恢复",
     "disk_up": "磁盘空间已恢复",
@@ -61,7 +63,8 @@ def quiet(settings, now):
 
 
 def category(kind):
-    return {"waiting_device": "device", "stage": "progress"}.get(kind, kind.split("_", 1)[0])
+    return {"waiting_device": "device", "stage": "progress",
+            "service_attention": "device", "service_clear": "device"}.get(kind, kind.split("_", 1)[0])
 
 
 def task_alert(row):

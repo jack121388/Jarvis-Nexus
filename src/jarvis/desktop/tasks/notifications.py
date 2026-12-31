@@ -262,6 +262,9 @@ class Page(QWidget):
                 if task:
                     tip = tr("查看任务") + " · " + text
                     line.addWidget(tool("right", tip, lambda key=task: self.w.open_tasks(kind="center", task=key)))
+                elif item["kind"] in ("service_attention", "service_clear") and self.s.data.get("workflows") == 1:
+                    tip = tr("查看服务维护") + " · " + text
+                    line.addWidget(tool("right", tip, lambda: self.w.open_workflows(kind="maintenance")))
                 self.recent.addWidget(row)
         if self.recent.count() == 0:
             empty = _caption(muted=True)

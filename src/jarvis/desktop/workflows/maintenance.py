@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Qt
 from PySide6.QtWidgets import (
-    QApplication, QBoxLayout, QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
+    QApplication, QBoxLayout, QDialog, QFrame, QGridLayout, QHBoxLayout,
     QScrollArea, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
@@ -14,6 +14,7 @@ from shiboken6 import isValid
 from ..design import color, confirm_action, tool
 from ..i18n import tr
 from ..resources.labels import role_name
+from ._editor_fields import check_line
 from ._maintenance_view import ERRORS, FAULTS, ROLES, UNITS, WIZARD, button, label, status, valid, when
 
 
@@ -69,6 +70,14 @@ class Page(QWidget):
         self.body.addWidget(self.times)
         self._note("本机在线并授权共享时，每分钟检查一次服务器服务。遇到异常，检查间隔最长延至 15 分钟。")
         self._note("检查只读取状态。不会自动重启，也不会连接外部网站。")
+        self.background = button(self._background)
+        self.background_note = label(muted=True)
+        self.alerts = button(self._alerts)
+        self.monitor_actions = QBoxLayout(QBoxLayout.LeftToRight)
+        self.monitor_actions.addWidget(self.background)
+        self.monitor_actions.addWidget(self.alerts)
+        self.body.addLayout(self.monitor_actions)
+        self.body.addWidget(self.background_note)
         self._heading("重启授权")
         self._note("仅安装向导创建的 jarvis-server.service 可重启。授权只对指定步骤生效，10 分钟内限用一次。")
         self.cooldown = label(muted=True)
@@ -85,11 +94,10 @@ class Page(QWidget):
         self._note("以下服务由外部管理，仅显示激活状态。未安装的可选服务不影响检查。")
         self._grid(UNITS[1:])
         self._heading("故障与状态变化")
-        self.filter = QCheckBox()
+        filter_line, self.filter = check_line("仅显示异常")
         self.filter.setCursor(Qt.PointingHandCursor)
-        self._bindings.append((self.filter.setText, "仅显示异常"))
         self.filter.toggled.connect(self._history)
-        self.body.addWidget(self.filter)
+        self.body.addWidget(filter_line)
         self.events = QVBoxLayout()
         self.events.setSpacing(6)
         self.body.addLayout(self.events)
@@ -141,6 +149,9 @@ class Page(QWidget):
         need = self.check.sizeHint().width() + self.toggle.sizeHint().width() + 32
         narrow = self.scroll.viewport().width() < need
         self.controls.setDirection(QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight)
+        width = self.background.sizeHint().width() + self.alerts.sizeHint().width() + 32
+        self.monitor_actions.setDirection(QBoxLayout.TopToBottom if self.scroll.viewport().width() < width
+                                          else QBoxLayout.LeftToRight)
 
     def _history(self):
         entries = (self._data or {}).get("recent", [])
@@ -241,10 +252,45 @@ class Page(QWidget):
     def _ready(self):
         return bool(self._online() and self._data and not self._ticket and not self._stale and not self._modal)
 
+    def _background_state(self, ready):
+        data = self._data or {}
+        watch = data.get("background")
+        self.background.setVisible(bool(watch))
+        self.background_note.setVisible(bool(watch))
+        show_alerts = bool(watch and watch["mode"] == "owner" and self.s.data.get("taskCenter") == 1)
+        self.alerts.setVisible(show_alerts)
+        self.alerts.setEnabled(show_alerts and ready)
+        _action(self.alerts, tr("通知设置"))
+        if not watch:
+            self.background.setEnabled(False)
+            self.background_note.clear()
+            return
+        active = watch["mode"] == "owner"
+        other = watch["mode"] == "other"
+        _action(self.background, tr("停止后台检查") if active else tr("本机离线后继续检查"))
+        stopping = watch["mode"] == "stopping"
+        self.background.setVisible(not other and not stopping)
+        self.background.setEnabled(bool(ready and not other and not stopping and (
+            active or data["enabled"] and data["granted"] and watch["challenge"])))
+        if stopping:
+            text = tr("后台检查已暂停，服务器正在保存关闭设置。")
+        elif other:
+            text = tr("另一台设备已开启后台检查。请在原设备上管理。")
+        elif not data["enabled"]:
+            text = tr("开启定期检查后，可单独允许服务器在本机离线时继续自检。")
+        elif not active:
+            text = tr("默认仅在本机在线且共享已授权时检查。")
+        else:
+            text = tr("本机离线后，服务器仍会自行检查服务状态。")
+            text += " " + (tr("连续两次检测到异常或恢复正常后，按设备提醒设置通知。") if watch["reports"]
+                           else tr("如需提醒，请在任务中心的通知设置中选择接收渠道，并勾选包含服务检查的提醒类型。"))
+        self.background_note.setText(text)
+
     def _render(self):
         data = self._data or {}
         ready, online = self._ready(), self._online()
         enabled = data.get("enabled")
+        background = data.get("background", {}).get("mode") == "owner"
         self.summary.setText(tr("定期检查已开启") if enabled else
                              tr("定期检查已关闭") if data else tr("服务与连接"))
         _action(self.toggle, tr("关闭定期检查") if enabled else tr("开启定期检查"))
@@ -253,13 +299,16 @@ class Page(QWidget):
         self.check.setEnabled(bool(ready and data["granted"] and not fresh))
         if fresh:
             self.check.setToolTip(tr("刚刚检查过，请稍后再试"))
+        elif data and not data["granted"]:
+            self.check.setToolTip(tr("请等待设备连接并授权"))
         self.toggle.setEnabled(bool(ready and (enabled or data["granted"])))
+        self._background_state(ready)
         self.refresh.setEnabled(online and not self._ticket and not self._modal)
         self._arrange()
         times = []
         if data.get("checked"):
             times.append(tr("上次检查 {}", when(data["checked"])))
-        if data.get("due") and online and data["granted"]:
+        if data.get("due") and online and (data["granted"] or background):
             times.append(tr("预计下次检查 {}", when(data["due"])))
         if data.get("failures"):
             times.append(tr("连续 {} 次检查发现异常", data["failures"]))
@@ -277,7 +326,7 @@ class Page(QWidget):
             message = "正在检查…" if self._ticket[1] == "check" else "正在保存…"
         elif self._ticket and not data:
             message = "正在载入…"
-        elif not message and data and not data["granted"]:
+        elif not message and data and not data["granted"] and not background:
             message = "共享未授权，检查已暂停"
         stamp = "   ·   " + when(data["now"]) if not online and data else ""
         self.feedback.setText(tr(message) + stamp)
@@ -321,9 +370,14 @@ class Page(QWidget):
             if not self._online():
                 self._sync()
                 return
-            if valid(data):
+            accepted = valid(data)
+            if accepted and op == "background":
+                desired = "owner" if req["enabled"] else "off"
+                accepted = data.get("background", {}).get("mode") == desired
+            if accepted:
                 self._data, self._stale, self._loaded = data, False, time.monotonic()
                 self._message = {"approve": "已授权一次，请返回工作流复核", "revoke": "已撤销重启授权",
+                                 "background": "维护设置已保存",
                                  "configure": "维护设置已保存", "check": "已完成检查"}.get(op, "")
             else:
                 self._stale = True
@@ -358,9 +412,27 @@ class Page(QWidget):
         if not self.toggle.isEnabled() or not self._ready():
             return
         enabled = not self._data["enabled"]
-        self._change("configure", self.toggle.accessibleName(), tr(
+        prompt = tr(
             "允许本机的工作流检查 Jarvis 服务，并在共享连接有效时定期读取下列服务状态？"
-            if enabled else "关闭后将暂停本机的服务检查，并撤销尚未使用的重启授权。"), enabled=enabled)
+            if enabled else "关闭后将暂停本机的服务检查，并撤销尚未使用的重启授权。")
+        if not enabled and self._data.get("background", {}).get("mode") == "owner":
+            prompt += "\n\n" + tr("本机授权的后台检查也会关闭。")
+        self._change("configure", self.toggle.accessibleName(), prompt, enabled=enabled)
+
+    def _background(self):
+        if not self.background.isEnabled() or not self._ready():
+            return
+        enabled = self._data["background"]["mode"] == "off"
+        prompt = tr("本机退出或离线后，允许服务器继续读取下方服务的状态？不会访问其他设备或重启服务。"
+                    if enabled else "停止后台检查和相关提醒？本机在线并授权共享时仍会定期检查。")
+        if enabled:
+            prompt += "\n\n" + tr("提醒沿用任务中心的设备通知设置。服务器收到停用、撤销共享或解绑请求后会停止后台检查。")
+        extra = {"challenge": self._data["background"]["challenge"]} if enabled else {}
+        self._change("background", self.background.accessibleName(), prompt, enabled=enabled, **extra)
+
+    def _alerts(self):
+        if self.alerts.isEnabled() and self._ready():
+            self.w.open_tasks(kind="notifications")
 
     def _approve(self, key):
         item = self._find(key)

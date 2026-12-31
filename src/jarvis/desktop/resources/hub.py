@@ -301,7 +301,13 @@ class Hub(QObject):
         self._copy = None
         if hasattr(self, "_timer"):
             self._timer.stop()
-        self.transport.set_host(None)
+        if self.window._closed and self.host.enabled and not self._consent.revoked.is_set():
+            # A final roster heartbeat between set_host(None) and process exit
+            # would report a withdrawal. Retire the connection atomically on
+            # normal quit, but leave explicit sharing denials visible.
+            self.transport.close()
+        else:
+            self.transport.set_host(None)
         with self._lock:
             self._jobs.clear()
         self._dismiss_previews()

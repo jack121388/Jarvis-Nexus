@@ -36,6 +36,10 @@ def _workflow_key(run_id):
     return "workflow/" + _digest(run_id)
 
 
+class _CheckingConsent(RuntimeError):
+    pass
+
+
 def _desktop(item):
     # A pre-upgrade desktop can still render the generic decision message.
     # Neither a workflow identifier nor an arbitrary reason is sent to it.
@@ -271,8 +275,35 @@ class Notifications:
         self.db.execute("""INSERT OR IGNORE INTO notification_feed(key,at,kind,role,task,source)
                            VALUES(?,?,?,?,?,?)""", (key, at, kind, role if role in ROLES else "", task, source))
 
-    @staticmethod
-    def _current(row):
+    def service_reports(self):
+        """Use only the existing explicitly selected device channels and policy."""
+        try:
+            return not self._stop.is_set() and self._enabled() and "device" in self._settings()[1]["events"]
+        except (KeyError, TypeError, ValueError):
+            # Invalid legacy preferences must not prevent stopping checks.
+            return False
+
+    def service_change(self, token, failed, now):
+        # Called by the sampler in its transaction. Store fixed status codes only.
+        validate_request_id(token)
+        if not self.service_reports():
+            return False
+        self._emit("service/" + token + "/" + uid(), now,
+                   "service_attention" if failed else "service_clear", "server")
+        return True
+
+    def _current(self, row, *, dispatch=False):
+        if row["kind"] in ("service_attention", "service_clear"):
+            # Check again when dispatching a delayed mobile notification.
+            monitor = getattr(getattr(getattr(self.store, "workflows", None), "maintenance", None),
+                              "monitor", None)
+            match = re.fullmatch(r"service/([a-f0-9]{32})/[a-f0-9]{32}", row["key"])
+            if not match or not monitor:
+                return False
+            allowed = monitor.reportable(match[1])
+            if dispatch and allowed is None:
+                raise _CheckingConsent
+            return bool(allowed)
         # One turn can cycle through an async form and a blocking RPC. Never
         # attribute a replaced form to the currently visible question.
         return (not row["key"].startswith("question/") or
@@ -374,7 +405,7 @@ class Notifications:
         def selected(row):
             event = category(row["kind"])
             limit = limits.get(event)
-            return (event in settings["events"] and self._current(row)
+            return (event in settings["events"] and self._current(row, dispatch=True)
                     and (not limit or row["seq"] > limit["edge"] and row["at"] >= limit["since"]))
 
         return summary((row for row in rows if selected(row)), route["route"], direct, settings["events"])
@@ -387,7 +418,10 @@ class Notifications:
         if self._due(route, settings, now):
             edge = self._latest()
             if edge > route["cursor"]:
-                return self._batch(route, edge, now, settings), edge
+                try:
+                    return self._batch(route, edge, now, settings), edge
+                except _CheckingConsent:
+                    pass
         return None, 0
 
     def _advance(self, route, edge, now, state):
@@ -429,7 +463,7 @@ class Notifications:
                     self.db.execute("UPDATE notification_routes SET edge=?,claimed=?,claim_key=pending WHERE route=?",
                                     (edge, now, channel))
             return "allow", mobile_text(batch)
-        except (sqlite3.Error, ValueError, KeyError, TypeError, OSError):
+        except (sqlite3.Error, ValueError, KeyError, TypeError, OSError, _CheckingConsent):
             return "defer", None
         finally:
             self.store.lock.release()

@@ -5,10 +5,11 @@ import re
 
 from PySide6.QtCore import QDateTime, QSize, Qt
 from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QLabel, QPushButton, QSizePolicy, QStyle, QStyleOptionButton
+from PySide6.QtWidgets import QPushButton, QSizePolicy, QStyle, QStyleOptionButton
 
 from ..design import color
 from ..i18n import tr
+from ._editor_fields import label as field_label
 
 
 WIZARD = "jarvis-server.service"
@@ -51,6 +52,15 @@ def valid(data):
             or any(key not in data or data[key] is not None and not _time(data[key])
                    for key in ("checked", "due", "cooldown"))):
         return False
+    if "background" in data:
+        watch = data["background"]
+        if (type(watch) is not dict or watch.keys() != {"mode", "reports", "challenge"}
+                or watch["mode"] not in ("off", "owner", "other", "stopping")
+                or watch["mode"] == "owner" and not data["enabled"]
+                or type(watch["challenge"]) is not str
+                or watch["challenge"] and (watch["mode"] != "off" or not _ID.fullmatch(watch["challenge"]))
+                or type(watch["reports"]) is not bool):
+            return False
     links, states = data.get("links"), data.get("states")
     if (type(links) is not dict or links.keys() != set(ROLES) or type(states) is not dict
             or states.keys() != (set(UNITS) if data["checked"] else set())
@@ -79,13 +89,7 @@ def when(stamp):
 
 
 def label(heading=False, muted=False):
-    value = QLabel()
-    value.setWordWrap(True)
-    value.setTextFormat(Qt.PlainText)
-    value.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-    value.setProperty("heading", heading)
-    value.setProperty("muted", muted)
-    return value
+    return field_label(heading=heading, muted=muted, wrap_long=True)
 
 
 class _Button(QPushButton):
