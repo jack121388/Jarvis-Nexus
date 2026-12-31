@@ -61,6 +61,7 @@ Install Jarvis on your second computer. Each server accepts one Windows PC and o
 - **Device resources and remote desktop** — On each trusted computer, allow sharing under **Settings → Devices and permissions**. On Mac, use **Open system permissions** to grant Screen Recording and Accessibility. Run Jarvis without administrator privileges on Windows.
 - **DingTalk** — Open **Settings → Mobile chats** and click **Add** beside **DingTalk**. Scan the QR code in Chrome with DingTalk, choose your organization and click **Create Jarvis**. Approve the prompts and send the full `绑定 <code>` line only in the bot’s private chat.
 - **WeChat ClawBot** — Click **Add** beside **WeChat ClawBot**. Scan and confirm with your own WeChat account. Enter any PIN only in Jarvis. Your previous assistant may disconnect.
+- **[Jarvis Remote for Ubuntu 22.04+ (x64)](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Remote-Linux-amd64.deb)** — In the download folder, run `sudo apt install ./Jarvis-Remote-Linux-amd64.deb` and open **Jarvis Remote**. On your Windows PC or Mac, select **Settings → Devices and permissions → Pair Linux**. Generate and copy the code, then paste it into Jarvis Remote and confirm pairing within five minutes. This pairs one Linux viewer with that computer and the server.
 
 **Linux desktop** — Run these commands on Ubuntu as the deployment user, then choose **Server → Remote desktop**.
 
@@ -106,6 +107,7 @@ install -m 600 /dev/null "$HOME/.config/jarvis/linux-desktop.enabled"
 - **设备资源与远程桌面**　在每台可信电脑的「设置 → 设备与权限」中允许共享。Mac 点「打开系统权限设置」，按提示授予录屏和辅助功能权限。Windows 用普通权限运行 Jarvis。
 - **钉钉**　在「设置 → 手机对话」点「钉钉」旁的「添加」。用钉钉扫描 Chrome 中的二维码，选择组织，点「确认创建 Jarvis」。按提示完成授权，仅在 Jarvis 机器人单聊发送完整的 `绑定 <口令>`。
 - **微信 ClawBot**　在同一页面点「微信 ClawBot」旁的「添加」。用本人微信扫码并确认，如有验证码只在 Jarvis 内输入。原助手可能会断开。
+- **[Jarvis 远程桌面 · Ubuntu 22.04 及以上版本（x64）](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Remote-Linux-amd64.deb)**　在下载目录运行 `sudo apt install ./Jarvis-Remote-Linux-amd64.deb`，打开「Jarvis 远程桌面」。在 Windows 或 Mac 上选择「设置 → 设备与权限 → 配对 Linux」，生成并复制配对码。5 分钟内在 Linux 上粘贴并确认配对。每台服务器可配对一台 Linux 控制端，只能连接授权电脑和服务器的桌面。
 
 **Linux 桌面**　用部署账户登录 Ubuntu，执行下列命令，再选「服务器 → 远程桌面」。
 
