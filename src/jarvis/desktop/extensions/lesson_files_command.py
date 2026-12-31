@@ -14,7 +14,8 @@ _BAD = "操作参数无效"
 _PAIR = re.compile(r"([a-z_]+)\s*=\s*(\.?[a-z0-9]+°?)")
 _QUOTE = re.compile(r'[“「《"]([^”」》"]+)[”」》"]')
 _REPEAT = re.compile(r"上次(?:教给?你)?的(?:方法|方式|做法|操作|步骤|流程)|\blast (?:method|recipe|demonstration)\b")
-_GROUP = re.compile(r"批量|这批|文件夹|目录|\b(?:batch|folder|directory)\b")
+_GROUP = re.compile(r"文件夹|目录|\b(?:folder|directory)\b")
+_BATCH = re.compile(r"批量|这批|\bbatch\b")
 _MULTIPLE = re.compile(r"多选文件|选择多个文件(?!夹)|\b(?:selected|multiple) files\b")
 _SINGLE = re.compile(r"单个文件|这个文件(?!夹)|这份文件|导入文件(?!夹)|\b(?:this|single|one|import) file\b")
 _CONVERT = re.compile(
@@ -22,6 +23,25 @@ _CONVERT = re.compile(
     r"\s*\.?([a-z0-9]+)(?![a-z0-9_])"
 )
 _DISPLAY = re.compile(r"(?:显示方向|display orientation)\s*(?:调为|设为|改为|to)?\s*(\d+)\s*(?:°|度|degrees?)")
+_DIRECTION = r"(?:顺时针|逆时针|向右旋转|向左旋转|\b(?:(?:counter|anti)[ -]?)?clockwise\b)"
+_TURN = re.compile(
+    rf"({_DIRECTION})\s*(?:旋转|转)?\s*(\d+)\s*(?:°|度|degrees?)|"
+    rf"(\d+)\s*(?:°|度|degrees?)\s*({_DIRECTION})"
+)
+_NEGATION = re.compile(r"不|别|勿|取消|无需|禁止|\b(?:not|don['’]t|never|except)\b")
+_REMOVE_AUDIO = re.compile(
+    r"静音|(?:移除|去除|去掉|删除|去)(?:视频的?)?(?:所有|全部)?(?:音轨|音频|原声|声音)|"
+    r"\b(?:mute|(?:remove|strip) (?:all |the )?(?:audio(?: tracks?)?|sound))\b"
+)
+_KEEP_AUDIO = re.compile(r"保留(?:所有|全部)?(?:音轨|音频|原声|声音)|\bkeep (?:the )?(?:audio|sound)\b")
+_AUDIO = re.compile(r"音轨|音频|原声|声音|静音|\b(?:audio|sound|mute|unmute)\b")
+_AMBIGUOUS_AUDIO = re.compile(
+    r"第.+轨|音轨\s*\d|声道|一条|片段|部分|一段|选段|片头|片尾|开头|结尾|前半|后半|秒|分钟|"
+    r"配音|人声|旁白|音乐|背景|对白|伴奏|"
+    r"\d+:\d+|\d+\s*(?:%|ms\b|s\b|min\b)|"
+    r"\b(?:only|track\s*\d+|channels?|music|vocals?|voice|parts?|segments?|seconds?|minutes?|"
+    r"first\s+\d+|last\s+\d+)\b"
+)
 _EXT = re.compile(r"(?<![a-z0-9_])(?:txt|md|csv|tsv|mp4|m4v|mov)(?![a-z0-9_])")
 
 
@@ -33,6 +53,31 @@ def _set(values, key, value):
     if key in values and values[key] != value:
         raise TeachingError(_BAD)
     values[key] = value
+
+
+def _audio(context, values, ext, default):
+    """Only explicit, unambiguous whole-track requests can change a movie recipe."""
+    if _AUDIO.search(context):
+        if (_NEGATION.search(context) or _AMBIGUOUS_AUDIO.search(context)
+                or _AUDIO.search(_KEEP_AUDIO.sub(" ", _REMOVE_AUDIO.sub(" ", context)))):
+            raise TeachingError(_BAD)
+        if _REMOVE_AUDIO.search(context):
+            _set(values, "audio", "remove")
+        if _KEEP_AUDIO.search(context):
+            _set(values, "audio", "keep")
+    if "audio" not in values:
+        return
+    audio = values.pop("audio")
+    if ext not in files.MOVIE or audio not in ("remove", "keep"):
+        raise TeachingError(_BAD)
+    if audio == "remove":
+        if values.get("index", "fast") not in ("mute", "fast"):
+            raise TeachingError(_BAD)
+        values["index"] = "mute"
+    elif values.get("index") == "mute":
+        raise TeachingError(_BAD)
+    elif default == "mute":
+        values.setdefault("index", "fast")
 
 
 def _split(phrase):
@@ -51,7 +96,7 @@ def _split(phrase):
             key, value = match.groups()
             if key == "ext":
                 value = value.removeprefix(".")
-            elif key == "display":
+            elif key == "display" and value.removesuffix("°").isdigit():
                 value = value.removesuffix("°")
             values[key] = value
     return phrase, values
@@ -104,17 +149,32 @@ def command(items, text):
     phrase, values = _split(phrase)
     index, context = _lesson(items, phrase)
     ext, *defaults = files.parameters(items[index]["steps"])
+    if "保留索引位置" in context:
+        _set(values, "index", "keep")
+    _audio(context, values, ext, defaults[0])
     if _GROUP.search(context) or tr("文件夹").casefold() in context:
         _set(values, "input", "folder")
     if _MULTIPLE.search(context) or tr("多选文件").casefold() in context:
         _set(values, "input", "files")
     if _SINGLE.search(context) or tr("导入文件").casefold() in context.replace("导入文件夹", ""):
         _set(values, "input", "file")
+    if _BATCH.search(context):
+        # A batch may be a selection of files or a folder. Explicit choices win.
+        if values.get("input") == "file":
+            raise TeachingError(_BAD)
+        values.setdefault("input", "folder")
     if tr("视频").casefold() in context or re.search(r"\bvideos?\b", context):
         if ext not in files.MOVIE:
             raise TeachingError(_BAD)
     for angle in _DISPLAY.findall(context):
         _set(values, "display", angle)
+    turns = _TURN.findall(context)
+    if len(turns) > 1 or re.search(_DIRECTION, _TURN.sub(" ", context)):
+        raise TeachingError(_BAD)
+    for before, first, second, after in turns:
+        if (first or second) != "90" or _NEGATION.search(context):
+            raise TeachingError(_BAD)
+        _set(values, "display", "cw" if (before or after) in ("顺时针", "向右旋转", "clockwise") else "ccw")
     for target in _CONVERT.findall(_DISPLAY.sub(" ", context)):
         _set(values, "format", target)
     for suffix in _EXT.findall(_CONVERT.sub(" ", context)):
@@ -137,4 +197,6 @@ def usage(ext):
         lines.append(tr("来源文件") + "   " + "   ".join("ext=" + value[1:] for value in family(ext)))
         for title, (key, values) in zip(("处理方式", "处理选项", "导出命名"), files.options(ext)):
             lines.append(tr(title) + "   " + "   ".join(key + "=" + value for value in values))
+        if ext in files.MOVIE:
+            lines.append("audio=remove   ·   audio=keep")
     return tr("运行参数") + "\n" + "\n".join(lines)

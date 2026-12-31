@@ -131,7 +131,12 @@ def _mapping(plan, done=0, failed=0):
     lines = []
     for i, row in enumerate(plan.rows, 1):
         state = ("! " + str(i)) if i == failed else "✓" if i <= done else str(i) + "."
-        lines.append(f"{state}   {row.source.name}   →   {row.target.name}   ·   {row.size:,} B")
+        size = f"{row.size:,} B"
+        if plan.values[0] in files.MOVIE and row.size != row.stamp[2]:
+            size = f"{row.stamp[2]:,} B → " + size
+        if row.angles:
+            size += f"   ·   {row.angles[0]}° → {row.angles[1]}°"
+        lines.append(f"{state}   {row.source.name}   →   {row.target.name}   ·   " + size)
         if row.styles:
             lines.append("     " + _styles(row.styles))
     return "\n".join(lines)
@@ -770,6 +775,9 @@ class FileLessonPanel(QWidget):
         if not self._target() or not batch or not batch.done:
             return
         details = [tr("已校验 {} / {} 个文件", batch.done, len(batch.plan.rows)), tr(_LIMIT)]
+        ext, *options = batch.plan.values
+        if ext in files.MOVIE:
+            details.append("  ·  ".join(tr(choices[value]) for (_, choices), value in zip(files.options(ext), options)))
         if batch.restored:
             details.append(tr(_KEPT))
         for i, (row, receipt) in enumerate(zip(batch.plan.rows, batch.receipts), 1):
@@ -777,6 +785,8 @@ class FileLessonPanel(QWidget):
                             "   →   " + str(row.target), "SHA-256   " + receipt.digest.hex()))
             if row.styles:
                 details.append(_styles(row.styles))
+            if row.angles:
+                details.append(f"{row.angles[0]}° → {row.angles[1]}°")
         self._dialog(lambda: review(self, "查看校验记录", "\n".join(details)))
 
     def _undo(self):
@@ -981,7 +991,10 @@ class FileLessonPanel(QWidget):
         if docs:
             hint = "每行生成一个段落，保留制表符和空行。Markdown 标记按原文保留。"
         elif self.ext in files.MOVIE:
-            hint = "调整播放索引或显示方向，不重新编码。部分播放器会忽略方向标记。"
+            if self.first.currentData() == "mute":
+                hint = "仅导出视频轨，不重新编码。移除所有音轨、其他轨道和部分附加信息。原件不变。部分播放器会忽略方向标记。"
+            else:
+                hint = "调整播放索引或显示方向，不重新编码。部分播放器会忽略方向标记。"
         elif self.ext in files.TABLE and self.first.currentData() != "json":
             hint = "导出 CSV 或 TSV 时，疑似公式的单元格会加前导单引号。"
         self.hint.setText(tr(hint))

@@ -39,6 +39,7 @@ _SIZE = "单个文档限 4 MB，视频限 16 GB。每批文档限 128 MB，视�
 _EXISTING = "导出名称重复或文件已存在，请更改命名方式或更换导出文件夹。"
 _CSV = "表格格式无效。请检查引号、列数或单元格长度。"
 _MOVIE = "无法安全处理此视频。仅支持单视频轨、数据内嵌且未分片的常规 MP4 或 MOV。"
+_ORIENTATION = "无法确定原视频的显示方向。请保留原方向，或指定 0°、90°、180°、270°。"
 _VERIFY = "导出校验失败，已停止。"
 _FAILED = "无法读取或导出文件，请检查权限和可用空间。"
 
@@ -55,9 +56,10 @@ _TABLE = (
     ("cells", {"keep": "保留单元格空白", "trim": "移除单元格首尾空白"}),
 )
 _MOVIE_OPTIONS = (
-    ("index", {"fast": "将播放索引前置", "keep": "保留索引位置"}),
+    ("index", {"fast": "将播放索引前置", "keep": "保留索引位置", "mute": "移除音轨并前置索引"}),
     ("display", {"keep": "保留显示方向", "0": "显示方向 · 0°", "90": "显示方向 · 90°",
-                 "180": "显示方向 · 180°", "270": "显示方向 · 270°"}),
+                 "180": "显示方向 · 180°", "270": "显示方向 · 270°",
+                 "cw": "顺时针旋转 90°", "ccw": "逆时针旋转 90°"}),
 )
 
 
@@ -106,6 +108,7 @@ class Row:
     digest: bytes
     source_digest: bytes
     styles: tuple = ()
+    angles: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -297,12 +300,15 @@ def _document(source, values, cancel, styles=()):
     return text.encode("utf-8-sig" if first == "bom" else "utf-8")
 
 
-def _movie(source, size, values, cancel, *, verify=False):
+def _movie(source, size, values, cancel, *, verify=False, describe=None):
     try:
-        return lesson_files_movie.layout(source, size, values[1] == "fast", values[2], lambda: _abort(cancel),
-                                         verify=verify)
+        return lesson_files_movie.layout(source, size, values[1] in ("fast", "mute"), values[2],
+                                         lambda: _abort(cancel), verify=verify, mute=values[1] == "mute",
+                                         describe=describe)
     except TeachingError:
         raise
+    except lesson_files_movie.UnknownOrientation:
+        raise TeachingError(_VERIFY if verify else _ORIENTATION) from None
     except (ValueError, struct.error, IndexError):
         raise TeachingError(_VERIFY if verify else _MOVIE) from None
 
@@ -331,9 +337,7 @@ def prepare_documents(recipe, ext, scope, naming, source, destination, batch, ca
                     completed=completed)
 
 
-def _hash(stream, size, cancel):
-    digest = sha256()
-    stream.seek(0)
+def _consume(stream, size, cancel, digest, exported=None):
     while size:
         _abort(cancel)
         part = stream.read(min(size, _BLOCK))
@@ -341,9 +345,41 @@ def _hash(stream, size, cancel):
             raise TeachingError(_CHANGED)
         size -= len(part)
         digest.update(part)
+        if exported is not None:
+            exported.update(part)
+
+
+def _hash(stream, size, cancel):
+    digest = sha256()
+    stream.seek(0)
+    _consume(stream, size, cancel, digest)
     if stream.read(1):
         raise TeachingError(_CHANGED)
     return digest.digest()
+
+
+def _preview_muted(stream, size, layout, cancel):
+    """Hash the expected compact export in the same sequential pass as the source."""
+    source, exported = sha256(), sha256()
+    position = length = 0
+    stream.seek(0)
+    for part in layout:
+        _abort(cancel)
+        if isinstance(part, bytearray):
+            exported.update(part)
+            length += len(part)
+        else:
+            start, end = part
+            if not position <= start < end <= size:
+                raise TeachingError(_MOVIE)
+            _consume(stream, start - position, cancel, source)
+            _consume(stream, end - start, cancel, source, exported)
+            length += end - start
+            position = end
+    _consume(stream, size - position, cancel, source)
+    if stream.read(1):
+        raise TeachingError(_CHANGED)
+    return length, exported.digest(), source.digest()
 
 
 def _prepare(values, source, destination, batch, cancel, progress, recipe=None, *, completed=0):
@@ -378,12 +414,17 @@ def _prepare(values, source, destination, batch, cancel, progress, recipe=None, 
         names.add(key)
         if i > completed:
             _vacant(target)
+        angles = []
         with _read(path) as stream:
             _unchanged(path, stream, stamp)
             if video:
-                _movie(stream, size, values, cancel)
-                digest = b""
-                source_digest = _hash(stream, size, cancel)
+                layout = _movie(stream, size, values, cancel, describe=angles.extend)
+                if values[1] == "mute":
+                    size, digest, source_digest = _preview_muted(stream, size, layout, cancel)
+                else:
+                    # Preserve the existing checkpoint signature for metadata-only edits.
+                    digest = b""
+                    source_digest = _hash(stream, size, cancel)
             else:
                 raw = stream.read(size + 1)
                 if len(raw) != size:
@@ -392,7 +433,7 @@ def _prepare(values, source, destination, batch, cancel, progress, recipe=None, 
                 content = _document(BytesIO(raw), values, cancel, styles[i - 1])
                 size, digest = len(content), sha256(content).digest()
             _unchanged(path, stream, stamp)
-        rows.append(Row(path, target, stamp, size, digest, source_digest, styles[i - 1]))
+        rows.append(Row(path, target, stamp, size, digest, source_digest, styles[i - 1], tuple(angles)))
     if sum(row.size for row in rows[completed:]) > shutil.disk_usage(destination).free:
         raise TeachingError(_FAILED)
     _abort(cancel)
@@ -406,7 +447,7 @@ def _parts(file, row, values, cancel):
             raise TeachingError(_CHANGED)
         yield _document(BytesIO(raw), values, cancel, row.styles)
         return
-    for part in _movie(file, row.size, values, cancel):
+    for part in _movie(file, row.stamp[2], values, cancel):
         _abort(cancel)
         if isinstance(part, bytearray):
             yield part
@@ -468,7 +509,14 @@ def _write(row, plan, cancel, stage):
             if digest.digest() != actual.digest():
                 raise TeachingError(_VERIFY)
             if plan.values[0] in MOVIE:
-                _movie(result, row.size, plan.values, cancel, verify=True)
+                values = plan.values
+                if values[2] in ("cw", "ccw"):
+                    # Check each output against that source's resolved target.
+                    # Applying another quarter turn would validate the wrong angle.
+                    if len(row.angles) != 2:
+                        raise TeachingError(_VERIFY)
+                    values = (values[0], values[1], row.angles[1], values[3])
+                _movie(result, row.size, values, cancel, verify=True)
         # Detect same-size edits with restored mtimes even during output validation.
         _verify_source(row, plan.folder, cancel)
         if _stamp(_stat(path)) != verified:
