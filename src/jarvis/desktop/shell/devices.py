@@ -22,7 +22,7 @@ def device_name(session, key):
 
 def device_status(session, key):
     # A disconnected Session keeps its last snapshot. Never show stale green
-    # indicators or infer desktop permissions from a private-network heartbeat.
+    # indicators or infer desktop permissions from a device heartbeat.
     if getattr(session, "authorization_lost", False) or getattr(session, "_closed", False):
         return False, tr("连接已断开")
     if not session.online:
@@ -36,7 +36,7 @@ def device_status(session, key):
         if key not in peers:
             return False, tr("未登记此设备")
         if peers[key] is True:
-            return True, tr("私网已连接")
+            return True, tr("设备已连接")
         if peers[key] is False:
             return False, tr("未检测到设备在线")
     return False, tr("暂时无法确认状态")

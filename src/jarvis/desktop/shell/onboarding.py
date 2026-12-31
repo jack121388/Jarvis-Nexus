@@ -260,7 +260,8 @@ class SetupDialog(QDialog):
 
     def _message(self, text="", error=False):
         self._notice = None
-        self.status.setStyleSheet("color: " + color("error" if error else "muted"))
+        self._status_tone = "error" if error else "muted"
+        self.status.setStyleSheet("color: " + color(self._status_tone))
         self._status_text = " ".join(text.splitlines())
         self.status.setAccessibleDescription(self._status_text)
         self._fit_message()
@@ -335,6 +336,18 @@ class SetupDialog(QDialog):
             else:
                 self.connection.begin()
 
+    def refresh_theme(self):
+        self._style_steps()
+        self.status.setStyleSheet("color: " + color(self._status_tone))
+        for widget in (self.permission, self.trust, self.permissions.device, self.permissions.fingerprint):
+            widget.refresh_theme()
+
+    def _style_steps(self):
+        for number, item in enumerate(self.steps):
+            item.setStyleSheet(
+                "font-weight: 600; color: " + color("fg") if number == self.step else
+                "color: " + color("ok" if number < self.step else "muted"))
+
     def _show_step(self, step):
         self._serial += 1
         self._focus_timer.stop()
@@ -343,10 +356,7 @@ class SetupDialog(QDialog):
         self.pages.setCurrentIndex(step)
         self.pages.currentWidget().verticalScrollBar().setValue(0)
         self.progress.select(step)
-        for number, item in enumerate(self.steps):
-            item.setStyleSheet(
-                "font-weight: 600; color: " + color("fg") if number == step else
-                "color: " + color("ok" if number < step else "muted"))
+        self._style_steps()
         self._step_labels()
         self._message()
         self._clear_code()
@@ -377,7 +387,10 @@ class SetupDialog(QDialog):
         elif self._active:
             self._cancel_then(self._choose_server)
         elif self.permissions.job.running:
-            self.connection_error(tr("已请求停止部署。服务器上已完成的步骤会保留。"))
+            if self.permissions.pairing:
+                self.connection_error("已停止等待配对。如果配对码已使用，请重新生成。", pair=True)
+            else:
+                self.connection_error(tr("已请求停止部署。服务器上已完成的步骤会保留。"))
         else:
             self._choose_server()
 
@@ -423,13 +436,14 @@ class SetupDialog(QDialog):
         self._show_step(0)
         self.connection.begin()
 
-    def connection_error(self, text, register=False):
+    def connection_error(self, text, *, pair=False):
         self._active = False
-        if self._restoring:
+        if pair:
+            self.connection.mode = "pair"
+        elif self._restoring:
             self.connection.mode = "manual"
         self._choose_server()
-        if register and self.base:
-            self.connection.registration(urlsplit(self.base).hostname)
+        if pair:
             self._localized_message(text, True)
         else:
             self._message(text, True)
@@ -448,8 +462,8 @@ class SetupDialog(QDialog):
                     if (fn is failed and not self._cancelling
                             and (getattr(value, "status", None) == 403 or
                                  (isinstance(value, str) and ("设备未获授权" in value or tr("设备未获授权或连接已更新，请重新连接") == value)))):
-                        self.connection_error("这台电脑尚未获准访问。请核对服务器，或在你管理的服务器上登记本机。",
-                                              register=True)
+                        self.connection_error("这台电脑尚未获准访问。请使用配对码或部署服务器。",
+                                              pair=True)
                         return
                     fn(value)
             return deliver
@@ -460,7 +474,12 @@ class SetupDialog(QDialog):
     def confirm_deployment(self, target, local, key_file):
         self.connection.pause()
         self._show_step(1)
-        self.permissions.show_consent(f"{local.ip}   →   {target}", (target, local, key_file))
+        self.permissions.show_consent(f"{_DEVICES[local]}   →   {target}", (target, local, key_file))
+
+    def confirm_pairing(self, base, code):
+        self.connection.pause()
+        self._show_step(1)
+        self.permissions.show_consent(base, code=code)
 
     def _connect(self, *, deployed=""):
         self._close_api()
@@ -480,11 +499,11 @@ class SetupDialog(QDialog):
 
         def connected(data):
             name = data.get("device") if isinstance(data, dict) else None
-            expected = {"win32": "windows", "darwin": "mac"}.get(sys.platform)
-            if (not isinstance(name, str) or name not in _DEVICES or
-                    type(data.get("api")) is not int or data["api"] != 1 or
-                    (expected and name != expected and not (
-                        name == "dev" and urlsplit(self.base).hostname in ("127.0.0.1", "::1")))):
+            address = urlsplit(self.base)
+            dev = address.scheme == "http" and address.hostname in ("127.0.0.1", "::1")
+            expected = "dev" if dev else {"win32": "windows", "darwin": "mac"}.get(sys.platform)
+            if (not isinstance(name, str) or name != expected or
+                    type(data.get("api")) is not int or data["api"] != 1):
                 self.connection_error(tr("未能验证本机身份，请核对服务器和设备登记。"))
                 return
             self._identity = name

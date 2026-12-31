@@ -1,4 +1,4 @@
-"""Live account, private network and mobile chat pages in Settings."""
+"""Live account, linked devices and mobile chat pages in Settings."""
 
 from datetime import datetime
 import sys
@@ -18,6 +18,7 @@ from ..services.connection import read_server, save_server
 from ..services.session import quota_duration
 from .actions import NewChatGuard, _button, _change_connection, _channel, _login_state, _meter
 from .devices import device_name, device_status
+from .pairing import Pairing
 from .setting_controls import Page, caption, rule
 from .stop_task import WrappedLabel
 
@@ -154,6 +155,7 @@ class Devices(_Connections):
             row.note.show()
             row.title.setProperty("heading", True)
             self.devices[key] = row
+        self.pairing = Pairing(self)
         self._sharing_rule = rule()
         self._sharing_rule.hide()
         self.content.addWidget(self._sharing_rule)
@@ -184,7 +186,7 @@ class Devices(_Connections):
         self.content.addWidget(rule())
         self.content.addSpacing(18)
         self.section("执行权限")
-        for source in ("私网在线不代表能控制桌面。电脑需保持唤醒，远程连接和系统权限需在对应电脑上启用。",
+        for source in ("设备在线不代表能控制桌面。电脑需保持唤醒，远程连接和系统权限需在对应电脑上启用。",
                        "服务器上的 Codex 可在运行账户的权限内直接执行命令和修改文件。"
                        "指定其他电脑时，实际权限取决于该电脑的远程账户和系统授权。"):
             self.content.addWidget(caption(source, secondary=True))
@@ -329,6 +331,7 @@ class Devices(_Connections):
         if self.address.text() != self.s.api.base:
             self.address.setText(self.s.api.base)
             self._reset_copy()
+        self.pairing.refresh_ui()
         self._refresh_sharing()
         self.configure_button.setText(_login_state(self.s)[1])
         for key, row in self.devices.items():
