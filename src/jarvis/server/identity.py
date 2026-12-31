@@ -271,6 +271,26 @@ class Gate:
             _check_token(headers, self._hosts.tokens[peer[2]])
             return self._hosts.publish_stats(peer[2], request)
 
+    def host_file_pair(self, peer, device, headers, ref):
+        """Revalidate the exact registration and both pins on each side of a file offer."""
+        with self._lock:
+            host = hosts.is_host(device)
+            self._host_inventory(peer, host=host)
+            pin = peer[2]
+            if host:
+                _check_token(headers, self._hosts.tokens[pin])
+                if self._hosts.refs[pin] == ref and ref.device_id == device:
+                    self._hosts.identify(pin, seen=True)
+                    return self._hosts.rows[pin]["sponsor"]["fingerprint"], pin
+            else:
+                _check_token(headers, self._tokens[pin])
+                owner = self._peers[pin]
+                if owner["id"] == device:
+                    target = self._hosts.target(owner, ref)
+                    if target:
+                        return pin, target
+            raise PermissionError
+
     def expire_host_stats(self):
         if not self._dev and self._lock.acquire(blocking=False):
             try:

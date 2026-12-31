@@ -25,6 +25,7 @@ from ..link import hosts
 from ..resources.host import Host, supported
 from .channels.enrollment import Enrollment
 from .desktop_relay import DesktopHub
+from .host_file import HostFiles, FILE_ROUTE
 from .codex.engine import Engine, EngineError
 from .identity import Gate, PairingInProgress
 from .codex.login import DeviceLogin
@@ -67,8 +68,9 @@ def _build_id():
 API_VERSION = 1
 BUILD = _build_id()
 LIMIT = 24 * 1024 * 1024
-_HOST_ACTIONS = ("/api/desktop/v2", "/api/desktop/v2/stream", "/api/desktop-host/revoke", "/api/desktop-host/stats")
-_SPONSOR_ACTIONS = ("/api/devices/invite", "/api/devices/revoke", "/api/desktop/v2/stream")
+_HOST_ACTIONS = ("/api/desktop/v2", "/api/desktop/v2/stream", "/api/desktop-host/revoke", "/api/desktop-host/stats",
+                 FILE_ROUTE)
+_SPONSOR_ACTIONS = ("/api/devices/invite", "/api/devices/revoke", "/api/desktop/v2/stream", FILE_ROUTE)
 
 
 class _AccountUnavailable(RuntimeError):
@@ -240,6 +242,8 @@ class Server(ThreadingHTTPServer):
                 self.store.resources.set_enabled(True)
             self.desktops = DesktopHub(self.gate)
             self._cleanup.callback(self.desktops.close)
+            self.host_files = HostFiles(self.gate)
+            self._cleanup.callback(self.host_files.close)
             prepare_search(self.store)
             self.login = DeviceLogin(self.invalidate_profile, enabled=engine is None and not dev)
             self._cleanup.callback(self.login.close)
@@ -504,6 +508,8 @@ class Handler(BaseHTTPRequestHandler):
     def _host_action(self, device, request):
         gate, hub, peer = self.server.gate, self.server.desktops, self.client_address
         require(isinstance(request, dict))
+        if self.path == FILE_ROUTE:
+            return self.server.host_files.stream(self, device, request)
         if self.path == "/api/desktop/v2/stream":
             require(request.get("role") == ("host" if hosts.is_host(device) else "viewer"))
             return hub.host_stream(self, device, request)
@@ -576,11 +582,14 @@ class Handler(BaseHTTPRequestHandler):
                         view = gate.host_view(self.client_address)
                         if stats:
                             view["statsVersion"] = 1
-                        return self.respond(view)
-                    statuses = self.server.desktops.host_status()
-                    return self.respond(gate.host_directory(self.client_address, statuses,
-                                                            stats_headers=self.headers if stats else None))
-                length = self._post_length(1024)
+                    else:
+                        statuses = self.server.desktops.host_status()
+                        view = gate.host_directory(self.client_address, statuses,
+                                                   stats_headers=self.headers if stats else None)
+                    if self.headers.get_all("X-Jarvis-Host-File", []) == ["1"]:
+                        view["fileVersion"] = 1
+                    return self.respond(view)
+                length = self._post_length(2048 if self.path == FILE_ROUTE else 1024)
                 body = self.rfile.read(length)
                 unread = False
                 require(len(body) == length, "请求体不完整，请重试")

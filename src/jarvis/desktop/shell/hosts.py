@@ -1,4 +1,4 @@
-"""View-only companions in Settings. A list selection is never a platform alias."""
+"""Invited computers in Settings. A list selection is never a platform alias."""
 
 from time import monotonic
 from unicodedata import normalize
@@ -25,6 +25,9 @@ from .stop_task import WrappedLabel
 _PLATFORMS = {"windows": "Windows", "mac": "Mac"}
 _SCOPE = "本机只能申请查看对方屏幕，每次都要对方同意。邀请不会授予对方访问本机或工作区的权限。"
 _STATS_SCOPE = "查看屏幕须经对方每次同意。对方可另行共享 CPU 和内存状态。邀请不会授予对方访问本机或工作区的权限。"
+_FILE_SCOPE = "查看屏幕须经对方每次同意。每次收发一个文件，双方都须确认。双方不能借此浏览对方的文件夹或进入工作区。"
+_FILE_STATS_SCOPE = ("查看屏幕须经对方每次同意。对方可另行共享 CPU 和内存状态。"
+                     "每次收发一个文件，双方都须确认。双方不能借此浏览对方的文件夹或进入工作区。")
 
 
 class _Action(SettingsButton):
@@ -53,12 +56,13 @@ class _Action(SettingsButton):
 
 
 class _Invite(_Panel):
-    def __init__(self, parent, *, stats=False):
+    def __init__(self, parent, *, stats=False, files=False):
         super().__init__(parent, tr("邀请电脑"), 440)
         self.setObjectName("confirmHostInvite")
         self.scope = caption(_SCOPE)
         self.content.addWidget(self.scope)
-        self.set_scope(stats)
+        self.capabilities = None
+        self.set_scope(stats, files)
         self.platform = QComboBox()
         self.platform.setObjectName("hostPlatform")
         for key, label in _PLATFORMS.items():
@@ -90,9 +94,10 @@ class _Invite(_Panel):
         self.fit()
         self.name.setFocus()
 
-    def set_scope(self, stats):
-        self.setWindowTitle(tr("邀请电脑") if stats else tr("邀请电脑共享屏幕"))
-        bind(self.scope, "text", _STATS_SCOPE if stats else _SCOPE)
+    def set_scope(self, stats, files=False):
+        self.capabilities = stats, files
+        self.setWindowTitle(tr("邀请电脑") if stats or files else tr("邀请电脑共享屏幕"))
+        bind(self.scope, "text", _scope(stats, files))
 
     def parameters(self):
         name = normalize("NFC", self.name.text().strip())
@@ -135,6 +140,12 @@ class _Reading(QFrame):
 
 def _identity(host):
     return host.origin, host.ref
+
+
+def _scope(stats, files):
+    if files:
+        return _FILE_STATS_SCOPE if stats else _FILE_SCOPE
+    return _STATS_SCOPE if stats else _SCOPE
 
 
 class Hosts(QFrame):
@@ -181,10 +192,13 @@ class Hosts(QFrame):
         column.addWidget(self.detail)
         actions = _ActionRow()
         self.view = _Action("viewDesktopHost", self._view_target, self._view, primary=True)
+        self.files = _Action("fileDesktopHost", self._file_target, self._files)
         self.remove = _Action("revokeDesktopHost", self._remove_target, self._remove)
         bind(self.view, "text", "申请查看")
+        bind(self.files, "text", "收发文件")
         bind(self.remove, "text", "撤销登记")
         actions.row.addWidget(self.view)
+        actions.row.addWidget(self.files)
         actions.row.addWidget(self.remove)
         actions.row.addStretch()
         column.addWidget(actions)
@@ -234,7 +248,7 @@ class Hosts(QFrame):
             return self.link.copy()
         if not self.link.target():
             return
-        box = _Invite(self.window(), stats=self._stats_supported)
+        box = _Invite(self.window(), stats=self._stats_supported, files=self._files_supported)
 
         def submit():
             params = box.parameters()
@@ -273,6 +287,24 @@ class Hosts(QFrame):
         if host:
             return self.link.owner, _identity(host)
 
+    def _file_target(self):
+        host = self._selected()
+        if (host and getattr(self.s, "host_files_supported", False) is True
+                and not getattr(self.w, "_locked", False) and not getattr(self.w, "_closed", False)):
+            # Screen availability is independent of a one-file invitation.
+            return _identity(host), host.name, host.platform
+
+    def _files(self):
+        target = self._file_target()
+        if not target or self._confirmation or not self.files.isVisible():
+            return
+        from .host_file import FileDialog
+        host = self._selected()
+        box = FileDialog(self.window(), _PLATFORMS[host.platform] + " · " + host.label,
+                         lambda: self.s.host_file_peer(host),
+                         lambda: self.isVisible() and target == self._file_target())
+        self._confirm(box, self._file_target, lambda: None)
+
     def _view(self):
         selected = self._view_target()
         if not selected or not self.view.isVisible() or self._confirmation:
@@ -306,9 +338,13 @@ class Hosts(QFrame):
         box.setTextFormat(Qt.PlainText)
         box.setWindowTitle(tr("撤销登记"))
         box.setText(tr("撤销 {} 的登记？", _PLATFORMS[host.platform] + " · " + host.label))
-        box.setInformativeText(
-            tr("撤销后会断开现有的屏幕连接，停止接收设备状态。再次连接需要重新邀请。")
-            if self._stats_supported else tr("如果正在查看这台电脑的屏幕，本次连接会断开。再次查看需要重新邀请。"))
+        if self._files_supported:
+            detail = tr("撤销后会中断文件传输和其他共享。再次连接需要重新邀请。")
+        elif self._stats_supported:
+            detail = tr("撤销后会断开现有的屏幕连接，停止接收设备状态。再次连接需要重新邀请。")
+        else:
+            detail = tr("如果正在查看这台电脑的屏幕，本次连接会断开。再次查看需要重新邀请。")
+        box.setInformativeText(detail)
         proceed = box.addButton(tr("撤销登记"), QMessageBox.DestructiveRole)
         cancel = box.addButton(tr("取消"), QMessageBox.RejectRole)
         box.setDefaultButton(cancel)
@@ -330,19 +366,17 @@ class Hosts(QFrame):
         if host:
             note = f"{_PLATFORMS[host.platform]} · {host.label}\n{tr('远程桌面')} · {host_status(host.state)}"
         self.detail.setText(note)
-        for button in (self.view, self.remove):
+        for button in (self.view, self.files, self.remove):
             button.setAccessibleDescription(note)
         self.view.setEnabled(bool(host and host.available))
+        self.files.setVisible(self._files_supported)
+        self.files.setEnabled(bool(self._file_target()))
         self.remove.setEnabled(bool(host))
         self._stats()
 
     def _stats_changed(self):
         if self._stats_supported != getattr(self.s, "host_stats_supported", False):
             self.refresh_ui()
-            if self._confirmation and isinstance(self._confirmation[0], _Invite):
-                box = self._confirmation[0]
-                box.set_scope(self._stats_supported)
-                box.fit()
         else:
             self._stats()
 
@@ -415,7 +449,14 @@ class Hosts(QFrame):
         ready = bool(link.target())
         active = bool(ready and link.key)
         self._stats_supported = self._stats_capable and getattr(self.s, "host_stats_supported", False) is True
-        label, note = tr("邀请电脑"), tr(_STATS_SCOPE if self._stats_supported else _SCOPE)
+        self._files_supported = (getattr(self.s, "host_files_supported", False) is True
+                                 and callable(getattr(self.s, "host_file_peer", None)))
+        if self._confirmation and isinstance(self._confirmation[0], _Invite):
+            box = self._confirmation[0]
+            if box.capabilities != (self._stats_supported, self._files_supported):
+                box.set_scope(self._stats_supported, self._files_supported)
+                box.fit()
+        label, note = tr("邀请电脑"), tr(_scope(self._stats_supported, self._files_supported))
         pending = ""
         if self.s.authorization_lost:
             note = tr("设备授权已失效")

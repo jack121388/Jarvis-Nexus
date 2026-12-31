@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import math
 import re
+import threading
 import time
 
 from ...link.hosts import DeviceRef, HostStats, MAX_HOSTS, PLATFORMS, STATS_TTL_MS, valid_name
@@ -86,6 +87,8 @@ class HostDirectory:
         self._timer = session._timer(self.refresh)
         self._expiry = session._timer(self._expire)
         self._stats = None
+        self._files = False
+        self._file_guards = {}
         self._cancel = self._ticket = self._owner = self._origin = None
         session.hosts_status, session.hosts, session.host_invitation = "offline", (), None
         session.changed.connect(self.sync)
@@ -112,6 +115,23 @@ class HostDirectory:
     @property
     def stats_supported(self):
         return self._stats is not None and self.origin is not None
+
+    @property
+    def files_supported(self):
+        return self._files and self.origin is not None and self.s.hosts_status == "ready"
+
+    def file_peer(self, host):
+        """A fresh consent references this device, even if its screen state changes."""
+        from .host_peer import sponsor_peer
+        if not (self.files_supported and isinstance(host, DesktopHost) and host.origin == self.origin
+                and any(h.ref == host.ref and h.origin == host.origin and h.platform == host.platform
+                        and h.name == host.name for h in self.s.hosts)):
+            raise ValueError
+        previous = self._file_guards.get(host.ref)
+        if previous:
+            previous.set()
+        self._file_guards[host.ref] = revoked = threading.Event()
+        return sponsor_peer(self.s.api.base, self.s.api.token, host.ref, revoked)
 
     def _elapsed(self):
         # Charge the whole round trip. A delayed reply or a sleeping laptop
@@ -144,9 +164,14 @@ class HostDirectory:
         if visible(previous) != visible(samples):
             self.s.host_stats_changed.emit()
 
-    def _publish(self, status, hosts=(), invitation=None, *, stats=None, started=None):
+    def _publish(self, status, hosts=(), invitation=None, *, stats=None, started=None, files=False):
         s = self.s
-        changed = (status, hosts, invitation) != (s.hosts_status, s.hosts, s.host_invitation)
+        changed = (status, hosts, invitation, files) != (s.hosts_status, s.hosts, s.host_invitation, self._files)
+        self._files = files
+        live = {h.ref for h in hosts} if files and status == "ready" else set()
+        for ref in tuple(self._file_guards):
+            if ref not in live:
+                self._file_guards.pop(ref).set()
         if changed:
             s.hosts_status, s.hosts, s.host_invitation = status, hosts, invitation
         self._set_stats(stats, started)
@@ -192,10 +217,12 @@ class HostDirectory:
             self._ticket = self._cancel = None
             if self._identity() != self._owner:
                 return self.sync()
-            version = samples = stats = None
-            if isinstance(data, dict) and ("stats" in data or "statsVersion" in data):
+            version = samples = stats = file_version = None
+            if isinstance(data, dict):
                 data = data.copy()
+                file_version = data.pop("fileVersion", None)
                 version, samples = data.pop("statsVersion", None), data.pop("stats", None)
+            files = type(file_version) is int and file_version == 1
             try:
                 hosts, invitation = _directory(data, self._origin)
             except ValueError:
@@ -208,7 +235,7 @@ class HostDirectory:
                 except ValueError:
                     pass  # Drop a broken optional extension, preserving the validated v1 directory.
             self._timer.start(2500 if hosts or invitation else 60000)
-            self._publish("ready", hosts, invitation, stats=stats, started=started)
+            self._publish("ready", hosts, invitation, stats=stats, started=started, files=files)
 
         cancel = self.s.api.get("devices", {}, finish, lambda _: finish(None))
         if self._ticket is ticket:

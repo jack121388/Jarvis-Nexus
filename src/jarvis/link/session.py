@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import suppress
+import re
 import select
 import socket
 from time import monotonic
@@ -16,8 +17,11 @@ _HELLO = b"\xf0"
 _ALIVE = b"\xf1"
 
 
-def run(sock, direct, *, client, accept, active, publish, mode="legacy"):
+def run(sock, direct, *, client, accept, active, publish, mode="legacy", approval=None):
     """Publish only a fully connected data plane. Never replay an interrupted stream."""
+    if (mode == "file") != (approval is not None):
+        raise ValueError("Invalid approval mode")
+    challenge = None
     remote.validate_direct(direct, data_only=True)
     flow = remote.SignalFlow(direct, viewer=client)
     nonce = bytes.fromhex(direct["session_id"])
@@ -39,6 +43,13 @@ def run(sock, direct, *, client, accept, active, publish, mode="legacy"):
             if now - last_ping >= 4:
                 remote.send(sock, remote.message("ping"))
                 last_ping = now
+            if ready and approval is not None and challenge is None:
+                # A normal heartbeat cannot authorize a final file publication.
+                challenge = approval.pending()
+                if challenge is not None:
+                    if not isinstance(challenge, str) or not re.fullmatch("[0-9a-f]{32}", challenge):
+                        raise ValueError("Invalid publication check")
+                    remote.send(sock, remote.message("ping", id=challenge))
             if select.select([sock], [], [], 0)[0]:
                 packet = remote.receive(sock, deadline=now + 4)
                 last_signal = monotonic()
@@ -49,6 +60,9 @@ def run(sock, direct, *, client, accept, active, publish, mode="legacy"):
                     event = remote.parse(packet)
                     if event == {"type": "ping"}:
                         remote.send(sock, remote.message("pong"))
+                    elif challenge and event == {"type": "pong", "id": challenge}:
+                        approval.approve(challenge)
+                        challenge = ""
                     elif event.get("type") == "end":
                         return
                     elif event != {"type": "pong"}:

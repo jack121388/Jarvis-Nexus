@@ -101,6 +101,7 @@ class _Request:
             self.check(record)  # DNS and TLS can outlive a local credential.
             if grant is None:
                 headers["X-Jarvis-Host-Stats"] = "1"
+                headers["X-Jarvis-Host-File"] = "1"
                 conn.request("GET", "/api/desktop-host", headers=headers)
             else:
                 headers.update({"Origin": record.base, "Content-Type": "application/json",
@@ -144,6 +145,8 @@ class HostService:
         self._lock = threading.RLock()
         self._pending = self._stream = self._grant = self._last = self._offer = None
         self._stats = False
+        self._files = False
+        self._file_epoch = None
         self._feed = None
         self.base = ""
 
@@ -153,6 +156,35 @@ class HostService:
     @property
     def stats_supported(self):
         return self._last is not None and self._stats
+
+    @property
+    def files_supported(self):
+        return self._last is not None and self._files
+
+    def file_peer(self):
+        """The companion connector can never fall back to the primary identity."""
+        from .host_peer import FilePeer
+        with self._lock:
+            if not self.files_supported or self._active() or self._pending:
+                raise HostError("changed")
+            grant = self._last
+            self._file_epoch = epoch = object()
+            connector = self._account.connector(grant.key)
+
+        def current():
+            with self._lock:
+                if self._file_epoch is not epoch or self._last is not grant or not self._files:
+                    return False
+                try:
+                    if self._account.read().key == grant.key:
+                        return True
+                except HostError:
+                    pass
+                self._file_epoch = None
+                self._files = False
+                return False
+
+        return FilePeer(self.base, grant.token, grant.ref, connector, current)
 
     def stats_feed(self):
         """Called only after the local user confirms sharing with this sponsor."""
@@ -238,6 +270,7 @@ class HostService:
                 if exc.code not in ("busy", "cancelled"):
                     self._grant = self._offer = None
                     self._stats = False
+                    self._files = False
                     self._stop_feed()
                     if exc.code not in ("network", "timeout"):
                         self._last = None
@@ -248,8 +281,9 @@ class HostService:
                     self._pending = None
 
     def stop(self):
-        """Drop both local approvals. Keep the last identity for explicit actions."""
+        """Drop local approvals. Keep the last identity for explicit actions."""
         with self._lock:
+            self._file_epoch = None
             self._stop_feed()
             self._grant = self._offer = None
             if self._pending:
@@ -287,6 +321,7 @@ class HostService:
             # An unsupported optional feed cannot disable the original desktop grant.
             version = data.pop("statsVersion", None)
             stats = type(version) is int and version == 1
+            file_version = data.pop("fileVersion", None)
             grant = _grant(data, record.key)
             with self._lock:
                 request.check(record)
@@ -295,6 +330,7 @@ class HostService:
                 if not stats or self._last != grant:
                     self._stop_feed()
                 self._stats = stats
+                self._files = type(file_version) is int and file_version == 1
                 self.base = record.base
                 self._grant = self._last = grant
                 return data

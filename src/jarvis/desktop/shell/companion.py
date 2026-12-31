@@ -16,6 +16,7 @@ from ..remote.companion import CompanionCall, availability
 from ..remote.sharing import platform
 from ..remote.viewer import reason
 from ..services.host_service import HostError, HostService, invitation_base
+from .actions import NewChatGuard
 from .companion_stats import StatusShare
 from .onboarding_deploy import SelectableValue
 from .onboarding_network import ActionRow, Job, button, field, heading, label
@@ -36,6 +37,12 @@ def _error(code):
     }.get(code, reason(code))
 
 
+_SCREEN_TERMS = ("邀请端每次都需你同意，才能查看并切换本机显示器。"
+                 "不授予键鼠控制、文件传输或工作区权限。")
+_FILE_TERMS = ("邀请端每次都需你同意，才能查看并切换本机显示器。"
+               "收发单个文件需双方另行确认。对方不能控制键鼠、浏览文件夹或进入工作区。")
+
+
 class Companion(QDialog):
     """A fresh visible request and a fresh click are needed for every call."""
 
@@ -50,6 +57,7 @@ class Companion(QDialog):
         self._closed = False
         self._state = self._preview = ""
         self._identity = self._offer = self._call = None
+        self._file_dialog = self._file_press = None
         self._pressed = None
         self.setWindowTitle("Jarvis · " + tr("受邀共享屏幕"))
         size = self.screen().availableSize()
@@ -70,8 +78,7 @@ class Companion(QDialog):
         body.setContentsMargins(4, 4, 4, 4)
         body.setSpacing(12)
         self._title = heading(tr("受邀共享屏幕"))
-        self._terms = label(tr("邀请端每次都需你同意，才能查看并切换本机显示器。"
-                               "不授予键鼠控制、文件传输或工作区权限。"), muted=True)
+        self._terms = label(tr(_SCREEN_TERMS), muted=True)
         self._invite = field("一次性配对码", "粘贴受邀共享屏幕的邀请", 513)
         self._invite.setEchoMode(QLineEdit.Password)
         self._invite.setStyleSheet("QLineEdit { lineedit-password-mask-delay: 0; }")
@@ -81,10 +88,17 @@ class Companion(QDialog):
         self._device = SelectableValue("设备")
         self._notice = label()
         self._time = label(muted=True)
-        for item in (self._title, self._notice, self._time, self._terms, self._invite, self._address, self._device):
+        self._files = button(tr("收发文件"), self._open_files)
+        self._files.setObjectName("fileCompanion")
+        NewChatGuard(self._files, self._file_target)
+        self._files.pressed.connect(self._press_files)
+        self._file_note = label(tr("请先停止状态共享，再收发文件。"), muted=True)
+        for item in (self._title, self._files, self._file_note, self._notice, self._time,
+                     self._terms, self._invite, self._address, self._device):
             body.addWidget(item)
         body.addStretch()
         self._stats = StatusShare(self)
+        self._stats._stop.installEventFilter(self)
         layout.addWidget(self._stats)
         actions = ActionRow()
         self._pair = button(tr("登记这台电脑"), self._register, True)
@@ -150,6 +164,54 @@ class Companion(QDialog):
         if self._address.text() != address:
             self._address.setPlainText(address)
         self._stats.sync()
+        self._sync_files()
+
+    def eventFilter(self, obj, event):
+        if (event.type() in (QEvent.ShowToParent, QEvent.HideToParent)
+                and obj is self._stats._stop):
+            self._sync_files()
+        return super().eventFilter(obj, event)
+
+    def _files_supported(self):
+        return (self._identity is not None and getattr(self.service, "files_supported", False) is True
+                and callable(getattr(self.service, "file_peer", None)))
+
+    def _file_target(self):
+        if (self._state == "idle" and not self._closed and self._files_supported()
+                and self._stats._feed is None and self._stats._prompt is None):
+            return self.service, self.service.base, DeviceRef.read(self._identity), self._identity["sponsor"]
+
+    def _sync_files(self):
+        supported = self._files_supported()
+        visible = supported and self._state == "idle"
+        self._title.setText(tr("受邀电脑") if visible else tr("受邀共享屏幕"))
+        self._terms.setText(tr(_FILE_TERMS if supported else _SCREEN_TERMS))
+        self._files.setVisible(visible)
+        self._files.setEnabled(bool(self._file_target()))
+        self._file_note.setVisible(visible and self._stats._feed is not None)
+        if self._file_dialog and not self._file_target():
+            self._file_dialog.reject()
+
+    def _press_files(self):
+        self._file_press = self._file_target()
+
+    def _open_files(self):
+        target, self._file_press = self._file_press, None
+        if not target or target != self._file_target() or self._file_dialog or not self._files.isVisible():
+            return
+        from .host_file import FileDialog
+        name = self._sponsor + "\n" + tr("本机登记　{} · {}", self._identity["displayName"], target[2].code)
+        box = self._file_dialog = FileDialog(self, name, self.service.file_peer,
+                                             lambda: target == self._file_target())
+
+        def finish():
+            self._file_dialog = None
+            box.deleteLater()
+            if self._state == "idle" and not self._closed and not self._files_supported():
+                self._stats_failed("changed")
+
+        box.finished.connect(finish)
+        box.open()
 
     def _edited(self, text):
         self._preview = ""
@@ -363,6 +425,9 @@ class Companion(QDialog):
         self._run(self.service.decline, lambda _: self._pause(code), self._offer["id"], cause)
 
     def _clear(self):
+        if self._file_dialog:
+            self._file_dialog.reject()
+        self._file_press = None
         self._stats.clear()
         self._clock.stop()
         self._poll.stop()
@@ -416,6 +481,9 @@ class Companion(QDialog):
             self._show("new", tr("已清除本机配对。请在邀请端核对服务器上的登记。"))
 
     def _hidden(self):
+        if self._file_dialog:
+            self._file_dialog.reject()
+        self._file_press = None
         self._stats.clear()
         if not self._closed and self._state in ("checking", "waiting", "offer", "connecting", "sharing"):
             self._pause("cancelled")

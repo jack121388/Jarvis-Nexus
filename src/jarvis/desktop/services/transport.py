@@ -133,6 +133,7 @@ class _Request:
             headers.update({"Origin": base, "X-Jarvis-Token": token})
             if not write:
                 headers["X-Jarvis-Host-Stats"] = "1"
+                headers["X-Jarvis-Host-File"] = "1"
         if not write and path == "state":
             headers["X-Jarvis-Changes"] = "1"
         body = None

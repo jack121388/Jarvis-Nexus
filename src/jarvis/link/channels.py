@@ -12,8 +12,8 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 
-_ACK, _OPEN, _DATA, _CREDIT, _FIN, _RESET, _RESOURCE, _ROSTER, _PAIR = range(9)
-_OPENINGS = (_OPEN, _RESOURCE, _ROSTER, _PAIR)
+_ACK, _OPEN, _DATA, _CREDIT, _FIN, _RESET, _RESOURCE, _ROSTER, _PAIR, _FILE = range(10)
+_OPENINGS = (_OPEN, _RESOURCE, _ROSTER, _PAIR, _FILE)
 _HEADER = struct.Struct("!BBI")  # operation, acknowledged frame count, stream ID
 _AMOUNT = struct.Struct("!I")
 _MAX_FRAME = 12288
@@ -44,15 +44,22 @@ class Channels:
 
     def __init__(self, *, client: bool, accept: Callable[[str, socket.socket], None], mode="legacy"):
         self._accept = accept
-        if mode not in ("legacy", "resources", "peer"):
+        if mode not in ("legacy", "resources", "peer", "file"):
             raise ValueError("Invalid channel mode")
         # Fixed purposes only. A sibling session must never be able to open
         # API, SSH or broker streams. Legacy handshakes keep the original wire.
         local, remote = {}, {}
-        if mode != "peer":
+        if mode == "file":
+            # A single sender-initiated byte stream for the entire grant.
+            # This peer has no RPC, API, broker or SSH channel in either direction.
+            if client:
+                local["file"] = _FILE
+            else:
+                remote[_FILE] = "file"
+        elif mode != "peer":
             local["api" if client else "ssh"] = _OPEN
             remote[_OPEN] = "ssh" if client else "api"
-        if mode != "legacy":
+        if mode in ("resources", "peer"):
             local["resource"] = _RESOURCE
             remote[_RESOURCE] = "resource"
         if mode == "resources":
@@ -103,7 +110,8 @@ class Channels:
             if not isinstance(kind, str) or kind not in self._local:
                 raise PermissionError("Invalid channel direction")
             operation = self._local[kind]
-            if (self._full(self._next, operation) or self._next > 0xFFFFFFFF
+            if ((operation == _FILE and self._next != 1)
+                    or self._full(self._next, operation) or self._next > 0xFFFFFFFF
                     or len(self._control) >= 2 * _MAX_PACKETS):
                 raise OSError("Channel capacity reached")
             app = self._attach(self._next, False, operation)
@@ -122,7 +130,7 @@ class Channels:
             self._control.append((_RESET, sid))
 
     def _incoming(self, sid: int, operation: int) -> None:
-        if sid != self._expected or operation not in self._remote:
+        if sid != self._expected or operation not in self._remote or (operation == _FILE and sid != 1):
             raise ValueError("Invalid channel sequence")
         self._expected += 2
         if self._full(sid, operation):
@@ -167,7 +175,7 @@ class Channels:
         if self._received > _MAX_PACKETS or self._received_bytes > _MAX_BYTES:
             raise ValueError("Channel receive window exceeded")
         length = size - _HEADER.size
-        if (not sid or op > _PAIR or (op == _DATA and not length)
+        if (not sid or op > _FILE or (op == _DATA and not length)
                 or (op == _CREDIT and length != _AMOUNT.size)
                 or (op not in (_DATA, _CREDIT) and length)):
             raise ValueError("Invalid channel frame")

@@ -306,6 +306,13 @@ class Session(QObject):
     def host_stats_for(self, host):
         return self._hosts.stats_for(host)
 
+    @property
+    def host_files_supported(self):
+        return self._hosts.files_supported
+
+    def host_file_peer(self, host):
+        return self._hosts.file_peer(host)
+
     def refresh_hosts(self):
         self._hosts.refresh()
 

@@ -14,21 +14,21 @@ def _require(condition):
         raise ValueError
 
 
-def upgrade(sock, origin, token, body, stopped, *, link=False, companion=False):
-    _require(type(companion) is bool and not (link and companion))
-    if companion:
+def upgrade(sock, origin, token, body, stopped, *, link=False, companion=False, file=False):
+    _require(type(companion) is bool and type(file) is bool and sum((bool(link), companion, file)) <= 1)
+    if companion or file:
         _require(isinstance(sock, ssl.SSLSocket) and sock.version() and sock.selected_alpn_protocol() == "http/1.1")
-        kind, protocol = "desktop/v2", "Jarvis-Desktop/2"
+        kind, protocol = ("desktop/v2/file", "Jarvis-File/1") if file else ("desktop/v2/stream", "Jarvis-Desktop/2")
     elif link:
-        kind, protocol = "link", UPGRADE
+        kind, protocol = "link/stream", UPGRADE
     else:
-        kind, protocol = "desktop", "Jarvis-Desktop/1"
+        kind, protocol = "desktop/stream", "Jarvis-Desktop/1"
     _require(origin.scheme == "https" and re.fullmatch(r"[a-zA-Z0-9_-]{1,256}", token))
     # The pinned TLS peer is already authenticated. Keep the original HTTPS
     # authority even when a hostname resolves to a numeric socket address.
     optional = f"{resources.HEADER}: {resources.VERSION}\r\n" if link else ""
     headers = (
-        f"POST /api/{kind}/stream HTTP/1.1\r\n"
+        f"POST /api/{kind} HTTP/1.1\r\n"
         f"Host: {origin.netloc}\r\nOrigin: {origin.geturl()}\r\n"
         f"X-Jarvis-Token: {token}\r\n"
         f"{remote.DIRECT_HEADER}: {remote.DIRECT_CAPABILITY}\r\n"
@@ -66,7 +66,7 @@ def upgrade(sock, origin, token, body, stopped, *, link=False, companion=False):
     _require(status)
     code = int(status[2])
     if code != 101:
-        if companion:
+        if companion or file:
             return {401: "denied", 403: "denied", 404: "updated", 409: "busy",
                     426: "updated"}.get(code, "protocol")
         return {400: "unavailable", 404: "unavailable", 403: "denied", 409: "busy",
