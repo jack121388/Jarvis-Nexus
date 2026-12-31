@@ -8,11 +8,11 @@ import sys
 
 from .protocol import ResourceError
 
-ACTIONS = ("sleep", "restart", "shutdown")
+ACTIONS = ("sleep", "restart", "shutdown", "hibernate")
 _LOGIN = ("/usr/bin/busctl", "--system", "--no-pager", "--allow-interactive-authorization=no",
           "--timeout=4s", "call", "org.freedesktop.login1", "/org/freedesktop/login1",
           "org.freedesktop.login1.Manager")
-_METHODS = {"sleep": "Suspend", "shutdown": "PowerOff", "restart": "Reboot"}
+_METHODS = {"sleep": "Suspend", "shutdown": "PowerOff", "restart": "Reboot", "hibernate": "Hibernate"}
 
 
 def run(*args):
@@ -60,10 +60,11 @@ def _windows(action, probe):
     users = ct.WinDLL("advapi32", use_last_error=True)
     kernel = ct.WinDLL("kernel32", use_last_error=True)
     kernel.GetCurrentThread.restype = w.HANDLE
-    if action == "sleep":
+    if action in ("sleep", "hibernate"):
         suspend = ct.WinDLL("powrprof", use_last_error=True)
-        suspend.IsPwrSuspendAllowed.restype = ct.c_ubyte
-        if not suspend.IsPwrSuspendAllowed():
+        allowed = suspend.IsPwrHibernateAllowed if action == "hibernate" else suspend.IsPwrSuspendAllowed
+        allowed.restype = ct.c_ubyte
+        if not allowed():
             return "unsupported"
     token, privilege = w.HANDLE(), Privileges(1, 0, 0, 2)
     if not users.ImpersonateSelf(2):  # SecurityImpersonation
@@ -93,10 +94,10 @@ def _windows(action, probe):
         if (not users.AdjustTokenPrivileges(token, False, ct.byref(privilege), 0, None, None)
                 or ct.get_last_error()):
             return "denied"
-        if action == "sleep":
+        if action in ("sleep", "hibernate"):
             suspend.SetSuspendState.argtypes = [ct.c_ubyte] * 3
             suspend.SetSuspendState.restype = ct.c_ubyte
-            ok = suspend.SetSuspendState(False, False, False)
+            ok = suspend.SetSuspendState(action == "hibernate", False, False)
         else:
             # EWX_REBOOT or EWX_POWEROFF. Let applications prompt for saves.
             shutdown = ct.WinDLL("user32", use_last_error=True).ExitWindowsEx
@@ -116,6 +117,10 @@ def _four(code):
 def _mac(action, probe):
     # loginwindow handles the normal logout flow, including document prompts.
     # Target a fixed bundle ID directly rather than executing AppleScript.
+    # pmset sleepnow requests sleep. Never rewrite the machine-wide sleep
+    # policy to emulate an explicit hibernate request.
+    if action == "hibernate":
+        return "unsupported"
     if os.getuid() != os.geteuid() or not os.getuid() or os.stat("/dev/console").st_uid != os.getuid():
         return "denied"
     if action == "sleep":

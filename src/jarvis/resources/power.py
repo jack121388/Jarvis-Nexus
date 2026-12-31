@@ -13,6 +13,10 @@ Only a desktop can opt a profile into task-triggered wake (power.automatic).
 The task runner on S uses wake_required() after validating that its user
 explicitly selected this enrolled target. Scheduled wakes are owned by the
 chosen relay (power.schedule_wake and power.cancel_wake).
+
+Endpoints advertising can_postpone accept the current ticket as "replace"
+on a schedule request. Only the original caller may move that same action
+later. The new ticket invalidates every outstanding request for the old one.
 """
 from __future__ import annotations
 
@@ -33,7 +37,8 @@ from .protocol import ResourceError
 
 GRACE = 10
 MAX_DELAY = 30 * 86400
-_MAX_AGE = 30 * 86400
+PROFILE_TTL = 30 * 86400
+_MAX_AGE = PROFILE_TTL
 _TICKET = re.compile("[0-9a-f]{32}")
 
 
@@ -46,11 +51,34 @@ def _ticket(value):
     return isinstance(value, str) and bool(_TICKET.fullmatch(value))
 
 
+def _fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate wake profile field")
+    return fields
+
+
+def _compatible_job(job):
+    # Version 1 clients reject the entire status (including Cancel) for an
+    # unknown operation. Expose hibernation as a sleep mode on status reads
+    # only. Scheduling always requires the explicit "hibernate" operation.
+    if job and job["operation"] == "hibernate":
+        return dict(job, operation="sleep", sleep_mode="hibernate")
+    return job
+
+
 def _adapter(value):
     return (type(value) is dict and value.keys() == {"mac", "lan", "medium", "wake"}
             and value["medium"] in lan.MEDIA and value["wake"] in lan.STATES
             and protocol.valid_binding(value["lan"]) and bool(value["mac"])
             and lan.mac_address(value["mac"]) == value["mac"])
+
+
+def _match(card, interfaces):
+    # Never wake this relay through one of its other interfaces.
+    if any(item.mac == card["mac"] for item in interfaces):
+        return None
+    return next((item for item in interfaces if item.lan == card["lan"]), None)
 
 
 def wake_required(host, target, identity, relays=None):
@@ -69,7 +97,7 @@ def wake_required(host, target, identity, relays=None):
     server = host.binding("server")
 
     def verify():
-        _check(lease.active(host) and protocol.valid_binding(server), "denied")
+        _check(protocol.authorized() and lease.active(host) and protocol.valid_binding(server), "denied")
         _check(host.binding("server") == server and host.binding(target) == identity, "changed")
         _check(host.transport.status(target) == "offline", "changed")
 
@@ -93,8 +121,12 @@ def wake_required(host, target, identity, relays=None):
                 reason = "denied"
                 continue
             verify()
+            _check(host.binding(relay) == binding, "changed")
             try:
-                result, data = host.call(relay, "power.wake_required", dict(query, profile=route["profile"]))
+                # A task can be cancelled while the local relay is discovering
+                # interfaces, or while a remote channel is opening.
+                with protocol.guarded(lambda: lease.active(host)):
+                    result, data = host.call(relay, "power.wake_required", dict(query, profile=route["profile"]))
             except OSError:
                 raise ResourceError("uncertain") from None
             _check(not data and result == {"state": "sent"}, "uncertain")
@@ -115,6 +147,7 @@ class _Job:
     profile: str
     ticket: str = field(default_factory=lambda: secrets.token_hex(16))
     stopped: threading.Event = field(default_factory=threading.Event)
+    earliest: float = 0.
 
     def status(self):
         return dict(operation=self.operation, when=self.when, source=self.source, id=self.ticket)
@@ -183,9 +216,13 @@ class Service:
                         wake=first.wake if first else "")
             with self._lock:
                 self._authorize(source, generation)
-                result = dict(actions=actions, adapter=info, **self._status(self.role))
+                result = dict(actions=actions, adapter=info, can_postpone=True, **self._status(self.role))
         elif action == "schedule":
-            _check(params.keys() == {"operation", "when", "confirmed"} and params["confirmed"] is True)
+            keys = {"operation", "when", "confirmed"}
+            if "replace" in params:
+                _check(_ticket(params["replace"]))
+                keys.add("replace")
+            _check(params.keys() == keys and params["confirmed"] is True)
             operation, when = params["operation"], params["when"]
             _check(operation in native.ACTIONS and type(when) is int and when >= 0)
             state = native.capabilities((operation,))[operation]
@@ -193,7 +230,8 @@ class Service:
             with self._lock:
                 _check(self._authorize(source, generation) == (identity, owner), "changed")
                 _check(not self._running, "busy")
-                result = self._queue(operation, when, source, identity, owner, self.role, owner, "")
+                result = self._queue(operation, when, source, identity, owner, self.role, owner, "",
+                                     params.get("replace"))
         elif action == "cancel":
             _check(params.keys() == {"id", "confirmed"} and params["confirmed"] is True and _ticket(params["id"]))
             with self._lock:
@@ -218,20 +256,37 @@ class Service:
 
     def _status(self, target):
         job = self._jobs.get(target)
-        return dict(pending=job.status() if job else None, last=self._last.get(target))
+        last = self._last.get(target)
+        return dict(pending=_compatible_job(job.status()) if job else None,
+                    last=_compatible_job(last.copy()) if last else None)
 
-    def _queue(self, operation, when, source, identity, owner, target, binding, profile):
-        _check(target not in self._jobs, "busy")
+    def _queue(self, operation, when, source, identity, owner, target, binding, profile, replace=None):
+        previous = self._jobs.get(target)
+        if replace is None:
+            _check(previous is None, "busy")
+        else:
+            _check(previous and previous.ticket == replace and previous.operation == operation
+                   and previous.profile == profile and previous.when > time.time(), "changed")
+            _check(previous.source == source and previous.identity == identity, "denied")
+            _check(previous.destination == owner and previous.binding == binding, "changed")
+            _check(when > previous.when, "power_time")
         now = math.ceil(time.time())
         _check(not when or GRACE <= when - now <= MAX_DELAY, "power_time")
-        job = _Job(operation, when or now + GRACE, source, identity, owner, target, binding, profile)
+        job = _Job(operation, when or now + GRACE, source, identity, owner, target, binding, profile,
+                   earliest=time.monotonic() + GRACE)
         self._jobs[target] = job
-        self._last.pop(target, None)
         try:
             self._start(job)
-        except RuntimeError:
-            self._finish(target, "power_failed")
+        except (OSError, RuntimeError):
+            if previous:
+                self._jobs[target] = previous
+                job.stopped.set()
+            else:
+                self._finish(target, "power_failed")
             raise ResourceError("busy") from None
+        if previous:
+            previous.stopped.set()
+        self._last.pop(target, None)
         return {"pending": job.status()}
 
     def _start(self, job):
@@ -249,6 +304,10 @@ class Service:
             self._last[target] = dict(job.status(), state=state)
 
     def _valid_job(self, job):
+        # The scheduling device may itself be asleep. A live revocation,
+        # unlike being offline, invalidates its outstanding requests.
+        if self._peer_status and job.source != self.role:
+            self._target_state(job.source)
         return (self._jobs.get(job.target) is job and self._enabled and not self._closed
                 and self._identity(job.source) == job.identity and self._identity(self.role) == job.destination
                 and self._identity(job.target) == job.binding)
@@ -258,13 +317,17 @@ class Service:
         # registrations independently, including after suspend or a clock jump.
         target = job.target
         try:
-            while not job.stopped.wait(max(0., min(15., job.when - time.time()))):
+            while True:
+                # A wall-clock correction must not shorten the cancellation window.
+                delay = max(job.when - time.time(), job.earliest - time.monotonic())
+                if job.stopped.wait(max(0., min(15., delay))):
+                    return
                 with self._lock:
                     _check(self._valid_job(job), "changed")
                     remaining = job.when - time.time()
-                    if remaining > 0:
-                        continue
                     _check(remaining >= -30, "missed")
+                    if remaining > 0 or time.monotonic() < job.earliest:
+                        continue
                     if job.operation != "wake":
                         # Once claimed, cancellation must report a conflict. Do
                         # not hold a lock while the OS suspends this thread.
@@ -273,14 +336,15 @@ class Service:
                         break
                 interfaces = lan.adapters()
                 with self._lock:
-                    _check(self._valid_job(job), "changed")
-                    _check(time.time() <= job.when + 30, "missed")
+                    def due():
+                        _check(self._valid_job(job), "changed")
+                        _check(job.when <= time.time() <= job.when + 30, "missed")
+
+                    due()
                     value = self._load(target, job.binding, job.destination)
                     _check(value and value["profile"] == job.profile, "changed")
-                    self._send(value, interfaces, automatic=False)
+                    self._send(value, interfaces, automatic=False, authorize=due)
                     self._finish(target, "sent")
-                return
-            else:
                 return
         except (ResourceError, OSError, RuntimeError) as error:
             with self._lock:
@@ -290,6 +354,9 @@ class Service:
         state = "uncertain"
         try:
             state = native.submit(job.operation)
+        except (OSError, RuntimeError, ResourceError):
+            # An interrupted native call may already have submitted the job.
+            pass
         finally:
             with self._lock:
                 self._running = False
@@ -307,7 +374,7 @@ class Service:
                     or (os.name == "posix" and (info.st_uid != os.geteuid() or info.st_mode & 0o077))):
                 return None
             with path.open("rb") as stream:
-                value = json.loads(stream.read(2049))
+                value = json.loads(stream.read(2049), object_pairs_hook=_fields)
             fields = {"owner", "target", "identity", "at", "profile", "card", "approval"}
             if (type(value) is dict and value.keys() == fields
                     and (value["owner"], value["target"], value["identity"]) == (owner, target, identity)
@@ -332,7 +399,17 @@ class Service:
 
     def _automatic(self, record):
         grant = record.get("approval")
-        return (type(grant) is dict and grant.keys() == {"source", "identity"}
+        if type(grant) is not dict or record["target"] not in protocol.SIBLING:
+            return False
+        if grant.keys() == {"source", "identity", "server"}:
+            server = grant["server"]
+        elif self.role == "server" and grant.keys() == {"source", "identity"}:
+            # A legacy server-owned profile already pins the server. An old
+            # desktop relay grant cannot prove which server was authorized.
+            server = record["owner"]
+        else:
+            return False
+        return (protocol.valid_binding(server) and self._identity("server") == server
                 and grant["source"] in tuple(protocol.SIBLING)
                 and protocol.valid_binding(grant["identity"])
                 and self._identity(grant["source"]) == grant["identity"])
@@ -341,8 +418,7 @@ class Service:
         if not record:
             return {"state": "missing"}, None
         card = record["card"]
-        match = next((item for item in interfaces
-                      if item.lan == card["lan"] and item.mac != card["mac"]), None)
+        match = _match(card, interfaces)
         if time.time() - record["at"] >= _MAX_AGE:
             state = "expired"
         elif not match:
@@ -351,7 +427,9 @@ class Service:
             state = "wake_off"
         else:
             state = "ready"
-        return dict(state=state, at=record["at"], profile=record["profile"], automatic=self._automatic(record),
+        automatic = state != "expired" and self._automatic(record)
+        return dict(state=state, at=record["at"], profile=record["profile"], can_postpone=True,
+                    automatic=automatic, renew=state == "ready" and not automatic and bool(record["approval"]),
                     medium=card["medium"], wake=card["wake"], **self._status(record["target"])), match
 
     def _target_state(self, target):
@@ -361,16 +439,19 @@ class Service:
         _check(state in ("connected", "server", "direct", "relay", "offline"), "unsupported")
         return state
 
-    def _send(self, record, interfaces, automatic):
+    def _send(self, record, interfaces, automatic, authorize):
         target = record["target"]
         route, match = self._route(record, interfaces)
         _check(route["state"] == "ready" and match is not None, route["state"])
         _check(target not in self._enrolling, "busy")
         _check(self._target_state(target) == "offline", "already_online")
+        if automatic:
+            _check(route["automatic"] and self._automatic(record), "denied")
+        authorize()
+        _check(0 <= time.time() - record["at"] < _MAX_AGE, "expired")
         now = time.monotonic()
         _check(now >= self._next_send, "rate_limited")
         if automatic:
-            _check(route["automatic"], "denied")
             _check(now >= self._next_auto.get(target, 0.), "rate_limited")
             self._next_auto[target] = now + 300.
         self._next_send = now + 15.
@@ -394,6 +475,9 @@ class Service:
         elif action == "schedule_wake":
             _check(type(params.get("when")) is int and params["when"] > 0)
             keys.add("when")
+            if "replace" in params:
+                _check(_ticket(params["replace"]))
+                keys.add("replace")
         elif action == "cancel_wake":
             _check(_ticket(params.get("id")))
             keys.add("id")
@@ -428,8 +512,9 @@ class Service:
                 _check(type(cards) is list and len(cards) <= 16
                        and all(_adapter(item) and item["lan"] in networks for item in cards))
                 interfaces = lan.adapters()
-                card = next((card for card in cards if any(a.lan == card["lan"] and a.mac != card["mac"]
-                                                          for a in interfaces)), None)
+                card = min((item for item in cards if _match(item, interfaces)),
+                           key=lambda item: (lan.STATES.index(item["wake"]), lan.MEDIA.index(item["medium"])),
+                           default=None)
                 _check(card is not None, "wrong_lan")
                 with self._lock:
                     authorize()
@@ -467,20 +552,25 @@ class Service:
                 return self._route(value, interfaces)[0]
             _check(target not in self._enrolling, "busy")
             if action in ("wake", "wake_required"):
-                return self._send(value, interfaces, automatic=action == "wake_required")
+                return self._send(value, interfaces, automatic=action == "wake_required", authorize=authorize)
             route, _ = self._route(value, interfaces)
             if action == "automatic":
                 if params["enabled"]:
                     _check(route["state"] == "ready", route["state"])
                     self._target_state(target)
-                    value["approval"] = dict(source=source, identity=protocol.registration(source))
+                    server = self._identity("server")
+                    _check(protocol.valid_binding(server), "denied")
+                    protocol.expect("server", server)
+                    value["approval"] = dict(source=source, identity=protocol.registration(source), server=server)
                 else:
                     value["approval"] = None
+                authorize()
                 self._save(value)
                 return {"automatic": params["enabled"]}
             _check(action == "schedule_wake")
             _check(route["state"] == "ready", route["state"])
             self._target_state(target)
             _check(params["when"] < value["at"] + _MAX_AGE, "wake_expiry")
+            authorize()
             return self._queue("wake", params["when"], source, protocol.registration(source), owner,
-                               target, identity, value["profile"])
+                               target, identity, value["profile"], params.get("replace"))

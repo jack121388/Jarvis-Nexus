@@ -12,7 +12,7 @@ import socket
 import sys
 
 from .power_native import run, windows_tool
-from .protocol import ResourceError
+from .protocol import ResourceError, valid_binding
 
 
 _PRIVATE = tuple(IPv4Network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
@@ -46,14 +46,18 @@ class Adapter:
         return dict(mac=self.mac, lan=self.lan, medium=self.medium, wake=self.wake)
 
 
+def _private_host(address):
+    network = address.network
+    return (16 <= network.prefixlen <= 30 and any(network.subnet_of(private) for private in _PRIVATE)
+            and address.ip not in (network.network_address, network.broadcast_address))
+
+
 def _adapter(ip, mask, mac, gateway, neighbor, medium, wake):
     try:
         address = IPv4Interface((ip, mask))
         network = address.network
         local, router = mac_address(mac), mac_address(neighbor)
-        if (not local or not 16 <= network.prefixlen <= 30
-                or not any(network.subnet_of(private) for private in _PRIVATE)
-                or address.ip in (network.network_address, network.broadcast_address)):
+        if not local or not _private_host(address):
             return None
         fingerprint = ""
         if gateway and router and router != local:
@@ -86,7 +90,9 @@ def adapters(probe=False):
 def send(adapter, destination):
     """One fixed magic packet. The route comes exclusively from a fresh local adapter."""
     address = adapter.address
-    if not adapter.lan or not destination or mac_address(destination) != destination or destination == adapter.mac:
+    if (not valid_binding(adapter.lan) or not isinstance(address, IPv4Interface) or not _private_host(address)
+            or not adapter.mac or mac_address(adapter.mac) != adapter.mac or not destination
+            or mac_address(destination) != destination or destination == adapter.mac):
         raise ResourceError("wrong_lan")
     packet = b"\xff" * 6 + bytes.fromhex(destination) * 16
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as out:
@@ -213,7 +219,8 @@ def _linux_wake(sock, name):
         fcntl.ioctl(sock, 0x8946, request)
     except OSError:
         return "unknown"
-    if not (info[1] & 32):
+    # The fixed Jarvis packet cannot carry a SecureOn password.
+    if not (info[1] & 32) or info[2] & 64:
         return "unsupported"
     return "on" if info[2] & 32 else "off"
 
@@ -281,6 +288,9 @@ def _mac(probe):
         gateway = routers.get(name)
         medium = ("wifi" if name in wifi or "IEEE802.11" in block else
                   "ethernet" if re.search(r"\d+base", block, re.I) else "network")
+        # womp describes a system power setting. It does not establish
+        # per-adapter magic-packet support on wireless or unknown media.
+        status = "unknown" if wake == "on" and medium != "ethernet" else wake
         for ip, mask in re.findall(r"\binet ([\d.]+) netmask 0x([0-9a-f]+)", block):
             yield _adapter(ip, str(IPv4Address(int(mask, 16))), mac[1], gateway,
-                           neighbors.get((name, gateway)), medium, wake)
+                           neighbors.get((name, gateway)), medium, status)

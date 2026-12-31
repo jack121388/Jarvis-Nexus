@@ -10,14 +10,17 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QDateTimeEdit, QHBoxLayout, 
 from shiboken6 import isValid
 
 from ...resources import protocol
-from ...resources.power import GRACE, MAX_DELAY
+from ...resources.power import GRACE, MAX_DELAY, PROFILE_TTL
 from ..design import confirm_action, icon, tool
 from ..i18n import tr
 from ..shell.setting_controls import Page as SettingsPage, caption, rule
 from .labels import error_text, role_name
 
 
-_OPERATIONS = {"sleep": "睡眠", "restart": "重启", "shutdown": "关机"}
+_OPERATIONS = {"sleep": "睡眠", "restart": "重启", "shutdown": "关机", "hibernate": "休眠"}
+_ACTION_STATES = ("available", "unsupported", "denied")
+_FORMAT = "yyyy-MM-dd HH:mm:ss"
+_POSTPONE = 10 * 60
 _CONFIG = {
     "windows": "请检查固件和网卡的电源管理设置，并开启魔术包唤醒。",
     "mac": "请在系统设置中开启“唤醒以供网络访问”，并保持接通电源。",
@@ -26,7 +29,7 @@ _CONFIG = {
 _FLAGS = {
     "on": "已检测到网络唤醒设置",
     "off": "网络唤醒已关闭",
-    "unsupported": "网卡不支持魔术包唤醒",
+    "unsupported": "当前网卡设置不支持标准魔术包唤醒",
     "unknown": "无法确认网卡的唤醒设置",
 }
 _STATES = {
@@ -65,7 +68,8 @@ def _message(code):
 
 
 def _stamp(value):
-    return QDateTime.fromSecsSinceEpoch(value).toString("yyyy-MM-dd HH:mm:ss")
+    # Resolve the local offset at the scheduled instant, including DST.
+    return QDateTime.fromSecsSinceEpoch(value).toString(_FORMAT + " 'UTC'ttt")
 
 
 def _id(value):
@@ -85,8 +89,9 @@ def _valid(action, result):
     if action == "status":
         actions, card = result.get("actions"), result.get("adapter")
         pending, last = result.get("pending"), result.get("last")
-        return (type(actions) is dict and all(actions.get(op) in ("available", "unsupported", "denied")
-                                              for op in _OPERATIONS)
+        return (type(actions) is dict and all(actions.get(op) in _ACTION_STATES
+                                              for op in ("sleep", "restart", "shutdown"))
+                and actions.get("hibernate", "unsupported") in _ACTION_STATES
                 and type(card) is dict and type(card.get("network")) is bool
                 and card.get("medium") in ("wifi", "ethernet", "network", "")
                 and card.get("wake") in (*_FLAGS, "")
@@ -113,14 +118,24 @@ def _valid(action, result):
             and 0 < result["at"] < 2**34 and result.get("wake") in tuple(_FLAGS))
 
 
-def _request(call, pins, role, action, params):
+def _request(call, pins, role, action, params, *, source=None):
     with protocol.pinned(pins):
         value, block = call(role, "power." + action, params)
     if block or not _valid(action, value):
         raise protocol.ResourceError("protocol" if action in ("status", "relay") else "uncertain")
+    if action == "status":
+        # Older desktops can still cancel a hibernation plan by its ticket.
+        # Make the exact mode explicit in this desktop's labels and edits.
+        value = value.copy()
+        for key in ("pending", "last"):
+            item = value.get(key)
+            if item and item["operation"] == "sleep" and item.get("sleep_mode") == "hibernate":
+                value[key] = dict(item, operation="hibernate")
     if action in ("schedule", "schedule_wake"):
         job = value["pending"]
         if (job["operation"] != params.get("operation", "wake")
+                or (source is not None and job["source"] != source)
+                or job["id"] == params.get("replace")
                 or (params["when"] and job["when"] != params["when"])):
             raise protocol.ResourceError("uncertain")
     if action == "automatic" and value["automatic"] != params["enabled"]:
@@ -151,13 +166,36 @@ class _Choice(QComboBox):
 class _Time(QDateTimeEdit):
     def __init__(self):
         super().__init__(QDateTime.currentDateTime().addSecs(3600))
-        self.setDisplayFormat("yyyy-MM-dd HH:mm:ss")
+        self.setDisplayFormat(_FORMAT + " 'UTC'ttt")
         self.setCalendarPopup(True)
         self.setKeyboardTracking(False)
         self.setFocusPolicy(Qt.StrongFocus)
 
     def wheelEvent(self, event):
         event.ignore()
+
+    def row(self, body):
+        row = body.row("", self, divider=False)
+        row.note.show()
+
+        def reference(instant):
+            row.note.setText(instant.toUTC().toString(_FORMAT) + " UTC")
+
+        self.dateTimeChanged.connect(reference)
+        reference(self.dateTime())
+        return row
+
+
+def _plan_controls(page, primary, relay=None):
+    container = QWidget()
+    bar = QHBoxLayout(container)
+    bar.setContentsMargins(0, 0, 0, 0)
+    later = _button(lambda: page._postpone(relay))
+    later.hide()
+    bar.addWidget(later)
+    bar.addWidget(primary)
+    container.setFocusProxy(primary)
+    return container, later
 
 
 class _Relay(QWidget):
@@ -184,9 +222,10 @@ class _Relay(QWidget):
         self.auto_row = body.row("", self.automatic, divider=False)
         self.auto_row.note.show()
         self.when = _Time()
-        self.date_row = body.row("", self.when, divider=False)
+        self.date_row = self.when.row(body)
         self.schedule = _button(lambda: page._wake_time(self.role))
-        self.schedule_row = body.row("", self.schedule, divider=False)
+        controls, self.later = _plan_controls(page, self.schedule, self.role)
+        self.schedule_row = body.row("", controls, divider=False)
 
 
 class Page(QWidget):
@@ -221,11 +260,12 @@ class Page(QWidget):
         self.timing = _Choice()
         self.timing_row = body.row("", self.timing, divider=False)
         self.when = _Time()
-        self.date_row = body.row("", self.when, divider=False)
+        self.date_row = self.when.row(body)
         self.apply = _button(self._schedule, True)
         self.apply_row = body.row("", self.apply, divider=False)
         self.cancel = _button(self._cancel)
-        self.pending_row = body.row("", self.cancel, divider=False)
+        controls, self.later = _plan_controls(self, self.cancel)
+        self.pending_row = body.row("", controls, divider=False)
         self.pending_row.note.show()
         line = rule()
         line.setObjectName("chatHeaderRule")
@@ -258,21 +298,30 @@ class Page(QWidget):
         _name(self.refresh, tr("刷新"))
         self.wake_title.setText(tr("局域网唤醒"))
         self.help.setText(tr("唤醒需要网卡持续供电和固件支持。部分设备只能从睡眠中唤醒。"))
-        with QSignalBlocker(self.operation), QSignalBlocker(self.timing):
-            operation, timing = self.operation.currentData(), self.timing.currentIndex()
-            self.operation.clear()
+        self._operations()
+        with QSignalBlocker(self.timing):
+            timing = self.timing.currentIndex()
             self.timing.clear()
-            for key, name in _OPERATIONS.items():
-                self.operation.addItem(icon({"sleep": "moon", "restart": "refresh", "shutdown": "stop"}[key], 16),
-                                       tr(name), key)
-            self.operation.setCurrentIndex(max(0, self.operation.findData(operation)))
             self.timing.addItems([tr("10 秒后"), tr("指定时间")])
             self.timing.setCurrentIndex(max(0, timing))
         for row, name in ((self.operation_row, "电源操作"), (self.timing_row, "执行时间"), (self.date_row, "本机时间")):
             row.title.setText(tr(name))
             _name(row.control, tr(name))
         self.cancel.setText(tr("取消计划"))
+        for button in (self.later, *(row.control.later for row in self.rows.values())):
+            button.setText(tr("延后 10 分钟…"))
         self._render()
+
+    def _operations(self):
+        with QSignalBlocker(self.operation):
+            operation = self.operation.currentData()
+            self.operation.clear()
+            glyph = {"sleep": "moon", "hibernate": "save", "restart": "refresh", "shutdown": "stop"}
+            for key, name in _OPERATIONS.items():
+                if key == "hibernate" and key not in self._status.get("actions", {}):
+                    continue
+                self.operation.addItem(icon(glyph[key], 16), tr(name), key)
+            self.operation.setCurrentIndex(max(0, self.operation.findData(operation)))
 
     def select(self, role):
         if self._closed:
@@ -340,14 +389,27 @@ class Page(QWidget):
                 self._loading.add(key)
                 work.append((key, binding))
         self._render()
-        call = self.hub.call
         for key, binding in work:
             pins = {self.role: identity, key: binding}
             action = "status" if key == self.role else "relay"
             params = {} if action == "status" else dict(target=self.role, identity=identity)
-            self.hub.submit(self, lambda p=pins, k=key, a=action, d=params: _request(call, p, k, a, d),
-                            lambda value, k=key: self._receive(version, k, value),
-                            lambda error, k=key: self._receive(version, k, None, error))
+            self._read(version, pins, key, action, params)
+
+    def _read(self, version, pins, role, action, params, retry=True):
+        if self._closed or version != self._version:
+            return
+        call = self.hub.call
+
+        def failed(code):
+            # Only read-only probes can be retried. A lost write receipt must
+            # be reconciled with a new status read, never by repeating it.
+            if retry and code in ("busy", "timeout", "uncertain", "io", "offline"):
+                QTimer.singleShot(1000, self, lambda: self._read(version, pins, role, action, params, False))
+            else:
+                self._receive(version, role, None, code)
+
+        self.hub.submit(self, lambda: _request(call, pins, role, action, params),
+                        lambda value: self._receive(version, role, value), failed)
 
     def _receive(self, version, role, value, error=""):
         if self._closed or version != self._version:
@@ -357,6 +419,7 @@ class Page(QWidget):
             self._errors[role] = error
         elif role == self.role:
             self._status = value
+            self._operations()
         else:
             self._relays[role] = value
         self._render()
@@ -370,7 +433,8 @@ class Page(QWidget):
         if self._closed or not (jobs or submitting):
             self._timer.stop()
         elif ((submitting or any(job["when"] < time.time() - 1 for job in jobs))
-              and time.monotonic() >= self._next_check and not self._writing and not self._confirming):
+              and time.monotonic() >= self._next_check and not self._loading
+              and not self._writing and not self._confirming):
             self._next_check = time.monotonic() + 4.
             self._reload()
         elif self._status.get("pending"):
@@ -383,6 +447,7 @@ class Page(QWidget):
         if remaining <= 60:
             note += " · " + (tr("还剩 {} 秒", remaining) if remaining > 0 else tr("等待系统响应…"))
         self.pending_row.note.setText(note)
+        self._postpone_button(self.later, self._status)
 
     def _render(self):
         if self._closed:
@@ -419,7 +484,9 @@ class Page(QWidget):
         operation = self.operation.currentData()
         state = status.get("actions", {}).get(operation, "")
         available = state == "available"
-        self.apply_row.title.setText(tr("请先保存工作。操作可能中断连接。") if available else _message(state))
+        hint = (tr("休眠会将当前会话保存到磁盘。请先保存工作。") if operation == "hibernate"
+                else tr("请先保存工作。操作可能中断连接。"))
+        self.apply_row.title.setText(hint if available else _message(state))
         self.apply.setText(tr("安排{}…", self.operation.currentText()))
         self.apply.setEnabled(not hidden and available and not self._writing)
         self._render_wake(status.get("adapter"))
@@ -465,6 +532,7 @@ class Page(QWidget):
                 note = error_text(self._errors.get(role, "offline"))
             elif state == "ready":
                 note = tr("已登记 · {}", _stamp(relay["at"]))
+                note += "\n" + tr("有效期至 {}", _stamp(relay["at"] + PROFILE_TTL))
                 if relay["wake"] == "unknown":
                     note += "\n" + tr(_FLAGS["unknown"])
             else:
@@ -472,9 +540,13 @@ class Page(QWidget):
             if pending:
                 note += "\n" + tr("定时唤醒 · {}", _stamp(pending["when"]))
             elif relay.get("last"):
-                note += "\n" + _message(relay["last"]["state"])
+                last = relay["last"]
+                outcome = tr("设备已上线") if online and last["state"] == "sent" else _message(last["state"])
+                note += "\n" + tr("{} · {}", _stamp(last["when"]), outcome)
             if relay.get("automatic"):
                 note += "\n" + tr("已开启任务自动唤醒")
+            elif relay.get("renew") is True:
+                note += "\n" + tr("如需任务自动唤醒，请重新授权。")
             row.note.setText(note)
             button = controls.action
             label = tr("更新登记") if enrolled else tr("登记网卡")
@@ -504,9 +576,43 @@ class Page(QWidget):
         controls.date_row.title.setText(tr("定时唤醒（本机时间）"))
         _name(controls.when, controls.date_row.title.text())
         controls.schedule.setEnabled(not self._writing and (ready or bool(pending)))
+        self._postpone_button(controls.later, relay, ready)
         controls.schedule.setText(tr("取消计划") if pending else tr("安排唤醒…"))
         controls.schedule_row.title.setText(tr("由 {} 安排", role_name(pending["source"])) if pending else
                                             tr("中继设备需保持在线并运行 Jarvis。"))
+
+    def _postpone_button(self, button, info, ready=True):
+        job = info.get("pending")
+        own = job and job["source"] == self.hub.role and info.get("can_postpone") is True
+        button.setVisible(bool(own))
+        if own:
+            when = job["when"] + _POSTPONE
+            button.setEnabled(ready and not self._writing and job["when"] > time.time()
+                              and when <= math.ceil(time.time()) + MAX_DELAY
+                              and ("at" not in info or when < info["at"] + PROFILE_TTL))
+            _name(button, tr("延后至 {}", _stamp(when)))
+
+    def _postpone(self, relay=None):
+        info = self._relays.get(relay, {}) if relay else self._status
+        job = info.get("pending")
+        if not job or job["source"] != self.hub.role or info.get("can_postpone") is not True:
+            return
+        when = job["when"] + _POSTPONE
+        if job["when"] <= time.time():
+            self._reload()
+            return
+        params = dict(when=when, replace=job["id"])
+        if relay:
+            params.update(target=self.role, identity=self.hub.binding(self.role), profile=info["profile"])
+            action = "schedule_wake"
+            name = tr("通过 {} 唤醒", role_name(relay))
+        else:
+            params["operation"] = job["operation"]
+            action = "schedule"
+            name = tr(_OPERATIONS[job["operation"]])
+        question = tr("将 {} 的“{}”计划延后至 {}？", role_name(self.role), name, _stamp(when))
+        self._write(relay or self.role, action, params, question, tr("延后 10 分钟"),
+                    tr("确认前，原计划仍会按时执行。"))
 
     def _automatic(self, role, enabled):
         relay = self._relays.get(role)
@@ -536,6 +642,9 @@ class Page(QWidget):
         when = self.rows[role].control.when.dateTime().toSecsSinceEpoch()
         if not GRACE <= when - math.ceil(time.time()) <= MAX_DELAY:
             self.hub.notify(_message("power_time"))
+            return
+        if when >= relay["at"] + PROFILE_TTL:
+            self.hub.notify(_message("wake_expiry"))
             return
         params["when"] = when
         text = tr("在 {}（本机时间）通过 {} 唤醒 {}？", _stamp(when), role_name(role), role_name(self.role))
@@ -610,6 +719,18 @@ class Page(QWidget):
         self._writing = True
         self._render()
         call = self.hub.call
+        source = self.hub.role
+        confirmed_at, confirmed_wall = time.monotonic(), time.time()
+
+        def write():
+            # A busy worker pool can outlive the user's immediate intent.
+            if action in ("schedule", "schedule_wake", "wake"):
+                when = params.get("when")
+                if when and not GRACE <= when - math.ceil(time.time()) <= MAX_DELAY:
+                    raise protocol.ResourceError("power_time")
+                if not when and (time.monotonic() - confirmed_at > 30 or abs(time.time() - confirmed_wall) > 30):
+                    raise protocol.ResourceError("timeout")
+            return _request(call, pins, role, action, dict(params, confirmed=True), source=source)
 
         def done(result, error=""):
             if self._closed:
@@ -627,11 +748,10 @@ class Page(QWidget):
             elif action == "schedule_wake":
                 self._relays[role].update(pending=result["pending"], last=None)
             elif action == "automatic":
-                self._relays[role].update(automatic=result["automatic"])
+                self._relays[role].update(automatic=result["automatic"], renew=False)
             elif action in ("enroll", "forget"):
                 self._relays[role] = result
                 self.rows[role].control.options.setChecked(action == "enroll")
             self._render()
 
-        self.hub.submit(self, lambda: _request(call, pins, role, action, dict(params, confirmed=True)),
-                        done, lambda code: done(None, code))
+        self.hub.submit(self, write, done, lambda code: done(None, code))
