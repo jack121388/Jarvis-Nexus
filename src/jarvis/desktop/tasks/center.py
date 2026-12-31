@@ -170,7 +170,7 @@ class Page(QWidget):
         self.rows.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.rows.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.rows.setSelectionMode(QAbstractItemView.SingleSelection)
-        bind_selection(self.rows, self._selected_row)
+        bind_selection(self.rows, self._selected_row, guard_click=True)
         self.rows.itemActivated.connect(self._focus_detail)
         bind(self.rows, "accessibleName", "任务列表")
         self.result_stack = QStackedWidget()
@@ -575,6 +575,7 @@ class Page(QWidget):
             self._fetch()
             return True
         self._issue = ""
+        initial = not self._loaded
         self._loaded = True
         self._offset, self._total = reply["offset"], reply["total"]
         if self._counts != reply["counts"] and not self.status.view().isVisible():
@@ -587,10 +588,13 @@ class Page(QWidget):
         self._anchor = wanted if self._missing else ""
         # Default to the first result only on initial load. Polling must not
         # re-arm actions after an explicit deselection.
-        index = positions.get(wanted, -1 if self._missing or not rows or self.rows.count() else 0)
+        index = positions.get(wanted, 0 if initial and rows and not self._missing else -1)
         with QSignalBlocker(self.rows):
             bar = self.rows.verticalScrollBar()
             pos = bar.value()
+            current = selected_item(self.rows)
+            viewport = self.rows.viewport().rect()
+            shown = viewport.intersected(self.rows.visualItemRect(current)).height() if current else viewport.height()
             top = self.rows.itemAt(QPoint(5, 0))
             marker = top.data(ROLE)["id"] if top else ""
             edge = self.rows.visualItemRect(top).top() if top else 0
@@ -605,6 +609,11 @@ class Page(QWidget):
                 item = self.rows.item(positions[marker])
                 self.rows.scrollToItem(item, QAbstractItemView.PositionAtTop)
                 bar.setValue(bar.value() - edge)
+                # Keep a moved selection in view, but respect manual scrolling away.
+                if index >= 0:
+                    item = self.rows.item(index)
+                    if viewport.intersected(self.rows.visualItemRect(item)).height() < shown:
+                        self.rows.scrollToItem(item)
             elif index >= 0:
                 self.rows.scrollToItem(self.rows.item(index))
             else:
