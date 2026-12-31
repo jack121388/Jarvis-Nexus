@@ -16,8 +16,9 @@ from PySide6.QtCore import QObject, Qt, Signal, Slot
 
 from ... import crossdesk, remote
 from ...link import grants, secure
-from ...link.file_offer import LinuxFileRef, Offer
+from ...link.file_offer import FLOW_VERSION, LinuxFileRef, Offer
 from ...link.file_storage import Destination, Source
+from ._host_file_flow import FlowControl
 from ._host_file_wire import Failure, Pipe, reason
 from .credentials import normalize_base
 from .upgrade import upgrade
@@ -59,6 +60,8 @@ class _Exchange:
         self.lock = threading.Lock()
         self.code = ""
         self.offer = self.destination = self.review = None
+        self.flow = None
+        self._flow_supported = False
         self.next_check = 0.
         self.complete = False
         self._budget(24)
@@ -74,6 +77,11 @@ class _Exchange:
         with self.lock:
             if not self.code and not self.complete:
                 self.code = code
+                if self.flow:
+                    self.flow.close()
+
+    def _allow_flow(self):
+        self._flow_supported = True
 
     def current(self, *, force=False):
         if self.code or self.complete:
@@ -161,7 +169,7 @@ class _Exchange:
                 raise TimeoutError
             self.local_ip, self.server_ip = tls.getsockname()[0], tls.getpeername()[0]
             code = upgrade(tls, urlsplit(peer.base), peer.token, body,
-                           lambda: not self.current(), file=True)
+                           lambda: not self.current(), file=True, on_file_flow=self._allow_flow)
             if code:
                 raise Failure(code)
             self.check(force=True)
@@ -216,13 +224,18 @@ class _Exchange:
                 if self.source is None:
                     self.notify("offered", offer)
             else:
-                _require(event["type"] == "ready" and self.review and len(event) == 3
+                keys = {"type", "id", "direct"}
+                _require(event["type"] == "ready" and self.review and set(event) in (keys, keys | {"flow"})
                          and event.get("id") == self.review and (self.source is not None or confirmed))
+                if "flow" in event:
+                    _require(self._flow_supported and type(event["flow"]) is int and event["flow"] == FLOW_VERSION)
                 direct = grants.localize(event.get("direct"), self.local_ip, self.server_ip,
                                          data_only=True, sibling=True)
                 _require(not direct["relay_only"] or not direct["ice"]["allow_lan"])
                 self.check(force=True)
                 self._budget(3600)
+                if "flow" in event:
+                    self.flow = FlowControl()
                 self.notify("status", "connecting")
                 return direct
 
@@ -248,6 +261,8 @@ class _Exchange:
                 self.complete = True
                 if self.code and code not in ("done", "uncertain"):
                     code = self.code
+            if self.flow:
+                self.flow.close()
             if self.destination is not None:
                 with suppress(Exception):
                     self.destination.close()
@@ -289,6 +304,19 @@ class Transfer(QObject):
             self._reviewing = False
             return True
         return False
+
+    def supports_pause(self):
+        return bool(self._exchange and self._exchange.flow)
+
+    def flow_state(self):
+        work = self._exchange
+        if work and work.flow and not work.code and not work.complete:
+            return work.flow.snapshot()
+
+    def set_paused(self, paused):
+        work = self._exchange
+        return bool(work and work.flow and not work.code and not work.complete
+                    and work.flow.request(paused))
 
     @Slot(str, object)
     def _deliver(self, event, value):

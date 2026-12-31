@@ -5,6 +5,7 @@ import ssl
 from time import monotonic
 
 from ... import remote
+from ...link.file_offer import FLOW_HEADER, FLOW_VERSION
 from ...link.session import UPGRADE
 from ...resources import protocol as resources
 
@@ -14,7 +15,8 @@ def _require(condition):
         raise ValueError
 
 
-def upgrade(sock, origin, token, body, stopped, *, link=False, companion=False, file=False):
+def upgrade(sock, origin, token, body, stopped, *, link=False, companion=False, file=False,
+            on_file_flow=None):
     _require(type(companion) is bool and type(file) is bool and sum((bool(link), companion, file)) <= 1)
     if companion or file:
         _require(isinstance(sock, ssl.SSLSocket) and sock.version() and sock.selected_alpn_protocol() == "http/1.1")
@@ -27,6 +29,9 @@ def upgrade(sock, origin, token, body, stopped, *, link=False, companion=False, 
     # The pinned TLS peer is already authenticated. Keep the original HTTPS
     # authority even when a hostname resolves to a numeric socket address.
     optional = f"{resources.HEADER}: {resources.VERSION}\r\n" if link else ""
+    if on_file_flow is not None:
+        _require(file and callable(on_file_flow))
+        optional = f"{FLOW_HEADER}: {FLOW_VERSION}\r\n"
     headers = (
         f"POST /api/{kind} HTTP/1.1\r\n"
         f"Host: {origin.netloc}\r\nOrigin: {origin.geturl()}\r\n"
@@ -81,4 +86,8 @@ def upgrade(sock, origin, token, body, stopped, *, link=False, companion=False, 
              and b"transfer-encoding" not in response and b"content-length" not in response)
     if response.get(remote.DIRECT_HEADER.lower().encode("ascii")) != remote.DIRECT_CAPABILITY.encode("ascii"):
         return "updated"
+    flow = response.get(FLOW_HEADER.lower().encode("ascii"))
+    if file and flow is not None:
+        _require(on_file_flow is not None and flow == str(FLOW_VERSION).encode("ascii"))
+        on_file_flow()
     return ""

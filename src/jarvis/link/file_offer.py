@@ -10,6 +10,8 @@ from ..resources.files_paths import is_private_name
 
 MAX_SIZE = 1 << 30
 CHUNK = 256 << 10
+FLOW_HEADER = "X-Jarvis-File-Flow"
+FLOW_VERSION = 1
 _DEVICE = re.compile(r"CON|PRN|AUX|NUL|CLOCK\$|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9]", re.I)
 
 

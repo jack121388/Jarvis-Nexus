@@ -25,6 +25,7 @@ def run(sock, direct, *, client, accept, active, publish, mode="legacy", approva
     """Publish only a fully connected data plane. Never replay an interrupted stream."""
     if (mode == "file") != (approval is not None):
         raise ValueError("Invalid approval mode")
+    file_flow = mode == "file" and getattr(approval, "flow", None) is not None
     challenge = None
     remote.validate_direct(direct, data_only=True)
     flow = remote.SignalFlow(direct, viewer=client)
@@ -80,6 +81,10 @@ def run(sock, direct, *, client, accept, active, publish, mode="legacy", approva
                         approval.approve(challenge)
                         challenge = ""
                     elif event.get("type") == "end":
+                        # Only the authenticated server can report cancellation
+                        # or expiry. Engine EOF and loss remain ambiguous.
+                        if file_flow and len(event) == 2 and event.get("code") in ("cancelled", "expired"):
+                            return event["code"]
                         return
                     elif event != {"type": "pong"}:
                         raise ValueError("Unexpected signaling event")
@@ -129,6 +134,13 @@ def run(sock, direct, *, client, accept, active, publish, mode="legacy", approva
     except _Inactive:
         return
     finally:
+        cancelled = file_flow and approval.should_notify_cancel()
+        if cancelled:
+            # Give the signaling peer the reason before tearing down the data
+            # path. No retry or inferred cancellation on an interrupted write.
+            with suppress(OSError):
+                sock.settimeout(0.25)
+                remote.send(sock, remote.message("end", code="cancelled"))
         try:
             publish(None, None)
         finally:
@@ -136,6 +148,7 @@ def run(sock, direct, *, client, accept, active, publish, mode="legacy", approva
                 channels.close()
             finally:
                 engine.close()
-            with suppress(OSError):
-                sock.settimeout(0.25)
-                remote.send(sock, remote.message("end", code="ended"))
+            if not cancelled:
+                with suppress(OSError):
+                    sock.settimeout(0.25)
+                    remote.send(sock, remote.message("end", code="ended"))

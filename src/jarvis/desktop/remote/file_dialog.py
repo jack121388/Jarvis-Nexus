@@ -13,6 +13,7 @@ from ..design import color
 from ..dialog_widgets import ActionRow, Job, NewChatGuard, WrappedLabel, _Panel, button, label
 from ..i18n import tr
 from ..services.host_file import Transfer
+from ._file_progress import FileProgress
 
 
 _ERRORS = {
@@ -82,6 +83,7 @@ class FileDialog(_Panel):
         self._interactive, self._viewer_pair = interactive, viewer_pair
         self._closed = self._finishing = False
         self._phase = ""
+        self._counts = FileProgress()
         self._picker = self._transfer = self._source = self._offer = None
         self._job = Job(self)
         self._timer = QTimer(self, timerType=Qt.PreciseTimer, interval=200)
@@ -95,20 +97,26 @@ class FileDialog(_Panel):
         self._meter = QProgressBar()
         self._meter.setObjectName("hostFileProgress")
         self._meter.setAccessibleName(tr("文件进度"))
-        self._amount = label(muted=True)
+        self._amount = _Text()
+        self._amount.setProperty("muted", True)
+        self._amount.setObjectName("hostFileAmount")
         for item in (self._peer, self._note, self._details, self._status, self._meter, self._amount):
             self.content.addWidget(item)
 
         self._send = button(tr("选择发送文件…"), self._choose, True)
         self._receive = button(tr("等待接收"), self._listen)
         self._approve = button("", self._confirm, True)
+        self._pause = button("暂停", self._toggle_pause)
+        self._pause.setToolTip("仅暂停本次收发，连接和授权时限继续计时。")
         self._close = button("", self._cancel)
         NewChatGuard(self._close, lambda: self._phase)
         NewChatGuard(self._approve, self._approval)
+        NewChatGuard(self._pause, lambda: (self._transfer, self._pause.text()))
         self._approve.pressed.connect(self._press)
         row = ActionRow()
         row.addStretch()
-        for key, control in (("hostFileCancel", self._close), ("hostFileReceive", self._receive),
+        for key, control in (("hostFileCancel", self._close), ("hostFilePause", self._pause),
+                             ("hostFileReceive", self._receive),
                              ("hostFileChoose", self._send), ("hostFileConfirm", self._approve)):
             control.setObjectName(key)
             row.addWidget(control)
@@ -117,7 +125,13 @@ class FileDialog(_Panel):
         self._close.setFocus()
 
     def _step(self, phase, note, *, error=False):
+        if phase not in ("stopping", "ended") or self._phase not in ("active", "stopping"):
+            self._counts = FileProgress()
         self._phase = phase
+        self._base_note = note
+        self._verifying = False
+        self._pause.hide()
+        self._pause.setEnabled(False)
         self._status.setText(note)
         self._status.setStyleSheet("color: " + color("error" if error else "fg"))
         self._details.setVisible(bool(self._offer))
@@ -131,8 +145,11 @@ class FileDialog(_Panel):
         self._close.setText(tr("关闭") if phase == "ended" else tr("拒绝") if phase == "review" else tr("取消"))
         self._close.setEnabled(phase != "stopping")
         self._close.setFocus()
-        self._meter.hide()
-        self._amount.hide()
+        keep = self._counts.total is not None
+        self._meter.setVisible(keep)
+        self._amount.setVisible(keep)
+        if keep:
+            self._amount.setText(self._counts.text(monotonic(), held=True))
         self.fit()
 
     def _show_offer(self, item):
@@ -153,6 +170,8 @@ class FileDialog(_Panel):
             self.reject()
         elif self._phase in ("send", "review") and monotonic() >= self._arm_at:
             self._approve.setEnabled(self._picker is None)
+        elif self._phase in ("preparing", "active") and self._counts.total is not None:
+            self._refresh_progress()
 
     def _approval(self):
         if (self._phase in ("send", "review") and self._offer and not self._picker
@@ -311,19 +330,94 @@ class FileDialog(_Panel):
             note = tr("正在等待对方确认，最长 2 分钟。") if self._source else tr("正在核对文件信息…")
         else:
             note = tr(_STATES.get(state, "正在建立文件连接…"))
-        self._status.setText(note)
-        self.fit()
+        if self._verifying:
+            return
+        self._verifying = state == "verifying"
+        self._base_note = note
+        if self._counts.total is None:
+            self._status.setText(note)
+            self.fit()
+        else:
+            self._refresh_progress()
+
+    def _toggle_pause(self):
+        if (self._phase != "active" or self._verifying or not self._transfer
+                or not self._pause.isVisible() or not self._pause.isEnabled()):
+            return
+        if not self._live() or (self._viewer_pair and not self.isActiveWindow()):
+            return self.reject()
+        state = self._transfer.flow_state()
+        if state:
+            self._transfer.set_paused(not state.requested)
+        self._refresh_progress()
+
+    def _refresh_progress(self):
+        counts = self._counts
+        active = self._phase == "active" and not self._verifying and self._transfer is not None
+        complete = counts.done == counts.total
+        state = self._transfer.flow_state() if active else None
+        held = bool(state and (state.requested or state.local or state.peer))
+        show = state is not None and (not complete or held)
+        fit = (not self._pause.isHidden()) != show
+        self._pause.setVisible(show)
+        self._pause.setEnabled(show)
+        note = self._base_note
+        if show:
+            caption = "继续" if state.requested else "本端也暂停" if state.peer else "暂停"
+            if self._pause.text() != caption:
+                self._pause.setText(caption)
+                fit = True
+            if state.requested and not state.local:
+                note = "正在暂停，等待对方确认…" if complete else "正在暂停，等待在途数据写入…"
+            elif state.local and not state.requested:
+                note = "正在等待对方确认继续…"
+            elif state.local and state.peer:
+                note = "双方均已暂停，双方都点继续后恢复。会话仍在计时。"
+            elif state.local:
+                note = ("已暂停，点继续后开始校验。会话仍在计时。" if complete else
+                        "已暂停，点继续可从当前位置恢复。会话仍在计时。")
+            elif state.peer:
+                note = "对方已暂停，正在等待对方继续。会话仍在计时。"
+        elif active and complete and self._transfer.supports_pause():
+            note = "文件内容已传完，正在等待双方进入校验。"
+        elif active and not complete and not self._transfer.supports_pause():
+            note += "　对方或服务器版本不支持暂停。"
+        if note != self._status.text():
+            self._status.setText(note)
+            fit = True
+        amount = counts.text(monotonic(), held=held or self._verifying)
+        if self._amount.text() != amount:
+            old_height = self._amount.minimumHeight()
+            self._amount.setText(amount)
+            fit |= old_height != self._amount.minimumHeight()
+        if fit:
+            self.fit()
 
     def _progress(self, done, total):
-        if self._phase not in ("preparing", "active") or not 0 <= done <= total:
+        if self._phase not in ("preparing", "active") or self._closed:
             return
-        self._meter.setMaximum(total or 1)
-        self._meter.setValue(done if total else 1)
-        self._amount.setText(f"{done:,} / {total:,} B")
+        if self._phase == "active" and (not self._transfer or not self._offer or total != self._offer.size
+                                        or self.sender() not in (None, self._transfer)):
+            return
+        if not self._counts.record(done, total, monotonic()):
+            return
+        self._set_meter(done, total)
+        self._refresh_progress()
         if not self._meter.isVisible():
             self._meter.show()
             self._amount.show()
             self.fit()
+
+    def _set_meter(self, done, total, *, saved=False):
+        # Full byte counts can precede a hold, disk verification and the
+        # exclusive rename. Only the confirmed save can fill the meter.
+        maximum = max(total, 100)
+        value = done * maximum // total if total else maximum
+        self._meter.setMaximum(maximum)
+        self._meter.setValue(maximum if saved else min(value, (99 * maximum + 99) // 100))
+        precise = f"{done:,} / {total:,} B"
+        self._amount.setToolTip(precise)
+        self._meter.setAccessibleDescription(precise)
 
     def _finished(self, code):
         if self._transfer is None or self.sender() is not self._transfer or self._closed:
@@ -334,6 +428,10 @@ class FileDialog(_Panel):
         if not self._live():
             return self.reject()
         if code == "done":
+            if self._offer:
+                size = self._offer.size
+                self._counts.record(size, size, monotonic())
+                self._set_meter(size, size, saved=True)
             self._step("ended", tr("对方已校验并保存文件。") if self._source else tr("文件已通过校验并保存。"))
         else:
             self._step("ended", _error(code), error=code not in ("cancelled", "declined"))
@@ -348,8 +446,10 @@ class FileDialog(_Panel):
                 transfer, self._transfer = self._transfer, None
                 transfer.stop(code)
                 return self.reject()
+            transfer = self._transfer
             self._step("stopping", tr("正在停止传输…"))
-            self._transfer.stop(code)
+            if transfer is self._transfer:
+                transfer.stop(code)
 
     def _discard_picker(self):
         picker, self._picker = self._picker, None

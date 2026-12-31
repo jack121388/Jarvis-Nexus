@@ -15,7 +15,7 @@ import time
 
 from .. import remote
 from ..link import hosts, secure
-from ..link.file_offer import LinuxFileRef, Offer
+from ..link.file_offer import FLOW_HEADER, FLOW_VERSION, LinuxFileRef, Offer
 from .values import require
 
 
@@ -51,6 +51,9 @@ class _Side:
             require(request.get("role") == "receive" and len(request) == 3)
         self.address = handler.client_address
         self.device, self.headers, self.gate = device, handler.headers, gate
+        flow = self.headers.get_all(FLOW_HEADER, [])
+        require(flow in ([], [str(FLOW_VERSION)]))
+        self.flow = bool(flow)
         self.pins = self.identity()
         self.sock = None
         self.seen = time.monotonic()
@@ -150,8 +153,11 @@ class _Pair:
         # The invitation, both tokens and the pair must survive the ICE policy read.
         self._check(force=True)
         self._limit(_TRANSFER)
+        # The upgrade echo confirms server support only. Both authenticated
+        # requests must opt in before either side can switch the byte stream.
+        options = {"flow": FLOW_VERSION} if sender.flow and receiver.flow else {}
         for side, direct in zip(sides, grants):
-            side.send("ready", id=tag, direct=direct)
+            side.send("ready", id=tag, direct=direct, **options)
         checking = sender
         while True:
             if not flow.described and self._elapsed() >= _SETUP:
@@ -261,6 +267,8 @@ class HostFiles:
         handler.send_header("Connection", "Upgrade")
         handler.send_header("Upgrade", _UPGRADE)
         handler.send_header(remote.DIRECT_HEADER, remote.DIRECT_CAPABILITY)
+        if side.flow:
+            handler.send_header(FLOW_HEADER, str(FLOW_VERSION))
         handler.end_headers()
         handler.wfile.flush()
         try:

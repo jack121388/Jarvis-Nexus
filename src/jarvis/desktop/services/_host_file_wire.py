@@ -13,6 +13,7 @@ from time import monotonic, time
 from ...link import session
 from ...link.file_offer import CHUNK
 from ...resources.protocol import ResourceError
+from ._host_file_flow import Reader, Writer
 
 
 class Failure(Exception):
@@ -23,7 +24,7 @@ def reason(error):
     if isinstance(error, Failure):
         return error.args[0]
     if isinstance(error, ResourceError):
-        codes = ("cancelled", "changed", "exists", "checksum", "uncertain", "denied", "unsupported")
+        codes = ("cancelled", "changed", "exists", "checksum", "uncertain", "denied", "unsupported", "io")
         return error.code if error.code in codes else "failed"
     if isinstance(error, TimeoutError):
         return "timeout"
@@ -69,13 +70,16 @@ class Pipe:
         nonce = bytes.fromhex(identifier)
         metadata = json.dumps(self.offer.fields(), sort_keys=True, separators=(",", ":"),
                               ensure_ascii=False).encode()
-        self.header = b"JFO1" + nonce + hashlib.sha256(metadata).digest()
+        self.flow = owner.flow
+        self.header = (b"JFO2" if self.flow else b"JFO1") + nonce + hashlib.sha256(metadata).digest()
+        self.ready = b"R2" if self.flow else b"R"
         self.receipt = b"K" + nonce
         self.worker = self.sock = self.engine = None
         self.result = self.route = ""
         self.ending = threading.Event()
         self.authorizing = self.committing = self.saved = self.verifying = False
         self.next_report = self.next_route = 0.
+        self.completed = self.reported = 0
         self.open_by = float("inf")
         self.approval_lock = threading.Lock()
         self.approved = threading.Event()
@@ -127,30 +131,54 @@ class Pipe:
             raise Failure("cancelled")
 
     def _report(self, completed):
+        self.completed = completed
         now = monotonic()
         if now >= self.next_report or completed == self.offer.size:
+            self.reported = completed
             self.next_report = now + .12
             self.owner.notify("progress", (completed, self.offer.size))
 
+    def _hold(self):
+        self._check()
+        # A hold can begin inside the ordinary progress throttle interval.
+        if self.reported != self.completed:
+            self.next_report = 0.
+            self._report(self.completed)
+
     def _verify(self):
         self.verifying = True
+        if self.flow:
+            self.flow.close()
         if not self.offer.size:
             self._report(0)
         self.owner.notify("status", "verifying")
 
     def _send(self, sock):
         sock.sendall(self.header)
-        _expect(sock, b"R")
+        _expect(sock, self.ready)
         self._check()
+        writer = None
+        if self.offer.size:
+            self._report(0)
+            if self.flow:
+                writer = Writer(self.flow, sock, _receive, self._hold, self._report)
+                self.flow.open()
         with closing(self.source.chunks(self._cancelled)) as blocks:
             for offset in range(0, self.offer.size, CHUNK):
+                if writer:
+                    writer.before_block()
                 data = next(blocks)
                 if not isinstance(data, bytes) or len(data) != min(CHUNK, self.offer.size - offset):
                     raise Failure("changed")
                 if self._cancelled():
                     raise Failure("cancelled")
-                sock.sendall(data)
-                self._report(offset + len(data))
+                if writer:
+                    writer.send(data, offset + len(data))
+                else:
+                    sock.sendall(data)
+                    self._report(offset + len(data))
+            if writer:
+                writer.finish()
             self._verify()
             # Keep the selected source pinned until the destination has independently
             # verified its private staging file. Exhaustion rechecks the original file.
@@ -176,13 +204,28 @@ class Pipe:
         self._check()
         dest.begin()
         self._check()
-        sock.sendall(b"R")
+        sock.sendall(self.ready)
+        reader = None
+        if self.offer.size:
+            self._report(0)
+            if self.flow:
+                reader = Reader(self.flow, sock, _receive, self._hold)
+                self.flow.open()
         for offset in range(0, self.offer.size, CHUNK):
-            block = _receive(sock, min(CHUNK, self.offer.size - offset))
+            size = min(CHUNK, self.offer.size - offset)
+            block = reader.block(size) if reader else _receive(sock, size)
             if self._cancelled():
                 raise Failure("cancelled")
             dest.append(offset, block)
             self._report(offset + len(block))
+            if reader:
+                # A write can outlive a foreground cancellation. Never issue
+                # another block credit after the exchange has been retired.
+                if self._cancelled():
+                    raise Failure("cancelled")
+                reader.acknowledge()
+        if reader:
+            reader.finish()
         self._verify()
         dest.verify(self._cancelled)
         self._check()
@@ -209,6 +252,8 @@ class Pipe:
         except Exception as exc:
             code = reason(exc)
         finally:
+            if self.flow:
+                self.flow.close()
             if self.destination is not None:
                 with suppress(Exception):
                     self.destination.close()
@@ -264,11 +309,19 @@ class Pipe:
         self._route()
         return True
 
+    def should_notify_cancel(self):
+        # Once publication may have started, only its receipt or an uncertain
+        # result is meaningful. A late Cancel cannot undo an approved rename.
+        return bool(self.flow and self.owner.code == "cancelled"
+                    and not (self.authorizing or self.committing or self.saved))
+
     def run(self, sock, direct):
         code = "network"
         try:
-            session.run(sock, direct, client=self.source is not None, accept=self._accept,
-                        active=self._active, publish=self._publish, mode="file", approval=self)
+            end = session.run(sock, direct, client=self.source is not None, accept=self._accept,
+                              active=self._active, publish=self._publish, mode="file", approval=self)
+            if self.flow and end in ("cancelled", "expired"):
+                code = end
         except Exception as exc:
             code = reason(exc)
         finally:
