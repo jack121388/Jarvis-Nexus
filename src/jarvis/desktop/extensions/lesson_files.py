@@ -16,9 +16,10 @@ from ..chat.attachments import _Click
 from ..design import confirm_action, icon
 from ..i18n import bind, tr
 from ..tasks._center_view import Button, Caption, Reader
-from ..workflows._editor_fields import label
+from ..workflows._editor_fields import check_line, label
 from ..workflows._flow_panel import control
 from . import lesson_docx, lesson_model, teaching
+from . import _lesson_progress as recovery
 from . import lesson_files_engine as files
 from .lesson_editor import choices, field, menu
 from .lesson_files_command import command, family, usage
@@ -37,6 +38,14 @@ _RETRY = "只重试未完成的文件。已完成的副本会重新校验，文�
 _DOCS = "将应用示范的最终样式用于 TXT 或 MD 纯文本。按文件名排序，每份另存为独立 DOCX。"
 _APPLIED = "已撤销导出，副本保留在下方目录。"
 _MULTI = "多选文件"
+_KEEP = "在本机保留本批进度，最多 7 天"
+_LOCAL = "仅保留校验摘要、时间和数量。恢复时需重新选择相同示范、选项、文件和导出目录。完成后自动清除。"
+_RESTORE = "恢复导出"
+_PENDING = "上次导出已校验 {} / {} 个文件。选好原示范、选项、文件和导出目录后，可恢复导出。"
+_CLEAR = "清除本机进度"
+_CLEAR_NOTE = "清除后无法跨会话恢复这批导出。不会删除或移动文件。"
+_KEPT = "恢复前已完成的副本不参与本次撤销。"
+_RESUMING = "已核对原件和导出结果。确认后仅导出剩余文件，再次校验失败时停止。"
 _STAGES = {"inspect": "检查文件", "export": "正在导出", "verify": "正在校验", "verified": "已校验",
            "recheck": "正在复核文件", "undo": "正在撤销导出", "withdrawn": "正在撤销导出"}
 
@@ -134,6 +143,8 @@ class FileLessonPanel(QWidget):
         super().__init__(parent)
         self.w, self.s = window, window.s
         self.closed = self.modal = False
+        self.store = self.checkpoint = None
+        self.progress_error = ""
         self.owner = self.library = self.job = self.plan = None
         self.documents = self.attempt = self.last = self.undoing = None
         self.archive = ""
@@ -174,6 +185,9 @@ class FileLessonPanel(QWidget):
         self.command.setClearButtonEnabled(True)
         self.invoke = Button("调用示范", "search")
         _row(form, (self.command, 1), self.invoke)
+        self.progress_note = label(muted=True, wrap_long=True)
+        self.discard = control("trash", _CLEAR)
+        _row(form, (self.progress_note, 1), self.discard)
         self.source_title = label(heading=True)
         form.addSpacing(4)
         form.addWidget(self.source_title)
@@ -221,6 +235,17 @@ class FileLessonPanel(QWidget):
         bind(self.target_view, "accessibleName", "导出文件夹")
         form.addWidget(self.output)
         form.addWidget(self.target_view)
+        self.keep_row, self.retain = check_line(_KEEP)
+        self.retain.setStyleSheet(
+            "QCheckBox::indicator:unchecked { width: 13px; height: 13px; border-radius: 3px;"
+            " border: 1px solid palette(dark); }"
+            "QCheckBox::indicator:unchecked:focus { border-color: palette(window-text); }")
+        bind(self.retain, "accessibleDescription", _LOCAL)
+        bind(self.keep_row, "toolTip", _LOCAL)
+        self.retain.toggled.connect(self._retain_changed)
+        form.addWidget(self.keep_row)
+        self.resume = Button(_RESTORE, "retry")
+        form.addWidget(self.resume)
         self.name = field("示范名称", 48)
         self.save = Button("保存到本机", "save")
         _row(form, (self.name, 1), self.save)
@@ -246,6 +271,7 @@ class FileLessonPanel(QWidget):
             (self.inputs, lambda: self._pick("folder")), (self.single, lambda: self._pick("file")),
             (self.output, lambda: self._pick("output")), (self.multiple, lambda: self._pick("files")),
             (self.retry, self._retry), (self.undo, self._undo), (self.proof, self._proof),
+            (self.discard, self._clear_progress), (self.resume, lambda: self._prepare(resume=True)),
         ):
             _Click(button, self._target, callback)
         self.command.returnPressed.connect(self._invoke)
@@ -307,7 +333,11 @@ class FileLessonPanel(QWidget):
         if isValid(self) and target == self._target():
             return result
 
+    def _retain_changed(self):
+        self.serial += 1
+
     def _reset(self):
+        self.retain.setChecked(False)
         self.documents = None
         self.mode = self.ext = self.source = self.destination = self.base = ""
         self.batch = False
@@ -339,6 +369,8 @@ class FileLessonPanel(QWidget):
         self._cancel()
         self.timer.stop()
         self.job = self.library = self.owner = self.last = self.undoing = None
+        self.store = self.checkpoint = None
+        self.progress_error = ""
         self.items = []
         self._reset()
         self._list(-1)
@@ -367,10 +399,46 @@ class FileLessonPanel(QWidget):
                 self.library = library
             except (OSError, ValueError):
                 self.message = "无法读取本机示范，请检查文件和目录权限。"
+        self._read_progress()
         self._list(-1)
         self._render()
         if self.reload.hasFocus():
             self._focus(self.saved if self.items else self.new)
+
+    def _read_progress(self):
+        self.store = self.checkpoint = None
+        self.progress_error = ""
+        if self.owner:
+            try:
+                store = recovery.Store(self.owner[1])
+                self.checkpoint = store.current()
+                self.store = store
+            except (OSError, ValueError, RuntimeError):
+                self.progress_error = recovery._UNAVAILABLE
+        if not self.store or self.checkpoint:
+            self.retain.setChecked(False)
+
+    def _clear_progress(self):
+        entry = self.checkpoint
+        if not self._target() or not entry or not self.store:
+            return
+        if not self._dialog(lambda: confirm_action(
+                self, tr(_CLEAR), tr("已校验 {} / {} 个文件", len(entry["proofs"]), entry["count"]),
+                tr("清除"), detail=tr(_CLEAR_NOTE))):
+            return
+        try:
+            self.store.discard(entry)
+        except TeachingError as exc:
+            self.message = exc.key
+        else:
+            self.serial += 1
+            self.message = "已清除本机进度"
+            for batch in (self.last, self.attempt):
+                if batch and batch.journal and batch.journal.before == entry:
+                    batch.journal = None
+            self.retain.setChecked(False)
+        self._read_progress()
+        self._render()
 
     def refresh_language(self):
         self._list(self.saved.currentIndex() - 1)
@@ -432,6 +500,7 @@ class FileLessonPanel(QWidget):
         return files.steps(self.ext, *(widget.currentData() for widget in self.menus))
 
     def _edit(self):
+        self.retain.setChecked(False)
         self._invalidate()
         self._render()
 
@@ -482,11 +551,11 @@ class FileLessonPanel(QWidget):
         self._render()
         return False
 
-    def _invoke(self):
+    def _invoke(self, *, prompt=None):
         if not self._target() or self.documents:
             return
         try:
-            index, mode, settings = command(self.items, self.command.text())
+            index, mode, settings = command(self.items, self.command.text() if prompt is None else prompt)
         except TeachingError as error:
             self.message = error.key
             self._render()
@@ -504,6 +573,10 @@ class FileLessonPanel(QWidget):
         # Always obtain both bindings from fresh user selections. The normal
         # read-only plan and its confirmation remain the sole path to export.
         if mode and self._pick(mode) and self._pick("output"):
+            # Leave the bridged request on the explicit progress choice. A
+            # pending local receipt must never be selected by a chat command.
+            if self._can_keep() and (prompt is not None or self.checkpoint):
+                return
             self._prepare()
 
     def _select(self, kind):
@@ -534,6 +607,7 @@ class FileLessonPanel(QWidget):
         selected = self._dialog(lambda: self._select(kind))
         if not selected:
             return
+        self.retain.setChecked(False)
         self._invalidate()
         if kind == "output":
             self.destination = selected
@@ -564,27 +638,51 @@ class FileLessonPanel(QWidget):
                 self._options()
         self._render()
         if kind == "output":
-            self._focus(self.execute if self.source else self.single)
+            if self.resume.isVisible() and self.resume.isEnabled():
+                self._focus(self.resume)
+            elif self.keep_row.isVisible():
+                self._focus(self.retain)
+            else:
+                self._focus(self.execute if self.source else self.single)
         else:
             self._focus(self.first if self.source else self.single)
         return bool(self._target())
 
-    def _prepare(self):
-        if self.source and self.destination and self.ext and self._target():
-            if self.attempt and self.attempt.done and self.attempt.retryable:
-                return self._retry()
-            if self.mode != "demo" and not self._current():
-                return
-            self._invalidate()
+    def _can_keep(self):
+        return bool(self.store and self.batch and self.source and self.destination
+                    and (self.mode == "saved" or self.documents and self.documents.saved))
+
+    def _prepare(self, *, resume=False):
+        if not (self.source and self.destination and self.ext and self._target()):
+            return
+        if resume and not (self._can_keep() and self.checkpoint):
+            return
+        if not resume and self.attempt and self.attempt.done and self.attempt.retryable:
+            return self._retry()
+        if self.mode != "demo" and not self._current():
+            return
+        self._invalidate()
+        if self.documents:
+            operation = files.prepare_documents
+            args = (self.documents, self.ext, self.second.currentData(), self.naming.currentData())
+        else:
+            operation, args = files.prepare, (self._actions(),)
+        args += (self.source, self.destination, self.batch)
+        if resume or self._can_keep() and self.retain.isChecked() and not self.checkpoint:
             if self.documents:
-                self._start(files.prepare_documents, self.documents, self.ext, self.second.currentData(),
-                            self.naming.currentData(), self.source, self.destination, self.batch)
+                method = ("apps", self.documents.app, self.documents.name, self.documents.steps)
             else:
-                self._start(files.prepare, self._actions(), self.source, self.destination, self.batch)
+                index = self.saved.currentIndex() - 1
+                if not 0 <= index < len(self.items):
+                    return
+                method = ("files", self.items[index])
+            self._start(recovery.prepare, self.store, self.checkpoint if resume else None, method, operation, args)
+        else:
+            self._start(operation, *args)
 
     def _start(self, operation, *args):
         self.job = _Work()
-        self.stage = "inspect" if operation in (files.prepare, files.prepare_documents) else "recheck"
+        self.stage = "inspect" if operation in (files.prepare, files.prepare_documents, recovery.prepare) else "recheck"
         self.row = 0
         self.timer.start()
         self._render()
@@ -622,12 +720,12 @@ class FileLessonPanel(QWidget):
             batch, self.undoing = self.undoing, None
             if batch.archive:
                 self.archive = str(batch.archive)
-            if not batch.done:
+            if not batch.undoable:
                 self.last = None
             self.message = error or _APPLIED
         elif self.attempt:
             self.done = self.attempt.done
-            if self.done:
+            if self.attempt.undoable:
                 self.last = self.attempt
             self.message = error
             self.verified = not error and self.done == len(self.plan.rows)
@@ -637,16 +735,19 @@ class FileLessonPanel(QWidget):
             if cancelled or not self._target():
                 self.message = CANCELLED
             else:
-                self.plan = plan
+                preview = plan if isinstance(plan, files.Batch) else files.Batch(plan)
+                self.plan, self.done = preview.plan, preview.done
                 self._render()
-                if self._dialog(self._confirm):
+                if self._dialog(lambda: self._confirm(preview)):
                     if self.mode != "demo" and not self._current():
                         return
-                    self.attempt = files.Batch(plan)
+                    self.attempt = preview
+                    self.retain.setChecked(False)
                     return self._start(self.attempt.run)
-                if not isValid(self) or self.plan is not plan:
+                if not isValid(self) or self.plan is not preview.plan:
                     return
                 self.message = CANCELLED
+        self._read_progress()
         self._render()
         if self.verified:
             self._focus(self.name if self.library and not self.documents else self.results)
@@ -669,6 +770,8 @@ class FileLessonPanel(QWidget):
         if not self._target() or not batch or not batch.done:
             return
         details = [tr("已校验 {} / {} 个文件", batch.done, len(batch.plan.rows)), tr(_LIMIT)]
+        if batch.restored:
+            details.append(tr(_KEPT))
         for i, (row, receipt) in enumerate(zip(batch.plan.rows, batch.receipts), 1):
             details.extend(("", f"{i}.   {row.source}", "SHA-256   " + row.source_digest.hex(),
                             "   →   " + str(row.target), "SHA-256   " + receipt.digest.hex()))
@@ -678,10 +781,15 @@ class FileLessonPanel(QWidget):
 
     def _undo(self):
         batch = self.last
-        if not self._target() or not batch or not batch.done:
+        if not self._target() or not batch or not batch.undoable:
             return
-        details = [tr(_UNDO), "", str(batch.plan.rows[0].target.parent), ""]
-        details.extend(row.target.name for row in batch.plan.rows[:batch.done])
+        details = [tr(_UNDO)]
+        if batch.restored:
+            details.append(tr(_KEPT))
+        if batch.journal and batch.journal.before:
+            details.append(tr(_CLEAR))
+        details.extend(("", str(batch.plan.rows[0].target.parent), ""))
+        details.extend(row.target.name for row in batch.plan.rows[batch.restored:batch.done])
         if batch.archive:
             details.extend(("", str(batch.archive)))
         if self._dialog(lambda: review(self, "撤销上次导出", "\n".join(details), run=True)):
@@ -694,7 +802,9 @@ class FileLessonPanel(QWidget):
             return self.base + "   ·   " + tr("{} 个文件", len(self.source))
         return self.source or self.base
 
-    def _confirm(self):
+    def _confirm(self, preview=None):
+        batch = preview or self.attempt
+        resumed = bool(preview and preview.journal and preview.journal.before)
         if self.documents:
             method = self.documents.name or tr(teaching.APPS[self.documents.app])
         else:
@@ -702,8 +812,14 @@ class FileLessonPanel(QWidget):
         details = [method + "  ·  " + self.ext, "", tr("来源文件"), self._source_text(),
                    tr("导出文件夹"), self.destination, "",
                    "  ·  ".join(widget.currentText() for widget in self.menus), self.hint.text(),
-                   tr(_RETRY if self.attempt else _SAFE), tr(_LIMIT), "", _mapping(self.plan, self.done)]
-        return review(self, "重试未完成项" if self.attempt else "预览并导出", "\n".join(details), run=True)
+                   tr(_RESUMING if resumed else _RETRY if self.attempt else _SAFE), tr(_LIMIT)]
+        if batch and batch.journal:
+            details.extend((tr(_KEEP), tr(_LOCAL)))
+        if batch and batch.restored:
+            details.extend((tr(_KEPT), tr("已校验 {} / {} 个文件", batch.done, len(batch.plan.rows))))
+        details.extend(("", _mapping(self.plan, self.done)))
+        title = _RESTORE if resumed else "重试未完成项" if self.attempt else "预览并导出"
+        return review(self, title, "\n".join(details), run=True)
 
     def _stop(self):
         if self.job:
@@ -799,7 +915,7 @@ class FileLessonPanel(QWidget):
         configured = bool(self.ext)
         docs = bool(self.documents)
         self.retry.setVisible(bool(not self.job and self.attempt and self.attempt.retryable))
-        self.undo.setVisible(bool(not self.job and self.last and self.last.done))
+        self.undo.setVisible(bool(not self.job and self.last and self.last.undoable))
         self.proof.setVisible(bool(not self.job and self.last and self.last.done))
         self.multiple.setVisible(saved or docs)
         for widget in (self.saved, self.remove, self.command, self.invoke):
@@ -820,6 +936,15 @@ class FileLessonPanel(QWidget):
         self.invoke.setEnabled(bool(self.items))
         self.inputs.setEnabled(active)
         self.single.setEnabled(active)
+        self.keep_row.setVisible(bool(self._can_keep() and not self.checkpoint and not self.attempt))
+        self.discard.setVisible(bool(self.checkpoint))
+        note = tr(self.progress_error)
+        if self.checkpoint:
+            note = tr(_PENDING, len(self.checkpoint["proofs"]), self.checkpoint["count"])
+        self.progress_note.setText(note)
+        self.progress_note.setVisible(bool(note))
+        self.resume.setVisible(bool(self.checkpoint and self._can_keep()
+                                    and not (self.attempt and self.attempt.retryable)))
         self.filetype.setVisible(saved or docs)
         self.output.setEnabled(bool(self.ext))
         self.save.setEnabled(bool(self.verified and self.library))

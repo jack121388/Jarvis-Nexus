@@ -1,6 +1,7 @@
 """Local file lessons. Recipes contain only typed options, never a path or file contents."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import csv
 from dataclasses import dataclass, field
 from hashlib import sha256
@@ -317,16 +318,17 @@ def _unchanged(source, file, stamp):
         raise TeachingError(_CHANGED)
 
 
-def prepare(actions, source, destination, batch, cancel, progress):
+def prepare(actions, source, destination, batch, cancel, progress, *, completed=0):
     """Probe every input and resolve every target without creating anything."""
-    return _prepare(parameters(actions), source, destination, batch, cancel, progress)
+    return _prepare(parameters(actions), source, destination, batch, cancel, progress, completed=completed)
 
 
-def prepare_documents(recipe, ext, scope, naming, source, destination, batch, cancel, progress):
+def prepare_documents(recipe, ext, scope, naming, source, destination, batch, cancel, progress, *, completed=0):
     if (not isinstance(recipe, lesson_docx.Recipe) or ext not in TEXT
             or scope not in lesson_docx._SCOPE or naming not in _NAMING):
         raise TeachingError(_BAD)
-    return _prepare((ext, "docx", scope, naming), source, destination, batch, cancel, progress, recipe)
+    return _prepare((ext, "docx", scope, naming), source, destination, batch, cancel, progress, recipe,
+                    completed=completed)
 
 
 def _hash(stream, size, cancel):
@@ -344,7 +346,7 @@ def _hash(stream, size, cancel):
     return digest.digest()
 
 
-def _prepare(values, source, destination, batch, cancel, progress, recipe=None):
+def _prepare(values, source, destination, batch, cancel, progress, recipe=None, *, completed=0):
     ext = values[0]
     video = ext in MOVIE
     _abort(cancel)
@@ -352,6 +354,8 @@ def _prepare(values, source, destination, batch, cancel, progress, recipe=None):
     folder = _folder(destination)
     paths = source if batch and isinstance(source, tuple) else Path(source)
     sources = _sources(paths, ext, batch, cancel)
+    if type(completed) is not int or not 0 <= completed < len(sources):
+        raise TeachingError(_CHANGED)
     if _folder(sources[0].parent) == folder:
         raise TeachingError(_SEPARATE)
     styles = recipe.for_files(len(sources)) if recipe else [()] * len(sources)
@@ -371,7 +375,8 @@ def _prepare(values, source, destination, batch, cancel, progress, recipe=None):
         if key in names:
             raise TeachingError(_EXISTING)
         names.add(key)
-        _vacant(target)
+        if i > completed:
+            _vacant(target)
         with _read(path) as stream:
             _unchanged(path, stream, stamp)
             if video:
@@ -387,7 +392,7 @@ def _prepare(values, source, destination, batch, cancel, progress, recipe=None):
                 size, digest = len(content), sha256(content).digest()
             _unchanged(path, stream, stamp)
         rows.append(Row(path, target, stamp, size, digest, source_digest, styles[i - 1]))
-    if sum(row.size for row in rows) > shutil.disk_usage(destination).free:
+    if sum(row.size for row in rows[completed:]) > shutil.disk_usage(destination).free:
         raise TeachingError(_FAILED)
     _abort(cancel)
     return Plan(values, folder, tuple(rows))
@@ -486,9 +491,10 @@ def _write(row, plan, cancel, stage):
                 pass
 
 
-def _verify_source(row, folder, cancel):
+def _verify_source(row, folder, cancel, *, copied=False):
     try:
-        _preflight(row, folder)
+        if not copied:
+            _preflight(row, folder)
         with _read(row.source) as stream:
             _unchanged(row.source, stream, row.stamp)
             if _hash(stream, row.stamp[2], cancel) != row.source_digest:
@@ -510,6 +516,30 @@ def _check_receipt(row, receipt, folder, cancel):
     except (TeachingError, OSError) as error:
         if isinstance(error, TeachingError) and error.key == CANCELLED:
             raise
+        raise TeachingError(_OUTPUT_CHANGED) from None
+
+
+def recovered_receipt(row, plan, cancel):
+    """Reconstruct the expected export from the chosen inputs, never from a journal."""
+    try:
+        stamp = _stamp(_stat(row.target))
+        if stamp[2] != row.size:
+            raise TeachingError(_OUTPUT_CHANGED)
+        digest = row.digest
+        if not digest:
+            # Large videos are transformed lazily instead of storing a rendered copy.
+            expected = sha256()
+            with _read(row.source) as stream:
+                _unchanged(row.source, stream, row.stamp)
+                for part in _parts(stream, row, plan.values, cancel):
+                    _abort(cancel)
+                    expected.update(part)
+                _unchanged(row.source, stream, row.stamp)
+            digest = expected.digest()
+        receipt = Receipt(stamp, digest)
+        _check_receipt(row, receipt, plan.folder, cancel)
+        return receipt
+    except OSError:
         raise TeachingError(_OUTPUT_CHANGED) from None
 
 
@@ -539,12 +569,14 @@ def _move_copy(row, receipt, folder, archive, archive_id, cancel):
 
 @dataclass
 class Batch:
-    """A session-only receipt for an immutable plan and a contiguous verified prefix.
+    """An immutable plan and contiguous, verified prefix owned by one worker at a time.
 
-    The GUI owns this object between worker jobs. A stopped or failed worker
-    keeps its verified prefix so retry can never act on guessed successes.
+    An optional local journal records proofs. Proofs from a prior session can
+    skip work after revalidation, but never authorize moving an existing file.
     """
     plan: Plan
+    journal: object = field(default=None, repr=False)
+    restored: int = field(default=0, init=False)
     receipts: list = field(default_factory=list, init=False)
     archive: Path | None = field(default=None, init=False)
     archive_id: tuple | None = field(default=None, init=False)
@@ -552,6 +584,10 @@ class Batch:
     @property
     def done(self):
         return len(self.receipts)
+
+    @property
+    def undoable(self):
+        return self.done - self.restored
 
     @property
     def retryable(self):
@@ -567,27 +603,37 @@ class Batch:
             _abort(cancel)
             progress(index + 1, len(rows), "recheck")
             if index < self.done:
+                if self.journal or self.restored:
+                    _verify_source(row, self.plan.folder, cancel, copied=True)
                 _check_receipt(row, self.receipts[index], self.plan.folder, cancel)
             else:
                 _verify_source(row, self.plan.folder, cancel)
         if sum(row.size for row in rows[self.done:]) > shutil.disk_usage(rows[0].target.parent).free:
             raise TeachingError(_FAILED)
-        for i, row in enumerate(rows[self.done:], self.done + 1):
-            _abort(cancel)
-            receipt = _write(row, self.plan, cancel, lambda state: progress(i, len(rows), state))
-            self.receipts.append(receipt)
-            progress(i, len(rows), "verified")
+        _abort(cancel)
+        writer = self.journal.writer(self) if self.journal else nullcontext()
+        with writer:
+            for i, row in enumerate(rows[self.done:], self.done + 1):
+                _abort(cancel)
+                receipt = _write(row, self.plan, cancel, lambda state: progress(i, len(rows), state))
+                self.receipts.append(receipt)
+                if self.journal:
+                    self.journal.commit(self)
+                progress(i, len(rows), "verified")
 
     def undo(self, cancel, progress):
-        if not self.done:
+        if not self.undoable:
             raise TeachingError(_BAD)
         rows = self.plan.rows
-        total = self.done
-        for i, receipt in enumerate(self.receipts):
+        total = self.undoable
+        for i, receipt in enumerate(self.receipts[self.restored:]):
             _abort(cancel)
             progress(i + 1, total, "recheck")
-            _check_receipt(rows[i], receipt, self.plan.folder, cancel)
+            _check_receipt(rows[self.restored + i], receipt, self.plan.folder, cancel)
         _abort(cancel)
+        if self.journal:
+            self.journal.discard()
+            self.journal = None
         if self.archive is None:
             folder = rows[0].target.parent
             if _folder(folder) != self.plan.folder:
@@ -598,7 +644,7 @@ class Batch:
         for i in range(total, 0, -1):
             _abort(cancel)
             progress(total - i + 1, total, "undo")
-            _move_copy(rows[i - 1], self.receipts[-1], self.plan.folder,
+            _move_copy(rows[self.restored + i - 1], self.receipts[-1], self.plan.folder,
                        self.archive, self.archive_id, cancel)
             self.receipts.pop()
             progress(total - i + 1, total, "withdrawn")
