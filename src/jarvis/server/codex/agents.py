@@ -25,8 +25,12 @@ _TOOLS = {
     "imageGeneration": "生成图片", "contextCompaction": "压缩上下文",
 }
 _COMMANDS = {"read": "读取文件", "readFile": "读取文件", "search": "搜索内容", "listFiles": "列出目录"}
+_STAFF_PREFIX = "jarvis_staff_"
+_STAFF_ALIAS = re.compile(_STAFF_PREFIX + r"[0-9a-f]{24}")
+_PRIVATE_ROLE = re.compile(r"jarvis[-_]staff[-_]|【Jarvis 员工岗位指令", re.IGNORECASE)
 # A delegated task or tool preview can echo a context tag or its plain text.
 DELEGATION_MARKERS = (
+    r"jarvis[-_]staff[-_][0-9a-f]{24}|jarvis-staff-[a-z0-9_]{8}[/\\]\d+\.toml\b|【Jarvis 员工岗位指令|"
     r"jarvis_delegation|【Jarvis 强制派发规则】|Jarvis 应用明确要求主 Agent 使用子 Agent 分派|"
     r"本规则仅适用于主 Agent，必须执行|所有你需要执行的任务，你都需要合理拆解任务然后分配子agent|"
     r"你自己是属于拆解和派发的，你是负责人|主 Agent 只负责规划、派发、协调依赖、验收和汇报|"
@@ -51,12 +55,19 @@ def _key(value):
     return isinstance(value, str) and 0 < len(value) <= 256 and value.isprintable() and not value.isspace()
 
 
+def _clean(value):
+    return _UUID.sub("", value).replace("\0", "") if "-" in value or "\0" in value else value
+
+
 def _text(value, size, *, title=False, report=False):
     # Check the entire source before shortening it. Never expose the assignment
     # body, terminal output, unclassified deltas or private reasoning.
     if not isinstance(value, str) or len(value) > 65536 or _PRIVATE.search(value):
         return ""
-    value = _UUID.sub("", value).replace("\0", "").strip()
+    cleaned = _clean(value)
+    if cleaned != value and _PRIVATE.search(cleaned):
+        return ""  # Removing an ID or NUL can join fragments of a private value.
+    value = cleaned.strip()
     if (title or report) and value:
         line = value.splitlines()[0].strip()
         # Only a report can skip a leading list number. Preserve it in
@@ -148,6 +159,7 @@ class _Child:
         self.last = None
         self.verified = False
         self.lifecycle = None
+        self.activity_seen = False
         self.assigned = self.rooted = False
         self.named = False
         self.final_reads = 0
@@ -341,15 +353,31 @@ class _Child:
 class Agents:
     """Observe notifications without changing the main turn's stream or controls."""
 
-    def __init__(self, thread_id, turn_id, emit, tool_event=None):
+    def __init__(self, thread_id, turn_id, emit, tool_event=None, *, employee_aliases=(), guard=None):
         self.root, self.turn, self.emit = thread_id, turn_id, emit
         self.tool_event = tool_event
+        self.guard = guard
+        self.employee_aliases = frozenset(alias for alias in employee_aliases
+                                          if isinstance(alias, str) and _STAFF_ALIAS.fullmatch(alias))
         self.children = OrderedDict()
         self.seen = set()
         self.hidden = set()
         self.hidden_turns = set()
         self.pending = {}
         self.next_poll = 0
+        self.final_role_read = False
+
+    def _blocked(self, value):
+        if self.guard is None or not isinstance(value, str):
+            return False
+        if len(value) > 65536 or self.guard.blocked(value):
+            return True
+        cleaned = _clean(value)
+        return cleaned != value and self.guard.blocked(cleaned)
+
+    def _preview(self, value, size, *, title=False):
+        # Check whole fields before taking a path component, title or excerpt.
+        return "" if self._blocked(value) else _text(value, size, title=title)
 
     def _child(self, parent, target, *, verified=False):
         if (not _key(target) or target in (self.root, parent)
@@ -364,25 +392,46 @@ class Agents:
             child = self.children[target] = _Child(identifier, parent_id)
         elif not child.verified and verified:
             child.record["parentId"] = parent_id
+        elif verified and child.record["parentId"] != parent_id:
+            return None  # A second verified parent cannot claim an existing child.
         child.verified |= verified
         return child
 
+    def _role(self, previous, top, nested):
+        # Only the exact role from Codex can bind a configured employee.
+        # The bare prefix tells the store to leave an ambiguous worker anonymous.
+        raw = top or nested or previous
+        if any(isinstance(v, str) and (len(v) > 65536 or _PRIVATE_ROLE.search(_clean(v)))
+               for v in (previous, top, nested)):
+            if (isinstance(raw, str) and raw in self.employee_aliases
+                    and all(v in (None, "", raw) for v in (previous, top, nested))):
+                return raw
+            return _STAFF_PREFIX
+        if self._blocked(raw):
+            return _STAFF_PREFIX
+        return _text(raw, 128) or previous
+
     def _thread(self, thread, *, metadata=False):
-        source = _mapping(_mapping(thread.get("source")).get("subAgent"))
+        envelope = _mapping(thread.get("source"))
+        source = _mapping(envelope.get("subAgent"))
         origin = _mapping(source.get("thread_spawn"))
-        parent = thread.get("parentThreadId") or origin.get("parent_thread_id")
+        if any(_private(part) or part.get("moderation") for part in (thread, envelope, source, origin)):
+            return
+        parent = thread.get("parentThreadId")
+        if parent is None:
+            parent = origin.get("parent_thread_id")
         if (not _key(parent) or origin.get("parent_thread_id", parent) != parent
                 or not origin and (thread.get("forkedFromId") or thread.get("source"))):
             return
         child = self._child(parent, thread.get("id"), verified=True)
         if not child:
             return
-        path = _text(origin.get("agent_path"), 512)
+        path = self._preview(origin.get("agent_path"), 512)
         name = path.rsplit("/", 1)[-1] or thread.get("agentNickname") or origin.get("agent_nickname")
-        if not metadata or not child.record["name"]:
-            child.record["name"] = _text(name, 128) or child.record["name"]
-        role = _text(thread.get("agentRole") or origin.get("agent_role"), 128)
-        child.record["role"] = role or child.record["role"]
+        if not metadata or not child.lifecycle and not child.record["name"]:
+            child.record["name"] = self._preview(name, 128) or child.record["name"]
+        if not metadata or not child.record["role"]:
+            child.record["role"] = self._role(child.record["role"], thread.get("agentRole"), origin.get("agent_role"))
         if not metadata:
             self._status(child, _mapping(thread.get("status")))
         child.public(self.emit)
@@ -434,7 +483,7 @@ class Agents:
             raw = current.get("status")
             state = _STATES.get(raw) if isinstance(raw, str) else None
             if op == "spawnAgent" and receiver:
-                record["model"] = record["model"] or _text(item.get("model"), 128)
+                record["model"] = record["model"] or self._preview(item.get("model"), 128)
                 if not state and successful:
                     state = "pending"
             restart = (successful and receiver and op in ("resumeAgent", "followupTask", "sendInput")
@@ -442,13 +491,13 @@ class Agents:
             if state:
                 child.state(state, restart=restart)
             if receiver and op in ("spawnAgent", "followupTask", "sendInput"):
-                task = _text(item.get("prompt"), 240, title=True)
+                task = self._preview(item.get("prompt"), 240, title=True)
                 if task and task != record["task"] and (not child.assigned or op != "spawnAgent" and successful):
                     record["task"] = task
                     child.note("task", task)
                 child.assigned = child.assigned or bool(item.get("prompt"))
             if state == "done" and record["status"] == "done":
-                result = _text(current.get("message"), 8192)
+                result = self._preview(current.get("message"), 8192)
                 if not record["result"]:
                     child.result(result)
                 if (outgoing and op == "wait" and receiver and child.verified and result
@@ -473,8 +522,8 @@ class Agents:
             token = parent, turn_id, key, None
             if token in self.hidden:
                 return
-            private = _private(item)
             raw = item.get("text")
+            private = _private(item) or self._blocked(raw)
             repeated = token in self.seen
             if not private and (not done or not isinstance(raw, str) or repeated and not snapshot):
                 return
@@ -509,15 +558,16 @@ class Agents:
         elif kind == "subAgentActivity":
             agent = self._child(parent, item.get("agentThreadId"), verified=True)
             if agent:
+                agent.activity_seen = True
                 # Lifecycle-only streams reuse a child for follow-up work.
                 # The two item notifications for one start are a single event.
                 restart = action == "started" and agent.lifecycle is not None and agent.lifecycle != token
                 if action == "started":
                     agent.lifecycle = token
-                path = _text(item.get("agentPath"), 512)
+                path = self._preview(item.get("agentPath"), 512)
                 if path:
                     agent.record["name"] = path.rsplit("/", 1)[-1][:128]
-                agent.record["model"] = _text(item.get("model"), 128) or agent.record["model"]
+                agent.record["model"] = self._preview(item.get("model"), 128) or agent.record["model"]
                 status = _LIFECYCLE[action]
                 if action == "completed" and item.get("success") is False:
                     status = "error"
@@ -541,7 +591,7 @@ class Agents:
                     part = _mapping(parts[0])
                     if (part.get("type") == "text" and not part.get("text_elements")
                             and not part.get("textElements") and not part.get("isSecret")):
-                        title = _text(part.get("text"), 120, title=True)
+                        title = self._preview(part.get("text"), 120, title=True)
                         if title:
                             child.record["task"] = title
                             child.note("task", title)
@@ -572,7 +622,8 @@ class Agents:
         else:
             rows = turn.get("items") if method == "turn/completed" else [params.get("item")]
             for item in rows if isinstance(rows, list) else ():
-                if _mapping(item).get("type") != "agentMessage" or not _private(item) or not _key(item.get("id")):
+                if (_mapping(item).get("type") != "agentMessage" or not _key(item.get("id"))
+                        or not (_private(item) or self._blocked(item.get("text")))):
                     continue
                 if tid == child.turn:
                     self._item(parent, tid, item, True)
@@ -594,7 +645,9 @@ class Agents:
             else:
                 return
         if method == "thread/started":
-            self._thread(_mapping(params.get("thread")))
+            thread = _mapping(params.get("thread"))
+            if params.get("threadId", thread.get("id")) == thread.get("id") and not params.get("moderation"):
+                self._thread(thread)
             return
         parent = params.get("threadId")
         if not _key(parent):
@@ -652,7 +705,7 @@ class Agents:
         elif child and isinstance(params.get("plan"), list) and not params.get("isSecret"):
             for part in params["plan"][:100]:
                 if _mapping(part).get("status") == "inProgress":
-                    title = _text(part.get("step"), 240, title=True)
+                    title = self._preview(part.get("step"), 240, title=True)
                     if title:
                         if not child.assigned and child.plan_turn != tid:
                             child.record["task"] = title
@@ -695,9 +748,25 @@ class Agents:
             child.public(self.emit)
 
     def awaiting_results(self):
-        pending = {p[1] for p in self.pending.values()}
+        pending = {p[1] for p in self.pending.values() if not p[3]}
         return any(c.missing_result() and (c.final_reads < 3 or target in pending)
                    for target, c in self.children.items())
+
+    def _role_target(self):
+        for target, child in self.children.items():
+            if (child.verified and child.activity_seen and not child.named and not child.record["role"]
+                    and not child.private_result and not child.missing_result()
+                    and not any(target == p[1] for p in self.pending.values())):
+                return target
+
+    def awaiting_metadata(self):
+        """A buffered lifecycle burst may have left no idle time to poll."""
+        if not self.employee_aliases:
+            return False
+        if any(metadata and not self.children[target].record["role"] and not self.children[target].private_result
+               for _, target, _, metadata in self.pending.values()):
+            return True
+        return not self.final_role_read and len(self.pending) < 4 and self._role_target() is not None
 
     def awaiting_terminal(self):
         """A parent completion can overtake a child's final status or receipt."""
@@ -732,6 +801,11 @@ class Agents:
         if _key(sender) and sender in self.children and self.children[sender].verified:
             self.event(method, params)
 
+    @staticmethod
+    def _metadata(session, target, child):
+        child.named = True
+        return session.request("thread/read", {"threadId": target, "includeTurns": False})
+
     def poll(self, session, *, finishing=False):
         """Fill gaps on CLI versions that do not forward child item notifications."""
         now = time.monotonic()
@@ -739,19 +813,24 @@ class Agents:
             return
         self.next_poll = now + .25
         self.pending = {k: v for k, v in self.pending.items() if now - v[0] < 15}
+        # A slow role reply must not block a turn read on the same child.
+        roles = {rid for rid, (_, key, _, metadata) in self.pending.items()
+                 if metadata and self.employee_aliases and self.children[key].activity_seen}
+        busy = {p[1] for rid, p in self.pending.items() if rid not in roles}
         if len(self.pending) >= 4:
-            return
+            if not roles or not any(c.missing_result() and k not in busy for k, c in self.children.items()):
+                return
+            self.pending.pop(next(iter(roles)))  # A missing answer has priority at capacity.
         for target, child in list(self.children.items()):
             if finishing and not child.missing_result():
                 continue
-            if not child.verified or any(target == p[1] for p in self.pending.values()):
+            if not child.verified or target in busy:
                 continue
             # Older spawn notifications omit the nickname. Read metadata
             # once, only for a verified child, without subscribing or resuming.
             metadata = not child.named and not child.lifecycle and not child.record["name"]
             if metadata:
-                child.named = True
-                rid = session.request("thread/read", {"threadId": target, "includeTurns": False})
+                rid = self._metadata(session, target, child)
             else:
                 if now < child.due:
                     continue
@@ -772,8 +851,24 @@ class Agents:
             # Latency can exceed the polling interval. Start the next scan
             # after this child so a large group cannot starve its last rows.
             self.children.move_to_end(target)
+            if metadata:
+                return
             if not child.final_reads or len(self.pending) >= 4:
                 break
+        # V2 can supply a lifecycle path without the role. Use spare capacity
+        # only, keeping the order and deadlines of ordinary turn reads intact.
+        if not self.employee_aliases or roles or len(self.pending) >= 4 or not session.inbox.empty():
+            return
+        # Allow just one catch-up request within the existing terminal grace,
+        # after results and delivery receipts have had priority.
+        if finishing and (self.final_role_read or self.awaiting_results() or self.awaiting_terminal()):
+            return
+        target = self._role_target()
+        if target is not None:
+            child = self.children[target]
+            self.final_role_read |= finishing
+            rid = self._metadata(session, target, child)
+            self.pending[rid] = now, target, child.last, True
 
     def reply(self, packet):
         rid = packet.get("id")
@@ -786,8 +881,16 @@ class Agents:
         result = _mapping(packet.get("result"))
         if metadata:
             thread = _mapping(result.get("thread"))
-            if thread.get("id") == target and not child.lifecycle:
+            if (thread.get("id") == target and not child.private_result and (not child.lifecycle or self.employee_aliases)
+                    and all(x.get("threadId", target) == target and not _private(x) and not x.get("moderation")
+                            for x in (packet, result))):
+                before = child.last
                 self._thread(thread, metadata=True)
+                # A role-only update does not invalidate a concurrent turn
+                # snapshot. Keep the stale check for every intervening event.
+                for key, (sent, other, snapshot, meta) in self.pending.items():
+                    if other == target and not meta and snapshot is before:
+                        self.pending[key] = sent, target, child.last, False
             return True
         if prior is not child.last:
             return True
