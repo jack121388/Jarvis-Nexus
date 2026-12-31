@@ -1,222 +1,227 @@
-"""Authenticate a direct HTTP connection from one of the owner's Tailscale devices."""
-
+"""Bind TLS and multiplexed requests to the live, local device inventory."""
 from __future__ import annotations
 
 import hashlib
 import ipaddress
 import json
+import re
 import secrets
-import subprocess
+import struct
 import threading
 import time
-from dataclasses import dataclass
-from http.client import HTTPMessage
+
+from . import enrollment, setup
 
 
-_TAILNETS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 _FORWARDED = {"forwarded", "via", "x-real-ip", "x-client-ip", "true-client-ip", "cf-connecting-ip"}
+_HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?:[1-9][0-9]{0,4}")
+_PAIR = "jarvis-pair/1"
+_LIFETIME = 300
 
 
-def _address(value: str, dev: bool = False) -> str:
-    ip = ipaddress.ip_address(value)
-    allowed = ip.is_loopback if dev else any(ip in net for net in _TAILNETS)
-    if not allowed or str(ip) != value or "%" in value:
-        raise ValueError("Unexpected bind or peer address")
-    return value
-
-
-def _query(*args: str) -> dict:
-    """Read only the local CLI. Never pass its raw output or errors to HTTP clients."""
-    try:
-        result = subprocess.run(
-            ["tailscale", *args],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=3, check=False,
-        )
-        data = json.loads(result.stdout) if result.returncode == 0 else None
-        return data if isinstance(data, dict) else {}
-    except (OSError, subprocess.SubprocessError, ValueError, RecursionError):
-        return {}
-
-
-def _one(headers: HTTPMessage, name: str) -> str | None:
+def _one(headers, name):
     values = headers.get_all(name, [])
     if len(values) > 1:
         raise PermissionError
     return values[0] if values else None
 
 
-@dataclass(frozen=True)
-class _Device:
-    id: str
-    ip: str
-    node: str
-    user: str
-
-    def verify(self) -> bool:
-        result = _query("whois", "--json", self.ip)
-        node = result.get("Node")
-        profile = result.get("UserProfile")
-        if not isinstance(node, dict) or not isinstance(profile, dict):
-            return False
-        addresses = node.get("Addresses")
-        prefix = "/128" if ":" in self.ip else "/32"
-        return (
-            node.get("StableID") == self.node
-            and str(profile.get("ID")) == self.user
-            # Existing Linux peers can omit this field. An explicit false or null fails.
-            and node.get("MachineAuthorized", True) is True
-            and str(node.get("User", self.user)) == self.user
-            and not node.get("Expired")
-            and isinstance(addresses, list)
-            and self.ip + prefix in addresses
-        )
-
-    def online(self, peer: dict) -> bool:
-        ips = peer.get("TailscaleIPs")
-        return (
-            peer.get("ID") == self.node
-            and str(peer.get("UserID")) == self.user
-            and isinstance(ips, list) and self.ip in ips
-            and peer.get("Online") is True
-            and not peer.get("Expired")
-        )
-
-
-class UnknownPeer(PermissionError):
-    """A direct request passed the header checks, but its IP is not enrolled."""
+def _read(sock, size, deadline):
+    data = bytearray()
+    while len(data) < size:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        sock.settimeout(left)
+        chunk = sock.recv(size - len(data))
+        if not chunk:
+            raise ConnectionError
+        data.extend(chunk)
+    return bytes(data)
 
 
 class Gate:
-    """Pass the actual socket peer IP on each request."""
+    """Never infer a peer's identity from its address, HTTP headers or claimed role."""
 
-    def __init__(self, host: str, devices: list[dict], *, dev: bool = False):
-        address, _, port = host.rpartition(":")
-        literal = address[1:-1] if address.startswith("[") and address.endswith("]") else address
-        _address(literal, dev)
-        expected = f"[{literal}]" if ":" in literal else literal
-        if address != expected or not port.isascii() or not port.isdigit() or not 0 < int(port) < 65536:
-            raise ValueError("Expected a literal IP and port")
-        if not dev and not devices:
-            raise ValueError("No devices configured")
-
-        self._host = host
-        self._origin = "http://" + host
+    def __init__(self, config, path, *, dev=False):
         self._dev = dev
-        self._peers: dict[str, _Device] = {}
-        seen_ids, seen_nodes = set(), set()
-        for entry in devices:
-            peer = _Device(entry["id"], _address(entry["ip"]), entry["node"], str(entry["user"]))
-            if (
-                peer.id not in {"windows", "mac"} or not isinstance(peer.node, str) or not peer.node
-                or not peer.user.isascii() or not peer.user.isdigit() or int(peer.user) == 0
-                or peer.ip == literal or peer.ip in self._peers
-                or peer.id in seen_ids or peer.node in seen_nodes
-            ):
-                raise ValueError("Invalid or duplicate device")
-            self._peers[peer.ip] = peer
-            seen_ids.add(peer.id)
-            seen_nodes.add(peer.node)
-        self._tokens = {key: secrets.token_urlsafe(32) for key in ({"dev"} if dev else seen_ids)}
-        self._valid_until = {}
-        self._locks = {key: threading.Lock() for key in seen_ids}
-        self._online_lock = threading.Lock()
-        self._online_until = 0.0
-        self._online = dict.fromkeys(seen_ids, False)
+        self._path = path
+        self._host = f"{config['ip']}:{config['port']}"
+        self._port = config["port"]
+        self._server = config.get("server")
+        self._lock = threading.RLock()
+        self._invitation = None
+        self._peers = {}
+        self._tokens = {}
+        self._last = {}
+        if dev:
+            if not ipaddress.ip_address(config["ip"]).is_loopback:
+                raise ValueError("Development requires loopback")
+            self._tokens["dev"] = secrets.token_urlsafe(32)
+            self.context = None
+            return
+        if not path:
+            raise ValueError("A protected device inventory is required")
+        self.context = enrollment.server_context(path, setup.checked(config))
+        self._refresh()
 
-    def with_enrollment(self, config: dict, ip: str) -> tuple[Gate, _Device]:
-        """Build a candidate without changing the gate used by ongoing requests."""
-        host = f"{config['ip']}:{config['port']}"
-        if (self._dev or host != self._host or type(config["port"]) is not int
-                or not isinstance(config["devices"], list) or ip in self._peers):
+    def _refresh(self):
+        if self._dev:
+            return
+        try:
+            config = setup.checked(json.loads(setup.read_config(self._path),
+                                               object_pairs_hook=setup._unique))
+            if (config["server"] != self._server
+                    or f"{config['ip']}:{config['port']}" != self._host):
+                raise ValueError
+            peers = {v["fingerprint"]: v for v in config["devices"]}
+        except (KeyError, TypeError, ValueError, OSError, RuntimeError, RecursionError):
+            self._peers.clear()
+            self._tokens.clear()
+            self._last.clear()
+            self._invitation = None
+            raise PermissionError from None
+        if self._peers == peers:
+            return
+        self._tokens = {
+            pin: self._tokens[pin] if device == self._peers.get(pin) else secrets.token_urlsafe(32)
+            for pin, device in peers.items()
+        }
+        self._last = {pin: t for pin, t in self._last.items() if pin in peers}
+        self._peers = peers
+        self._invitation = None
+
+    def authenticate(self, sock, address):
+        """Return a server-constructed request address, or handle pairing separately."""
+        if self._dev:
+            return address
+        protocol = sock.selected_alpn_protocol()
+        der = sock.getpeercert(binary_form=True)
+        if protocol == _PAIR and not der:
+            self._pair(sock)
+            return None
+        if protocol != "http/1.1" or not der:
             raise PermissionError
-        candidate = Gate(host, config["devices"])
-        if (set(candidate._peers) != set(self._peers) | {ip}
-                or any(candidate._peers[key] != peer for key, peer in self._peers.items())):
-            raise PermissionError
-        candidate._tokens.update(self._tokens)
-        return candidate, candidate._peers[ip]
+        # A previously issued but revoked certificate still proves it was
+        # signed here. Reject it with an explicit 403 at HTTP admission.
+        return (*address[:2], hashlib.sha256(der).hexdigest())
 
-    def token(self, device_id: str) -> str:
-        if device_id not in self._tokens:
-            raise PermissionError
-        return self._tokens[device_id]
+    def identify(self, peer, *, seen=False):
+        if self._dev:
+            if not ipaddress.ip_address(peer[0]).is_loopback:
+                raise PermissionError
+            return "dev"
+        with self._lock:
+            self._refresh()
+            if len(peer) < 3 or peer[2] not in self._peers:
+                raise PermissionError
+            if seen:
+                self._last[peer[2]] = time.monotonic()
+            return self._peers[peer[2]]["id"]
 
-    def desktop_scope(self, device_id: str) -> str:
-        """A non-secret name for this device's approved management group.
+    def valid(self, peer, device):
+        try:
+            return self.identify(peer, seen=True) == device
+        except PermissionError:
+            return False
 
-        A new registration under the same owner can be added after setup.
-        A different owner, a different local node or another server requires
-        its own local grant. The name is never accepted as authentication.
-        """
+    def token(self, device, peer):
+        with self._lock:
+            if self.identify(peer) != device:
+                raise PermissionError
+            return self._tokens["dev" if self._dev else peer[2]]
+
+    def desktop_scope(self, device, peer):
+        """Local consent survives restarts but never a new device certificate or server."""
         if self._dev:
             return ""
-        local = next((p for p in self._peers.values() if p.id == device_id), None)
-        if local is None:
-            return ""
-        other_owners = sorted((p.id, p.node, p.user) for p in self._peers.values()
-                              if p.user != local.user)
-        group = ["Jarvis Desktop 1", self._host, local.id, local.node, local.user, other_owners]
-        return hashlib.sha256(json.dumps(group, separators=(",", ":")).encode()).hexdigest()
+        with self._lock:
+            if self.identify(peer) != device:
+                raise PermissionError
+            entry = self._peers[peer[2]]
+            fields = ["Jarvis Desktop 2", self._server, device, entry["install"], entry["fingerprint"]]
+            return hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode()).hexdigest()
 
-    def authorize(self, ip: str, headers: HTTPMessage, *, write: bool = False) -> str:
-        if _one(headers, "Host") != self._host:
+    def authorize(self, peer, headers, *, write=False):
+        host = _one(headers, "Host") or ""
+        if self._dev:
+            if host != self._host:
+                raise PermissionError
+        elif not _HOST.fullmatch(host) or not host.endswith(f":{self._port}"):
             raise PermissionError
         for name in headers.keys():
             key = name.lower().replace("_", "-")
             if key in _FORWARDED or key.startswith(("x-forwarded", "x-original-")):
                 raise PermissionError
-        origin = _one(headers, "Origin")
-        referer = _one(headers, "Referer")
-        if (write or origin is not None) and origin != self._origin:
+        base = ("http://" if self._dev else "https://") + host
+        origin, referer = _one(headers, "Origin"), _one(headers, "Referer")
+        if ((write or origin is not None) and origin != base
+                or referer is not None and not referer.startswith(base + "/")
+                or _one(headers, "Sec-Fetch-Site") not in (None, "none", "same-origin")):
             raise PermissionError
-        if referer is not None and not referer.startswith(self._origin + "/"):
-            raise PermissionError
-        if _one(headers, "Sec-Fetch-Site") not in (None, "none", "same-origin"):
-            raise PermissionError
-
-        peer = self._peers.get(ip)
-        if self._dev:
-            try:
-                _address(ip, dev=True)
-            except ValueError:
-                raise PermissionError from None
-            device_id = "dev"
-        elif peer:
-            device_id = peer.id
-        else:
-            try:
-                _address(ip)
-            except ValueError:
-                raise PermissionError from None
-            raise UnknownPeer
-
+        device = self.identify(peer, seen=True)
         if write:
             supplied = _one(headers, "X-Jarvis-Token") or ""
-            if not supplied.isascii() or not secrets.compare_digest(supplied, self.token(device_id)):
+            if not supplied.isascii() or not secrets.compare_digest(supplied, self.token(device, peer)):
                 raise PermissionError
+        return device
 
-        if not self._dev:
-            with self._locks[device_id]:
-                now = time.monotonic()
-                if now >= self._valid_until.get(device_id, 0.0):
-                    if not peer.verify():
-                        raise PermissionError
-                    self._valid_until[device_id] = now + 20
-        return device_id
+    def online(self):
+        with self._lock:
+            self._refresh()
+            cutoff = time.monotonic() - 45
+            return {d["id"]: self._last.get(pin, float("-inf")) > cutoff
+                    for pin, d in self._peers.items()}
 
-    def online(self) -> dict[str, bool]:
-        """Presence is cosmetic. It never authenticates a request."""
-        with self._online_lock:
-            now = time.monotonic()
-            if not self._dev and now >= self._online_until:
-                status = _query("status", "--json")
-                peers = status.get("Peer")
-                if status.get("BackendState") != "Running" or not isinstance(peers, dict):
-                    peers = {}
-                self._online = {
-                    p.id: any(p.online(q) for q in peers.values() if isinstance(q, dict))
-                    for p in self._peers.values()
-                }
-                self._online_until = now + 5
-            return self._online.copy()
+    def invite(self, peer, request):
+        """One outstanding invitation, revocable by its issuer and lost on restart."""
+        if self._dev or not isinstance(request, dict):
+            raise ValueError("无法配对设备")
+        with self._lock:
+            owner = self.identify(peer)
+            invite = self._invitation
+            if request.get("action") == "cancel" and set(request) == {"action", "id"}:
+                if invite and invite[0] == peer[2] and invite[1] == request["id"]:
+                    self._invitation = None
+                return {"ok": True}
+            if request != {"action": "create"}:
+                raise ValueError("配对请求无效")
+            role = "mac" if owner == "windows" else "windows"
+            if any(d["id"] == role for d in self._peers.values()):
+                return None
+            # Generating a new invitation invalidates any unconsumed copy.
+            tag, code = secrets.token_hex(16), secrets.token_urlsafe(32)
+            self._invitation = (peer[2], tag, role, time.monotonic() + _LIFETIME,
+                                hashlib.sha256(code.encode()).digest())
+            return dict(id=tag, ttl=_LIFETIME, secret=code, server=self._server, role=role)
+
+    def _redeem(self, data):
+        if not isinstance(data, dict) or set(data) != {"id", "install", "secret"}:
+            raise ValueError
+        secret = data.pop("secret")
+        if not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", secret):
+            raise ValueError
+        with self._lock:
+            self._refresh()
+            invite = self._invitation
+            if (not invite or invite[2] != data["id"] or time.monotonic() >= invite[3]
+                    or not secrets.compare_digest(hashlib.sha256(secret.encode()).digest(), invite[4])):
+                raise PermissionError
+            self._invitation = None
+        return setup.enroll(self._path, data, approver=invite[0])
+
+    def _pair(self, sock):
+        deadline = time.monotonic() + 5
+        size, = struct.unpack("!I", _read(sock, 4, deadline))
+        if not 0 < size <= 512:
+            return
+        raw = _read(sock, size, deadline)
+        try:
+            data = json.loads(raw.decode("utf-8"), object_pairs_hook=setup._unique)
+            reply = self._redeem(data)
+        except (TypeError, KeyError, ValueError, RuntimeError, OSError, RecursionError):
+            reply = {"ok": False}
+        encoded = json.dumps(reply, separators=(",", ":")).encode()
+        if len(encoded) <= 16384:
+            sock.settimeout(5)
+            sock.sendall(struct.pack("!I", len(encoded)) + encoded)

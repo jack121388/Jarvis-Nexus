@@ -18,7 +18,7 @@ import tkinter as tk
 from Xlib import X, Xatom, display, error, protocol
 
 from jarvis import crossdesk, remote
-from .desktop_linux import _grant, _RESULTS
+from .desktop_linux import _grant, _linux_grant, _RESULTS
 
 
 _WIDTH, _HEIGHT = 1920, 1200
@@ -316,7 +316,7 @@ class _Session:
                     pass
                 if not select.select([self.sock], [], [], 0.02)[0]:
                     continue
-                packet = remote.receive(self.sock)
+                packet = remote.receive(self.sock, deadline=self.last_seen + _IDLE)
                 now = monotonic()
                 if now - self.last_seen >= _IDLE:
                     raise TimeoutError
@@ -443,8 +443,7 @@ def _main():
             return "disabled"
         with socket.socket(fileno=int(sys.argv[1])) as sock:
             sock.set_inheritable(False)
-            direct = remote.validate_direct(start.get("direct"), local=sock.getsockname()[0],
-                                            remote=sock.getpeername()[0])
+            direct = _linux_grant(start.get("direct"))
             return _Session(sock, start["control"], grant, direct).run()
     except PermissionError:
         return "denied"

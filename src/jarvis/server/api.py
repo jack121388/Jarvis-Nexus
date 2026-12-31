@@ -9,6 +9,7 @@ import os
 import re
 import signal
 import socket
+import ssl
 import stat
 import sys
 import threading
@@ -17,11 +18,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
-from . import setup
+from . import setup, updates
+from .ice import Ice
+from .links import DeviceLinks
 from .channels.enrollment import Enrollment
 from .desktop_relay import DesktopHub
 from .codex.engine import Engine, EngineError
-from .identity import Gate, UnknownPeer
+from .identity import Gate
 from .codex.login import DeviceLogin
 from .conversations.store import ChangeConflict, CompactConflict, Store
 from .conversations.history_search import prepare_search, search_history, search_messages
@@ -40,6 +43,8 @@ def _build_id():
     files = [(path.relative_to(root).as_posix(), path) for path in root.rglob("*.py")]
     for shared in ("agent_names.py", "remote.py", "crossdesk.py"):
         files.append(("../" + shared, root.parent / shared))
+    files.extend(("../" + p.relative_to(root.parent).as_posix(), p)
+                 for p in (root.parent / "link").rglob("*.py"))
     digest = hashlib.sha256()
     for name, path in sorted(files):
         digest.update(name.encode("utf-8") + b"\0" + hashlib.sha256(path.read_bytes()).digest())
@@ -180,9 +185,10 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, config, root, *, dev=False, engine=None, watch_enrollment=None):
         addr = config["ip"], config["port"]
-        self.gate = Gate(f"{addr[0]}:{addr[1]}", config.get("devices", []), dev=dev)
-        self.watch_enrollment = watch_enrollment
-        self.enrollment_lock = threading.Lock()
+        self.gate = Gate(config, watch_enrollment, dev=dev)
+        self.ice = Ice(watch_enrollment)
+        self._requests = threading.BoundedSemaphore(80)
+        self._handshakes = threading.BoundedSemaphore(20)
         self.model_lock = threading.Lock()
         self.limits_lock = threading.Lock()
         self.limits_cache = None
@@ -201,6 +207,8 @@ class Server(ThreadingHTTPServer):
                 _claim(root, self._lease)
             self.store = Store(root, self.engine)
             self.channels = Enrollment(None, self.store.root)
+            self.links = DeviceLinks(self, watch_enrollment)
+            self._cleanup.callback(self.links.close)
             self.desktops = DesktopHub()
             self._cleanup.callback(self.desktops.close)
             prepare_search(self.store)
@@ -217,23 +225,60 @@ class Server(ThreadingHTTPServer):
         with self._cleanup:
             super().server_close()
 
-    def connect_enrolled(self, gate, ip, headers):
-        """Only a new peer's initial GET may activate an explicit local enrollment."""
-        with self.enrollment_lock:
-            if self.gate is not gate:
-                return self.gate.authorize(ip, headers)
+    def process_request(self, request, client_address):
+        # Budget TLS handshakes separately so a stalled preface cannot exhaust
+        # threads used by already-authenticated data channels.
+        if not self._handshakes.acquire(False):
+            self.close_request(request)
+            return
+        if not self._requests.acquire(False):
+            self._handshakes.release()
+            self.close_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._handshakes.release()
+            self._requests.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
             try:
-                original = setup.read_config(self.watch_enrollment)
-                config = json.loads(original, object_pairs_hook=_unique_fields)
-                candidate, peer = gate.with_enrollment(config, ip)
-                setup.confirm_enrollment(config["ip"], peer)
-                device = candidate.authorize(ip, headers)
-                if setup.read_config(self.watch_enrollment) != original:
-                    raise PermissionError
-            except (OSError, ValueError, TypeError, KeyError, RuntimeError):
-                raise PermissionError from None
-            self.gate = candidate
-            return device
+                if self.gate.context:
+                    request.settimeout(5)
+                    request = self.gate.context.wrap_socket(request, server_side=True)
+                peer = self.gate.authenticate(request, client_address)
+            finally:
+                self._handshakes.release()
+            if peer is not None:
+                self.finish_request(request, peer)
+        except (OSError, ValueError, EOFError):
+            pass
+        finally:
+            self.shutdown_request(request)
+            self._requests.release()
+
+    def channel_request(self, stream, peer):
+        # Only the authenticated device link supplies this private address.
+        # A promoted API socket cannot upgrade into another signaling path.
+        if not self._requests.acquire(False):
+            raise OSError("Server busy")
+
+        def serve():
+            try:
+                self.finish_request(stream, (*peer, "link"))
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(stream)
+                self._requests.release()
+
+        try:
+            threading.Thread(target=serve, name="Device request", daemon=True).start()
+        except RuntimeError:
+            self._requests.release()
+            raise OSError("Server busy") from None
 
     def invalidate_profile(self):
         with self.model_lock:
@@ -289,7 +334,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle(self):
         try:
             super().handle()
-        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError):
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError, ssl.SSLError):
             self.close_connection = True
 
     def log_message(self, *args):
@@ -380,7 +425,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             self.wfile.flush()
-            self.connection.shutdown(socket.SHUT_WR)
+            if not isinstance(self.connection, ssl.SSLSocket):
+                self.connection.shutdown(socket.SHUT_WR)
             deadline = time.monotonic() + 0.2
             while remaining:
                 timeout = deadline - time.monotonic()
@@ -400,17 +446,8 @@ class Handler(BaseHTTPRequestHandler):
         device = None
         try:
             gate, store = self.server.gate, self.server.store
-            ip = self.client_address[0]
-            try:
-                device = gate.authorize(ip, self.headers, write=write)
-            except UnknownPeer:
-                if (write or self.path != "/api/connect" or not self.server.watch_enrollment
-                        or "Transfer-Encoding" in self.headers or self.headers.get_all("Content-Length", []) not in ([], ["0"])):
-                    raise
-                device = self.server.connect_enrolled(gate, ip, self.headers)
-                # Enrollment atomically replaced the gate. The first connect
-                # must use the same membership as subsequent state requests.
-                gate = self.server.gate
+            self.close_connection = True
+            device = gate.authorize(self.client_address, self.headers, write=write)
             dest = urlsplit(self.path)
             require(not dest.netloc and not dest.scheme and not self.headers.get("Transfer-Encoding"))
             path = dest.path
@@ -423,11 +460,23 @@ class Handler(BaseHTTPRequestHandler):
                         0 < int(lengths[0]) <= LIMIT, "请求体过大或长度错误")
                 require(self.headers.get_content_type() == "application/json")
                 length = int(lengths[0])
-                if path in ("/api/channels", "/api/desktop", "/api/desktop/stream"):
+                if path in ("/api/channels", "/api/desktop", "/api/desktop/stream",
+                            "/api/link/invite", "/api/link/stream"):
                     require(self.path == path and length <= 1024)
                 body = self.rfile.read(length)
                 unread = False
                 require(len(body) == length, "请求体不完整，请重试")
+                if path in ("/api/link/stream", "/api/desktop/stream"):
+                    require(len(self.client_address) == 3 and isinstance(self.connection, ssl.SSLSocket))
+                if path == "/api/link/stream":
+                    req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
+                    return self.server.links.stream(self, device, req)
+                if path == "/api/link/invite":
+                    req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
+                    result = gate.invite(self.client_address, req)
+                    if result is None:
+                        return self.respond({"error": "该设备已登记"}, code=409)
+                    return self.respond(result)
                 if path in ("/api/desktop", "/api/desktop/stream"):
                     require(device in ("windows", "mac"))
                     req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
@@ -512,11 +561,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond({"error":"未知操作"}, code=404)
                 return self.respond({"ok":True})
             require(not self.headers.get('Content-Length') or self.headers['Content-Length']=="0")
+            if path.startswith("/api/update/"):
+                return updates.serve(self, path, q)
             if path == "/api/connect":
                 # Device enrollment can be checked before opening the user's workspace.
                 require(self.path == path)
                 return self.respond({"device": device, "api": API_VERSION,
-                                     "desktopScope": gate.desktop_scope(device)})
+                                     "desktopScope": gate.desktop_scope(device, self.client_address),
+                                     "link": self.server.links.status(device)})
             if path == "/api/personalization":
                 require(self.path == path)
                 return self.respond(store.personalization())
@@ -533,9 +585,9 @@ class Handler(BaseHTTPRequestHandler):
                     options["recent"] = int(q["recent"][0])
                     options["focus"] = q.get("focus", [None])[0]
                 data = store.snapshot(q.get("chat", [None])[0], after=q.get("after", [None])[0], **options)
-                return self.respond(dict(**data, token=gate.token(device), device=device, online=gate.online(),
+                return self.respond(dict(**data, token=gate.token(device, self.client_address), device=device, online=gate.online(),
                                          remoteDesktop=1 if device in ("mac", "windows") else 0,
-                                         desktopScope=gate.desktop_scope(device),
+                                         desktopScope=gate.desktop_scope(device, self.client_address),
                                          channels=self.server.channels.status()), build=True)
             if path == "/api/change-receipt":
                 receipt = re.fullmatch(r"/api/change-receipt\?id=([0-9a-f]{32})", self.path)
@@ -665,18 +717,13 @@ def _stop_service(_signal, _frame):
 
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("--config", type=Path, required=True, help="已登记私网设备的服务器配置文件")
+    parser.add_argument("--config", type=Path, required=True, help="服务器设备登记文件")
     parser.add_argument("--root", type=Path, default=Path.home()/".local/share/jarvis")
     parser.add_argument("--watch-enrollment", action="store_true", help="允许新登记的设备连接时自动生效")
     args = parser.parse_args()
     os.umask(0o077)
-    if args.watch_enrollment:
-        if sys.platform != "linux":
-            parser.error("自动加载设备登记仅适用于 Linux 服务器。")
-        config = setup.checked(json.loads(setup.read_config(args.config), object_pairs_hook=_unique_fields))
-    else:
-        config = json.loads(args.config.read_text(encoding="utf-8"))
-    with Server(config, args.root, watch_enrollment=args.config if args.watch_enrollment else None) as httpd:
+    config = setup.checked(json.loads(setup.read_config(args.config), object_pairs_hook=_unique_fields))
+    with Server(config, args.root, watch_enrollment=args.config.absolute()) as httpd:
         # Daemon workers may still write after server_close. Leave the CLI's
         # non-inheritable lock descriptor open until this process exits.
         httpd._lease.pop_all()

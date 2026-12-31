@@ -73,6 +73,17 @@ def status() -> str:
     return "ready" if crossdesk.available() and _dependencies(int(time.monotonic() // 10)) else "missing"
 
 
+def _linux_grant(direct):
+    # The socket is now a local bridge. Validate the server side of the
+    # broker's grant instead of treating socketpair endpoints as IPs.
+    direct = remote.validate_direct(direct, data_only=False)
+    ice = direct["ice"]
+    if (ice["allow_lan"] or ice["local_public_address"] != ice["relay_address"]
+            or ice["servers"][0]["urls"] != f"stun:{direct['local_address']}:3478"):
+        raise ValueError("Expected the Linux desktop grant")
+    return direct
+
+
 def _run(sock, control, stop, grant, folder, direct):
     import pwd
 
@@ -88,7 +99,7 @@ def _run(sock, control, stop, grant, folder, direct):
                XAUTHORITY=folder + "/Xauthority", GDK_BACKEND="x11", QT_QPA_PLATFORM="xcb",
                DBUS_SESSION_BUS_ADDRESS="unix:path=" + folder + "/bus")
     # Keep peer identities out of argv, the environment and all desktop apps.
-    direct = remote.validate_direct(direct, local=sock.getsockname()[0], remote=sock.getpeername()[0])
+    direct = _linux_grant(direct)
     startup = remote.message("start", control=control, grant=grant, direct=direct) + b"\n"
     fd = sock.fileno()
     process = subprocess.Popen(

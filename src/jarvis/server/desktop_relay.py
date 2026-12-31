@@ -13,6 +13,7 @@ import threading
 import time
 
 from .. import remote
+from ..link import secure
 from . import desktop_linux
 from .values import require, validate_request_id
 
@@ -36,8 +37,10 @@ def _allowed(condition):
 class _Peer:
     """Only one reader. Serialize pongs, forwards and terminal messages."""
 
-    def __init__(self, sock, device, check, *, direct):
+    def __init__(self, sock, device, check, *, direct, ip, ice):
         self.sock = sock
+        self.ip = ip
+        self.ice = ice
         self.device = device
         self.check = check
         self.direct = direct
@@ -88,16 +91,8 @@ class _Peer:
 
 
 def _grants(viewer, host=None):
-    # Endpoint addresses come from the authenticated sockets, never from
-    # an offer or an ICE candidate. Linux uses the server end of this socket.
-    a = viewer.sock.getpeername()[0]
-    b = host.sock.getpeername()[0] if host else viewer.sock.getsockname()[0]
-    controller, desktop, session = (secrets.token_hex(16) for _ in range(3))
-    outgoing = dict(local_id=controller, remote_id=desktop, session_id=session,
-                    local_address=a, remote_address=b)
-    incoming = dict(local_id=desktop, remote_id=controller, session_id=session,
-                    local_address=b, remote_address=a)
-    return remote.validate_direct(outgoing), remote.validate_direct(incoming)
+    # Only TLS-derived peer addresses can reach the ICE issuer.
+    return viewer.ice.grants(viewer.ip, host.ip if host else None)
 
 
 class _Call:
@@ -133,7 +128,7 @@ class _Call:
     def monitor(self):
         # Keep checking both socket peers after the direct link is up.
         # A valid media path never substitutes for current authorization.
-        while not self.stop.wait(20):
+        while not self.stop.wait(2):
             try:
                 self._authorize()
             except Exception:
@@ -324,22 +319,24 @@ class DesktopHub:
 
         def authorized():
             gate = handler.server.gate
-            return (gate.authorize(ip, handler.headers, write=True) == device
-                    and (scope is None or scope == gate.desktop_scope(device)))
+            return (gate.authorize(handler.client_address, handler.headers, write=True) == device
+                    and (scope is None or scope == gate.desktop_scope(device, handler.client_address)))
 
         handler.close_connection = True
         handler._responding = True
-        peer = _Peer(handler.connection, device, authorized, direct=direct)
+        handler.connection.settimeout(10)
+        handler.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        handler.send_response(101, "Switching Protocols")
+        handler.send_header("Connection", "Upgrade")
+        handler.send_header("Upgrade", "Jarvis-Desktop/1")
+        handler.send_header(remote.DIRECT_HEADER, remote.DIRECT_CAPABILITY)
+        handler.end_headers()
+        handler.wfile.flush()
+        peer = _Peer(secure.bridge(handler.connection), device, authorized,
+                     direct=direct, ip=ip, ice=handler.server.ice)
         call, code = None, "ended"
         try:
             peer.sock.settimeout(10)
-            peer.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            handler.send_response(101, "Switching Protocols")
-            handler.send_header("Connection", "Upgrade")
-            handler.send_header("Upgrade", "Jarvis-Desktop/1")
-            handler.send_header(remote.DIRECT_HEADER, remote.DIRECT_CAPABILITY)
-            handler.end_headers()
-            handler.wfile.flush()
             if direct and req.get("role") == "host" and scope is None:
                 raise _Closed("denied")
             if scope is not None and not authorized():
@@ -372,3 +369,4 @@ class DesktopHub:
                         self.changed.notify_all()
             if not (call and call.target == "server" and call.ready.is_set() and code == "ended"):
                 peer.end(code)
+            secure.finish(peer.sock)
