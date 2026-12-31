@@ -22,12 +22,13 @@ _COLUMNS = ("名称", "大小", "修改时间", "类型", "创建时间")
 _WIDTHS = (0, 94, 144, 96, 144)
 _DIGITS = re.compile(r"([0-9]{1,20})")
 _SUFFIXES = {
-    "image": {"png", "webp", "gif", "svg", "jpg", "jpeg", "avif", "bmp", "tiff", "heic"},
-    "code": {"py", "js", "ts", "tsx", "css", "json", "java", "swift", "go", "rs", "c", "cpp", "html"},
-    "archive": {"zip", "rar", "7z", "tar", "gz", "xz", "bz2"},
-    "play": {"wav", "mp3", "m4a", "aac", "flac", "ogg", "mp4", "mov", "webm", "mkv"},
+    "image": "png jpg jpeg jfif heic heif tif tiff bmp gif apng webp avif svg ico dng raw psd",
+    "code": "py js jsx mjs ts tsx vue css html htm java c cc cpp h hpp go rs rb php swift kt sh ps1 "
+            "bat lua sql yaml yml xml json jsonl toml ini cs dart scala r",
+    "archive": "zip rar tar gz tgz bz2 7z xz zst jar war dmg iso",
+    "play": "mp4 mov mkv avi m4v webm mpeg mpg wmv flv m2ts 3gp mp3 m4a wav flac aac ogg opus aif aiff wma",
 }
-_GLYPHS = {suffix: glyph for glyph, group in _SUFFIXES.items() for suffix in group}
+_GLYPHS = {suffix: glyph for glyph, group in _SUFFIXES.items() for suffix in group.split()}
 _SELECTABLE = Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemNeverHasChildren
 _DRAGGABLE = _SELECTABLE | Qt.ItemIsDragEnabled | Qt.ItemIsDropEnabled
 
@@ -128,7 +129,7 @@ class _Items(QAbstractTableModel):
 
     def _refresh(self, *, append=(), filtering=False):
         view = self.parent()
-        selected = {item["path"] for item in view.selected()}
+        selected, current = view.selection_paths()
         scroll = view.verticalScrollBar().value() if append else 0
         self.beginResetModel()
         if append:
@@ -141,7 +142,7 @@ class _Items(QAbstractTableModel):
         self._sort()
         self.endResetModel()
         if selected:
-            view.focus_paths(selected, scroll=not append and not filtering)
+            view.focus_paths(selected, current=current, scroll=not append and not filtering)
         if scroll:
             view.verticalScrollBar().setValue(scroll)
 
@@ -235,7 +236,8 @@ class FileView(QTableView):
         self.note.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.note.hide()
         self._drop = None
-        self._hover = -1
+        self._hover = None
+        self.items.modelAboutToBeReset.connect(self._clear_hover)
         self.dragging = None
         self.doubleClicked.connect(lambda index: pane.open_item(self.item(index)))
 
@@ -282,7 +284,11 @@ class FileView(QTableView):
     def item(self, index):
         return self.items.entry(index.row()) if index.isValid() else None
 
-    def focus_paths(self, paths, *, scroll=True):
+    def selection_paths(self):
+        current = self.item(self.currentIndex())
+        return {item["path"] for item in self.selected()}, current["path"] if current else ""
+
+    def focus_paths(self, paths, *, current="", scroll=True):
         if not paths:
             return False
         if len(paths) == 1:
@@ -292,24 +298,25 @@ class FileView(QTableView):
                 if len(paths) != 1:
                     return False
         ranges = QItemSelection()
-        start = first = None
+        start = focus = None
         last_col = self.items.columnCount() - 1
         for row in range(self.items.rowCount() + 1):
-            if row < len(self.items.visible) and self.items.entry(row)["path"] in paths:
+            path = self.items.entry(row)["path"] if row < len(self.items.visible) else None
+            if path is not None and path in paths:
                 if start is None:
                     start = row
-                if first is None:
-                    first = self.items.index(row, 0)
+                if focus is None or path == current:
+                    focus = self.items.index(row, 0)
             elif start is not None:
                 ranges.select(self.items.index(start, 0), self.items.index(row - 1, last_col))
                 start = None
-        if first is not None:
+        if focus is not None:
             model = self.selectionModel()
-            model.setCurrentIndex(first, QItemSelectionModel.NoUpdate)
+            model.setCurrentIndex(focus, QItemSelectionModel.NoUpdate)
             model.select(ranges, QItemSelectionModel.ClearAndSelect)
             if scroll:
-                self.scrollTo(first, QAbstractItemView.PositionAtCenter)
-        return first is not None
+                self.scrollTo(focus, QAbstractItemView.PositionAtCenter)
+        return focus is not None
 
     def contextMenuEvent(self, event):
         pos = event.pos()
@@ -363,9 +370,11 @@ class FileView(QTableView):
             return
         entries = self.selected()
         paths = [item["path"] for item in entries]
+        if not self.pane.check_batch(paths):
+            return
         role = self.pane.role
         raw = json.dumps(dict(role=role, paths=paths), ensure_ascii=False, separators=(",", ":")).encode()
-        if len(raw) > MAX_JSON or len(paths) > 4096:
+        if len(raw) > MAX_JSON:
             self.pane.hub.notify(tr("选择的项目过多，请分批操作"))
             return
         drag, mime = QDrag(self), QMimeData()
@@ -381,11 +390,19 @@ class FileView(QTableView):
         if isValid(drag):
             drag.deleteLater()
 
+    def drag_active(self):
+        return self.dragging is not None or self._drop is not None
+
+    def _clear_hover(self):
+        # Sorting or appending a page can put another folder under a still
+        # pointer. Wait for a new drag move before accepting that target.
+        self._hover = None
+
     def dragEnterEvent(self, event):
         self._destination = self.pane.context()
-        self._hover = -1
         self._drop = parse_drop(event.mimeData(), self.pane.hub.role)
         if self._drop and self.pane.ready() and event.possibleActions() & Qt.CopyAction:
+            self._hover = self._folder(event)
             event.setDropAction(Qt.CopyAction)
             event.accept()
         else:
@@ -400,12 +417,15 @@ class FileView(QTableView):
         return -1, self.pane.path
 
     def dragMoveEvent(self, event):
-        if self._drop and self.pane.ready() and self.pane.current(self._destination):
-            self._hover, _ = self._folder(event)
+        if (self._drop and self.pane.ready() and self.pane.current(self._destination)
+                and event.possibleActions() & Qt.CopyAction):
+            self._hover = self._folder(event)
             self.viewport().update()
             event.setDropAction(Qt.CopyAction)
             event.accept()
         else:
+            self._clear_hover()
+            self.viewport().update()
             event.ignore()
 
     def dragLeaveEvent(self, event):
@@ -416,13 +436,13 @@ class FileView(QTableView):
     def dropEvent(self, event):
         payload = parse_drop(event.mimeData(), self.pane.hub.role)
         valid = (payload and payload == self._drop and self.pane.ready()
-                 and self.pane.current(self._destination))
+                 and self.pane.current(self._destination) and self._hover == self._folder(event))
         self._drop = None
         self.viewport().update()
         if not valid or not event.possibleActions() & Qt.CopyAction:
             event.ignore()
             return
-        _, folder = self._folder(event)
+        _, folder = self._hover
         source, paths = payload
         internal = next((pane for pane in self.pane.page.panes if event.source() is pane.view), None)
         versions = None
@@ -443,10 +463,11 @@ class FileView(QTableView):
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        if self._drop:
+        if self._drop and self._hover is not None:
             rect = self.viewport().rect()
-            if self._hover >= 0:
-                row = self.visualRect(self.items.index(self._hover, 0))
+            index, _ = self._hover
+            if index >= 0:
+                row = self.visualRect(self.items.index(index, 0))
                 rect.setTop(row.top())
                 rect.setBottom(row.bottom())
             with QPainter(self.viewport()) as painter:

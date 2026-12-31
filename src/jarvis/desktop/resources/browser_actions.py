@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QApplication, QDialog, QFormLayout, QHBoxLayout, QInputDialog,
                                QLabel, QLineEdit, QPushButton, QVBoxLayout)
 from shiboken6 import isValid
@@ -53,15 +53,16 @@ class Places(QObject):
             self.waiting.append((binding, key, path))
             return
         current = self.paths(binding, key)
+        others = [p for p in current if not data.same_path(path, p)] if path else []
         if not path:
             items = []
-        elif key == "favorites" and path in current:
-            items = [p for p in current if p != path]
+        elif key == "favorites" and len(others) != len(current):
+            items = others
         elif key == "favorites" and len(current) >= 32:
             self.hub.notify(tr("收藏已满，请先移除一个文件夹"))
             return
         else:
-            items = [path] + [p for p in current if p != path]
+            items = [path] + others
             if key == "recent":
                 items = items[:12]
         if items != current:
@@ -95,7 +96,9 @@ def _name(parent, title, initial, directory):
     protect_ime(field)
     if initial and not directory and "." in initial[1:]:
         stem = initial.rsplit(".", 1)[0]
-        field.setSelection(0, len(stem.encode("utf-16-le")) // 2)
+        # QInputDialog selects all text when shown, including the extension.
+        length = len(stem.encode("utf-16-le")) // 2
+        QTimer.singleShot(0, field, lambda: field.setSelection(0, length))
     accepted = dialog.exec() == QDialog.Accepted
     if not isValid(dialog):
         return None

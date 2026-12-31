@@ -211,6 +211,16 @@ class Page(QWidget):
         self.hub.submit(self, work, finish, lambda code: finish(code=code))
 
     def transfer(self, source, paths, target, folder, move=False, versions=None):
+        if source == target:
+            # Reject a folder copied into itself or a descendant before the
+            # queue scans the whole tree. Ordinary name collisions still ask.
+            module = path_module(folder)
+            destination = module.normcase(module.normpath(folder))
+            for path in paths:
+                origin = module.normcase(module.normpath(path))
+                if destination == origin or destination.startswith(origin.rstrip(module.sep) + module.sep):
+                    self.hub.notify(tr("源路径和目标路径不能重叠"))
+                    return False
         try:
             group = self.hub.files.enqueue(source, paths, target, folder, move=move, conflict="ask",
                                            versions=versions)

@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel, QLi
                                QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 from shiboken6 import isValid
 
-from ...resources.protocol import pinned
+from ...resources.protocol import MAX_JSON, pinned
 from ..design import color, confirm_action, icon, protect_ime, tool
 from ..i18n import bind, tr
 from . import browser_actions as actions, browser_data as data
@@ -34,6 +34,15 @@ def _button(layout, glyph, title, callback, toggle=False):
 def _caption(menu, text):
     value = menu.fontMetrics().elidedText(data.display(text), Qt.ElideMiddle, max(140, min(440, menu.width() + 180)))
     return value.replace("&", "&&")
+
+
+class _PathEdit(QLineEdit):
+    def keyPressEvent(self, event):
+        super().keyPressEvent(event)
+        # QLineEdit emits returnPressed but leaves Return for the dialog's
+        # default button, which can belong to the other device.
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            event.accept()
 
 
 class _DevicePicker(QComboBox):
@@ -99,7 +108,7 @@ class Pane(QWidget):
         self.previous = _button(nav, "back", "后退", lambda: self.history(-1))
         self.next = _button(nav, "forward", "前进", lambda: self.history(1))
         self.up = _button(nav, "up", "上一级", self.ascend)
-        self.address = QLineEdit()
+        self.address = _PathEdit()
         self.address.setLayoutDirection(Qt.LeftToRight)
         self.address.setMinimumWidth(100)
         self.address.setMaxLength(32767)
@@ -111,7 +120,7 @@ class Pane(QWidget):
         self.go_action.triggered.connect(self.go)
         protect_ime(self.address)
         nav.addWidget(self.address, 1)
-        self.query = QLineEdit()
+        self.query = _PathEdit()
         self.query.setClearButtonEnabled(True)
         self.query.addAction(icon("search", 16, "muted"), QLineEdit.LeadingPosition)
         bind(self.query, "accessibleName", "筛选当前文件夹")
@@ -130,6 +139,7 @@ class Pane(QWidget):
         self.status.setMinimumHeight(25)
         foot.addWidget(self.status, 1)
         self.fetch = QPushButton()
+        self.fetch.setAutoDefault(False)
         self.fetch.setFlat(True)
         self.fetch.setCursor(Qt.PointingHandCursor)
         self.fetch.clicked.connect(self.more_items)
@@ -174,15 +184,26 @@ class Pane(QWidget):
             if event.button() in (Qt.BackButton, Qt.ForwardButton):
                 self.history(-1 if event.button() == Qt.BackButton else 1)
                 return True
-        if event.type() == QEvent.KeyPress and obj in (self.address, self.query):
-            if event.key() == Qt.Key_Escape and not obj._ime_guard.composing:
+        if event.type() == QEvent.KeyPress:
+            editing = obj in (self.address, self.query)
+            if editing and obj._ime_guard.composing:
+                return False
+            if obj is self.fetch and event.key() in (Qt.Key_Return, Qt.Key_Enter):
+                if not event.isAutoRepeat():
+                    self.fetch.click()
+                return True
+            if event.key() == Qt.Key_F6 and not event.modifiers():
+                if not event.isAutoRepeat():
+                    self.command("switch")
+                return True
+            if editing and event.key() == Qt.Key_Escape:
                 if obj is self.query:
                     self.show_filter(False)
                 else:
                     self._address()
                     self.view.setFocus()
                 return True
-            if event.key() == Qt.Key_Down and not obj._ime_guard.composing:
+            if editing and event.key() == Qt.Key_Down:
                 self._focus_results()
                 return True
         return super().eventFilter(obj, event)
@@ -300,7 +321,8 @@ class Pane(QWidget):
     def history(self, step):
         items = self.back if step < 0 else self.forward
         if items:
-            self.navigate(items[-1], step=step)
+            target = items[-1]
+            self.navigate(target, step=step, focus=self.path if data.same_path(target, self.parent_path) else "")
 
     def changed_later(self, delay):
         if self.loaded and self.path and not self.page.closed:
@@ -316,7 +338,7 @@ class Pane(QWidget):
             return
         if self.address.hasFocus() and self.address.isModified():
             return
-        if (self.loading or self.paging or self.view.dragging or self.page.mutating
+        if (self.loading or self.paging or self.view.drag_active() or self.page.mutating
                 or QApplication.activeModalWidget() or QApplication.activePopupWidget()):
             self._changed.start(350)
             return
@@ -367,7 +389,7 @@ class Pane(QWidget):
                 else:
                     self.back = (self.back + [self.path])[-64:]
                     self.forward.clear()
-            selected = {item["path"] for item in self.view.selected()} if not changed else set()
+            selected, current = self.view.selection_paths() if not changed else (set(), "")
             scroll = self.view.verticalScrollBar().value() if not changed else 0
             self.path = result["path"]
             self.parent_path = result["parent"]
@@ -383,7 +405,7 @@ class Pane(QWidget):
                 self.show_filter(False, focus=False)
             self.view.items.replace(result["items"])
             if not self.focus_path:
-                self.view.focus_paths(selected, scroll=False)
+                self.view.focus_paths(selected, current=current, scroll=False)
                 self.view.verticalScrollBar().setValue(scroll)
             if self.path and changed:
                 self.page.places.update(self.binding, "recent", self.path)
@@ -406,6 +428,9 @@ class Pane(QWidget):
         self._read(context, lambda: data.load(call, role, roots, target, locate), ready, failed)
 
     def _locate(self):
+        # Never let a late page replace a manual selection or a new filter.
+        if self.view.selectionModel().hasSelection() or self.query.text():
+            self.focus_path = ""
         if self.focus_path:
             if self.view.focus_paths({self.focus_path}):
                 self.focus_path = ""
@@ -423,6 +448,8 @@ class Pane(QWidget):
     def more_items(self):
         if not self.cursor or self.paging or not self.ready():
             return
+        if self.fetch.hasFocus():
+            self.view.setFocus()
         self.paging = True
         self.update_status()
         context, role, call = self.context(), self.role, self.hub.call
@@ -452,7 +479,8 @@ class Pane(QWidget):
         self._read(context, lambda: data.read_page(call, role, folder, cursor), done, failed)
 
     def update_pin(self):
-        pinned = bool(self.path and self.path in self.page.places.paths(self.binding, "favorites"))
+        favorites = self.page.places.paths(self.binding, "favorites")
+        pinned = bool(self.path) and any(data.same_path(self.path, path) for path in favorites)
         self.pin.setChecked(pinned)
         caption = "取消收藏" if pinned else "收藏文件夹"
         bind(self.pin, "toolTip", caption)
@@ -638,6 +666,13 @@ class Pane(QWidget):
     def can_transfer(self):
         return self.ready() and "copy" in self.available()
 
+    def check_batch(self, paths):
+        # A batch rejected by the queue must not replace the clipboard.
+        if len(paths) > 4096 or sum(len(path.encode("utf-8")) for path in paths) > MAX_JSON:
+            self.hub.notify(tr("选择的项目过多，请分批操作"))
+            return False
+        return True
+
     def menu(self, point=None):
         if not self.loaded or self.loading:
             return
@@ -715,6 +750,7 @@ class Pane(QWidget):
             self.address.setFocus()
             self.address.selectAll()
         elif command == "escape":
+            self.focus_path = ""
             if not self.query.isHidden():
                 self.show_filter(False)
             else:
@@ -730,6 +766,8 @@ class Pane(QWidget):
 
     def _selected_command(self, command, entries):
         paths = [item["path"] for item in entries]
+        if command in ("copy", "cut", "copy_other", "move_other") and not self.check_batch(paths):
+            return
         versions = {item["path"]: item["version"] for item in entries}
         other = self.page.other(self)
         if command == "filter":
@@ -742,7 +780,7 @@ class Pane(QWidget):
             self.open_item(entries[0])
         elif command == "open_other":
             other.device(self.role, paths[0])
-            self.page.activate(other)
+            self.command("switch")
         elif command in ("mkdir", "create", "rename"):
             actions.edit(self, command, entries[0] if command == "rename" else None)
         elif command == "delete":
