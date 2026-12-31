@@ -57,6 +57,7 @@ PREVIOUS = {
     "2.12.0": "63e01373aa11849c180a16c24b56e064219fb19888f81f391d83536aeca4c453",
     "2.13.0": "dcd57f01cd294665100a4879f75356864a0acfcb3779bc8c55bfba4d30ae21b9",
     "2.14.0": "e7900c7d915ef43d987c7d9a507984173958b7ad9aa3539b08df372a087bcebc",
+    "2.15.0": "6c1c0cc382d404acc814d0e08f3e9285f3cc8e44f12d9358fe7e005ee9d31765",
 }
 Release = namedtuple("Release", "version tree build")
 HEX = re.compile("[a-f0-9]{64}")
@@ -614,7 +615,8 @@ def evidence(opened, previous=None):
                "id,chat FROM task_center", "id,owner,pins,generation,definition FROM workflows",
                "id,workflow,owner,definition,generation,created FROM workflow_runs",
                "run,id,key,action FROM workflow_steps ORDER BY 1,2",
-               "id,names,profiles FROM agent_names", "id,settings FROM notification_settings"),
+               "id,revision,names,profiles,identities FROM agent_names",
+               "id,settings FROM notification_settings"),
         "resources/index/search.sqlite3": ("singleton,roots,content FROM state",),
         "snapshots/history.sqlite3": ("singleton,days,mib,revision FROM policy",),
         "resources/recipes/recipes.sqlite3": (
