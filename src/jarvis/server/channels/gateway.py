@@ -55,7 +55,7 @@ class Gateway:
         self.reply, self.valid = reply, valid
         self.media = media
         self.inbox = mobile.Inbox(self)
-        self.notices = notices.Delivery(self, send_notice or self._send_notice)
+        self.notices = notices.Delivery(self, send_notice or self._send_notice, self._direct_replies)
         self.lock = threading.Lock()
         self.wake = threading.Event()
         self._stop_waiting = threading.Event()
@@ -92,6 +92,15 @@ class Gateway:
 
     def _send_notice(self, hook, expires, text):
         return "accepted" if self.reply(hook, expires, text) else "uncertain"
+
+    def _direct_replies(self):
+        """Called under the gateway lock. A pending processing receipt goes first."""
+        if self.announcing or self.db.execute("SELECT 1 FROM pending WHERE receipt_pending LIMIT 1").fetchone():
+            return None
+        # Detached turns still receive a final reply, but no longer relay forms.
+        return {(row["turn"], "" if row["detached"] else None)
+                for row in self.db.execute("SELECT turn,hook,expires,detached FROM pending WHERE turn IS NOT NULL")
+                if self.valid(row["hook"], row["expires"])}
 
     def _prepare(self, db):
         db.row_factory = sqlite3.Row
@@ -138,6 +147,7 @@ class Gateway:
                 db.execute("DELETE FROM binding")
                 db.execute("DELETE FROM seen")
                 db.execute("DELETE FROM notices")
+                db.execute("DELETE FROM notice_replies")
                 db.execute("DELETE FROM mobile_inbox")
                 if polling:
                     db.execute("DELETE FROM progress")
@@ -159,9 +169,10 @@ class Gateway:
         if self.peer:
             # A queued delivery can survive restart. Reuse only a still-valid
             # owner hook from this exact generation, never a previous binding.
-            recent = db.execute("SELECT hook,expires FROM pending ORDER BY expires DESC LIMIT 1").fetchone()
-            if recent and self.valid(*recent):
-                self.notices.remember(*recent)
+            for recent in db.execute("SELECT hook,expires FROM pending ORDER BY expires DESC"):
+                if self.valid(*recent):
+                    self.notices.remember(*recent)
+                    break
             self.report("paired")
 
     @cached_property
@@ -174,13 +185,15 @@ class Gateway:
         return self.stop.is_set() or self.closed.is_set()
 
     def _authorized(self):
-        return not self.ending() and (not hasattr(self.store, "channel_peers")
-                                      or (self.peer and self.store.channel_peers.get(self.channel) == self.peer
-                                          and self.store.channel_generations.get(self.channel) == self.generation))
+        return notices.authorized(self)
 
     def _enqueue(self, rid, text, hook, expires, now, count, source=None, recipient=None):
         if not self.db.execute("INSERT OR IGNORE INTO seen VALUES(?,?)", (rid, now)).rowcount:
             return False
+        if source is not None:
+            # Even an upload refused at a queue barrier supersedes the old
+            # implicit selection. Only Inbox.plan can accept a new implicit one.
+            self.inbox.need_number = True
         stripped = handoff.classic(text.strip())
         verb, args = handoff.command(stripped)
         command = not text or stripped in _COMMANDS
@@ -192,6 +205,9 @@ class Gateway:
         # even at capacity, or a stop on the next page would never arrive.
         if count >= (32 if stripped == "/停止" else 31):
             return False
+        if stripped in ("/停止", "/新对话"):
+            self.inbox.need_number = True
+            self.inbox.offer = None
         if count >= 28 and not command:
             # One busy notice covers the whole burst without retaining the
             # rejected texts or allowing any to execute on redelivery.
@@ -356,6 +372,7 @@ class Gateway:
                 db.execute("UPDATE pending SET receipt_pending=0 WHERE rid=?", (row["rid"],))
                 db.commit()
                 self.announcing = row["rid"]
+                self.wake.set()
             return row
 
     def _announce(self):
@@ -384,6 +401,7 @@ class Gateway:
                     self.announcing = None
                     self.delivered.notify_all()
                 self.wake.set()
+                self.notices.wake.set()
             self.report("acknowledged" if ok else "ack_failed")
 
     def _next(self, *, controls_only=False):
@@ -425,12 +443,16 @@ class Gateway:
             if row["file_task"]:
                 self.inbox.purge(json.loads(row["file_task"])["cutoff"])
             with self.lock, self.db as db:
+                self.inbox.need_number = True
+                self.inbox.offer = None
                 db.execute("DELETE FROM pending WHERE chat IS NOT NULL AND route IS NOT NULL")
                 # Older turns still receive a reply through their own hook.
                 db.execute("UPDATE pending SET detached=1 WHERE chat IS NOT NULL")
             return result
         if command == "/停止":
             with self.lock, self.db as db:
+                self.inbox.need_number = True
+                self.inbox.offer = None
                 db.execute("""DELETE FROM mobile_inbox WHERE rid IN
                               (SELECT rid FROM pending WHERE rowid<? AND command=? AND chat IS NULL)""",
                            (row["rowid"], mobile.COMMAND))
@@ -475,6 +497,8 @@ class Gateway:
                 # phone conversation. Keep one subscription per exact turn.
                 db.execute("DELETE FROM pending WHERE chat=? AND turn=?", (cid, tid))
                 seen = [result.question] if result.question else []
+                if result.question:
+                    notices.replied(db, tid, result.question)
                 db.execute("""
                     UPDATE pending SET chat=?,turn=?,body=NULL,handoff=NULL,route=?,question_ids=?
                     WHERE rid=?
@@ -509,20 +533,25 @@ class Gateway:
         question_id, note = notice
         # A blocking prompt can temporarily mask an asynchronous one. Keep
         # only the IDs already claimed, and only for this pending delivery.
-        seen = json.loads(row["question_ids"] or "[]")
-        if question_id in seen:
-            return
         with self.lock, self.db as db:
+            pending = db.execute("SELECT question_ids,notified FROM pending WHERE rid=? AND turn=?",
+                                 (row["rid"], row["turn"])).fetchone()
+            if not pending:
+                return
+            seen = json.loads(pending["question_ids"] or "[]")
+            if question_id in seen:
+                return
             db.execute("UPDATE pending SET notified=1,question_ids=? WHERE rid=?",
                        (json.dumps([*seen, question_id]), row["rid"]))
+            notices.replied(db, row["turn"], question_id)
         # Legacy queues recorded only a boolean. Do not re-announce an
         # already claimed notice on upgrade.
-        if seen or not row["notified"]:
+        if seen or not pending["notified"]:
             self._reply(row, note)
 
     def _step(self, row, *, waiting=None):
         """Return a wait reason only if the original chat is temporarily busy."""
-        if self.ending():
+        if not self._authorized():
             return
         rid = row["rid"]
         fresh = self.valid(row["hook"], row["expires"])
@@ -574,7 +603,7 @@ class Gateway:
                     accepted = self.session.submit(
                         self.peer, rid, prompt, recover_only=not fresh, expected_chat=row["target_chat"],
                         expected_route=row["route"],
-                        can_start=lambda: (not self.ending() and not self._stop_waiting.is_set()
+                        can_start=lambda: (self._authorized() and not self._stop_waiting.is_set()
                                            and self.valid(row["hook"], row["expires"])), **options)
                 if accepted:
                     chat, turn = accepted
@@ -623,6 +652,8 @@ class Gateway:
         # resend ambiguous deliveries. The owner can explicitly use /结果.
         cancelled = []
         with self.lock, self.db as db:
+            if row["chat"] and fresh and reply:
+                notices.replied(db, row["turn"])
             db.execute("DELETE FROM pending WHERE rid=?", (rid,))
             if failed and not row["detached"] and not row["stop_requested"]:
                 if not row["command"] or (row["command"] == handoff.COMMAND and row["chat"]):
@@ -664,7 +695,9 @@ class Gateway:
                 for row in active:
                     self._step(row)
                 ready = self._next()
-                if not ready:
+                # A fast submission error can delete the row. Let the receipt
+                # worker claim it first, without waiting for network I/O.
+                if not ready or ready["receipt_pending"]:
                     self.wake.wait(.5 if active else 1)
                     continue
                 waiting = self._step(ready)

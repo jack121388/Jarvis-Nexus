@@ -68,7 +68,8 @@ def task_alert(row):
         return "workflow_" + status
     if kind == "plan" and status == "running" and row["started"] and row["at"] - row["started"] >= 900:
         return "stage"
-    if kind != "status":
+    if kind != "status" or code == "steered":
+        # A steer only confirms that input reached an existing turn.
         return ""
     if status == "waiting_user":
         return "question" if code == "question" else "decision"
@@ -77,7 +78,7 @@ def task_alert(row):
     return "accepted" if code in ("accepted", "started") else ""
 
 
-def relevant(row, route):
+def relevant(row, route, direct=(), events=()):
     kind = row["kind"]
     if kind not in LABELS:
         return False
@@ -87,24 +88,37 @@ def relevant(row, route):
     if not row["task"]:
         return True
     status = row["status"]
-    if not status:
+    if not status or row["code"] == "steered":
         return False  # An erased conversation also retires its alerts.
-    if route in MOBILE and row["device"] == route and kind in ("accepted", "completed", "failed", "question"):
-        return False  # The issuing gateway already replies directly in the chat.
+    if route in MOBILE and kind in ("accepted", "completed", "failed", "question", "decision"):
+        # The issuing phone gets a processing receipt. Later replies can also
+        # belong to a taken-over desktop turn, or lose their original hook.
+        if kind == "accepted" and row["device"] == route:
+            return False
+        claim = row["question"] if kind == "question" else ""
+        if (row["task"], None) in direct or (row["task"], claim) in direct:
+            return False
     if kind in ("question", "decision"):
-        return status == "waiting_user" and (kind == "question") == (row["code"] == "question")
+        return (not row["control"] and status == "waiting_user"
+                and (kind == "question") == (row["code"] == "question"))
     if kind in ("stage", "progress"):
         return status == "running"
     if kind in ("waiting_device", "completed", "failed"):
         return status == kind
-    return kind != "accepted" or status in ("queued", "running", "waiting_user", "waiting_device", "completed", "failed")
+    if kind == "accepted" and status not in ("queued", "running"):
+        # A later subscribed outcome wins even before the worker consumes its
+        # event. Keep acceptance-only subscriptions useful for fast tasks.
+        if status == "waiting_user":
+            return ("question" if row["code"] == "question" else "decision") not in events
+        return status in ("waiting_device", "completed", "failed") and category(status) not in events
+    return True
 
 
-def summary(rows, route):
+def summary(rows, route, direct=(), events=()):
     """Collapse superseded states and repeated progress within one bounded batch."""
     current = {}
     for row in rows:
-        if not relevant(row, route):
+        if not relevant(row, route, direct, events):
             continue
         kind, task = row["kind"], row["task"]
         if task:

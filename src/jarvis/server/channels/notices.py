@@ -23,6 +23,21 @@ def prepare(db):
     db.execute("""CREATE TABLE IF NOT EXISTS notices(
         id TEXT PRIMARY KEY, peer TEXT NOT NULL, created INTEGER NOT NULL,
         body TEXT, status TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS notice_replies(
+        turn TEXT NOT NULL, question TEXT NOT NULL, at INTEGER NOT NULL,
+        PRIMARY KEY(turn,question))""")
+
+
+def replied(db, turn, question=""):
+    """Record a direct reply claim in the same commit as its pending row."""
+    db.execute("INSERT OR REPLACE INTO notice_replies VALUES(?,?,?)", (turn, question, int(time.time())))
+
+
+def authorized(g):
+    return (not g.ending() and bool(g.peer)
+            and (not hasattr(g.store, "channel_peers") or g.store.channel_peers.get(g.channel) == g.peer)
+            and (not hasattr(g.store, "channel_generations")
+                 or g.store.channel_generations.get(g.channel) == g.generation))
 
 
 def _expire(db, now):
@@ -30,6 +45,7 @@ def _expire(db, now):
     db.execute("UPDATE notices SET body=NULL,status='expired' WHERE status='queued' AND created<=?",
                (now - 7 * 86400,))
     db.execute("DELETE FROM notices WHERE created<=?", (now - 90 * 86400,))
+    db.execute("DELETE FROM notice_replies WHERE at<?", (now - 86400,))
 
 
 def queue_notice(store, channel, key, text):
@@ -90,9 +106,10 @@ def _notice(root, channel, key, text, expected_peer):
 class Delivery:
     """Use only a recently authenticated inbound hook of this live gateway."""
 
-    def __init__(self, gateway, deliver):
+    def __init__(self, gateway, deliver, direct_replies=set):
         self.gateway = gateway
         self.deliver = deliver
+        self.direct_replies = direct_replies
         self.context = None
         self.next_purge = 0
         self.wake = threading.Event()
@@ -110,9 +127,7 @@ class Delivery:
             if time.monotonic() >= self.next_purge:
                 _expire(db, int(time.time()))
                 self.next_purge = time.monotonic() + 3600
-            if not self.context or g.ending() or not g.peer:
-                return
-            if hasattr(g.store, "channel_peers") and g.store.channel_peers.get(g.channel) != g.peer:
+            if not self.context or not authorized(g):
                 return
             if not g.valid(*self.context):
                 self.context = None
@@ -127,16 +142,22 @@ class Delivery:
             if row["created"] <= time.time() - 7 * 86400:
                 _expire(db, int(time.time()))
                 return
+            direct = self.direct_replies()
+            if direct is None:
+                return
             if row["id"].startswith("alert-"):
                 service = getattr(g.store, "notifications", None)
                 if service is None:
                     return
-                policy = service.mobile_policy(g.channel, g.peer, row["id"])
+                direct.update(tuple(item) for item in db.execute("SELECT turn,question FROM notice_replies"))
+                policy, text = service.mobile_plan(g.channel, g.peer, row["id"], direct=direct)
                 if policy == "expire":
                     db.execute("UPDATE notices SET body=NULL,status='expired' WHERE id=? AND status='queued'",
                                (row["id"],))
+                    self.wake.set()
                 if policy != "allow":
                     return
+                row = dict(row, body=text)
             # Death or timeout here must not replay a possibly delivered notice.
             if db.execute("UPDATE notices SET body=NULL,status='uncertain' WHERE id=? AND status='queued'",
                           (row["id"],)).rowcount:
@@ -152,7 +173,7 @@ class Delivery:
                     row, context = claim
                     status = "uncertain"
                     try:
-                        if not g.ending() and g.valid(*context):
+                        if authorized(g) and g.valid(*context):
                             status = self.deliver(*context, row["body"])
                     except Exception:
                         # Never report a provider URL, credential or notice text.

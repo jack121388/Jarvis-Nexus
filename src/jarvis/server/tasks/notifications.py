@@ -28,7 +28,8 @@ def _principal(channel, peer):
 
 
 _FEED = """
-    SELECT n.seq,n.at,n.kind,n.role,n.task,t.status,t.code,t.device
+    SELECT n.seq,n.at,n.kind,n.role,n.task,n.key,n.source,
+           t.status,t.code,t.device,t.question,t.control
     FROM notification_feed n LEFT JOIN task_center t ON t.id=n.task
 """
 _SCHEMA = """
@@ -36,6 +37,13 @@ _SCHEMA = """
         id INTEGER PRIMARY KEY CHECK(id=1), revision TEXT NOT NULL,
         settings TEXT NOT NULL, consumed INTEGER NOT NULL);
     INSERT OR IGNORE INTO notification_settings VALUES(1,'','',0);
+    CREATE TABLE IF NOT EXISTS notification_limits(
+        event TEXT PRIMARY KEY, edge INTEGER NOT NULL, source INTEGER NOT NULL, since REAL NOT NULL);
+    CREATE TABLE IF NOT EXISTS notification_cooldowns(
+        route TEXT PRIMARY KEY, owner TEXT NOT NULL, last REAL NOT NULL);
+    CREATE TABLE IF NOT EXISTS notification_questions(
+        key TEXT NOT NULL, route TEXT NOT NULL, owner TEXT NOT NULL, pending TEXT NOT NULL,
+        PRIMARY KEY(key,route));
     CREATE TABLE IF NOT EXISTS notification_routes(
         route TEXT PRIMARY KEY, owner TEXT NOT NULL, since REAL NOT NULL,
         cursor INTEGER NOT NULL, last REAL NOT NULL DEFAULT 0,
@@ -60,6 +68,17 @@ class Notifications:
         self._check = {}
         with store.lock:
             self.db.executescript(_SCHEMA)
+            # Preserve queued receipts and cursors when upgrading an existing store.
+            for table, fields in (
+                ("notification_routes", {"source": "INTEGER NOT NULL DEFAULT 0",
+                                         "claim_key": "TEXT NOT NULL DEFAULT ''",
+                                         "claimed": "REAL NOT NULL DEFAULT 0"}),
+                ("notification_feed", {"source": "INTEGER NOT NULL DEFAULT 0"}),
+            ):
+                columns = {row["name"] for row in self.db.execute(f"PRAGMA table_info({table})")}
+                for name, declaration in fields.items():
+                    if name not in columns:
+                        self.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
 
     def start(self):
         self._worker.start()
@@ -98,7 +117,8 @@ class Notifications:
                    for row in self.db.execute("SELECT route,owner FROM notification_routes"))
 
     def _version(self, registration, record):
-        return _digest(registration, record["revision"], *(self._owner(c) for c in MOBILE))
+        generations = getattr(self.store, "channel_generations", {})
+        return _digest(registration, record["revision"], *((self._owner(c), generations.get(c)) for c in MOBILE))
 
     def _response(self, device, registration, *, brief=False):
         record, settings = self._settings()
@@ -118,7 +138,7 @@ class Notifications:
                                      (time.time() - 7 * DAY,)).fetchall()
             response["recent"] = [
                 {key: row[key] for key in ("at", "kind", "role", "task")} for row in recent
-                if relevant(row, "")
+                if self._current(row) and relevant(row, "")
             ][:16]
         return response
 
@@ -149,13 +169,15 @@ class Notifications:
                 result = self._response(device, registration, brief=True)
                 if req["native"] and result["channels"]["desktop"]:
                     now = time.time()
-                    item, edge = self._next(self._route(device), result["options"], now)
+                    route = self._route(device)
+                    item, edge = self._next(route, result["options"], now)
                     if edge:
                         require(self._owner(device) == registration and self.store.resources.available(device),
                                 "设备授权已失效")
                         # A lost HTTP response must not redisplay a possibly seen
                         # system notification. It stays visible in Recent.
                         with self._write():
+                            self._claim_question(route, item)
                             self._advance(device, edge, now if item else 0, "")
                         result["alert"] = item
                 return result
@@ -173,40 +195,80 @@ class Notifications:
         now = time.time()
         with self._write():
             edge = self._latest()
-            consumed = record["consumed"]
-            if not self._enabled():
-                consumed = self.db.execute("SELECT coalesce(max(seq),0) FROM task_events").fetchone()[0]
+            source = self.db.execute("SELECT coalesce(max(seq),0) FROM task_events").fetchone()[0]
+            consumed = record["consumed"] if self._enabled() else source
             for channel, enabled in selected.items():
                 route = device if channel == "desktop" else channel
                 if not enabled:
+                    # Older servers interpret every route row as consent. Keep
+                    # cooldowns separately so rollback cannot revive a channel.
+                    self.db.execute("""INSERT OR REPLACE INTO notification_cooldowns
+                        SELECT route,owner,max(last,CASE WHEN claim_key=pending THEN claimed ELSE 0 END)
+                        FROM notification_routes WHERE route=?""", (route,))
                     self.db.execute("DELETE FROM notification_routes WHERE route=?", (route,))
                     continue
                 owner, current = self._owner(route), self._route(route)
                 require(owner, "请先完成手机渠道绑定")
                 if not current or current["owner"] != owner:
-                    self.db.execute("""INSERT OR REPLACE INTO notification_routes(route,owner,since,cursor)
-                                       VALUES(?,?,?,?)""", (route, owner, now, edge))
+                    self.db.execute("""INSERT OR REPLACE INTO notification_routes
+                        (route,owner,since,cursor,source,last) VALUES(?,?,?,?,?,coalesce((
+                            SELECT last FROM notification_cooldowns WHERE route=? AND owner=?),0))""",
+                                    (route, owner, now, edge, source, route, owner))
+                    self.db.execute("DELETE FROM notification_cooldowns WHERE route=?", (route,))
             if not settings["events"]:
                 require(not self._enabled(), "请至少选择一类提醒")
-            if previous["events"] != settings["events"]:
-                # A stale queued body must not survive an event selection change.
-                self.db.execute("""UPDATE notification_routes SET pending='',delivery='',edge=0,
-                                   cursor=?,since=?""", (edge, now))
-            if not self._enabled() or previous["events"] != settings["events"]:
+            # Do not discard selected events when an unrelated category changes.
+            # Fence both the feed and task events still waiting for the worker.
+            for event in set(settings["events"]) - set(previous["events"]):
+                self.db.execute("INSERT OR REPLACE INTO notification_limits VALUES(?,?,?,?)",
+                                (event, edge, source, now))
+            removed = set(previous["events"]) - set(settings["events"])
+            if removed:
+                # Older gateways do not filter queued feed rows by category.
+                # Preserve acknowledged history and its deduplication keys.
+                self.db.executemany("""DELETE FROM notification_feed WHERE kind=? AND
+                                    seq>(SELECT min(cursor) FROM notification_routes)""",
+                                    ((kind,) for kind in LABELS if category(kind) in removed))
+            if not self._enabled():
                 self.db.execute("DELETE FROM notification_signals")
                 self._candidates.clear()
+            elif previous["events"] != settings["events"]:
+                # Unrelated edits must not re-announce the same sustained outage.
+                keep = set(settings["events"])
+                if keep.intersection({"device", "network"}):
+                    keep.add("link")
+                for metric in {"memory", "disk", "link"} - keep:
+                    self.db.execute("DELETE FROM notification_signals WHERE metric=?", (metric,))
+                    for role in ROLES:
+                        self._candidates.pop((role, metric), None)
             self.db.execute("UPDATE notification_settings SET settings=?,revision=?,consumed=?",
                             (json.dumps(settings), uid(), consumed))
 
     def _latest(self):
         return self.db.execute("SELECT coalesce(max(seq),0) FROM notification_feed").fetchone()[0]
 
-    def _emit(self, key, at, kind, role="", task=""):
+    def _emit(self, key, at, kind, role="", task="", *, source=0):
         require(kind in LABELS)
         if task:
             validate_request_id(task)
-        self.db.execute("""INSERT OR IGNORE INTO notification_feed(key,at,kind,role,task)
-                           VALUES(?,?,?,?,?)""", (key, at, kind, role if role in ROLES else "", task))
+        self.db.execute("""INSERT OR IGNORE INTO notification_feed(key,at,kind,role,task,source)
+                           VALUES(?,?,?,?,?,?)""", (key, at, kind, role if role in ROLES else "", task, source))
+
+    @staticmethod
+    def _current(row):
+        # One turn can cycle through an async form and a blocking RPC. Never
+        # attribute a replaced form to the currently visible question.
+        return (not row["key"].startswith("question/") or
+                row["key"] == "question/" + _digest(row["task"], row["question"]))
+
+    def _claim_question(self, route, item):
+        if not item or item["kind"] != "question":
+            return
+        row = self.db.execute("SELECT question FROM task_center WHERE id=?", (item["task"],)).fetchone()
+        if row and row["question"]:
+            key = "question/" + _digest(item["task"], row["question"])
+            self.db.execute("INSERT OR REPLACE INTO notification_questions VALUES(?,?,?,?)",
+                            (key, route["route"], route["owner"], route["pending"]))
 
     def workflow(self, run_id, status, *, role="", task=""):
         """Trusted, terminal workflow callback. No public arbitrary alert endpoint."""
@@ -220,8 +282,12 @@ class Notifications:
     def _consume(self, now, periodic):
         record, settings = self._settings()
         events = settings["events"]
+        limits = {row["event"]: row["source"] for row in self.db.execute("SELECT * FROM notification_limits")}
         rows = self.db.execute("""
-            SELECT e.seq,e.at,e.task,e.kind,e.status,e.role,e.code,t.started
+            SELECT e.seq,e.at,e.task,e.kind,e.status,e.role,e.code,t.started,t.question,
+                CASE WHEN e.code='question' THEN (
+                    SELECT max(q.seq) FROM task_events q WHERE q.task=e.task AND q.kind='status'
+                ) END AS latest_status
             FROM task_events e JOIN task_center t ON t.id=e.task
             WHERE e.seq>? ORDER BY e.seq LIMIT 256
         """, (record["consumed"],)).fetchall()
@@ -229,14 +295,22 @@ class Notifications:
             with self._write():
                 for row in rows:
                     kind = task_alert(row)
-                    if not kind or category(kind) not in events or row["at"] < now - DAY:
+                    if (not kind or category(kind) not in events or row["at"] < now - DAY
+                            or row["seq"] <= limits.get(category(kind), 0)):
                         continue
                     key = "event/" + str(row["seq"])
-                    if kind == "accepted":
-                        key = "accepted/" + row["task"]
+                    if kind in ("accepted", "completed", "failed"):
+                        key = kind + "/" + row["task"]
+                    elif kind == "question" and row["question"]:
+                        if row["seq"] != row["latest_status"]:
+                            continue
+                        key = "question/" + _digest(row["task"], row["question"])
+                        # A form masked by a blocking RPC can reappear behind
+                        # a route's cursor. Offer it only to unserved routes.
+                        self.db.execute("DELETE FROM notification_feed WHERE key=?", (key,))
                     elif kind == "stage":
                         key = "stage/{}/{}".format(row["task"], int((row["at"] - row["started"]) // 900))
-                    self._emit(key, row["at"], kind, row["role"], row["task"])
+                    self._emit(key, row["at"], kind, row["role"], row["task"], source=row["seq"])
                 if rows:
                     self.db.execute("UPDATE notification_settings SET consumed=?", (rows[-1]["seq"],))
                 if periodic:
@@ -252,61 +326,80 @@ class Notifications:
                         SELECT seq FROM notification_feed ORDER BY seq DESC LIMIT 1 OFFSET 2048)
                         OR (task!='' AND NOT EXISTS(SELECT 1 FROM task_center WHERE id=task))
                     """, (now - 7 * DAY,))
+                    self.db.execute("""DELETE FROM notification_questions WHERE NOT EXISTS(
+                        SELECT 1 FROM notification_feed n WHERE n.key=notification_questions.key)""")
         return record["revision"], events, len(rows) == 256
 
-    def _batch(self, route, edge, now):
+    def _batch(self, route, edge, now, settings, direct=()):
+        limits = {row["event"]: row for row in self.db.execute("SELECT * FROM notification_limits")}
         rows = self.db.execute(_FEED + """
-            WHERE n.seq>? AND n.seq<=? AND n.at>=? ORDER BY n.seq
-        """, (route["cursor"], edge, max(route["since"], now - DAY)))
-        return summary(rows, route["route"])
+            WHERE n.seq>? AND n.seq<=? AND n.at>=? AND (n.source=0 OR n.source>?)
+                AND NOT EXISTS(SELECT 1 FROM notification_questions q
+                    WHERE q.key=n.key AND q.route=? AND q.owner=? AND (q.pending='' OR q.pending<>?))
+            ORDER BY n.seq
+        """, (route["cursor"], edge, max(route["since"], now - DAY), route["source"],
+              route["route"], route["owner"], route["pending"]))
+
+        def selected(row):
+            event = category(row["kind"])
+            limit = limits.get(event)
+            return (event in settings["events"] and self._current(row)
+                    and (not limit or row["seq"] > limit["edge"] and row["at"] >= limit["since"]))
+
+        return summary((row for row in rows if selected(row)), route["route"], direct, settings["events"])
 
     @staticmethod
     def _due(route, settings, now):
-        return not quiet(settings, now) and not (0 < route["last"] <= now < route["last"] + settings["interval"])
+        return not quiet(settings, now) and (not route["last"] or now >= route["last"] + settings["interval"])
 
     def _next(self, route, settings, now):
         if self._due(route, settings, now):
             edge = self._latest()
             if edge > route["cursor"]:
-                return self._batch(route, edge, now), edge
+                return self._batch(route, edge, now, settings), edge
         return None, 0
 
     def _advance(self, route, edge, now, state):
-        self.db.execute("""UPDATE notification_routes SET cursor=?,pending='',edge=0,
+        self.db.execute("""UPDATE notification_routes SET cursor=?,pending='',edge=0,claimed=0,claim_key='',
             last=CASE WHEN ?>0 THEN ? ELSE last END,delivery=? WHERE route=?""",
                         (edge, now, now, state, route))
 
     def mobile_policy(self, channel, peer, token):
-        """Check at actual dispatch, even days after queueing. Never block a gateway."""
+        return self.mobile_plan(channel, peer, token)[0]
+
+    def mobile_plan(self, channel, peer, token, *, direct=None):
+        """Check the queue key and rebuild the dispatch from the live, selected feed."""
         if self._stop.is_set() or not self.store.lock.acquire(blocking=False):
-            return "defer"
+            return "defer", None
         try:
             route = self._route(channel)
             if (not route or not route["pending"] or route["owner"] != _principal(channel, peer)
                     or token != notice_id(peer, route["pending"])):
-                return "expire"
+                return "expire", None
             if self.store.channel_peers.get(channel) != peer:
-                return "defer"
+                return "defer", None
             now = time.time()
-            if not self._due(route, self._settings()[1], now):
-                return "defer"
-            batch = self._batch(route, route["edge"], now)
-            if not batch or not route["pending"].endswith("." + _digest(batch)):
-                return "expire"
-            # A later outcome or recovery can supersede this queued alert.
-            # Unrelated activity must not indefinitely defer the same question.
-            if batch["kind"] == "accepted":
-                if self.db.execute("SELECT 1 FROM notification_feed WHERE seq>? AND task=? LIMIT 1",
-                                   (route["edge"], batch["task"])).fetchone():
-                    return "expire"
-            elif not batch["task"] and category(batch["kind"]) in ("disk", "memory", "device", "network"):
-                if self.db.execute("""SELECT 1 FROM notification_feed WHERE seq>? AND role=?
-                                       AND kind GLOB ? LIMIT 1""",
-                                   (route["edge"], batch["role"], category(batch["kind"]) + "_*")).fetchone():
-                    return "expire"
-            return "allow"
-        except (sqlite3.Error, ValueError, KeyError, TypeError):
-            return "defer"
+            settings = self._settings()[1]
+            if not self._due(route, settings, now):
+                return "defer", None
+            batch = self._batch(route, route["edge"], now, settings)
+            if not batch or (direct is None and not route["pending"].endswith("." + _digest(batch))):
+                return "expire", None
+            if direct is not None:
+                # A reply window may open hours after queueing. Include newer
+                # events exactly once, omitting any covered by direct replies.
+                edge = self._latest()
+                batch = self._batch(route, edge, now, settings, direct)
+                with self._write():
+                    if not batch:
+                        self._advance(channel, edge, 0, "expired")
+                        return "expire", None
+                    self._claim_question(route, batch)
+                    self.db.execute("UPDATE notification_routes SET edge=?,claimed=?,claim_key=pending WHERE route=?",
+                                    (edge, now, channel))
+            return "allow", mobile_text(batch)
+        except (sqlite3.Error, ValueError, KeyError, TypeError, OSError):
+            return "defer", None
         finally:
             self.store.lock.release()
 
@@ -317,10 +410,7 @@ class Notifications:
                 return
             settings = self._settings()[1]
             key = route["pending"]
-            if key:
-                edge = route["edge"]
-                batch = self._batch(route, edge, now)
-            else:
+            if not key:
                 batch, edge = self._next(route, settings, now)
                 if not edge:
                     return
@@ -328,17 +418,22 @@ class Notifications:
                     if not batch:
                         return self._advance(channel, edge, 0, route["delivery"])
                     key = "jarvis.alert." + uid() + "." + _digest(batch)
-                    self.db.execute("UPDATE notification_routes SET pending=?,edge=? WHERE route=?",
+                    self.db.execute("""UPDATE notification_routes SET pending=?,edge=?,claimed=0,claim_key=''
+                                       WHERE route=?""",
                                     (key, edge, channel))
             peer = self.store.channel_peers.get(channel)
         # Never hold Store.lock while entering the channel DB. The persistent
         # batch key survives crashes on either side of the queue operation.
         state = channels.notice_status(self.store.root, channel, key) if route["pending"] else "missing"
+        if state == "missing" and route["claim_key"] == key:
+            # A replaced channel database cannot disprove a previous delivery.
+            # An older server can consume it without clearing the newer fields.
+            state = "uncertain"
         if state == "missing":
-            verdict = self.mobile_policy(channel, peer, notice_id(peer, key))
+            verdict, text = self.mobile_plan(channel, peer, notice_id(peer, key))
             if verdict == "defer":
                 return
-            state = (channels.queue_notice(self.store, channel, key, mobile_text(batch))
+            state = (channels.queue_notice(self.store, channel, key, text)
                      if verdict == "allow" else "expired")
         with self.store.lock:
             if self._stop.is_set():
@@ -348,7 +443,10 @@ class Notifications:
                 return
             if state in ("accepted", "uncertain", "failed"):
                 with self._write():
-                    self._advance(channel, edge, now, state)
+                    # The gateway may have refreshed the batch while we were
+                    # reading its receipt, including across a server restart.
+                    claimed = current["claimed"] if current["claim_key"] == key else now
+                    self._advance(channel, current["edge"], claimed, state)
             elif state == "expired":
                 # An obsolete question must not discard a still-current failure
                 # from the same summary. Rebuild from the unconsumed cursor.
@@ -449,7 +547,11 @@ class Notifications:
             return True
         for channel in MOBILE:
             if clock >= self._check.get(channel, 0):
-                self._mobile(channel, now)
+                try:
+                    self._mobile(channel, now)
+                except (sqlite3.Error, OSError, ValueError, RuntimeError):
+                    # An unavailable queue cannot block the other phone or sensors.
+                    pass
                 self._check[channel] = clock + 8
         if periodic or clock >= self._check.get("links", 0):
             self._health(revision, events, now, periodic)
