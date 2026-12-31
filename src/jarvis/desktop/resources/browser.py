@@ -188,6 +188,7 @@ class Page(QWidget):
     def mutate(self, pane, work, result_path):
         if self.closed or self.mutating or not pane.ready():
             return
+        origin = pane.context()
         binding, folder = pane.binding, pane.path
         self.mutating = True
         self.writing = (binding, folder)
@@ -203,7 +204,8 @@ class Page(QWidget):
             focus = result_path(result) if not code else ""
             for item in self.panes:
                 if item.binding == binding and item.path == folder and not item.loading:
-                    item.reload(focus if item is pane else "")
+                    # Refresh the data, but never select a previous session's result.
+                    item.reload(focus if item is pane and pane.current(origin) else "")
             self.controls()
 
         self.hub.submit(self, work, finish, lambda code: finish(code=code))

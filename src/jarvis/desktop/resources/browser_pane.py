@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel, QLi
                                QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 from shiboken6 import isValid
 
+from ...resources.protocol import pinned
 from ..design import color, confirm_action, icon, protect_ime, tool
 from ..i18n import bind, tr
 from . import browser_actions as actions, browser_data as data
@@ -229,33 +230,27 @@ class Pane(QWidget):
 
     def devices_changed(self):
         binding = self.hub.binding(self.role)
-        online = bool(self.hub.roles().get(self.role))
+        online = bool(binding and self.hub.roles().get(self.role))
         if binding != self.binding or online != self.online:
-            target = None
-            if binding and binding == self.binding:
-                if not online and self.loaded:
-                    self._resume = self.role, binding, self.path
-                elif online and self._resume and self._resume[:2] == (self.role, binding):
-                    target = self._resume[2]
-            self.device(self.role, target)
-            if online or not binding:
-                self._resume = None
+            self.device(self.role, reconnect=True)
         else:
             self._roles()
             if not online:
                 self.error = self._unavailable(self.role)
                 self.update_status()
 
-    def device(self, role, target=None):
+    def device(self, role, target=None, *, reconnect=False):
         if not role or self.page.closed:
             return
         self.ticket += 1
         self._changed.stop()
         self._pending_refresh = False
         self.role, self.binding = role, self.hub.binding(role)
-        if self._resume and self._resume[:2] != (role, self.binding):
+        # A disconnected sibling temporarily has no binding. Keep only the
+        # last confirmed directory until the roster identifies it again.
+        if not reconnect or (self._resume and self.binding and self._resume[:2] != (role, self.binding)):
             self._resume = None
-        self.online = bool(self.hub.roles().get(role))
+        self.online = bool(self.binding and self.hub.roles().get(role))
         self.path = self.parent_path = self.cursor = self.error = self.focus_path = ""
         self.identity, self.omitted = "", False
         self.roots = {}
@@ -266,11 +261,14 @@ class Pane(QWidget):
         self.show_filter(False, focus=False)
         self._address()
         self.refresh_language()
-        if not self.online or not self.binding:
-            self.error = self._unavailable(role)
+        if not self.online or (reconnect and not self._resume):
+            self.error = self._unavailable(role) if not self.online else "changed"
             self.update_status()
             return
-        self.navigate(target, locate=bool(target))
+        if reconnect:
+            self.reload()
+        else:
+            self.navigate(target, locate=bool(target))
 
     def context(self):
         return self.role, self.binding, self.path, self.ticket
@@ -324,14 +322,27 @@ class Pane(QWidget):
             return
         self.reload()
 
-    def reload(self, focus="", *, roots=False):
-        if not self.online or not self.binding:
-            self.device(self.role)
-        else:
-            self.navigate(self.path if self.loaded else None, focus=focus, refresh_roots=roots)
+    def _read(self, context, work, done, failed):
+        # The transport can change between choosing a path and submit.
+        def load():
+            with pinned({context[0]: context[1]}):
+                return work()
 
-    def navigate(self, target, *, locate=False, step=0, focus="", refresh_roots=False):
-        if self.page.closed or not self.online or not self.binding:
+        self.hub.submit(self, load, done, failed)
+
+    def reload(self, focus="", *, roots=False):
+        if self.page.closed:
+            return
+        if not self.online or not self.current(self.context()):
+            self.devices_changed()
+            return
+        # Never fall back to Home (None) or locate a replacement file in
+        # its parent. Without a confirmed folder refresh only the volumes.
+        target, identity = self._resume[2:] if self._resume else ("", "")
+        self.navigate(target, focus=focus, refresh_roots=roots, expected_identity=identity)
+
+    def navigate(self, target, *, locate=False, step=0, focus="", refresh_roots=False, expected_identity=""):
+        if not self.online or not self.binding or not self.current(self.context()):
             return
         self.ticket += 1
         self._changed.stop()
@@ -345,6 +356,9 @@ class Pane(QWidget):
             if not self.current(context):
                 return
             self.roots, result, located = response
+            if expected_identity and result.get("identity") != expected_identity:
+                failed("changed")
+                return
             changed = not self.loaded or self.path != result["path"]
             if self.loaded and changed:
                 if step:
@@ -358,6 +372,7 @@ class Pane(QWidget):
             self.path = result["path"]
             self.parent_path = result["parent"]
             self.identity = result.get("identity", "")
+            self._resume = role, self.binding, self.path, self.identity
             self.omitted = bool(result.get("omitted"))
             self.cursor = result["next"]
             self.focus_path = located or focus
@@ -388,7 +403,7 @@ class Pane(QWidget):
                 self.view.items.replace([])
             self.update_status()
 
-        self.hub.submit(self, lambda: data.load(call, role, roots, target, locate), ready, failed)
+        self._read(context, lambda: data.load(call, role, roots, target, locate), ready, failed)
 
     def _locate(self):
         if self.focus_path:
@@ -406,7 +421,7 @@ class Pane(QWidget):
             self.more_items()
 
     def more_items(self):
-        if not self.cursor or self.paging or self.loading or self.page.closed:
+        if not self.cursor or self.paging or not self.ready():
             return
         self.paging = True
         self.update_status()
@@ -434,7 +449,7 @@ class Pane(QWidget):
                 self.hub.notify(error_text(code))
                 self.update_status()
 
-        self.hub.submit(self, lambda: data.read_page(call, role, folder, cursor), done, failed)
+        self._read(context, lambda: data.read_page(call, role, folder, cursor), done, failed)
 
     def update_pin(self):
         pinned = bool(self.path and self.path in self.page.places.paths(self.binding, "favorites"))
@@ -526,6 +541,7 @@ class Pane(QWidget):
 
     def shutdown(self):
         self.ticket += 1
+        self._resume = None
         self._changed.stop()
 
     def locations(self):
