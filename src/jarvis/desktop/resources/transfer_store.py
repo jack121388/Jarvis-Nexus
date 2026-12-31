@@ -134,6 +134,9 @@ class Store:
                     job TEXT NOT NULL, n INTEGER NOT NULL, src TEXT NOT NULL, dst TEXT, data TEXT NOT NULL,
                     PRIMARY KEY (job,n), UNIQUE (job,src), UNIQUE (job,dst)
                 );
+                CREATE TABLE IF NOT EXISTS observed (
+                    job TEXT NOT NULL, src TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (job,src)
+                );
             """)
         except BaseException:
             self.db.close()
@@ -151,13 +154,32 @@ class Store:
                      _json(entry), job.id, entry.number))
             if job.status in FINISHED:
                 self.db.execute("DELETE FROM entries WHERE job=?", (job.id,))
+                self.db.execute("DELETE FROM observed WHERE job=?", (job.id,))
             self.db.execute(
                 "INSERT INTO jobs VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
                 (job.id, _json(job)))
 
-    def clear_tree(self, job):
+    def restart_scan(self, job):
+        # Keep the first version seen for each path through any number of
+        # interrupted directory scans. Listing order may differ after reconnect.
         with self.db:
+            self.db.execute("INSERT OR IGNORE INTO observed SELECT job,src,data FROM entries WHERE job=?",
+                            (job.id,))
             self.db.execute("DELETE FROM entries WHERE job=?", (job.id,))
+
+    def observations(self, job):
+        rows = self.db.execute("""
+            SELECT prev.data, cur.data FROM observed prev
+            LEFT JOIN entries cur ON prev.job=cur.job AND prev.src=cur.src
+            WHERE prev.job=?
+        """, (job.id,))
+        for old, new in rows:
+            yield Entry(**json.loads(old)), Entry(**json.loads(new)) if new else None
+
+    def finish_scan(self, job):
+        # The complete replacement tree is already durable.
+        with self.db:
+            self.db.execute("DELETE FROM observed WHERE job=?", (job.id,))
 
     def append(self, job, entries):
         with self.db:
@@ -185,6 +207,7 @@ class Store:
 
     def forget(self, job):
         with self.db:
+            self.db.execute("DELETE FROM observed WHERE job=?", (job.id,))
             self.db.execute("DELETE FROM entries WHERE job=?", (job.id,))
             self.db.execute("DELETE FROM jobs WHERE id=?", (job.id,))
 

@@ -139,11 +139,14 @@ class Engine:
 
     def _scan(self):
         job = self.job
-        self.store.clear_tree(job)
-        job.size = job.count = job.position = 0
         parent = self._stat(job.target, job.directory)
         require(parent["kind"] == "dir", "invalid")
-        job.parent_id = parent["identity"]
+        require(not job.parent_id or job.parent_id == parent["identity"], "changed")
+        if not job.parent_id:
+            job.parent_id = parent["identity"]
+            self.store.save(job)
+        self.store.restart_scan(job)
+        job.size = job.count = job.position = 0
         for path in job.paths:
             job.current = path
             require(path_module(path).basename(_path(path)))
@@ -159,6 +162,12 @@ class Engine:
                 self._source(item)
                 self.store.save(job, item)
             job.position += 1
+        for index, (old, current) in enumerate(self.store.observations(job)):
+            if index % 256 == 0:
+                self.owner.checkpoint(job)
+            require(current and current.version == old.version and current.identity == old.identity
+                    and current.kind == old.kind and current.size == old.size, "changed")
+        self.store.finish_scan(job)
         self.owner.checkpoint(job)
         job.position = 0
         job.current = ""
@@ -282,7 +291,19 @@ class Engine:
             digest = self._digest(job.source, item.path, item.version)
             require(checksum is None or checksum.hexdigest() == digest, "checksum")
             self._source(item)
-            receipt, _ = self._call(job.target, "commit", {"transfer": job.transfer, "sha256": digest})
+            # Until the first commit has a definite outcome, recovery may
+            # consult its receipt but must never switch to a new transfer ID.
+            replay = item.state == "committing"
+            if not replay:
+                item.state = "committing"
+                self.store.save(job, item)
+            try:
+                receipt, _ = self._call(job.target, "commit", {"transfer": job.transfer, "sha256": digest})
+            except ResourceError as exc:
+                if not replay and exc.code in ("exists", "changed", "offline", "busy", "denied"):
+                    item.state = ""
+                    self.store.save(job, item)
+                raise
         except ResourceError as exc:
             if exc.code == "checksum":
                 item.state = "reset"
@@ -346,6 +367,25 @@ class Engine:
             self._file(item, params)
         item.state = "installed"
 
+    def _review(self, item, folder, identity):
+        # Only an explicit retry reaches this point. A changed source or
+        # containing folder cannot be turned into a new overwrite decision.
+        job = self.job
+        self._source(item)
+        require(self._stat(job.target, folder).get("identity") == identity, "changed")
+        current = self._stat(job.target, item.destination, True)
+        if (current["version"] if current else "") != item.replace:
+            if job.transfer:
+                result, _ = self._call(job.target, "abort", {"transfer": job.transfer})
+                require(result.get("ok") is True, "uncertain")
+                job.transfer, job.offset = "", 0
+            item.replace = item.destination = ""
+            # Forget the batch grant for this kind. Release the item's name
+            # reservation before asking, so a fresh choice can include replace.
+            job.policies[item.kind] = job.policies[""] = "ask"
+        item.state = ""
+        self.store.save(job, item)
+
     def _copy(self):
         job = self.job
         while job.position < job.count:
@@ -362,11 +402,19 @@ class Engine:
                     item.state = "renamed"
                     item.destination = _name(folder, path_module(item.path).basename(item.path))
                     job.moved += 1
+            if item.state == "review":
+                self._review(item, folder, identity)
             if not self._choose(item, folder):
                 return
             if item.state != "skip":
                 if item.state != "renamed":
-                    self._put(item, identity)
+                    try:
+                        self._put(item, identity)
+                    except ResourceError as exc:
+                        if not job.intent and not item.state and exc.code in ("exists", "changed"):
+                            item.state = "review"
+                            self.store.save(job, item)
+                        raise
                 if item.parent == -1:
                     job.results.append(item.destination)
                     if len(job.paths) == 1:
