@@ -33,6 +33,9 @@ _MANIFEST_LIMIT = 16 << 10
 _NOTES_LIMIT = 128 << 10
 _PACKAGE_LIMIT = 160 << 20
 _DOWNLOAD_SECONDS = 900
+# The relay can spend five minutes staging and verifying a cold package.
+# Keep a separate budget for switching to the direct origin.
+_RELAY_WAIT = 330
 _CHECK_TTL = 24 * 60 * 60
 # A half-open relay write can hold its installer lock for 30 seconds. Give
 # an existing prefix time to recover, without delaying initial source fallback.
@@ -327,7 +330,11 @@ def _chunks(base, package, cancel, *, notes=False, offset=0, deadline=None):
             # No implicit reconnect, redirect, auth forwarding or protocol downgrade.
             connection.auto_open = False
             sock = connection.sock
-            reader = _Reader(sock, cancel, deadline, 180 if installer and base else 25)
+            # Slow header bytes must not refresh the preparation allowance.
+            # After a valid response the body can use the full transfer budget.
+            preparing = installer and bool(base)
+            headers_until = min(deadline, monotonic() + _RELAY_WAIT) if preparing else deadline
+            reader = _Reader(sock, cancel, headers_until, _RELAY_WAIT if preparing else 25)
             connection.response_class = reader.response
             with _watch(sock, cancel, deadline):
                 _running(cancel, deadline)
@@ -338,13 +345,14 @@ def _chunks(base, package, cancel, *, notes=False, offset=0, deadline=None):
                         headers["If-Match"] = f'"{package.sha256}"'
                 connection.request("GET", target, headers=headers)
                 with connection.getresponse() as response:
+                    _running(cancel, headers_until)
                     length = _framing(response, limit, installer, offset)
                     if installer and base and "ETag" in response.headers:
                         _require(response.headers.get_all("ETag") == [f'"{package.sha256}"'], "verification")
                     if offset and response.status == 200:
                         offset = 0
                         yield None
-                    reader.idle = 25
+                    reader.deadline, reader.idle = deadline, 25
                     total = offset
                     while True:
                         _running(cancel, deadline)
@@ -436,42 +444,58 @@ def _running(cancel, deadline):
 
 def _transfer(source, release, output, cancel, progress, deadline):
     """Only this source may extend its own prefix, and only during this call."""
-    def reset():
-        output.seek(0)
-        output.truncate()
-        progress(0, release.size)
-        return hashlib.sha256(), 0
-
-    digest, received = reset()
-    last = 0.0
-    checkpoint = retries = consecutive = busy = 0
+    output.seek(0)
+    output.truncate()
+    progress(0, release.size)
+    digest = hashlib.sha256()
+    received = reported = 0
+    last = started = monotonic()
+    checkpoint = stalls = consecutive = busy = 0
     while True:
         _running(cancel, deadline)
+        overlap, replay = 0, None
         try:
             with closing(_chunks(source, release, cancel, offset=received, deadline=deadline)) as stream:
                 for block in stream:
                     _running(cancel, deadline)
                     if block is None:
-                        digest, received = reset()
+                        # A full 200 can itself be interrupted before it catches
+                        # up. Never throw away a longer prefix or report a source
+                        # switch. Compare every replayed byte before appending.
+                        overlap = received
+                        replay = hashlib.sha256()
                         continue
+                    if overlap:
+                        count = min(overlap, len(block))
+                        replay.update(block[:count])
+                        overlap -= count
+                        if overlap:
+                            continue
+                        _require(replay.digest() == digest.digest(), "verification")
+                        block = block[count:]
+                        if not block:
+                            continue
                     if output.write(block) != len(block):
                         raise OSError("Incomplete update write")
                     digest.update(block)
                     received += len(block)
                     now = monotonic()
-                    if now - last >= 0.1 and received < release.size:
+                    if (not reported or now - last >= 0.1) and received < release.size:
                         progress(received, release.size)
-                        last = now
+                        last, reported = now, received
             _require(received == release.size and digest.hexdigest() == release.sha256, "verification")
             return
         except _Interrupted as error:
             _running(cancel, deadline)
             if received >= release.size:
                 raise
+            if received > reported:
+                progress(received, release.size)
+                last, reported = monotonic(), received
             if source and error.busy and error.retry_after:
                 # The authenticated relay is still preparing a verified copy.
-                # Its 150-second staging window fits within these bounded waits.
-                if busy >= 13:
+                # 3 + 6 + 12 + twenty 15s pauses cover a five-minute stage.
+                if busy >= 23:
                     raise
                 delay = min(15, 3 * 2**busy)
                 busy += 1
@@ -480,15 +504,17 @@ def _transfer(source, release, output, cancel, progress, deadline):
                 # progress. Never renew the budget for a replayed 200 prefix.
                 if received - checkpoint >= (1 << 20):
                     checkpoint, consecutive = received, 0
-                if retries >= 12 or consecutive >= len(_RETRY_DELAYS) or (not received and consecutive >= 2):
+                else:
+                    stalls += 1
+                if stalls > 12 or consecutive >= len(_RETRY_DELAYS) or (not received and consecutive >= 2):
                     raise
                 delay = _RETRY_DELAYS[consecutive]
-                retries += 1
                 consecutive += 1
-            left = deadline - monotonic()
-            if error.retry_after >= left:
+            until = min(deadline, started + _RELAY_WAIT) if source and not received else deadline
+            left = until - monotonic()
+            if max(delay, error.retry_after) >= left:
                 raise  # Do not shorten a server-imposed minimum to fit the budget.
-            cancel.wait(min(max(delay, error.retry_after), left))
+            cancel.wait(max(delay, error.retry_after))
 
 
 def download(base: str, release: Release, directory: Path, cancel: threading.Event, progress) -> Path:

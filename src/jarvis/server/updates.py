@@ -35,8 +35,11 @@ _MAX_SIZE = 160 << 20
 _NOTES_LIMIT = 128 << 10
 _CHUNK = 64 << 10
 _INSTALLER_TTL = 600
-_STAGE_SECONDS = 150
-_RETRY_DELAYS = (0.5, 2.0)
+# A slow response can outlive the cache timer. Keep its verified installer
+# available for one reconnect window after the last reader has let go.
+_RESUME_GRACE = 90
+_STAGE_SECONDS = 300
+_RETRY_DELAYS = (0.5, 2.0, 8.0, 20.0)
 _RANGE = re.compile(r"bytes=(0|[1-9][0-9]{0,8})-(0|[1-9][0-9]{0,8})?")
 _SLOTS = threading.BoundedSemaphore(4)
 
@@ -323,11 +326,19 @@ class _Installer:
         timer.cancel()
         handle.close()
 
+    def _timer(self, handle, delay):
+        timer = threading.Timer(delay, self._expire, args=(handle,))
+        timer.daemon = True
+        timer.start()
+        return timer
+
     def _expire(self, handle):
         with self.lock:
             if handle is not None and self.file is handle:
-                self.expires = 0
-                if not self.readers:
+                remaining = self.expires - time.monotonic()
+                if self.readers or remaining > 0:
+                    self.timer = self._timer(handle, _RESUME_GRACE if self.readers else remaining)
+                else:
                     self._close()
 
     def acquire(self, name, entry):
@@ -350,14 +361,14 @@ class _Installer:
     def release(self):
         with self.lock:
             self.readers -= 1
-            if not self.readers and self.expires <= time.monotonic():
-                self._close()
+            if not self.readers:
+                self.expires = max(self.expires, time.monotonic() + _RESUME_GRACE)
 
     def stage(self, name, entry):
         item = entry[name]
         key = (entry["revision"], item["sha256"], item["size"])
         if self.file is not None:
-            if self.key == key and time.monotonic() < self.expires:
+            if self.key == key and (self.readers or time.monotonic() < self.expires):
                 self.file.seek(0)
                 return self.file
             if self.readers:
@@ -373,20 +384,35 @@ class _Installer:
         digest = hashlib.sha256()
 
         def write(chunk):
+            nonlocal overlap
+            if overlap:
+                count = min(overlap, len(chunk))
+                replay.update(chunk[:count])
+                overlap -= count
+                if overlap:
+                    return
+                if replay.digest() != digest.digest():
+                    raise _InvalidPackage
+                chunk = chunk[count:]
+                if not chunk:
+                    return
             if handle.write(chunk) != len(chunk):
                 raise OSError("Incomplete update write")
             digest.update(chunk)
 
         def restart():
-            nonlocal digest
-            handle.seek(0)
-            handle.truncate()
-            digest = hashlib.sha256()
+            # An origin ignoring Range may drop a second time before catching
+            # up. Keep the longest prefix, accepting only identical replays.
+            nonlocal overlap, replay
+            overlap = handle.tell()
+            replay = hashlib.sha256()
 
         try:
             path = entry["revision"] + "/" + _FILES[name]
             deadline = time.monotonic() + _STAGE_SECONDS
-            for attempt in range(len(_RETRY_DELAYS) + 1):
+            checkpoint = attempt = stalls = 0
+            while True:
+                overlap, replay = 0, None
                 try:
                     count = _fetch(path, item["size"], deadline - time.monotonic(), write,
                                    offset=handle.tell(), restart=restart)
@@ -396,11 +422,26 @@ class _Installer:
                         # Preserve the origin's minimum across concurrent or
                         # repeated clicks. Never keep the unverified file.
                         self.throttled = key, time.monotonic() + error.retry_after
-                    if attempt == len(_RETRY_DELAYS) or handle.tell() >= item["size"]:
+                    received = handle.tell()
+                    if received - checkpoint >= (1 << 20):
+                        checkpoint, attempt = received, 0
+                    else:
+                        stalls += 1
+                    # Recover an existing prefix in this transaction. Once
+                    # discarded, asking the desktop to retry the relay would
+                    # start another cold fetch from byte zero.
+                    if not received and attempt >= 2:
                         raise
+                    if stalls > 12 or attempt >= len(_RETRY_DELAYS) or received >= item["size"]:
+                        if error.retry_after:
+                            raise
+                        raise ConnectionError("Release staging interrupted") from None
                     delay = max(_RETRY_DELAYS[attempt], error.retry_after)
+                    attempt += 1
                     if time.monotonic() + delay >= deadline:
-                        raise
+                        if error.retry_after:
+                            raise
+                        raise TimeoutError from None
                     time.sleep(delay)
             if count != item["size"] or digest.hexdigest() != item["sha256"]:
                 raise _InvalidPackage
@@ -409,9 +450,7 @@ class _Installer:
             self.throttled = None
             handle.seek(0)
             expires = time.monotonic() + _INSTALLER_TTL
-            timer = threading.Timer(_INSTALLER_TTL, self._expire, args=(handle,))
-            timer.daemon = True
-            timer.start()
+            timer = self._timer(handle, _INSTALLER_TTL)
         except BaseException:
             handle.close()
             raise
@@ -464,7 +503,7 @@ def _send(handler, read_at, item, interval, expires=0):
     handler.send_header("Cache-Control", "no-store")
     handler.send_header("X-Content-Type-Options", "nosniff")
     handler.end_headers()
-    # Leave room for staging inside the desktop's 15-minute overall budget.
+    # The desktop also enforces its own end-to-end deadline.
     deadline = min(time.monotonic() + 720, expires)
     while remaining and time.monotonic() < deadline:
         chunk = read_at(last + 1 - remaining, min(_CHUNK, remaining))
@@ -516,6 +555,8 @@ def serve(handler, path, query):
     except ValueError:
         return handler.respond({"error": "请求内容有误"}, code=400)
     if not _SLOTS.acquire(blocking=False):
+        if name in _FILES:
+            return _package_error(handler, _Preparing())
         return handler.respond({"error": "服务暂不可用，请稍后重试"}, code=429)
     try:
         result = _FEED.read(revision)
