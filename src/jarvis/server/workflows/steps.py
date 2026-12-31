@@ -13,6 +13,12 @@ from ._step_paths import child, native, overlap, parts, path
 _CONFIG = "请检查工作流步骤的参数和执行设备"
 _ACTIONS = ("health", "backup", "sync", "verify", "build", "test", "service", "notify")
 _COPY = ("backup", "sync")
+_READS = frozenset(("recipes.status", "recipes.status_pinned", "stats.snapshot",
+                    "files.stat", "files.digest", "files.read", "files.list"))
+
+
+class _ReadInterrupted(Exception):
+    """A read lost its reply. The device has supplied no operation outcome."""
 
 
 def validate(step):
@@ -100,7 +106,16 @@ class _Scope:
             raise ResourceError("uncertain")
         if role not in self.pins:
             raise ResourceError("denied")
-        result = self.hub.call(role, action, params, data)
+        try:
+            result = self.hub.call(role, action, params, data)
+        except (ResourceError, ConnectionError, TimeoutError) as exc:
+            # Never turn an ambiguous mutation into an automatic retry. A
+            # file checkpoint may still have an outstanding publish intent.
+            if (action not in _READS or data or self.state.get("pending")
+                    or isinstance(exc, ResourceError) and exc.code not in ("uncertain", "timeout", "io")):
+                raise
+            self.check()
+            raise _ReadInterrupted from None
         self.check()
         if (type(result) is not tuple or len(result) != 2 or type(result[0]) is not dict
                 or type(result[1]) is not bytes or (action != "files.read" and result[1])):
@@ -321,6 +336,8 @@ def _outcome(ctx, verifying):
             result = _run(scope, verifying)
             scope.check()
             return result
+    except _ReadInterrupted:
+        return dict(status="waiting_device", code="unavailable", delay=15)
     except ResourceError as exc:
         if exc.code in ("offline", "busy"):
             code = "offline" if exc.code == "offline" else "waiting"

@@ -74,6 +74,13 @@ def record(repo, row, result, now, *, verifying=False, admitted=True):
     if status == "ready":
         status, verify, due = "queued", False, now
     elif status in ("waiting_device", "running"):
+        if admitted and status == "waiting_device" and code == "unavailable":
+            # An interrupted read can outlive a connection or server process.
+            # Back off using the same durable delay as clock recovery.
+            previous = repo.db.execute("SELECT seconds FROM workflow_retry_delays WHERE step=?",
+                                       (row["key"],)).fetchone()
+            if previous:
+                delay = max(delay, min(300, 2 * previous["seconds"]))
         due = now + delay
     elif status in TERMINAL:
         ended = now
@@ -90,7 +97,9 @@ def record(repo, row, result, now, *, verifying=False, admitted=True):
             INSERT INTO workflow_retry_delays(step,seconds) VALUES(?,?)
             ON CONFLICT(step) DO UPDATE SET seconds=excluded.seconds WHERE seconds<>excluded.seconds
         """, (row["key"], delay))
-    else:
+    elif status != "queued":
+        # A verifier can return ready without contacting the host. Preserve
+        # the delay until execution receives an answer or reaches a boundary.
         repo.db.execute("DELETE FROM workflow_retry_delays WHERE step=?", (row["key"],))
     if row["status"] != status or row["reason"] != code:
         repo.log(row["run"], now, code, row["id"])
@@ -104,6 +113,13 @@ def control(repo, run, action, now):
     if action in ("pause", "cancel"):
         repo.db.execute("UPDATE workflow_runs SET control=? WHERE id=?", (action, rid))
         if action == "cancel":
+            # Give a newly requested cancellation one immediate receipt check.
+            # Subsequent transport failures still use the normal backoff.
+            repo.db.execute("""
+                UPDATE workflow_steps SET due=? WHERE run=? AND status='waiting_device'
+                    AND action IN ('build','test') AND reason='unavailable'
+                    AND verify=1 AND lease='' AND due>?
+            """, (now, rid, now))
             repo.db.execute("""
                 UPDATE workflows SET enabled=0,next=NULL,updated=?,version=? WHERE id=?
             """, (now, uid(), run["workflow"]))
