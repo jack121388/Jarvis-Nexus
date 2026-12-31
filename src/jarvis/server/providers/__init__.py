@@ -1,4 +1,4 @@
-"""Private, explicitly selected text models. Independent of the Codex composer."""
+"""Private, explicitly selected models. Independent of the Codex composer."""
 import threading
 
 from ...resources.protocol import valid_binding
@@ -11,6 +11,7 @@ class _State:
     def __init__(self):
         self.lock = threading.Lock()
         self.active = {}
+        self.media = {}
         self.closed = False
 
 
@@ -26,6 +27,7 @@ def close(store):
     state = _state(store)
     with state.lock:
         state.closed = True
+        state.media.clear()
         for call in state.active.values():
             call.cancel()
 
@@ -44,12 +46,17 @@ def handle(store, device, req, *, authorize=None):
     """POST /api/models. A grant never follows a recycled desktop role."""
     require(device in ("windows", "mac") and isinstance(req, dict))
     action = req.get("action")
-    require(action in ("read", "save", "remove", "ask", "cancel"))
+    media = isinstance(action, str) and action.startswith("media.")
+    require(media or action in ("read", "save", "remove", "ask", "cancel"))
     owner = _identity(store, device, authorize)
 
     def check():
         if _identity(store, device, authorize) != owner:
             raise PermissionError
+
+    if media:
+        from . import _media_api
+        return _media_api.handle(_state(store), store.root, device, owner, req, check)
 
     if action == "read":
         require(req == {"action": "read"})
