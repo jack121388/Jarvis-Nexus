@@ -27,6 +27,7 @@ class Speech:
     reporting: bool = False
     face: Optional[QRectF] = None
     scale: float = 1.
+    progress: float = 0.
 
     @property
     def portrait(self):
@@ -70,10 +71,24 @@ class _Card:
     rows: int
     line: int
     crowded: bool = False
+    first: int = 0
 
     @property
     def overflow(self):
         return self.layout.lineCount() - self.rows
+
+    def page(self, previous):
+        """Advance by visible pages without leaving gaps after a rewrap."""
+        pages = ceil(self.layout.lineCount() / self.rows)
+        first = min(self.overflow, floor(self.speech.progress * pages) * self.rows)
+        if first and previous and previous.speech.text == self.speech.text:
+            # A popup or the next walker can change both width and height
+            # between frames. QTextLine positions use UTF-16 offsets.
+            last = previous.layout.lineAt(previous.first + previous.rows - 1)
+            end = last.textStart() + last.textLength()
+            if self.layout.lineAt(first).textStart() > end:
+                first = self.layout.lineForTextPosition(end).lineNumber()
+        return first
 
     def tail(self):
         r, tip = self.box, self.tip
@@ -154,6 +169,8 @@ class Bubbles:
         self._visitors = {}
         self._phone_top = float("inf")
         self._active = ()
+        self._shown = set()
+        self._withdrawals = frozenset()
         self._since = 0
         self._reading = ""
         self._blocked = False
@@ -161,6 +178,23 @@ class Bubbles:
         self._hold = self._time = 0
         self._scroll = {}
         self._bookmarks = {}
+
+    def sync(self, people, state):
+        """Expire stale text and hit targets even when Qt defers painting."""
+        documents = {p.key: p.text for p in people if p.text}
+        documents["boss"] = "•••" if state.receiving else state.boss
+        for _, key, _ in state.withdrawals - self._withdrawals:
+            documents.pop(key, None)
+        self._withdrawals = state.withdrawals
+        self._cards = [c for c in self._cards if documents.get(c.speech.key) == c.speech.text]
+        self._used = {k for k in self._used if documents.get(k[0]) == k[1]
+                      or k[0] == "boss" and documents["boss"][:4096] == k[1]}
+        self._retain_layouts()
+        self._keep_bookmarks(documents, state.turn)
+
+    def _retain_layouts(self):
+        self._wraps = {k: self._wraps[k] for k in self._used}
+        self._bodies = {k[:2]: self._bodies[k[:2]] for k in self._used}
 
     def hit(self, point):
         return next((c.speech.key for c in self._cards if c.box.contains(point)), "")
@@ -189,7 +223,7 @@ class Bubbles:
         for card in self._cards:
             if card.box.contains(point) and card.overflow:
                 key = card.speech.key
-                offset = self._scroll.get(key, 0) - delta / 120 * max(1, card.rows // 2)
+                offset = self._scroll.get(key, card.first) - delta / 120 * max(1, card.rows // 2)
                 self._scroll[key] = _clamp(offset, 0, card.overflow)
                 # Save a character position and the fractional wheel delta.
                 # Rewrapping can change every line number.
@@ -246,7 +280,7 @@ class Bubbles:
         if speech.reporting:
             # Allow a short recommendation to fit on two lines. The lane
             # limits still apply if the next person stands near the text.
-            half = _clamp(w * .13, 68, 136)
+            half = _clamp(w * .21, 96, 176)
             left, right = max(left, head.x() - half), min(right, head.x() + half)
         compact = bounds.height() < 190
         pixels = 14 if compact or w < 610 else 15 if w < 870 else 16
@@ -373,14 +407,14 @@ class Bubbles:
                 card.crowded = any(card.box.contains(pt) for pt in row)
         return card
 
-    def _employees(self, pair, bounds, turn, scale):
+    def _employees(self, pair, bounds, scale):
         left, right = bounds.left() + 3, bounds.right() - 3
         cards = [self._employee(s, bounds, left, right) for s in pair]
         cards = [c for c in cards if c]
         if len(cards) < 2:
             return cards
         if any(c.crowded for c in cards):
-            return [cards[turn % 2]]
+            return cards[:1]
         a, b = sorted(cards, key=lambda c: c.tip.x())
         face = 26 * scale
         if (not a.box.adjusted(-6, -12, 6, 12).intersects(b.box)
@@ -398,7 +432,7 @@ class Bubbles:
             second = self._employee(b.speech, bounds, split + 3, right)
             if first and second and not ((first.overflow and not a.overflow) or (second.overflow and not b.overflow)):
                 return [first, second]
-        return [cards[turn % 2]]
+        return cards[:1]
 
     def _boss(self, speech, bounds, scale):
         """Reserve the floor to the left of the lead, below the walking lane."""
@@ -431,8 +465,9 @@ class Bubbles:
         margin = self._aisle_margin(card)
         # Leave the tail anchored to the same head. A card already tucked
         # to one side of the desk must not slide past the other speaker.
-        left = max(left, anchor + 18 - box.width(), box.left() - 64)
-        right = min(right, anchor - 18 + box.width(), box.right() + 64)
+        slide = 96 if card.speech.reporting else 64
+        left = max(left, anchor + 18 - box.width(), box.left() - slide)
+        right = min(right, anchor - 18 + box.width(), box.right() + slide)
         for key, face in self._visitors.items():
             if (key == card.speech.key or face.bottom() <= box.top() - margin
                     or face.top() >= box.bottom() + 2):
@@ -518,23 +553,25 @@ class Bubbles:
         workers.sort(key=lambda s: (order.get(s.key, len(order)), -s.updated))
         if not workers or workers[0].key not in order:
             self._since = t
+        elif t - self._since >= 3.3:
+            # A pair can collapse to a single card in a crowded row. Move
+            # only workers who actually got a card to the back of the line.
+            workers.sort(key=lambda s: s.key in self._shown)
+            self._since += 3.3 * floor((t - self._since) / 3.3)
         self._active = tuple(s.key for s in workers)
         workers.sort(key=lambda s: (s.reporting, s.speaking, s.key == selected,
                                    s.key == self._reading, s.moving), reverse=True)
-        pinned = bool(workers and (workers[0].moving or workers[0].key in (selected, self._reading)))
-        turn = max(0, floor((t - self._since) / 3.3))
-        if len(workers) > 2:
-            # Pending conversations get the next free slot. Without this
-            # rule a report can be hidden behind an entire room of idle
-            # status cards while the boss is receiving another colleague.
-            fixed = 2 if workers[1].speaking else int(pinned)
-            index = fixed + turn % (len(workers) - fixed)
-            workers = workers[:fixed] + workers[index:] + workers[fixed:index]
-            turn = 0
-        pair = workers[:2]
-        if bounds.height() < 168 and len(pair) == 2:
-            pair = [pair[0 if pinned else turn % 2]]
-        return pair, 0 if pinned else turn
+        if bounds.height() < 168:
+            return workers[:1]
+        if (len(workers) > 2 and not workers[1].moving and not workers[1].speaking
+                and workers[1].key not in (selected, self._reading)):
+            # Pick a second desk on another row when neighbouring updates
+            # would fight for the same space. Layout still checks both tips.
+            anchor = workers[0].head
+            for candidate in workers[1:]:
+                if abs(candidate.head.y() - anchor.y()) > 74 or abs(candidate.head.x() - anchor.x()) > 272:
+                    return [workers[0], candidate]
+        return workers[:2]
 
     def _keep_bookmarks(self, documents, turn_id):
         # Rotation and panning only change visibility. A replacement, a new
@@ -546,6 +583,9 @@ class Bubbles:
             else:
                 del self._bookmarks[key]
                 self._scroll.pop(key, None)
+        if self._reading not in self._bookmarks:
+            self._reading = ""
+            self._hold = 0.
         self._turn_id = turn_id
 
     def draw(self, painter, bounds, items, t, scale=None, obstacle=None, phones=(), turn_id="", selected=""):
@@ -576,11 +616,13 @@ class Bubbles:
         self._used.clear()
         if bounds.width() < 82 or bounds.height() < 42:
             self._cards.clear()
+            self._shown.clear()
             self._wraps.clear()
             self._bodies.clear()
             return
-        pair, turn = self._speakers(workers, bounds, t, obstacle, selected)
-        self._cards = self._employees(pair, bounds, turn, scale)
+        previous = {c.speech.key: c for c in self._cards if c.speech.speaking}
+        pair = self._speakers(workers, bounds, t, obstacle, selected)
+        self._cards = self._employees(pair, bounds, scale)
         if boss:
             self._cards = [c for c in self._cards if not c.box.contains(boss.head)]
             lead = self._boss(boss, bounds, scale)
@@ -588,8 +630,8 @@ class Bubbles:
                 self._cards.append(lead)
         if self._blocked:
             self._avoid(bounds, obstacle)
-        self._wraps = {k: self._wraps[k] for k in self._used}
-        self._bodies = {k[:2]: self._bodies[k[:2]] for k in self._used}
+        self._shown = {c.speech.key for c in self._cards}
+        self._retain_layouts()
         painter.save()
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -601,7 +643,12 @@ class Bubbles:
                     line = card.layout.lineForTextPosition(char)
                     if line.isValid():
                         self._scroll[key] = _clamp(line.lineNumber() + delta, 0, card.overflow)
-                first = min(card.overflow, round(self._scroll.get(key, 0)))
-                card.paint(painter, first, t)
+                first = round(self._scroll.get(key, 0))
+                if card.speech.speaking and card.overflow and key not in self._bookmarks:
+                    # Use the same visible-time clock as the visit. Manual
+                    # scrolling takes over from the page already on screen.
+                    first = card.page(previous.get(key))
+                card.first = min(card.overflow, first)
+                card.paint(painter, card.first, t)
         finally:
             painter.restore()

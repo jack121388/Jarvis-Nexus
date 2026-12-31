@@ -55,6 +55,8 @@ class Snapshot:
     origin: tuple = ()
     withheld: frozenset = frozenset()
     _checked: frozenset = field(default_factory=frozenset, compare=False, repr=False)
+    withdrawals: frozenset = field(default_factory=frozenset, repr=False)
+    _tracked_turns: frozenset = field(default_factory=frozenset, compare=False, repr=False)
 
 
 _SLOTS = labels({"windows": "Windows", "server": "服务器 · 公共区", "mac": "Mac"})
@@ -238,21 +240,32 @@ def snapshot(session, feed, receiving=False, *, order=(), loads=None, previous=N
     # The agent list is bounded, so an absent worker may still have a
     # pending visit. An explicit removal from the chat's full history,
     # however, must also withdraw that turn's queued words and portraits.
-    if same_office and "turnIds" in data and previous.turn and previous.turn not in known:
-        hidden.add(previous.turn)
+    tracked = set(previous._tracked_turns) if same_office else set()
+    if "turnIds" in data:
+        hidden.update(tracked - known)
+        if same_office and previous.turn and previous.turn not in known:
+            hidden.add(previous.turn)
+    tracked.difference_update(hidden)
     withheld = {(key, "") for key in hidden}
+    withdrawals = frozenset()
     rows = []
     if connected_feed:
+        # A turn can be withdrawn and followed up between two polls. Keep
+        # its opaque marker separate from the *current* row's visibility.
+        withdrawals = frozenset(getattr(feed, "withdrawals", ()))
         for row in feed.agents:
             if row["chat"] != chat or row["turn"] in hidden:
                 continue
             if "turnIds" in data and row["turn"] not in known:
                 withheld.add((row["turn"], ""))
                 continue
-            if not _public(row):
+            if row.get("redacted", False) is not False or not _public(row):
                 withheld.add((row["turn"], row["id"]))
                 continue
             rows.append(row)
+        if withheld:
+            rows = [row for row in rows if (row["turn"], row["id"]) not in withheld]
+        tracked.update(row["turn"] for row in rows)
     active = {(row["turn"], row["id"]) for row in rows if row["status"] in _ACTIVE}
     completed = {(row["turn"], row["id"]) for row in rows if row["status"] == "done"}
     keys = {device.key for device in devices}
@@ -307,4 +320,5 @@ def snapshot(session, feed, receiving=False, *, order=(), loads=None, previous=N
                                   peer, row.get("peerAt", 0.0) if peer else 0.0, row["turn"],
                                   row.get("started") or 0., assigned_name, avatar, employee, observed))
     return Snapshot(chat, devices, tuple(workers), boss, tuple(reports), busy, turn,
-                    receiving, thinking, tuple(endings), origin, frozenset(withheld), frozenset(checked))
+                    receiving, thinking, tuple(endings), origin, frozenset(withheld),
+                    _checked=frozenset(checked), withdrawals=withdrawals, _tracked_turns=frozenset(tracked))

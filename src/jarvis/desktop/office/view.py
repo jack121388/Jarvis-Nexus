@@ -382,6 +382,7 @@ class OfficeView(QWidget):
             self._time = monotonic() - self._origin
             self._scene()
             self.engine.sync(state, self._time, animate=live)
+            self.bubbles.sync(self.engine.people, state)
             self._live = live
             self.state = state
             self._refresh_names()
@@ -640,7 +641,8 @@ class OfficeView(QWidget):
                         face = projection.mapRect(QRectF(round(p.x) - 18 * p.scale, round(p.y) - 56 * p.scale,
                                                          36 * p.scale, 40 * p.scale))
                     items.append(Speech(p.key, text, head, updated, p.pose in ("walk", "talk", "stand"),
-                                        dots, p.pose == "talk", p.reporting, face, p.scale * projection.m11()))
+                                        dots, p.pose == "talk", p.reporting, face, p.scale * projection.m11(),
+                                        p.progress))
         return items
 
     def _device_at(self, point):

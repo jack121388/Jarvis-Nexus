@@ -64,6 +64,7 @@ class Person:
     reporting: bool = False
     sidestep: float = 0.
     marker: str = ""
+    progress: float = 0.
 
     def sit(self, desk):
         desk.occupied = True
@@ -197,8 +198,10 @@ class _Visit:
     turn: str
     final: bool
     order: int
+    speaker: Worker
     booked: bool = False
     next_seat_time: float = 0.
+    duration: float = 0.
 
 
 @dataclass
@@ -275,6 +278,7 @@ class _Actor:
         visit = self.visits[-1]
         if text and text != visit.text:
             visit.text = text
+            visit.duration = 0.
             # Time spent showing the placeholder must not consume the
             # reading time of a public result that just arrived.
             if visit is self.visits[0]:
@@ -393,7 +397,11 @@ class _Stage:
             return
         actor.signal = stamp
         self._order += 1
-        visit = _Visit(worker.key, peer, worker.text, worker.turn, final, self._order)
+        # An ID may resume in another turn before this visit is spoken.
+        # Keep enough public identity to finish an unrelated older visit
+        # if that later assignment is withdrawn. Keep one copy of the text.
+        visit = _Visit(worker.key, peer, worker.text, worker.turn, final, self._order,
+                       replace(actor.worker, text=""))
         actor.visits.append(visit)
         if peer == "boss":
             self._queue.append(visit)
@@ -427,13 +435,23 @@ class _Stage:
         def hidden(turn, key):
             return (turn, "") in blocked or (turn, key) in blocked
 
+        for key, job in tuple(self._finished.items()):
+            if hidden(job.turn, key):
+                del self._finished[key]
         for key, actor in tuple(self._actors.items()):
-            if hidden(actor.worker.turn, key):
-                del self._actors[key]
-                continue
             kept = [v for v in actor.visits if not hidden(v.turn, key) and not hidden(v.turn, v.peer)]
-            if kept != actor.visits:
-                actor.visits, actor.hold = kept, 0.
+            if hidden(actor.worker.turn, key):
+                if not kept:
+                    del self._actors[key]
+                    continue
+                actor.assign(kept[-1].speaker)
+                actor.signal = ()
+                # Cancel the return scheduled for the withdrawn assignment,
+                # but finish any earlier arrival already under way.
+                kept[-1].next_seat_time = 0.
+            if actor.visits and (not kept or kept[0] is not actor.visits[0]):
+                actor.hold = 0.
+            actor.visits = kept
         self._queue = [v for v in self._queue if v.key in self._actors and not hidden(v.turn, v.key)]
         if self.presented is not None:
             self.presented = set()
@@ -475,9 +493,14 @@ class _Stage:
         if (snapshot.turn == previous.turn and snapshot.busy == previous.busy
                 and snapshot.devices == previous.devices and snapshot.workers == previous.workers
                 and snapshot.reports == previous.reports and snapshot.endings == previous.endings
-                and snapshot.withheld == previous.withheld):
+                and snapshot.withheld == previous.withheld and snapshot.withdrawals == previous.withdrawals):
             return False
-        if blocked := snapshot.withheld - previous.withheld:
+        blocked = snapshot.withheld - previous.withheld
+        # A fresh marker invalidates any earlier speech even when the
+        # current row already describes a public follow-up. An expired
+        # preview, an omitted row or a repeated marker does not.
+        blocked |= {(turn, key) for turn, key, _ in snapshot.withdrawals - previous.withdrawals}
+        if blocked:
             self._withhold(blocked)
         for actor in self._actors.values():
             actor.leaving = True
@@ -682,6 +705,7 @@ class _Stage:
     def _move(self, actor, plan, dt, speed):
         person = actor.person
         person.reporting = False
+        person.progress = 0.
         home = self._homes[person.key]
         goal, action, scale = self._route(actor, plan)
         if actor.leaving and actor.seat_time <= 0:
@@ -737,9 +761,16 @@ class _Stage:
             actor.hold += dt
         # Accelerate travel first. Preserve at least one readable phase
         # per visit regardless of batch size or a stalled event loop.
-        duration = min(4.5, 1.45 + len(person.text) * .055)
-        pace = 1. + min(1.35, .13 * max(0, plan.pending - 1)) + (.27 if actor.brisk else 0.)
-        if actor.hold >= max(1.15 if visit.text else .85, duration / pace):
+        if not visit.duration:
+            size = len(person.text)
+            pace = 1. + min(1.35, .13 * max(0, plan.pending - 1)) + (.27 if actor.brisk else 0.)
+            # A long queue can speed up travel and short acknowledgements.
+            # Freeze the reading budget at the start of this visit so a new
+            # batch cannot jump a speaker ahead by several pages.
+            minimum = max(1.15, min(12., .65 + size * .055)) if visit.text else .85
+            visit.duration = max(minimum, min(4.5, 1.45 + size * .055) / pace)
+        person.progress = min(1., actor.hold / visit.duration)
+        if actor.hold >= visit.duration:
             actor.visits.pop(0)
             actor.hold = 0.
             if visit.next_seat_time:
