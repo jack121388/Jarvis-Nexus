@@ -663,11 +663,17 @@ class _Turn(QWidget):
         choices[menu.addAction(icon("refresh", 16), tr("重新生成"))] = "retry"
         if turn.get("tools") or turn.get("progress") or turn.get("plan") or turn.get("replies"):
             choices[menu.addAction(icon("terminal", 16), tr("任务详情"))] = "tasks"
+        if (turn.get("state") == "done" and turn.get("answer") and not turn.get("error")
+                and s.online and s.data.get("extensions") == 1 and not s.chat().get("archived")):
+            from ..extensions.model_review import offer
+            offer(self, menu, choices)
 
         def selected(action):
             if available() and context() == origin:
                 name = choices[action]
-                if name == "tasks":
+                if callable(name):
+                    name()
+                elif name == "tasks":
                     self.panel(name)
                 else:
                     self.action(name)

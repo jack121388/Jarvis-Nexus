@@ -62,6 +62,7 @@ def _destination(profile):
 
 class Page(QWidget):
     _image_ready = Signal(object, object, str)
+    send_detail = _CONFIRM
 
     def __init__(self, window, parent=None):
         super().__init__(parent)
@@ -312,8 +313,11 @@ class Page(QWidget):
         self.prompt.clear()
         self._detach()
 
+    def _prompt_text(self):
+        return self.prompt.toPlainText()
+
     def _typed(self):
-        self.count.setText(f"{len(self.prompt.toPlainText())} / {_MAX}")
+        self.count.setText(f"{len(self._prompt_text())} / {_MAX}")
         self.send.setEnabled(self._can_send())
         self.clear.setEnabled(bool(self._target()) and (not self.prompt.document().isEmpty()
                               or not self.answer.document().isEmpty() or bool(self._picture or self._loading)))
@@ -323,7 +327,7 @@ class Page(QWidget):
         if (not self._target() or not row or not row["enabled"] or cap not in row["capabilities"]
                 or self._loading or bool(self._picture) != (cap == "vision")):
             return False
-        text = self.prompt.toPlainText()
+        text = self._prompt_text()
         return bool(0 < len(text) <= _MAX and text.strip() and "\0" not in text)
 
     def _render(self):
@@ -382,7 +386,7 @@ class Page(QWidget):
         elif vision and not self._picture:
             hint = "请提供一张不超过 3 MiB 的 PNG 或 JPEG 图片"
         else:
-            hint = _CONFIRM
+            hint = self.send_detail
         self.empty.setText(tr(hint) if not usable else "")
         self.answer.setPlaceholderText(tr(hint) if usable else "")
 
@@ -487,12 +491,12 @@ class Page(QWidget):
         subject = _destination(row) + "\n" + self.capability.currentText()
         if self._picture:
             subject += " · " + (self._picture[0] or tr("图片"))
-        if (not self._confirm("确认本次发送", subject, "发送", _CONFIRM)
+        if (not self._confirm("确认本次发送", subject, "发送", self.send_detail)
                 or target != self._question() or not self._can_send()):
             return
         body = dict(action="ask", revision=self._revision, id=row["id"], automatic=self.models.currentData() == AUTO,
                     capability=self.capability.currentData(), requestId=uuid4().hex,
-                    prompt=self.prompt.toPlainText(), confirmed=True)
+                    prompt=self._prompt_text(), confirmed=True)
         if self._picture:
             body["image"] = self._picture[1]
         self._picture = None

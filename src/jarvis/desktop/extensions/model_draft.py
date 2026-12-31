@@ -37,6 +37,9 @@ def _origin(composer):
 class _Question(Page):
     """Reuse profile validation, destination review, image handling and cancellation."""
 
+    title = "向其他模型提问"
+    hint = _HINT
+
     def __init__(self, composer, origin, dialog):
         self._composer, self._origin, self._dialog = composer, origin, dialog
         self._grant = self._result = None
@@ -64,7 +67,10 @@ class _Question(Page):
 
     def _ready(self):
         return (super()._ready() and self._context == self._grant
-                and self._origin == _origin(self._composer))
+                and self._same_source())
+
+    def _same_source(self):
+        return self._origin == _origin(self._composer)
 
     def _changed(self):
         # Never reopen a dialog or carry a question over to another registration.
@@ -72,7 +78,7 @@ class _Question(Page):
             return
         if self._session() != self._grant:
             self._dialog.reject()
-        elif self._origin != _origin(self._composer):
+        elif not self._same_source():
             self._dialog.reject()
             self.w.notify(tr(_CHANGED))
 
@@ -141,7 +147,7 @@ class _Question(Page):
             self._applying = False
 
 
-def open_question(composer, revision, selection):
+def open_question(composer, revision, selection, *, page_type=_Question, **options):
     if QApplication.activeModalWidget():
         return
     origin = _origin(composer)
@@ -158,7 +164,7 @@ def open_question(composer, revision, selection):
     dialog = QDialog(composer.w)
     dialog.setObjectName("modelQuestion")
     dialog.setSizeGripEnabled(True)
-    bind(dialog, "windowTitle", "向其他模型提问")
+    bind(dialog, "windowTitle", page_type.title)
     area = dialog.screen().availableGeometry()
     dialog.resize(min(760, area.width() - 40), min(540, area.height() - 64))
     layout = QVBoxLayout(dialog)
@@ -166,9 +172,9 @@ def open_question(composer, revision, selection):
     hint.setContentsMargins(10, 4, 10, 0)
     hint.setTextFormat(Qt.PlainText)
     hint.setWordWrap(True)
-    bind(hint, "text", _HINT)
+    bind(hint, "text", page_type.hint)
     layout.addWidget(hint)
-    page = _Question(composer, origin, dialog)
+    page = page_type(composer, origin, dialog, **options)
     layout.addWidget(page, 1)
     dialog.finished.connect(page.shutdown)
     dialog.finished.connect(dialog.deleteLater)
