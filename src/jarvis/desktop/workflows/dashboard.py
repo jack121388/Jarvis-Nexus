@@ -62,7 +62,7 @@ class Page(QWidget):
         super().__init__(parent)
         self.w, self.s = window, window.s
         self.closed = self._modal = False
-        self._outputs = None
+        self._source = self._outputs = None
         self._owner, self._context = self._identity(), self._session()
         self._generation = 0
         self._pending, self._later = {}, {}
@@ -155,6 +155,7 @@ class Page(QWidget):
         self.detail = Panel(self._target)
         self.detail.action.connect(self._action)
         self.detail.artifacts.connect(self._open_outputs)
+        self.detail.source.connect(self._open_source)
         self.detail.link.connect(self._link)
         self.detail.tabs.currentChanged.connect(self._tab)
         self.detail.selected.connect(self._select_run)
@@ -192,6 +193,8 @@ class Page(QWidget):
         self.detail.refresh_language()
         if self._outputs:
             self._outputs.refresh_language()
+        if self._source:
+            self._source.refresh_language()
         self._render()
 
     def refresh_theme(self):
@@ -199,6 +202,8 @@ class Page(QWidget):
         self.detail.refresh_theme()
         if self._outputs:
             self._outputs.refresh_theme()
+        if self._source:
+            self._source.refresh_theme()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -261,6 +266,8 @@ class Page(QWidget):
         self._generation += 1
         if self._outputs:
             self._outputs.shutdown()
+        if self._source:
+            self._source.shutdown()
         self._later.clear()
         self._fresh = False
 
@@ -304,6 +311,10 @@ class Page(QWidget):
         if owner != self._owner or self._restricted():
             self._forget()
         elif context == self._context:
+            if self.detail._source_device != self._source_device():
+                self._render()
+            elif self._source:
+                self._source.check()
             return
         else:
             if self._outputs and not self._draft:
@@ -445,9 +456,12 @@ class Page(QWidget):
         self.explanation.setText(hint)
         self.right.setCurrentWidget(self.detail if self.detail.flow else self.explanation)
         builds = self._builds()
-        self.detail.render(ready, bool(self._target()), bool(self._error), supported, builds)
+        self.detail.render(ready, bool(self._target()), bool(self._error), supported, builds,
+                           self._source_device())
         if self._outputs:
             self._outputs.check()
+        if self._source:
+            self._source.check()
         if self._draft:
             self.detail.buttons["save"].setEnabled(False)
 
@@ -458,6 +472,43 @@ class Page(QWidget):
                 and self.detail.run["definition"] == self.detail.flow["definition"]):
             return _artifacts.builds(self.detail.run, self.s.data)
         return ()
+
+    def _source_device(self):
+        data = self.s.data
+        if (self._history() and self._ready() and self._fresh and not self._error and not self._uncertain
+                and not self._draft and supports_fetch(data)
+                and all(type(data.get(k)) is int and data[k] == 1 for k in ("workflows", "workflowGithubReview"))):
+            flow, run = self.detail.flow, self.detail.run
+            if (flow and run and flow["id"] == self._selected == run["workflow"] and run["id"] == self._run_id
+                    and flow.get("latest") and flow["latest"]["id"] == run["id"]
+                    and flow["definition"] == run["definition"] and flow["reason"] not in ("changed", "denied")
+                    and run["reason"] not in ("changed", "denied") and run["status"] == "waiting_user"
+                    and run["trigger"] == "github"):
+                # A local source grant belongs to the execution device. It
+                # never enables another device to mutate the owner's run.
+                return data["device"]
+        return ""
+
+    def _open_source(self, link):
+        if self._modal or not self._source_device():
+            return
+        from ._source_review import Review, target
+
+        choice = target(self, link)
+        if not choice:
+            self._status = "请等待设备连接并授权"
+            self._render()
+            return
+        dialog = self._source = Review(self, link, choice)
+        self._modal = True
+
+        def finished():
+            self._source = None
+            self._modal = False
+
+        dialog.finished.connect(finished)
+        dialog.open()
+        dialog.load()
 
     def _open_outputs(self, link):
         from ._artifacts_dialog import Artifacts

@@ -33,7 +33,7 @@ RECIPES = {
     "test": {"python-test": "Python 单元测试", "cmake-test": "CMake 构建并运行 CTest"},
 }
 FETCH_LABEL = "获取并核对触发本次运行的 GitHub 提交"
-FETCH_NOTE = "下载该提交的临时副本，仅在源码与运行设备上已批准的本地源码完全一致时执行。不会修改本地项目。"
+FETCH_NOTE = "下载该提交的副本，仅在源码与运行设备批准的版本完全一致时执行。不会修改本地项目。"
 FETCH_TRIGGER = "仅 GitHub 仓库更新触发时可获取提交源码"
 FETCH_UPGRADE = "当前服务器不支持核对 GitHub 提交，请更新服务器。"
 FETCH_ONLY = "此工作流需要 GitHub 更新事件，不能手动运行。"

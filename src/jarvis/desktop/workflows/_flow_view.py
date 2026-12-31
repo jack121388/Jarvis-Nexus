@@ -189,7 +189,27 @@ def _report(step):
     return join(*values)
 
 
-def _steps(plan, run=None, approval=False, builds=()):
+def source_link(run, step):
+    return f"source/{run['id']}/{run['version']}/{step['id']}"
+
+
+def _review(run, step, device):
+    if not device or step["status"] != "waiting_user":
+        return ""
+    from ...resources._workflow_source import can_review
+
+    role = step["role"]
+    if not can_review(run, step, role):
+        return ""
+    if role == device:
+        return _block(tr("审核此提交的源码"), link=source_link(run, step))
+    if role == "server":
+        return (_block(tr("在服务器的 Jarvis 运行目录中审核此提交"), "sideText")
+                + _block(f"python3 -BEs -m jarvis.server.recipe_grants review-source {run['id']} {step['id']}"))
+    return _block(tr("请在 {} 上打开这条运行记录，审核此提交的源码。", role_name(role)), "sideText")
+
+
+def _steps(plan, run=None, approval=False, builds=(), source_device=""):
     html = []
     if requires_fetch(plan):
         if not run:
@@ -209,6 +229,7 @@ def _steps(plan, run=None, approval=False, builds=()):
             if detail and detail != status:
                 html.append(_block(detail, tone))
             html.append(_block(_report(record)))
+            html.append(_review(run, record, source_device))
             if sid in links:
                 label = ("查看测试报告" if step["action"] == "test" else
                          "查看编译报告" if step["params"]["recipe"] == "python-build" else "查看构建产物")
@@ -264,7 +285,7 @@ def summary(row, device):
     return "".join(html)
 
 
-def evidence(run, device="", builds=()):
+def evidence(run, device="", builds=(), source_device=""):
     plan = run["definition"]
     label, _, tone = state(run["status"])
     html = [_block(join(label, tr("已完成 {} 个步骤，共 {} 个", run["done"], run["total"])), tone, heading=True),
@@ -278,7 +299,7 @@ def evidence(run, device="", builds=()):
     if device:
         html.append(_links(plan, device))
     html.extend((_block(tr("本次运行的配置"), heading=True), _block(trigger_summary(plan["trigger"])),
-                 _steps(plan, run, builds=builds), _block(tr("最近执行日志"), heading=True)))
+                 _steps(plan, run, builds=builds, source_device=source_device), _block(tr("最近执行日志"), heading=True)))
     if not run["logs"]:
         html.append(_block(tr("暂无执行日志"), "muted"))
     for entry in run["logs"]:

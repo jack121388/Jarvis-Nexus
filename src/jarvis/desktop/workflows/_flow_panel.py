@@ -11,7 +11,7 @@ from ..design import icon, tool
 from ..i18n import bind, tr
 from ..tasks._center_view import Button, Caption, Reader
 from ._flow_model import FLOW, RUN, actions
-from ._flow_view import evidence, run_label, summary
+from ._flow_view import evidence, run_label, source_link, summary
 
 
 def control(glyph, label, callback=None):
@@ -43,13 +43,14 @@ def arrows(prev, next_, rtl):
 class Panel(QWidget):
     action = Signal(str)
     artifacts = Signal(str)
+    source = Signal(str)
     link = Signal(str)
     page = Signal(int)
     selected = Signal(str)
 
     def __init__(self, target):
         super().__init__()
-        self.device = ""
+        self.device = self._source_device = ""
         self.flow = self.run = None
         self._builds = ()
         self._items = []
@@ -115,6 +116,11 @@ class Panel(QWidget):
                 and any(url.toString() == "flow:" + build.link for build in self._builds)):
             self.artifacts.emit(url.path())
             return
+        if (self.sender() is self.record and self.tabs.currentIndex() == 1 and self.run
+                and self._source_device and any(url.toString() == "flow:" + source_link(self.run, row)
+                                                for row in self.run["steps"])):
+            self.source.emit(url.path())
+            return
         if url.scheme() == "flow" and url.path() in (
                 "latest", "task", "placement", "maintenance", "recipes", "notifications"):
             self.link.emit(url.path())
@@ -152,6 +158,7 @@ class Panel(QWidget):
 
     def clear_run(self):
         self.run = None
+        self._source_device = ""
         self._builds = ()
         self.outputs.hide()
         self.record.show_text("", "")
@@ -164,7 +171,8 @@ class Panel(QWidget):
 
     def inspect(self, row):
         self.run = row
-        self.record.show_text(row["id"], evidence(row, self.device, self._builds), formatted=True)
+        text = evidence(row, self.device, self._builds, self._source_device)
+        self.record.show_text(row["id"], text, formatted=True)
 
     def history(self, reply, rid):
         self._loaded = True
@@ -183,11 +191,11 @@ class Panel(QWidget):
             self.runs.setCurrentIndex(self.runs.findData(rid))
             self.runs.setToolTip(self.runs.currentText())
 
-    def render(self, ready, has_target, error, fetch_supported=False, builds=()):
+    def render(self, ready, has_target, error, fetch_supported=False, builds=(), source_device=""):
         history = self.tabs.currentIndex() == 1
         self.outputs.setVisible(bool(builds))
-        if builds != self._builds:
-            self._builds = builds
+        if builds != self._builds or self._source_device != source_device:
+            self._builds, self._source_device = builds, source_device
             if self.run:
                 self.inspect(self.run)
         subject = self.run if history else self.flow
