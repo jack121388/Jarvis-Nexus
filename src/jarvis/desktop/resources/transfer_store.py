@@ -90,6 +90,21 @@ def key(role, path):
     return value
 
 
+def _alias(path):
+    # Match both upper- and lower-case filesystem conventions. A match is
+    # only a candidate: the engine checks the live object at the old path.
+    return unicodedata.normalize("NFC", path_module(path).normpath(path).upper().casefold())
+
+
+def _claims(job, entries):
+    for entry in entries:
+        if job.source == job.target:
+            stamp = entry.identity if entry.kind == "dir" else entry.version
+            yield job.id, entry.path, _alias(entry.path), stamp
+        if entry.number < job.position and entry.destination:
+            yield job.id, entry.destination, _alias(entry.destination), entry.installed
+
+
 def _private(path, *, folder=False):
     info = path.lstat()
     if ((stat.S_ISDIR(info.st_mode) if folder else stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
@@ -126,6 +141,7 @@ class Store:
         if shared and not sqlite3.threadsafety:
             raise OSError("SQLite does not support threaded access")
         self.db = sqlite3.connect(path, timeout=1, check_same_thread=not shared)
+        self._indexed = set()
         try:
             # An exclusive connection prevents a second window from executing
             # the same intent. WAL still makes recovery cheap after a crash.
@@ -143,6 +159,12 @@ class Store:
                 CREATE TABLE IF NOT EXISTS observed (
                     job TEXT NOT NULL, src TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (job,src)
                 );
+                CREATE TEMP TABLE claimed (
+                    job TEXT NOT NULL, path TEXT NOT NULL, alias TEXT NOT NULL,
+                    stamp TEXT NOT NULL, PRIMARY KEY (job,path)
+                ) WITHOUT ROWID;
+                CREATE INDEX temp.claimed_stamp ON claimed(job,stamp);
+                CREATE INDEX temp.claimed_alias ON claimed(job,alias);
             """)
         except BaseException:
             self.db.close()
@@ -159,8 +181,11 @@ class Store:
                     (key(job.target, entry.destination) if entry.destination else None,
                      _json(entry), job.id, entry.number))
             if job.status in FINISHED:
+                self._release(job)
                 self.db.execute("DELETE FROM entries WHERE job=?", (job.id,))
                 self.db.execute("DELETE FROM observed WHERE job=?", (job.id,))
+            elif entries and job.id in self._indexed and job.phase == "copy":
+                self.db.executemany("INSERT OR IGNORE INTO claimed VALUES (?,?,?,?)", _claims(job, entries))
             self.db.execute(
                 "INSERT INTO jobs VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
                 (job.id, _json(job)))
@@ -211,8 +236,36 @@ class Store:
         return job.source == job.target and self.db.execute(
             "SELECT 1 FROM entries WHERE job=? AND src=?", (job.id, path)).fetchone() is not None
 
+    def claimed(self, job, stamp, checkpoint):
+        # A server may mount both case-sensitive and case-insensitive volumes.
+        # Detect an alias by the actual object, without folding distinct names
+        # on a case-sensitive disk. Build the index only for jobs with collisions.
+        if job.id not in self._indexed:
+            limit = job.count if job.source == job.target else job.position
+            for start in range(0, limit, 256):
+                checkpoint(job)
+                rows = self.db.execute(
+                    "SELECT data FROM entries WHERE job=? AND n>=? AND n<?",
+                    (job.id, start, min(start + 256, limit))).fetchall()
+                entries = (Entry(**json.loads(row[0])) for row in rows)
+                with self.db:
+                    self.db.executemany("INSERT OR IGNORE INTO claimed VALUES (?,?,?,?)", _claims(job, entries))
+            self._indexed.add(job.id)
+        return self.db.execute("SELECT 1 FROM claimed WHERE job=? AND stamp=?",
+                               (job.id, stamp)).fetchone() is not None
+
+    def aliases(self, job, path):
+        # Materialize before any RPC releases the shared journal lock.
+        return self.db.execute("SELECT path FROM claimed WHERE job=? AND alias=?",
+                               (job.id, _alias(path))).fetchall()
+
+    def _release(self, job):
+        self._indexed.discard(job.id)
+        self.db.execute("DELETE FROM claimed WHERE job=?", (job.id,))
+
     def forget(self, job):
         with self.db:
+            self._release(job)
             self.db.execute("DELETE FROM observed WHERE job=?", (job.id,))
             self.db.execute("DELETE FROM entries WHERE job=?", (job.id,))
             self.db.execute("DELETE FROM jobs WHERE id=?", (job.id,))

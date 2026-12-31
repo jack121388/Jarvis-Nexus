@@ -202,16 +202,32 @@ class Engine:
                 job.intent = ""
             raise
 
+    def _claimed(self, path, stamp):
+        job = self.job
+        if self.store.claimed(job, stamp, self.owner.checkpoint):
+            return True
+        # Editing can change both a version and the underlying file identity.
+        # Re-stat matching spellings, including pre-upgrade rename records.
+        for (alias,) in self.store.aliases(job, path):
+            if alias == path:
+                return True
+            current = self._stat(job.target, alias, True)
+            if current and current["identity" if current["kind"] == "dir" else "version"] == stamp:
+                return True
+        return False
+
     def _collision(self, item, path, existing):
         job = self.job
-        kind = item.kind if (existing["kind"] == item.kind and not self.store.reserved(job, path)) else ""
+        stamp = existing["identity" if existing["kind"] == "dir" else "version"]
+        kind = item.kind if (existing["kind"] == item.kind and not self.store.reserved(job, path)
+                             and not self._claimed(path, stamp)) else ""
         choice = job.policies.get(kind, job.policy)
         if choice == "replace":
             choice = {"file": "replace", "dir": "merge"}.get(kind, "ask")
         if job.choice:
             # A dialog grants permission only for the version shown.
-            require(job.prompt.get("path") == path and job.prompt.get("version") == existing["version"],
-                    "changed")
+            require(job.prompt.get("path") == path and job.prompt.get("version") == existing["version"]
+                    and job.prompt.get("kind") == kind, "changed")
             choice = job.choice
         if choice == "ask":
             self.owner.checkpoint(job)
@@ -399,6 +415,9 @@ class Engine:
                 require(_entry(result, item.destination)["kind"] == item.kind, "changed")
                 if item.kind == "dir":
                     require(result["identity"] == item.identity, "changed")
+                # A rename can change the file version. Pin the published
+                # object so later members cannot overwrite it through an alias.
+                item.installed = result["identity" if item.kind == "dir" else "version"]
                 item.state = "renamed"
                 job.moved += 1
                 return
@@ -410,14 +429,14 @@ class Engine:
             self._file(item, params)
         item.state = "installed"
 
-    def _review(self, item, folder, identity):
+    def _review(self, item, folder, identity, *, revoke=False):
         # Only an explicit retry reaches this point. A changed source or
         # containing folder cannot be turned into a new overwrite decision.
         job = self.job
         self._source(item)
         require(self._stat(job.target, folder).get("identity") == identity, "changed")
         current = self._stat(job.target, item.destination, True)
-        changed = (current["version"] if current else "") != item.replace
+        changed = revoke or (current["version"] if current else "") != item.replace
         if job.transfer and (changed or item.state == "review_stage"):
             self._discard_stage()
         if changed:
@@ -444,7 +463,13 @@ class Engine:
                     item.state = "renamed"
                     item.destination = _name(folder, path_module(item.path).basename(item.path))
                     job.moved += 1
-            if item.state in ("review", "review_stage"):
+            # An older queue may have approved an overwrite through an alias
+            # before pausing. Revoke that grant before resuming any stage.
+            grant = item.replace or (item.installed if item.state == "merged" else "")
+            if grant and self._claimed(item.destination, grant):
+                require(item.state != "committing", "uncertain")
+                self._review(item, folder, identity, revoke=True)
+            elif item.state in ("review", "review_stage"):
                 self._review(item, folder, identity)
             if not self._choose(item, folder):
                 return
