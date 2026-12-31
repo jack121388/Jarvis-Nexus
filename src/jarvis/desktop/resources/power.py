@@ -233,7 +233,7 @@ class _Relay(QWidget):
         self.action = _button(lambda: page._via(role))
         self.options = tool("gear", "", None)
         self.options.setCheckable(True)
-        self.options.clicked.connect(page._render)
+        self.options.toggled.connect(page._render)
         self.remove = tool("trash", "", lambda: page._via(role, forget=True))
         bar.addWidget(self.action)
         bar.addWidget(self.options)
@@ -243,7 +243,7 @@ class _Relay(QWidget):
         self.automatic = QCheckBox()
         self.automatic.setFocusPolicy(Qt.StrongFocus)
         self.automatic.setCursor(Qt.PointingHandCursor)
-        self.automatic.clicked.connect(lambda checked: page._automatic(self.role, checked))
+        self.automatic.toggled.connect(lambda checked: page._automatic(self.role, checked))
         self.auto_row = body.row("", self.automatic, divider=False)
         self.auto_row.note.show()
         self.when = _Time()
@@ -356,7 +356,8 @@ class Page(QWidget):
         if target != self.role:
             self.role = target
             for row in self.rows.values():
-                row.control.options.setChecked(False)
+                with QSignalBlocker(row.control.options):
+                    row.control.options.setChecked(False)
             self.operation.setCurrentIndex(0)
             self.timing.setCurrentIndex(0)
         self._sync()
@@ -646,7 +647,8 @@ class Page(QWidget):
         automatic = relay["automatic"]
         controls.auto_row.title.setText(tr("任务自动唤醒"))
         controls.auto_row.note.setText(tr("仅当任务明确需要这台离线设备时，才允许服务器请求唤醒。"))
-        controls.automatic.setChecked(automatic)
+        with QSignalBlocker(controls.automatic):
+            controls.automatic.setChecked(automatic)
         controls.automatic.setEnabled(not self._writing and controls.role not in self._loading and (ready or automatic))
         _name(controls.automatic, controls.auto_row.title.text())
         controls.date_row.title.setText(tr("定时唤醒（本机时间）"))
@@ -692,10 +694,14 @@ class Page(QWidget):
 
     def _automatic(self, role, enabled):
         relay = self._relays.get(role)
-        if not relay or not relay.get("profile") or self.role == "server":
+        box = self.rows[role].control.automatic
+        # Keep the last confirmed grant on screen until the relay acknowledges a change.
+        granted = bool(relay and relay.get("automatic"))
+        with QSignalBlocker(box):
+            box.setChecked(granted)
+        if (enabled == granted or not relay or not relay.get("profile") or self.role == "server"
+                or not box.isVisible() or not box.isEnabled()):
             return
-        # Let the receipt, not the click, change the displayed grant.
-        self.rows[role].control.automatic.setChecked(relay["automatic"])
         params = dict(target=self.role, identity=self.hub.binding(self.role),
                       profile=relay["profile"], enabled=enabled)
         question = tr("允许服务器在任务需要时通过 {} 自动唤醒 {}？", role_name(role), role_name(self.role))
@@ -837,7 +843,9 @@ class Page(QWidget):
                 self._relays[role].update(automatic=result["automatic"], renew=False)
             elif action in ("enroll", "forget"):
                 self._relays[role] = result
-                self.rows[role].control.options.setChecked(action == "enroll")
+                options = self.rows[role].control.options
+                with QSignalBlocker(options):
+                    options.setChecked(action == "enroll")
             self._render()
 
         self.hub.submit(self, write, done, lambda code: done(None, code))
