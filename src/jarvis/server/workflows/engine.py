@@ -25,6 +25,7 @@ def _authorize(callback):
 
 class Workflows:
     def __init__(self, store):
+        from ._source_review import Reviews
         from .dispatch import Dispatch
         from .exchange import Exchange
         from .maintenance import Maintenance
@@ -37,6 +38,7 @@ class Workflows:
         self.dispatch = Dispatch(store)
         self.maintenance = Maintenance(store)
         self.scheduler = Scheduler(self.repo, self.dispatch)
+        self.reviews = Reviews(self)
 
     def start(self):
         self.dispatch.start()
@@ -44,6 +46,7 @@ class Workflows:
         self.scheduler.start()
 
     def close(self):
+        self.reviews.close()
         self.scheduler.close()
         self.maintenance.close()
         self.dispatch.close()
@@ -62,6 +65,9 @@ class Workflows:
             document(req, 81920)
             action = req.get("action")
             require(type(action) is str, INVALID)
+            if action in ("source", "source_read", "source_confirm"):
+                require(callable(authorize), _DENIED)
+                return self.reviews.handle(device, req, authorize)
             if action in ("artifacts", "artifact_read"):
                 from . import _artifacts
 

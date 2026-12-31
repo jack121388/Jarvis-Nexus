@@ -20,12 +20,13 @@ _PATH = "请用双引号标出绝对路径，或在编辑器中单独填写"
 _METRIC = "请明确一项资源指标、比较方式和百分比，例如磁盘剩余不足 20%"
 _REPO = "请提供公开的 GitHub 仓库，格式为所有者/仓库名"
 _CHANNEL = "通知只按已授权渠道和免打扰设置发送。请在通知设置中确认接收渠道。"
-_APPROVAL = "执行设备必须另行批准当前项目内容及所选方案。"
+_APPROVAL = "请在运行设备上单独批准所用源码和所选方案。"
 _SYNC_ROOT = ("同步会把源目录复制到已有的目标目录下。请核对同名子目录中的项目，"
               "同步后内容有变化时，需在接收设备重新批准。")
 _OUTCOME = "通知步骤会等待所有前置步骤成功。工作流失败时，系统仍可按通知偏好发送失败提醒。"
-_FETCH = ("首次检测仅记录基准。后续更新时下载该提交的临时副本并核对项目源码，只有与执行设备已批准的本地源码"
-          "完全一致才可运行，不修改本地项目。版本不同或未授权时等待复核。")
+_FETCH = ("首次检查只记录当前提交。分支更新后，Jarvis 会下载源码，不改动本地项目。"
+          "可使用已批准且完全匹配的本地源码，或在运行设备上单独批准的提交副本。"
+          "没有匹配的授权时，工作流会等待复核。")
 
 _HEALTH = {"server": "检查服务器运行情况", "windows": "检查 Windows 运行情况", "mac": "检查 Mac 运行情况"}
 _ALERTS = {"task": "主任务完成提醒", "device": "设备连接状态提醒", "file": "文件变化提醒",
@@ -319,7 +320,7 @@ def _steps(text, trigger, paths, warnings, questions, plan=None):
         else:
             root = _absolute(role, paths.pop(0)) if paths else ""
             if not root:
-                questions.append("请填写已在执行设备上授权的本地项目目录")
+                questions.append("请填写运行设备上已有项目目录的绝对路径")
             choices = [key for key, expr in (("python", "python"), ("cmake", "cmake|ctest"))
                        if re.search(expr, text, re.I)]
             require(len(choices) <= 1, "请为构建和测试选择同一种项目类型")

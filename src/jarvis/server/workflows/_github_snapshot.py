@@ -102,7 +102,7 @@ def _directory(stream, commit):
     return count
 
 
-def _hash(archive, entry, check):
+def _hash(archive, entry, check, capture=None):
     digest = hashlib.sha256()
     total = 0
     with archive.open(entry) as source:
@@ -114,11 +114,13 @@ def _hash(archive, entry, check):
             total += len(data)
             _valid(total <= entry.file_size)
             digest.update(data)
+            if capture is not None:
+                capture.extend(data)
     _valid(total == entry.file_size)
     return digest.digest()
 
 
-def _manifest(stream, repo, commit, recipe, check):
+def _manifest(stream, repo, commit, recipe, check, *, files=None):
     count = _directory(stream, commit)
     prefix = repo.split("/")[1].lower() + "-" + commit
     native = recipe.startswith("cmake-")
@@ -151,13 +153,16 @@ def _manifest(stream, repo, commit, recipe, check):
             size += entry.file_size
             _valid(len(hashes) < sources.MAX_FILES and entry.file_size <= 8 << 20
                    and size <= sources.MAX_BYTES)
-            hashes.append((relative, _hash(archive, entry, check)))
+            capture = bytearray() if files is not None else None
+            hashes.append((relative, _hash(archive, entry, check, capture)))
+            if files is not None:
+                files.append((relative, bytes(capture)))
     _valid(hashes and (not native or any(name == "CMakeLists.txt" for name, _ in hashes)))
     python_tests = not native and any(name.rsplit("/", 1)[-1].startswith("test") for name, _ in hashes)
     return dict(digest=sources.source_digest(hashes), files=len(hashes), bytes=size, python_tests=python_tests)
 
 
-def _fetch(repo, commit, recipe, allowed):
+def _fetch(repo, commit, recipe, allowed, *, files=None):
     deadline = time.monotonic() + 35
 
     def check():
@@ -171,7 +176,7 @@ def _fetch(repo, commit, recipe, allowed):
             with tempfile.TemporaryFile(dir=private) as stream:
                 _download(repo, commit, stream, allowed, deadline)
                 check()
-                result = _manifest(stream, repo, commit, recipe, check)
+                result = _manifest(stream, repo, commit, recipe, check, files=files)
                 check()
                 return result
     except github.Unavailable as exc:
@@ -183,6 +188,24 @@ def _fetch(repo, commit, recipe, allowed):
     except (ValueError, OverflowError, EOFError, struct.error, zipfile.BadZipFile, zipfile.LargeZipFile,
             NotImplementedError, RuntimeError, zlib.error):
         raise Failure(_INVALID) from None
+
+
+def review_files(repo, commit, recipe, snapshot, allowed):
+    """Re-read a pinned revision only on request. Never write extracted paths."""
+    try:
+        github.validate(dict(repo=repo))
+        _valid(type(commit) is str and _REVISION.fullmatch(commit)
+               and recipe in sources.RECIPES and commit == snapshot["commit"])
+        files = []
+        actual = _fetch(repo, commit, recipe, allowed, files=files)
+    except Failure as exc:
+        code = {_LIMIT: "rate_limit", _INVALID: "invalid"}.get(exc.code, "unavailable")
+        raise protocol.ResourceError(code) from None
+    except (TypeError, ValueError, KeyError):
+        raise protocol.ResourceError("invalid") from None
+    if dict(actual, origin=snapshot["origin"], commit=commit) != snapshot:
+        raise protocol.ResourceError("checksum")
+    return tuple(sorted(files))
 
 
 def _completed_source(ctx, origin, commit):
