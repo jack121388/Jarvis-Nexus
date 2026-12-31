@@ -562,6 +562,17 @@ def databases(version, *, locked=False, idle=True, loaded=False, serving=None):
         if idle:
             for name in MOBILE_STORES.intersection(opened):
                 notice_guard(opened[name], DATA / name, serving)
+            # Before 2.9 DingTalk had no provider-time pairing boundary.
+            # A real pairing also writes a normal receipt in the same transaction.
+            # A lone migration marker must not prevent a safe startup rollback.
+            legacy = number(version) < (2, 9, 0) or (
+                serving is not None and number(serving.version) < (2, 9, 0))
+            channel = opened.get("dingtalk.db")
+            if legacy and channel is not None and has(channel, "seen"):
+                # The callback window is five minutes plus one minute of clock skew.
+                require(not channel.execute(
+                    "SELECT 1 FROM seen WHERE received>=? AND rid NOT GLOB 'paired:*' LIMIT 1",
+                    (int(time.time()) - 360,)).fetchone(), "busy")
         require(stores(work=idle) == before, "busy")
         yield opened
 
