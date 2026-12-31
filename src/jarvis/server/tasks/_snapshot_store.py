@@ -4,7 +4,9 @@ from __future__ import annotations
 from contextlib import closing, contextmanager
 import os
 import sqlite3
+import sys
 import time
+import unicodedata
 
 from ...resources import files_paths as fs
 from ..values import uid
@@ -28,9 +30,13 @@ CREATE TABLE IF NOT EXISTS pending_restore (
     original TEXT NOT NULL, original_mtime TEXT NOT NULL, staged TEXT NOT NULL,
     staged_mtime TEXT NOT NULL DEFAULT '', backup_stamp TEXT NOT NULL DEFAULT '',
     PRIMARY KEY(task,id), FOREIGN KEY(task,id) REFERENCES entries(task,id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS preimage_versions (
+    task TEXT NOT NULL, id TEXT NOT NULL, stamp TEXT NOT NULL,
+    PRIMARY KEY(task,id), FOREIGN KEY(task,id) REFERENCES entries(task,id) ON DELETE CASCADE);
 CREATE INDEX IF NOT EXISTS entry_counts ON entries(task,restored);
 CREATE INDEX IF NOT EXISTS recent_snapshots ON records(created DESC,id DESC);
 CREATE INDEX IF NOT EXISTS project_snapshots ON records(project,created DESC,id DESC);
+CREATE INDEX IF NOT EXISTS project_capture_order ON records(project,root_id);
 """
 
 
@@ -82,6 +88,37 @@ class Database:
                 yield db
 
 
+def _path_key(path):
+    if os.name == "nt" or sys.platform == "darwin":
+        return unicodedata.normalize("NFC", path).casefold()
+    return path
+
+
+def _predecessors(db, tid, items):
+    """Only the latest outstanding change to each requested name can be undone."""
+    wanted = {_path_key(item.row["path"]): item.row for item in items}
+    fs.require(len(wanted) == len(items), "changed")
+    previous = {}
+    # Compare insertion order, not wall time. In particular, two deletions
+    # cannot be distinguished by checking that the name is absent today.
+    for row in db.execute("""
+        SELECT e.path,e.task,e.id,r.rowid>t.rowid AS newer
+        FROM records t JOIN records r ON r.project=t.project AND r.root_id=t.root_id
+        JOIN entries e ON e.task=r.id AND e.restored=0
+        WHERE t.id=? AND r.id<>t.id AND r.state IN ('ready','applying','uncertain')
+        ORDER BY r.rowid DESC
+    """, (tid,)):
+        current = wanted.pop(_path_key(row["path"]), None)
+        if current is None:
+            continue
+        fs.require(not row["newer"], "changed")
+        if row["path"] == current["path"]:
+            previous[current["id"]] = (row["task"], row["id"])
+        if not wanted:
+            break
+    return previous
+
+
 class Journal:
     """Keep the file identities and the receipt in the same durable database."""
 
@@ -103,6 +140,7 @@ class Journal:
             fs.require(db.execute("UPDATE records SET state='applying',version=? "
                                   "WHERE id=? AND version=? AND state='ready'",
                                   (uid(), self.task, self.version)).rowcount == 1, "changed")
+            self.previous = _predecessors(db, self.task, items)
             db.executemany("UPDATE pending_restore SET staged_mtime=? WHERE task=? AND id=?",
                            ((item.staged_mtime, self.task, item.row["id"]) for item in items))
         self.started = True
@@ -113,6 +151,24 @@ class Journal:
                            ((item.saved, self.task, item.row["id"]) for item in items))
             db.executemany("UPDATE entries SET restored=1 WHERE task=? AND id=?",
                            ((self.task, item.row["id"]) for item in items))
+            changed = set()
+            for item in items:
+                row = item.row
+                previous = self.previous.get(row["id"])
+                if previous is None:
+                    continue
+                # A server restore publishes a fresh object. Hand its verified
+                # stamp back only when this capture observed the exact earlier
+                # object. Older databases have no such evidence.
+                if db.execute("""
+                    UPDATE entries SET stamp=? WHERE task=? AND id=? AND restored=0
+                    AND parent=? AND new_mode=? AND after IS ? AND stamp=(
+                        SELECT stamp FROM preimage_versions WHERE task=? AND id=?)
+                    AND EXISTS (SELECT 1 FROM records WHERE id=? AND state='ready')
+                """, (item.published, *previous, row["parent"], row["old_mode"], row["before"],
+                      self.task, row["id"], previous[0])).rowcount:
+                    changed.add(previous[0])
+            db.executemany("UPDATE records SET version=? WHERE id=?", ((uid(), tid) for tid in changed))
             fs.require(db.execute("UPDATE records SET state='ready' WHERE id=? AND state='applying'",
                                   (self.task,)).rowcount == 1, "changed")
         self.committed = True
@@ -188,9 +244,9 @@ def start(db, tid, pid, root_id, created, state, files):
         db.execute("DELETE FROM records WHERE id=? AND project=? AND state IN "
                    "('interrupted','empty','failed','busy')", (tid, pid))
         db.execute("INSERT INTO records VALUES (?,?,?,?,?,?,0)", (tid, pid, root_id, created, state, uid()))
-        db.executemany("INSERT INTO entries VALUES(?,?,?,?,NULL,?,0,?,'',0,0)",
-                       ((tid, uid(), name, body, mode, parent)
-                        for name, (body, mode, parent, _) in files.items()))
+        db.executemany("INSERT INTO entries VALUES(?,?,?,?,NULL,?,0,?,?,0,0)",
+                       ((tid, uid(), name, body, mode, parent, stamp)
+                        for name, (body, mode, parent, stamp) in files.items()))
     prune(db)
 
 
@@ -199,7 +255,11 @@ def finish(db, tid, state, entries=(), limited=False):
         if not db.execute("UPDATE records SET state=?,version=?,limited=? WHERE id=? AND state='active'",
                           (state, uid(), limited, tid)).rowcount:
             return
+        stamps = dict(db.execute("SELECT path,stamp FROM entries WHERE task=?", (tid,))) if entries else {}
         db.execute("DELETE FROM entries WHERE task=?", (tid,))
         db.executemany("INSERT INTO entries VALUES(?,?,?,?,?,?,?,?,?,?,0)",
                        ((tid, *entry) for entry in entries))
+        db.executemany("INSERT INTO preimage_versions VALUES(?,?,?)",
+                       ((tid, entry[0], stamps.get(entry[1], "")) for entry in entries
+                        if entry[2] is None or stamps.get(entry[1])))
     prune(db)
