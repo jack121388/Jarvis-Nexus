@@ -135,6 +135,7 @@ class Media:
     def send(self, hook, peer, recipient, name, data, check):
         from .gateway import identity
 
+        require(check(), "cancelled")
         require(identity("weixin", self.config["ilink_bot_id"], self.config["ilink_user_id"],
                          self.config["paired_at"]) == peer, "denied")
         field(hook)
@@ -147,7 +148,8 @@ class Media:
         params = dict(filekey=filekey, media_type=1 if image else 3, to_user_id=owner,
                       rawsize=len(data), rawfilemd5=hashlib.md5(data, usedforsecurity=False).hexdigest(),
                       filesize=len(encrypted), no_need_thumb=True, aeskey=key.hex())
-        check()
+        require(check(), "cancelled")
+        sending = False
         try:
             info = ilink._request(self.config["baseurl"], "getuploadurl", params,
                                   token=self.config["bot_token"])
@@ -161,10 +163,13 @@ class Media:
                 item = dict(type=2, image_item=dict(media=ref, mid_size=len(encrypted)))
             else:
                 item = dict(type=4, file_item=dict(media=ref, file_name=name, len=str(len(data))))
+            sending = True
             result = ilink.send_item(self.config, hook, item, ReplySender(self.stop, check))
             require(result is not None, "provider")
             require(ilink.accepted(result), "uncertain")
         except ilink.Error as exc:
             if exc.kind == "auth_error":
                 self.expired()
-            raise ResourceError("uncertain" if exc.kind in ("offline", "protocol") else "provider") from None
+                raise ResourceError("provider_denied") from None
+            ambiguous = sending and exc.kind in ("offline", "protocol")
+            raise ResourceError("uncertain" if ambiguous else "provider") from None

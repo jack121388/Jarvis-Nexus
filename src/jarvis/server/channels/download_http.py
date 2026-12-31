@@ -199,14 +199,20 @@ def handle(stream, write, front, registry):
             with registry.redeem(*args) as grant:
                 title = quote(grant.source.name, safe="")
                 extra = f"Content-Disposition: attachment; filename=\"download.bin\"; filename*=UTF-8''{title}\r\n"
+                grant.check()
                 started = True
                 write(_headers("200 OK", "application/octet-stream", grant.source.length, extra))
-                while True:
+                remaining = grant.source.length
+                while remaining:
                     grant.check()
-                    part = grant.stream.read(CHUNK)
-                    if not part:
-                        break
+                    part = grant.stream.read(min(CHUNK, remaining))
+                    require(part, "io")
+                    # Revocation or a config change during a blocking read
+                    # must take effect before the next bytes leave the host.
+                    registry._enabled()
+                    grant.check()
                     write(part)
+                    remaining -= len(part)
     except Exception:
         if not started:
             write(_headers("404 Not Found", "text/plain; charset=utf-8", len(_DENIED)) + _DENIED)

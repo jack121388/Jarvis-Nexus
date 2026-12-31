@@ -27,8 +27,9 @@ CHUNK = 256 << 10
 class Source:
     """Retain no inbound URL or token. Revalidate the live gateway and device."""
 
-    def __init__(self, gateway, task, expires):
+    def __init__(self, gateway, task, expires, revoked=None):
         self.gateway = weakref.ref(gateway)
+        self.revoked = revoked or threading.Event()
         self.channel, self.peer = gateway.channel, gateway.peer
         self.generation, self.expires = gateway.generation, expires
         self.device = mobile_files.Device(gateway.store, task, self.owner)
@@ -48,6 +49,7 @@ class Source:
 
     def owner(self):
         g = self.gateway()
+        require(not self.revoked.is_set(), "cancelled")
         require(g and not g.ending() and g.channel == self.channel and g.generation == self.generation
                 and g.peer == self.peer and g.store.channel_peers.get(self.channel) == self.peer
                 and g.store.resources is self.device.api
@@ -118,7 +120,7 @@ class _Grant:
         self.token_hash, self.pin_hash = token_hash, pin_hash
         self.deadline = time.monotonic() + TTL
         self.failures = 0
-        self.revoked = threading.Event()
+        self.revoked = source.revoked
         self.active = False
 
     def check(self):
@@ -134,13 +136,16 @@ class Registry:
         self._secret = secrets.token_bytes(32)
         self._lock = threading.Lock()
         self._grants = {}
+        self._preparing = {}
         self.closed = threading.Event()
 
     def _pin(self, token_hash, pin):
         return hmac.digest(self._secret, token_hash + pin.encode("ascii"), "sha256")
 
     def _enabled(self):
-        require(not self.closed.is_set() and self.configured(), "download_disabled")
+        if not self.closed.is_set() and not self.configured():
+            self.close()
+        require(not self.closed.is_set(), "download_disabled")
 
     def _discard(self, grant):
         grant.revoked.set()
@@ -150,6 +155,9 @@ class Registry:
 
     def revoke(self, channel, peer):
         with self._lock:
+            pending = self._preparing.get(channel)
+            if pending and pending[0] == peer:
+                pending[1].set()
             grant = self._grants.get(channel)
             if grant and grant.source.peer == peer:
                 self._discard(grant)
@@ -168,21 +176,34 @@ class Registry:
     def close(self):
         self.closed.set()
         with self._lock:
+            for _, revoked in self._preparing.values():
+                revoked.set()
             for grant in list(self._grants.values()):
                 self._discard(grant)
 
     def issue(self, gateway, task, expires, check):
-        check()
+        require(check(), "cancelled")
         self._enabled()
-        source = Source(gateway, task, expires)
+        channel, revoked = gateway.channel, threading.Event()
         with self._lock:
-            prev = self._grants.get(source.channel)
-            require(not prev or not prev.active, "download_busy")
+            prev = self._grants.get(channel)
+            require(channel not in self._preparing and not (prev and prev.active), "download_busy")
+            require(not self.closed.is_set(), "download_disabled")
+            self._preparing[channel] = gateway.peer, revoked
+        try:
+            source = Source(gateway, task, expires, revoked)
+            return self._issue(gateway, source, check)
+        finally:
+            with self._lock:
+                self._preparing.pop(channel, None)
+
+    def _issue(self, gateway, source, check):
         # A bad certificate, private address or misrouted proxy must never
         # receive a bearer. No user data enters the route verification.
         require(self.probe(), "download_disabled")
         verified = time.monotonic()
-        check()
+        require(check(), "cancelled")
+        source.device.live()
         self._enabled()
         with self._lock:
             prev = self._grants.get(source.channel)
@@ -206,7 +227,7 @@ class Registry:
             source.stage(stream, check)
             if time.monotonic() - verified > 30:
                 require(self.probe(), "download_disabled")
-            check()
+            require(check(), "cancelled")
             source.device.live()
             self._enabled()
             token = secrets.token_urlsafe(32)
@@ -214,14 +235,17 @@ class Registry:
             pin = f"{secrets.randbelow(1000000):06d}"
             grant = _Grant(source, stream, key, self._pin(key, pin))
             with self._lock:
+                require(not source.revoked.is_set(), "cancelled")
                 require(not self.closed.is_set() and source.channel not in self._grants, "download_busy")
                 self._grants[source.channel] = grant
         except BaseException:
             stream.close()
             raise
         name = source.name
+        seconds = (source.expires - time.time_ns() // 1_000_000) // 1000
+        window = "5 分钟" if seconds >= TTL else f"{max(1, seconds)} 秒"
         return (f"{name} 的取件码为 {pin}。请勿转发。\n"
-                "请在 5 分钟内开始下载，仅限一次。下载中断后请重新申请。发送 /撤销下载 可取消。\n"
+                f"请在 {window}内开始下载，仅限一次。下载中断后请重新申请。发送 /撤销下载 可取消。\n"
                 f"{self.origin}/jarvis-download/#{token}")
 
     @contextmanager
@@ -244,6 +268,7 @@ class Registry:
         try:
             grant.check()
             grant.source.validate()
+            self._enabled()
             grant.check()
             grant.deadline = time.monotonic() + TRANSFER_TIMEOUT
             yield grant

@@ -5,6 +5,7 @@ from collections import OrderedDict
 import hashlib
 import json
 import re
+import sqlite3
 import time
 
 from . import media, mobile_files
@@ -14,7 +15,7 @@ from ..projects import workspace
 
 
 COMMAND = 3
-HELP = ("先发图片或文件，再选操作。附件暂存 30 分钟，最多 8 个，每个不超过 20 MiB。\n"
+HELP = ("先发图片或文件，再选操作。附件最多暂存 30 分钟，最多 8 个，每个不超过 20 MiB。\n"
         "/文件 查看附件和编号\n"
         "/保存 W 保存到 Windows 下载目录，也可写 /保存 #2 M 桌面 或指定绝对目录\n"
         "/取回 M /Users/me/Downloads/报告.pdf 取回电脑文件\n"
@@ -32,6 +33,7 @@ _ERRORS = {
     "invalid_name": "文件名不安全或不适用于目标设备，请改名后重发。",
     "invalid": "附件或路径格式无效。请重新发送，或用 /文件 查看用法。",
     "provider": "平台未能处理附件。请检查机器人权限或稍后重发。",
+    "provider_timeout": "附件下载中断，未收到完整文件。请检查网络后重试。",
     "provider_denied": "平台拒绝访问附件。请检查机器人下载、上传和单聊权限，再重新发送。",
     "media_crypto": "当前服务器的 OpenSSL 无法处理微信附件，请在桌面端传输。",
     "invalid_image": "无法识别这张图片，请改用原始文件发送。",
@@ -55,6 +57,8 @@ _ERRORS = {
     "select_result": "请先发送 /交付 并核对这轮任务的文件编号。",
     "artifact": "交付文件不可访问、已变化或过大。请在桌面端核对文件和大小。",
     "uncertain": "无法确认文件是否已提交，未自动重试。请先核对手机或目标目录，再决定是否重发命令。",
+    "save_uncertain": "保存结果无法确认。请先核对目标目录，确认没有同名文件后再发送保存命令。",
+    "download_interrupted": "上次临时下载申请已中断。请重新发送 /临时下载 命令获取新链接。",
     "cancelled": "文件操作已取消。",
     "io": "文件操作未完成，请检查设备连接和存储空间。核对目标后可重发命令。",
 }
@@ -110,6 +114,7 @@ class Inbox:
         # A retained inbox can predate a rejected upload or a chat switch.
         # Until a fresh upload arrives, select older items explicitly.
         self.need_number = True
+        self.latest = None
         self.next_purge = 0
 
     def plan(self, rid, text, source, recipient, now, expires):
@@ -129,6 +134,7 @@ class Inbox:
                 row = db.execute("INSERT INTO mobile_inbox(rid,expires,source) VALUES(?,?,?)",
                                  (rid, until, json.dumps(source)))
                 self.need_number = False
+                self.latest = row.lastrowid
                 return dict(action="receive", ids=[row.lastrowid])
             action = command(text)
             if not action:
@@ -154,7 +160,11 @@ class Inbox:
             if action in ("analysis", "retry", "save"):
                 if self.need_number and not args.startswith("#") and cutoff(db):
                     raise ResourceError("usage")
+                explicit = args.startswith("#") or (action == "analysis" and args.split(None, 1)[:1] == ["全部"])
                 task["ids"], args = _select(db, args, action, now)
+                # A short-lived newer callback can expire before an older file.
+                # Never let a bare command silently fall back to the older one.
+                require(explicit or task["ids"] == [self.latest], "missing")
             if action == "analysis":
                 task["prompt"] = args or "请查看我上传的附件。"
             elif action == "retry":
@@ -201,12 +211,16 @@ class Inbox:
                                          (row["rowid"],)).fetchone(), "cancelled")
         return True
 
-    def _read(self, n, check, *, refresh=False):
-        check()
+    def _item(self, n):
         with self.g.lock:
             item = self.g.db.execute("SELECT * FROM mobile_inbox WHERE n=? AND expires>?",
                                      (n, int(time.time()))).fetchone()
         require(item, "missing")
+        return item
+
+    def _read(self, n, check, *, refresh=False):
+        check()
+        item = self._item(n)
         source = json.loads(item["source"])
         if n in self.cache and not refresh:
             return item["name"], self.cache[n]
@@ -223,8 +237,9 @@ class Inbox:
         require(item["sha"] is None or item["sha"] == digest, "changed")
         check()
         with self.g.lock, self.g.db as db:
-            require(db.execute("UPDATE mobile_inbox SET name=?,size=?,sha=? WHERE n=? AND expires>?",
-                               (name, len(data), digest, n, int(time.time()))).rowcount, "missing")
+            require(db.execute("UPDATE mobile_inbox SET name=?,size=?,sha=? WHERE n=? AND expires>? "
+                               "AND (sha IS NULL OR sha=?)",
+                               (name, len(data), digest, n, int(time.time()), digest)).rowcount, "changed")
         self.cache[n] = data
         self.cache.move_to_end(n)
         while sum(map(len, self.cache.values())) > 2 * MAX_MEDIA:
@@ -247,6 +262,66 @@ class Inbox:
             require(db.execute("UPDATE pending SET file_claim=1 WHERE rid=? AND NOT file_claim",
                                (row["rid"],)).rowcount, "uncertain")
 
+    def _save(self, row, task):
+        n, = task["ids"]
+        item = self._item(n)
+        old, claimed = row["file_task"], row["file_claim"]
+        state = task.get("save")
+
+        def check():
+            self.live(row)
+            require(time.time() < item["expires"], "missing")
+            return True
+
+        def checkpoint(plan):
+            nonlocal old, claimed
+            check()
+            encoded = json.dumps(dict(task, save=plan))
+            # Commit before the first device write and before publication.
+            # A stale worker must never replace a newer transfer or claim.
+            with self.g.lock, self.g.db as db:
+                require(db.execute("UPDATE pending SET file_claim=1,file_task=? "
+                                   "WHERE rid=? AND file_claim=? AND file_task=?",
+                                   (encoded, row["rid"], claimed, old)).rowcount, "save_uncertain")
+            old, claimed = encoded, 1
+
+        def can_abort():
+            # A different worker may already own the committed checkpoint.
+            # An obsolete failure must not discard that worker's staging file.
+            if not self.g._authorized():
+                return False
+            try:
+                with self.g.lock:
+                    return self.g.db.execute("SELECT 1 FROM pending WHERE rid=? AND file_claim=1 AND file_task=?",
+                                             (row["rid"], old)).fetchone() is not None
+            except sqlite3.Error:
+                return False
+
+        device = mobile_files.Device(self.g.store, task, check)
+        device.live()
+        if claimed:
+            require(isinstance(state, dict) and item["sha"] and state.get("sha256") == item["sha"]
+                    and state.get("size") == item["size"] and state.get("name") == item["name"], "save_uncertain")
+        else:
+            require(state is None, "save_uncertain")
+        name, data = (item["name"], None) if claimed else self._read(n, device.live)
+
+        def recover():
+            original, body = self._read(n, device.live)
+            require(original == name, "changed")
+            return body
+
+        try:
+            target = device.save(name, data, can_abort=can_abort, checkpoint=checkpoint,
+                                 resume=state, recover=recover)
+        except ResourceError as exc:
+            if exc.code == "uncertain":
+                raise ResourceError("save_uncertain") from None
+            raise
+        label = {"windows": "Windows", "mac": "Mac", "server": "服务器"}[device.role]
+        count = len(data) if data is not None else state["size"]
+        return f"已保存到 {label} 的 {target}，共 {count} 字节。"
+
     def _list(self, through):
         with self.g.lock:
             files = self.g.db.execute("SELECT n,name,size FROM mobile_inbox WHERE n<=? AND expires>? ORDER BY n",
@@ -261,10 +336,20 @@ class Inbox:
         action = task["action"]
 
         def check():
-            return self.live(row)
+            self.live(row)
+            if action == "download":
+                # The download and revoke commands share one reply worker.
+                # Notice a queued revocation before publishing the new URL.
+                with g.lock:
+                    require(not g.db.execute("SELECT 1 FROM pending WHERE command=? "
+                                             "AND body='/撤销下载' AND rowid>?",
+                                             (COMMAND, row["rowid"])).fetchone(), "cancelled")
+            return True
 
         check()
-        require(not row["file_claim"], "uncertain")
+        if row["file_claim"]:
+            require(action != "download", "download_interrupted")
+            require(action == "save" and isinstance(task.get("save"), dict), "uncertain")
         if action == "error":
             return error(task["code"])
         if action in ("download", "revoke"):
@@ -285,20 +370,20 @@ class Inbox:
             try:
                 name, data = self._read(n, check, refresh=action == "retry")
             except ResourceError as exc:
+                if exc.code in ("missing", "changed", "too_large", "invalid_image", "invalid_name",
+                                "cancelled", "denied", "media_crypto"):
+                    return error(exc.code)
                 return error(exc.code) + f"\n可发送 /重试 #{n} 重新下载，或重新上传。"
             count = len(data)
+            remaining = max(0, self._item(n)["expires"] - int(time.time()))
+            lifetime = (f"还可暂存约 {remaining // 60} 分钟" if remaining >= 60 else f"约 {remaining} 秒后过期")
             return (f"已接收 #{n} {name}（{count} 字节）。\n"
                     f"发 /保存 #{n} W 保存到 Windows，或 /分析 #{n} 加上要求交给 AI。"
-                    "暂存 30 分钟，发 /文件 查看全部操作。")
-        if action in ("save", "fetch"):
+                    f"{lifetime}，发 /文件 查看全部操作。")
+        if action == "save":
+            return self._save(row, task)
+        if action == "fetch":
             device = mobile_files.Device(g.store, task, check)
-            if action == "save":
-                name, data = self._read(task["ids"][0], device.live)
-                self._claim(row)
-                target = device.save(name, data, can_abort=g._authorized)
-                label = {"windows": "Windows", "mac": "Mac", "server": "服务器"}[device.role]
-                count = len(data)
-                return f"已保存到 {label} 的 {target}，共 {count} 字节。"
             try:
                 name, data = device.read()
             except ResourceError as exc:

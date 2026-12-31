@@ -50,6 +50,10 @@ def _multipart(name, data, mime):
     }
 
 
+def _success(value):
+    return type(value) in (int, str) and value in (0, "0")
+
+
 class Media:
     def __init__(self, config, stop, generation):
         self.config, self.stop, self.generation = config, stop, generation
@@ -67,7 +71,10 @@ class Media:
                 self._until = 0
             raise
         result = media.decode(raw, delivery=path == _SEND)
-        require(result.get("code") in (None, 0, "0") and result.get("errcode", 0) in (0, "0"), "provider")
+        for key in ("code", "errcode"):
+            if key in result:
+                require(type(result[key]) in (int, str), "uncertain" if path == _SEND else "provider")
+                require(_success(result[key]), "provider")
         return result
 
     def _access(self, check):
@@ -89,6 +96,7 @@ class Media:
     def send(self, hook, peer, recipient, name, data, check):
         from .gateway import identity
 
+        require(check(), "cancelled")
         # This exact callback's sender must hash back to the immutable binding.
         require(isinstance(recipient, list) and len(recipient) == 3
                 and all(isinstance(v, str) and v.isprintable() and 0 < len(v) <= 512 for v in recipient)
@@ -101,9 +109,14 @@ class Media:
         mime = ("image/" + ("jpeg" if ext == "jpg" else ext)) if picture else "application/octet-stream"
         payload, headers = _multipart(name, data, mime)
         path = "/media/upload?" + urlencode(dict(access_token=self._access(check), type=kind))
-        response, _ = media.exchange(self.stop, check, "oapi.dingtalk.com", path, body=payload, headers=headers)
+        try:
+            response, _ = media.exchange(self.stop, check, "oapi.dingtalk.com", path, body=payload, headers=headers)
+        except ResourceError as exc:
+            if exc.code == "provider_denied":
+                self._until = 0
+            raise
         upload = media.decode(response)
-        if upload.get("errcode") not in (0, "0"):
+        if not _success(upload.get("errcode")):
             self._until = 0
             raise ResourceError("provider")
         mid = field(upload.get("media_id"), 2048)

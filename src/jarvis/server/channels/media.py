@@ -1,6 +1,6 @@
 """Bounded private HTTPS transport shared by the two official media APIs."""
 
-from http.client import HTTPException, HTTPSConnection
+from http.client import HTTPException, HTTPSConnection, IncompleteRead
 import json
 import re
 import socket
@@ -15,6 +15,10 @@ from ..values import filename
 
 MAX_MEDIA = 20 * 1024 * 1024
 MAX_AI = 16 * 1024 * 1024
+
+
+class _DownloadInterrupted(ReplyRejected):
+    """No data was published. Only a read-only download may restart."""
 
 
 def require(value, code="invalid"):
@@ -77,7 +81,8 @@ def cdn_address(url, allowed):
 
 def request(host, path, check, *, body=None, headers=None, limit=65536, delivery=False):
     """HTTPS to a fixed API or an allowlisted CDN. A final send is claimed once."""
-    check()
+    require(check(), "cancelled")
+    download = body is None and not delivery
     conn = HTTPSConnection(host, timeout=15)
     try:
         try:
@@ -91,6 +96,8 @@ def request(host, path, check, *, body=None, headers=None, limit=65536, delivery
             raise ResourceError("provider_denied")
         if response.status == 413:
             raise ResourceError("too_large")
+        if download and response.status in (408, 500, 502, 503, 504):
+            raise _DownloadInterrupted(response.getheader("Retry-After"))
         if response.status != 200:
             ambiguous = response.status >= 500 or response.status == 408 or 200 <= response.status < 300
             raise ResourceError("uncertain" if delivery and ambiguous else "provider")
@@ -106,7 +113,7 @@ def request(host, path, check, *, body=None, headers=None, limit=65536, delivery
         deadline = time.monotonic() + 90
         while True:
             if not delivery:
-                check()
+                require(check(), "cancelled")
             if time.monotonic() > deadline:
                 raise TimeoutError
             chunk = response.read1(min(128 * 1024, limit + 1 - len(output)))
@@ -116,7 +123,13 @@ def request(host, path, check, *, body=None, headers=None, limit=65536, delivery
             require(len(output) <= limit, overflow)
         if length is not None and int(length) != len(output):
             raise ConnectionError
+        if not delivery:
+            require(check(), "cancelled")
         return bytes(output), response.getheader("x-encrypted-param")
+    except (ConnectionError, TimeoutError, IncompleteRead):
+        if download:
+            raise _DownloadInterrupted from None
+        raise ResourceError("uncertain" if delivery else "provider") from None
     except (OSError, HTTPException, ValueError):
         raise ResourceError("uncertain" if delivery else "provider") from None
     finally:
@@ -124,16 +137,34 @@ def request(host, path, check, *, body=None, headers=None, limit=65536, delivery
 
 
 def exchange(stop, check, host, path, **kwargs):
-    """One short retry for a refused connection or explicit short rate limit."""
-    result = ReplySender(stop, check).post(request, host, path, check, **kwargs)
+    """At most one retry, never after an ambiguous user-visible delivery."""
+    code = "provider"
+
+    def attempt():
+        nonlocal code
+        try:
+            return request(host, path, check, **kwargs)
+        except ReplyRejected as exc:
+            code = "provider_timeout" if isinstance(exc, _DownloadInterrupted) else "provider"
+            raise
+
+    result = ReplySender(stop, check).post(attempt)
     if result is None:
-        raise ResourceError("provider")
+        require((stop is None or not stop.is_set()) and check(), "cancelled")
+        raise ResourceError(code)
+    return result
+
+
+def _unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError
     return result
 
 
 def decode(data, *, delivery=False):
     try:
-        value = json.loads(data.decode("utf-8"))
+        value = json.loads(data.decode("utf-8"), object_pairs_hook=_unique)
         require(isinstance(value, dict), "uncertain" if delivery else "provider")
         return value
     except (ValueError, RecursionError):
