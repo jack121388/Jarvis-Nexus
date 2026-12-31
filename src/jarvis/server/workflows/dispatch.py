@@ -58,7 +58,8 @@ def _counts(db, current=""):
         query = """
                 SELECT s.role,COUNT(*) FROM workflow_steps s JOIN workflow_runs r ON r.id=s.run
                 WHERE s.status IN ('queued','running','waiting_device')
-                AND (s.lease<>'' OR s.due IS NOT NULL AND r.control='' AND r.ended IS NULL
+                AND r.ended IS NULL
+                AND (s.lease<>'' OR s.status='running' OR s.due IS NOT NULL AND r.control=''
                      AND r.status IN ('queued','running','waiting_device'))
                 GROUP BY s.role""" if "workflow_runs" in tables else """
                 SELECT role,COUNT(*) FROM workflow_steps

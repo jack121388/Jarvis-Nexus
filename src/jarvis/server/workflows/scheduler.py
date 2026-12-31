@@ -194,10 +194,15 @@ class Scheduler:
         """, (now, *offline, *self._step_cursor))
         self._step_cursor = (0., 0)
         pending = None
+        busy = {job.recipe_slot for job in running}
         for index, row in enumerate(rows, 1):
             if index == 128:
                 self._step_cursor = (row["due"], row["position"])
             if row["key"] in self._jobs or row["key"] in self._retry_after:
+                continue
+            # Skip decoding every queued definition behind a busy host. Keep
+            # checks of earlier receipts eligible, including after a restart.
+            if not row["verify"] and row["role"] in busy and row["action"] in ("build", "test"):
                 continue
             job = Step(self, self.repo.run(row["run"]), row)
             if (offline and row["status"] == "waiting_device" and row["reason"] == "offline"
@@ -208,12 +213,14 @@ class Scheduler:
             # still reserve their original roots against that candidate.
             if pending is None:
                 pending = list(reservations(self))
+                busy.update(other.recipe_slot for other in pending)
                 if sum(other.leased for other in pending) >= 4:
                     return
             if any(job.key != other.key and job.conflicts(other) for other in (*running, *pending)):
                 continue
             self._launch(job)
             running.append(job)
+            busy.add(job.recipe_slot)
             if len(running) >= 4 or job.exclusive:
                 break
 

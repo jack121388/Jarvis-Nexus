@@ -54,7 +54,7 @@ def reservations(scheduler):
     """)
     for row in rows:
         if row["lease"] or row["status"] == "running" or state.submitted(row):
-            yield Step(scheduler, scheduler.repo.run(row["run"]), row)
+            yield Step(scheduler, scheduler.repo.run(row["run"]), row, reservation=True)
 
 
 def _access(step):
@@ -209,7 +209,7 @@ class Observation(Lease):
 class Step(Lease):
     _SNAPSHOT = ("status", "due", "attempts", "verify", "retry", "checkpoint")
 
-    def __init__(self, scheduler, run, row):
+    def __init__(self, scheduler, run, row, *, reservation=False):
         super().__init__(scheduler, {"owner": run["owner"], "id": run["workflow"],
                                      "pins": run["pins"]})
         self.run, self.generation = run["id"], run["generation"]
@@ -227,6 +227,10 @@ class Step(Lease):
         self.draining = run["control"] == "cancel"
         self.retry, self.attempt = bool(row["retry"]) and not self.draining, row["attempts"]
         self.verifying = bool(row["verify"])
+        self.recipe_role = self.step["role"] if self.step["action"] in ("build", "test") else ""
+        self.running = row["status"] == "running"
+        self.receipt_reservation = reservation and not self.leased and bool(self.recipe_role)
+        self.recipe_slot = self.recipe_role if self.running or not self.receipt_reservation else ""
         self.admitted = False
 
     def waiting_on(self, offline):
@@ -238,7 +242,18 @@ class Step(Lease):
                 or self.step["action"] == "service" and self.device in offline)
 
     def conflicts(self, other):
+        # Retry can restore a failed recipe's old receipt while a different
+        # run is waiting for a build or restart result. Reconcile both without
+        # crossing a live lease. Any new execution needs a fresh admission.
+        if (self.verifying and other.receipt_reservation
+                and (self.recipe_role or self.exclusive and self.running)):
+            return False
         if self.exclusive or other.exclusive:
+            return True
+        # A host shares one executor between build and test. Count a launch
+        # in this scan and a remote run still awaiting its reply. An unresolved
+        # offline receipt keeps only its original workspace reserved.
+        if not self.verifying and self.recipe_role and self.recipe_role == other.recipe_slot:
             return True
         return any(role == peer and (write or changed) and overlap(role, path, target)
                    for role, path, write in self.paths
