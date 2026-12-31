@@ -4,9 +4,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import sqlite3
 import time
 from typing import NamedTuple
 
+from ...agent_names import name_key
+from ..codex.agents import _PRIVATE_ROLE
 from ..codex.engine import _HIDDEN
 from ..values import require, uid, validate_request_id
 from . import _delivery_downloads as downloads, _delivery_files as files, _snapshot_files as safety
@@ -325,6 +328,56 @@ def summary(store, cid):
     return dict(chat=cid, turn=row["id"], count=len(items)) if items else {}
 
 
+def _sources(db, cid, receipts):
+    """Resolve only this page's assignments, never the current roster or a later use of the worker."""
+    keys = {owner or tid for tid, _, owner in receipts}
+    if not keys:
+        return []
+    # Drive the join from at most 192 keys instead of scanning every task in
+    # a long-running chat. The withdrawal lookup also uses its primary key.
+    marks = ",".join("(?)" for _ in keys)
+    try:
+        rows = db.execute(f"""
+            WITH requested(id) AS (VALUES {marks})
+            SELECT t.id,t.turn,t.kind,t.agent,t.staff_name
+            FROM requested r CROSS JOIN task_center t ON t.id=r.id
+            WHERE t.chat=? AND t.status='completed'
+            AND ((t.kind='turn' AND t.turn=t.id) OR
+                 (t.kind='agent' AND t.parent=t.turn AND t.agent_state='done'
+                  AND t.agent_result NOT IN ('',?) AND NOT EXISTS (
+                      SELECT 1 FROM subagent_withdrawals w
+                      WHERE w.chat=t.chat AND w.turn=t.turn AND w.agent=t.agent AND w.active=1)))
+        """, (*keys, cid, _HIDDEN)).fetchall()
+    except sqlite3.OperationalError:
+        # Attribution is optional on a store without the task projections.
+        return []
+    verified = {}
+    for key, tid, kind, agent, name in rows:
+        if kind == "turn":
+            verified[tid, None] = dict(kind="turn")
+        elif (isinstance(tid, str) and _ID.fullmatch(tid) and isinstance(agent, str) and _ID.fullmatch(agent)
+              and worker_id(tid, agent) == key
+              and isinstance(name, str) and 0 < len(name) <= 128 and name.isprintable()
+              and name.strip() not in ("", _HIDDEN) and public(name, 128) == name
+              and not _PRIVATE_ROLE.search(name)):
+            verified[tid, key] = dict(kind="agent", name=name.strip())
+
+    # Numbers distinguish same-named assignments on this page. Never expose a
+    # worker ID or suggest that the current office's display order is historic.
+    groups = {}
+    for tid, _, owner in receipts:
+        source = verified.get((tid, owner))
+        if source and owner:
+            group = groups.setdefault(name_key(source["name"]), {})
+            group.setdefault(owner, source)
+    for group in groups.values():
+        if len(group) > 1:
+            for index, source in enumerate(group.values(), 1):
+                source["number"] = index
+    return [dict(turn=tid, id=key, **verified[tid, owner])
+            for tid, key, owner in receipts if (tid, owner) in verified]
+
+
 def _page(db, cid, pid, turn, before, include_downloads=False):
     sql, args = _SELECT, [cid]
     if turn:
@@ -337,7 +390,7 @@ def _page(db, cid, pid, turn, before, include_downloads=False):
         sql += " AND (created,rowid)<(?,?)"
         args.extend(cursor)
     rows = db.execute(sql + _ORDER + " LIMIT ?", (*args, _PAGE + 1)).fetchall()
-    items = []
+    items, receipts = [], []
     for row in rows[:_PAGE]:
         for entry in _items(row):
             fields = {}
@@ -347,7 +400,11 @@ def _page(db, cid, pid, turn, before, include_downloads=False):
                 fields.update(downloadOnly=True, kind=entry["kind"], chunkSize=downloads.CHUNK)
             items.append(dict(turn=row["id"], name=entry["path"].rsplit("/", 1)[-1], **fields,
                               **{k: entry[k] for k in ("id", "at", "size", "sha256")}))
+            receipts.append((row["id"], entry["id"], entry.get("worker")))
     result = dict(chat=cid, project=pid, items=items, before=rows[_PAGE - 1]["id"] if len(rows) > _PAGE else "")
+    # Old clients validate receipt fields strictly, but ignore optional page metadata.
+    if include_downloads and (sources := _sources(db, cid, receipts)):
+        result["sources"] = sources
     if turn and items and rows[0]["state"] != "done":
         result["workerDeliveries"] = True
     return result

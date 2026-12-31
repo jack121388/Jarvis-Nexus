@@ -99,6 +99,17 @@ def _tool(glyph, label, callback):
     return button
 
 
+def _source(details, worker_only):
+    if details:
+        name, number = details
+        if name:
+            label = tr("员工任务") + (f" {number}" if number else "")
+            return label + " · " + name
+        if not worker_only:
+            return tr("主任务")
+    return tr("员工任务") if worker_only else tr("来源未确认")
+
+
 class _Files(QDialog):
     decoded = Signal(object, object)
 
@@ -109,6 +120,7 @@ class _Files(QDialog):
         self.revision = _cross_revision(self.s, cid)
         self.receipts = frozenset(receipts)
         self.items, self.before, self.trail = [], "", [""]
+        self.sources = {}
         self.stop, self.closed = Event(), False
         self.picker = self.reading = self.result = self.selected = None
         self.setObjectName("deliveryDialog")
@@ -162,16 +174,17 @@ class _Files(QDialog):
         split.addWidget(listing)
 
         preview = QWidget()
+        # Preserve a readable preview after dragging the divider in a compact dialog.
+        preview.setMinimumWidth(234)
         right = QVBoxLayout(preview)
         right.setContentsMargins(6, 0, 0, 0)
+        right.setSpacing(4)
         title = QHBoxLayout()
-        details = QVBoxLayout()
-        details.setSpacing(3)
         self.name = Caption()
+        self.source = Caption()
+        self.source.setObjectName("deliverySource")
         self.meta = Caption(muted=True)
-        details.addWidget(self.name)
-        details.addWidget(self.meta)
-        title.addLayout(details, 1)
+        title.addWidget(self.name, 1)
         self.mode = Button("原文", "code")
         self.mode.setObjectName("deliveryMode")
         self.mode.setMaximumWidth(160)
@@ -179,6 +192,8 @@ class _Files(QDialog):
         self.mode.hide()
         title.addWidget(self.mode)
         right.addLayout(title)
+        right.addWidget(self.source)
+        right.addWidget(self.meta)
         self.stack = QStackedWidget()
         self.info = QLabel()
         self.info.setTextFormat(Qt.PlainText)
@@ -207,8 +222,6 @@ class _Files(QDialog):
         self.zoom = (_tool("minus", "缩小", lambda: self.image.zoom(.8)),
                      _tool("plus", "放大", lambda: self.image.zoom(1.25)),
                      _tool("expand", "适应窗口", self.image.fit))
-        for button in self.zoom:
-            actions.addWidget(button)
         right.addLayout(actions)
         split.addWidget(preview)
         split.setSizes([240, 570])
@@ -222,6 +235,9 @@ class _Files(QDialog):
         self.save.setProperty("primary", True)
         _Click(self.save, lambda: (self.stop, self.selected), self._choose)
         footer.addWidget(self.note, 1)
+        # Use the full dialog width for zoom so it never crowds out PDF pagination.
+        for button in self.zoom:
+            footer.addWidget(button)
         footer.addWidget(self.save)
         layout.addLayout(footer)
         self.debounce = QTimer(self, singleShot=True, interval=95)
@@ -242,6 +258,10 @@ class _Files(QDialog):
             self.picker.reject()
         self.selected = None
         self.items.clear()
+        self.sources.clear()
+        self.name.clear()
+        self.source.clear()
+        self.meta.clear()
         self.rows.clear()
         self._clear("")
 
@@ -300,6 +320,8 @@ class _Files(QDialog):
         previous = self.selected
         self.selected = None
         self.name.clear()
+        self.source.clear()
+        self.sources.clear()
         self.meta.clear()
         self._clear(tr("正在载入…"))
         self.items, self.before = [], ""
@@ -322,6 +344,7 @@ class _Files(QDialog):
                 return
             try:
                 self.items, self.before = data.page(reply, self.cid, self.pid, turn, self.trail)
+                sources = data.sources(reply, self.items)
                 if self.receipts:
                     self.items = [item for item in self.items if item.id in self.receipts]
             except (TypeError, ValueError):
@@ -331,7 +354,8 @@ class _Files(QDialog):
             if not self.items:
                 self._clear(tr("暂无交付文件"))
                 return
-            if turn and (self.receipts or reply.get("workerDeliveries") is True):
+            worker_only = bool(turn and (self.receipts or reply.get("workerDeliveries") is True))
+            if worker_only:
                 self.head.setText(tr("员工任务") + " · " + tr("交付文件"))
             names = Counter(it.name.casefold() for it in self.items)
             with QSignalBlocker(self.rows):
@@ -340,9 +364,11 @@ class _Files(QDialog):
                     # Equal basenames need a stable visual distinction without
                     # exposing their parent directories.
                     prefix = f"{number}  ·  " if names[item.name.casefold()] > 1 else ""
-                    title = prefix + item.name + "\n" + date_text(item.at)
+                    key = item.turn, item.id
+                    self.sources[key] = _source(sources.get(key), worker_only)
+                    title = "\n".join((prefix + item.name, self.sources[key], date_text(item.at)))
                     row = QListWidgetItem(icon(glyph, 19, "accent"), title, self.rows)
-                    row.setSizeHint(QSize(1, self.rows.fontMetrics().height() * 2 + 16))
+                    row.setSizeHint(QSize(1, self.rows.fontMetrics().height() * 3 + 16))
                     row.setToolTip(title + " · " + size_text(item.size))
             index = next((i for i, item in enumerate(self.items)
                           if previous and (item.turn, item.id) == (previous.turn, previous.id)), 0)
@@ -392,10 +418,12 @@ class _Files(QDialog):
         self.selected = item = self._current()
         if item is None:
             self.name.clear()
+            self.source.clear()
             self.meta.clear()
             self._clear("")
             return
         self.name.setText(item.name)
+        self.source.setText(self.sources[item.turn, item.id])
         self.meta.setText(date_text(item.at, True) + "   ·   " + size_text(item.size))
         if item.downloadOnly:
             self._clear(tr("此文件无法预览，可另存原件"))

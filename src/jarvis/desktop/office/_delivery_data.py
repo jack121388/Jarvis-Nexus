@@ -105,6 +105,33 @@ def page(reply, cid, pid, turn, trail):
     return items, before
 
 
+def sources(reply, items):
+    """Optional public metadata, scoped to exact receipt pairs from a validated page."""
+    rows = reply.get("sources")
+    if not isinstance(rows, list) or len(rows) > len(items):
+        return {}
+    expected = {(it.turn, it.id) for it in items}
+    result = {}
+    for row in rows:
+        if not isinstance(row, dict) or not identifier(row.get("turn")) or not identifier(row.get("id")):
+            return {}
+        key = row["turn"], row["id"]
+        if key not in expected or key in result:
+            return {}
+        if row.get("kind") == "turn" and row.keys() == {"turn", "id", "kind"}:
+            result[key] = ("", 0)
+            continue
+        name, number = row.get("name"), row.get("number", 0)
+        if (row.get("kind") != "agent" or row.keys() - {"turn", "id", "kind", "name", "number"}
+                or not isinstance(name, str) or not 0 < len(name) <= 128 or not name.isprintable()
+                or name.strip() != name or name == "含敏感信息，已隐藏"
+                or re.search(r"jarvis[-_]staff[-_]|【Jarvis 员工岗位指令", name, re.I)
+                or type(number) is not int or not 0 <= number <= len(items)):
+            return {}
+        result[key] = (name, number)
+    return result
+
+
 def preview(item, data, stop):
     if not item.verified(data) or stop.is_set():
         return None
