@@ -42,20 +42,34 @@ def name_of(value):
     return _key(value)
 
 
-def parameterize(app, steps):
-    """Explicitly turn a fixed demonstration into a template and a transient example."""
+def new_parameter(steps, index):
+    """A suggested name must not silently bind a number to another input."""
+    used = {name.casefold() for name in parameters(steps)}
+    while f"p{index}" in used:
+        index += 1
+    return "${p" + str(index) + "}"
+
+
+def parameterized_steps(app, steps):
+    """Replace literals in a validated copy. Preserve existing names and shared inputs."""
     from . import teaching
 
     template = teaching.validate(app, steps)
-    if parameters(template):
-        raise TeachingError(_INVALID)
-    sample = []
+    safe_labels("", template)
     for index, step in enumerate(template, 1):
-        if step["value"]:
-            # Equal literals need not have the same meaning. Sharing is explicit via the editor.
-            sample.append(step["value"])
-            step["value"] = "${p" + str(index) + "}"
-    return teaching.validate(app, template), ", ".join(sample)
+        if not step["value"] or step["value"].startswith("${"):
+            continue
+        # Equal literals need not have the same meaning. Sharing is explicit via the editor.
+        step["value"] = new_parameter(template, index)
+    return teaching.validate(app, template)
+
+
+def parameterize(app, steps):
+    """Turn a fully fixed demonstration into a template and a transient example."""
+    template = parameterized_steps(app, steps)
+    if parameters(steps):
+        raise TeachingError(_INVALID)
+    return template, ", ".join(step["value"] for step in steps if step["value"])
 
 
 def checked(item):

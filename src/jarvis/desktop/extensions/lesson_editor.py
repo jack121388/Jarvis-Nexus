@@ -13,6 +13,7 @@ from ..tasks._center_view import Button, Caption
 from ..workflows._editor_fields import Choice, label
 from ..workflows._flow_panel import control
 from . import teaching
+from .lesson_model import new_parameter
 from .teaching_common import MAX_STEPS
 
 
@@ -171,7 +172,9 @@ class StepEditor(QWidget):
         if not active:
             hint = "开始示范，或手动添加步骤。"
         elif parameter:
-            hint = "用英文字母或下划线开头，后面可加数字。同名参数共用一个值。"
+            hint = "只保存参数名，运行前填写值。同名参数共用一个值。名称用英文字母或下划线开头。"
+        elif action == "number":
+            hint = "固定数字会以明文保存在本机，每次运行都用这个数。请勿填写密码或验证码。"
         else:
             hint = "使用运行参数，可在执行前指定不同的值。" if accepts else ""
         self.hint.setText(tr(hint))
@@ -223,7 +226,7 @@ class StepEditor(QWidget):
             return
         step = self.steps[i]
         parameter = self.mode.currentData() == "parameter"
-        step["value"] = "${p" + str(i + 1) + "}" if parameter else self._default(step["action"])
+        step["value"] = new_parameter(self.steps, i + 1) if parameter else self._default(step["action"])
         self._caption(i)
         self._select()
         if parameter:

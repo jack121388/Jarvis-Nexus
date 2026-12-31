@@ -7,7 +7,8 @@ from time import time
 
 from PySide6.QtCore import QObject, QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
-    QDialog, QFrame, QHBoxLayout, QPlainTextEdit, QScrollArea, QSizePolicy, QTabWidget, QVBoxLayout, QWidget,
+    QBoxLayout, QDialog, QFrame, QHBoxLayout, QPlainTextEdit, QScrollArea, QSizePolicy, QTabWidget,
+    QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
 
@@ -15,7 +16,7 @@ from ..chat.attachments import _Click
 from ..design import confirm_action
 from ..i18n import bind, tr
 from ..tasks._center_view import Button
-from ..workflows._editor_fields import label
+from ..workflows._editor_fields import check_line, label
 from ..workflows._flow_panel import control
 from . import lesson_docx
 from . import lesson_model as model
@@ -30,7 +31,7 @@ from .teaching_common import CANCELLED, MAX_SECONDS, TeachingError
 
 _READ_ERROR = "无法读取本机示范，请检查文件和目录权限。"
 _WRITE_ERROR = "未能保存示范。请检查磁盘空间和权限，或刷新后核对其他窗口的更改。"
-_CONFIRM = "示范仅识别所选应用的受支持操作，最长 {} 秒。不要使用敏感数据。成功后将替换当前编辑的步骤，保存前不会写入磁盘。"
+_CONFIRM = "示范最长 {} 秒。识别成功后会替换当前步骤，确认保存前 Jarvis 不会写入示范。"
 _CHANGED = "工作流或连接已变化，请重新核对。"
 
 
@@ -121,7 +122,8 @@ class AppLessons(QWidget):
         self.scroll.setWidget(form)
         root.addWidget(self.scroll, 1)
 
-        library = QHBoxLayout()
+        self.library_row = QBoxLayout(QBoxLayout.LeftToRight)
+        library, search = QHBoxLayout(), QHBoxLayout()
         self.saved = menu("已保存的示范")
         self.saved.currentIndexChanged.connect(self._switch)
         self.reload = control("refresh", "刷新")
@@ -136,10 +138,11 @@ class AppLessons(QWidget):
         library.addWidget(self.reload)
         library.addWidget(self.copy)
         library.addWidget(self.remove)
-        library.addSpacing(8)
-        library.addWidget(self.phrase, 6)
-        library.addWidget(self.find)
-        box.addLayout(library)
+        search.addWidget(self.phrase, 1)
+        search.addWidget(self.find)
+        self.library_row.addLayout(library)
+        self.library_row.addLayout(search)
+        box.addLayout(self.library_row)
 
         setup = QHBoxLayout()
         self.name = field("示范名称", 48)
@@ -157,6 +160,10 @@ class AppLessons(QWidget):
         guide.addWidget(self.guide, 1)
         guide.addWidget(self.extract)
         box.addLayout(guide)
+        self.auto_row, self.auto_parameters = check_line("录制时把两个数字改为运行参数（推荐）")
+        self.auto_parameters.setChecked(True)
+        self.auto_parameters.toggled.connect(self._bump)
+        box.addWidget(self.auto_row)
         copies = QHBoxLayout()
         self.docx_hint = label(muted=True)
         bind(self.docx_hint, "text", "可用同一组样式处理多个文件，也可逐行指定样式。每份 TXT 或 MD 单独导出。")
@@ -167,7 +174,7 @@ class AppLessons(QWidget):
         self.editor = StepEditor()
         self.editor.changed.connect(self._edited)
         box.addWidget(self.editor, 1)
-        self.batch_label = label(heading=True)
+        self.batch_label = label(heading=True, wrap_long=True)
         self.batch = QPlainTextEdit()
         self.batch.setAcceptDrops(False)
         self.batch.setTabChangesFocus(True)
@@ -246,6 +253,7 @@ class AppLessons(QWidget):
         self._store = None
         self._items = []
         self.phrase.setText("")
+        self.auto_parameters.setChecked(True)
         self._load(-1)
         if current and self.isVisible():
             self._read()
@@ -274,6 +282,10 @@ class AppLessons(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self.refresh()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.library_row.setDirection(QBoxLayout.TopToBottom if self.width() < 510 else QBoxLayout.LeftToRight)
 
     def hideEvent(self, event):
         self._abort()
@@ -327,6 +339,7 @@ class AppLessons(QWidget):
         self.save.setEnabled(ready and self._store is not None and self._dirty and bool(self.editor.steps))
         self.preview.setEnabled(ready and bool(self.editor.steps))
         self.extract.setVisible(bool(self.editor.steps) and not self._names)
+        self.auto_row.setVisible(self.editor.app == "calculator")
         for widget in (self.docx_hint, self.docx):
             widget.setVisible(bool(self.open_documents and self.editor.app in ("word", "libreoffice")))
         self.docx.setEnabled(ready and bool(self.editor.steps))
@@ -408,11 +421,13 @@ class AppLessons(QWidget):
             accepted = callback(self, *args, **kwargs)
         finally:
             self._modal = False
-        return bool(accepted and isValid(self) and self._ready() and context == self._context
-                    and snapshot == self._snapshot())
+        if (accepted and isValid(self) and self._ready() and context == self._context
+                and snapshot == self._snapshot()):
+            return accepted
+        return False
 
     def _snapshot(self):
-        return (self._index, self.name.text(), self.editor.app, deepcopy(self.editor.steps),
+        return (self._revision, self._index, self.name.text(), self.editor.app, deepcopy(self.editor.steps),
                 self.batch.toPlainText())
 
     def _discard(self):
@@ -516,11 +531,16 @@ class AppLessons(QWidget):
             self.phrase.setToolTip("")
 
     def _save(self):
-        if not self._ready() or not self._store:
+        if not self._ready() or self._store is None or not self._dirty:
             return
         item = dict(name=self.name.text().strip(), app=self.editor.app, steps=deepcopy(self.editor.steps), history=[])
         try:
             model.approved(item)
+            alternate = None
+            if item["app"] == "calculator":
+                template = model.parameterized_steps(item["app"], item["steps"])
+                if template != item["steps"]:
+                    alternate = model.approved(dict(item, steps=template))
         except TeachingError as error:
             return self._feedback(error.key)
         index = self._index
@@ -529,8 +549,12 @@ class AppLessons(QWidget):
             return self._feedback("已有同名示范，请换个名称。")
         if index < 0 and len(self._items) >= MAX_ITEMS:
             return self._feedback("最多保存 64 个示范。")
-        if index >= 0 and not self._dialog(confirm_action, tr("保存更改"), self._item_title(index),
-                                           tr("保存"), detail=tr("替换原有步骤，并清除这份示范的运行历史。")):
+        previous = self._item_title(index) if index >= 0 else ""
+        decision = self._dialog(view.review_save, view.save_text(item, previous),
+                                view.save_text(alternate, previous) if alternate else "")
+        if decision == "parameters" and alternate:
+            item = alternate
+        elif decision != "current":
             return
         if self._write([item] + [x for i, x in enumerate(self._items) if i != index]):
             self._load(0)
@@ -624,8 +648,15 @@ class AppLessons(QWidget):
 
     def _record(self):
         app = self.editor.app
+        detail = tr(_CONFIRM, MAX_SECONDS)
+        if app == "calculator":
+            detail += "\n\n" + tr("只核对计算器的等式和结果，不记录按键。计算器可能保留历史，请勿使用密码或验证码。")
+            detail += "\n" + tr("两个数字会填入本次运行参数，保存时清空。" if self.auto_parameters.isChecked()
+                                else "两个数字将作为固定值，保存后会以明文留在本机。")
+        else:
+            detail += "\n\n" + tr("仅核对目标窗口的选区和工具栏状态。请勿使用敏感数据。")
         if app and self._dialog(confirm_action, tr("开始示范"), view.target(app) + "\n" + view.guide(app, True),
-                                tr("开始示范"), detail=tr(_CONFIRM, MAX_SECONDS)):
+                                tr("开始示范"), detail=detail):
             self._start(Job(app))
 
     def _start(self, job, *, offset=0):
@@ -691,9 +722,26 @@ class AppLessons(QWidget):
         if job.recording:
             if error:
                 return self._feedback(error)
+            if self._run_revision != self._revision or job.app != self.editor.app:
+                return self._feedback(_CHANGED)
+            sample = ""
+            try:
+                if job.app == "calculator" and self.auto_parameters.isChecked():
+                    steps, sample = model.parameterize(job.app, steps)
+                else:
+                    steps = teaching.validate(job.app, steps)
+            except TeachingError as exc:
+                return self._feedback(exc.key)
             self.editor.load(job.app, steps)
             self._edited()
-            self._feedback("已识别示范步骤。请核对后保存或执行。")
+            self.batch.setPlainText(sample)
+            if sample:
+                self.scroll.ensureWidgetVisible(self.batch)
+                self._feedback("两个数字已填入第一组，保存时将清空。下次运行请重新填写。")
+            elif job.app == "calculator":
+                self._feedback("两个数字是固定值，保存后会留在本机。可提取运行参数。")
+            else:
+                self._feedback("已识别示范步骤。请核对后保存或执行。")
             return
         total = len(job.rows)
         if error and completed < total and self._run_revision == self._revision:

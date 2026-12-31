@@ -8,13 +8,14 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
-from ..design import color
+from ..chat.attachments import _Click
+from ..design import color, exec_child_dialog
 from ..i18n import tr
 from ..tasks._center_view import Button, Reader
-from ..workflows._editor_fields import label
+from ..workflows._editor_fields import check_line, label
 from . import teaching
 from .lesson_editor import describe
-from .teaching_common import MAX_SECONDS
+from .teaching_common import MAX_SECONDS, PARAMETER, parameters
 
 
 def target(app):
@@ -24,7 +25,7 @@ def target(app):
 def guide(app, recording):
     if app == "calculator":
         if recording:
-            return tr("请在标准计算器中按 C 清零。开始示范后切换到该窗口，用两个整数运算并按等号。")
+            return tr("先在标准计算器中按 C 清零。开始后请在 15 秒内切回，用两个最多八位的非负整数运算一次，再按等号。")
         return tr("请打开标准计算器。执行时会先按 C 清零，逐组覆盖当前显示。")
     if recording:
         return tr("先选中文字，显示中文或英文工具栏。开始示范后切回原窗口，切换粗体、斜体或下划线，再点停止。")
@@ -58,6 +59,102 @@ def preview(app, name, steps, rows, *, references=()):
     if any(references):
         lines.extend(("", tr("@prev 已按上一组结果换算。每组核对通过后才会继续。")))
     return "\n".join(lines)
+
+
+def save_text(item, previous=""):
+    """Describe only the proposed record. Never take an example, batch or result."""
+    app, steps = item["app"], item["steps"]
+    lines = [target(app) + "  ·  " + item["name"]]
+    if previous:
+        lines.append(tr("将替换“{}”的步骤并清空原运行历史。", previous))
+    names = parameters(steps)
+    if names:
+        lines.extend(("", tr("下次运行时填写") + "  ·  " + ", ".join(names)))
+    lines.extend(("", tr("保存到本机的步骤")))
+    for i, step in enumerate(steps, 1):
+        action = tr(teaching.ACTIONS[app][step["action"]])
+        if step["action"] == "number":
+            action = tr("第一个数" if i == 1 else "第二个数")
+        value = step["value"]
+        match = PARAMETER.fullmatch(value)
+        if match:
+            action += "  ·  " + tr("运行参数") + "  " + match[1]
+        elif value:
+            shown = value if app == "calculator" else tr("开启" if value == "on" else "关闭")
+            action += "  ·  " + tr("固定值") + "  " + shown
+        lines.append(f"{i}.   " + action)
+    return "\n".join(lines)
+
+
+def review_save(parent, text, converted=""):
+    """Return a choice only for an explicit click on the previewed version."""
+    dialog = QDialog(parent)
+    dialog.setWindowTitle(tr("保存前预览"))
+    dialog.setSizeGripEnabled(True)
+    dialog.setMinimumSize(300, 300)
+    dialog.resize(540, 440 if converted else 370)
+    dialog.resize(dialog.size().boundedTo(parent.screen().availableGeometry().size()))
+    box = QVBoxLayout(dialog)
+    box.setContentsMargins(16, 14, 16, 12)
+    box.setSpacing(9)
+    box.addWidget(label(tr("名称和步骤以明文保存在本机。固定值每次沿用，运行参数只保存名称，本次填写的值会清空。"),
+                        wrap_long=True))
+    reader = Reader("保存前预览")
+    reader.setMinimumHeight(72)
+    reader.setTabChangesFocus(True)
+    box.addWidget(reader, 1)
+    if converted:
+        row, convert = check_line("把固定数字改为运行参数，下次运行时再填写")
+        box.addWidget(row)
+        consent_row, consent = check_line("我确认固定数字不含密码、验证码或其他敏感信息，同意保存在本机。")
+        box.addWidget(consent_row)
+
+    bottom = QHBoxLayout()
+    bottom.addStretch()
+    back = Button("返回编辑", "x")
+    back.setDefault(True)
+    back.clicked.connect(dialog.reject)
+    proceed = Button("确认保存", "save", "bg")
+    proceed.setProperty("primary", True)
+    bottom.addWidget(back)
+    bottom.addWidget(proceed)
+    box.addLayout(bottom)
+
+    def choice():
+        if converted and convert.isChecked():
+            return "parameters"
+        if not converted or consent.isChecked():
+            return "current"
+
+    def refresh():
+        replacing = bool(converted and convert.isChecked())
+        if converted:
+            consent.setChecked(False)
+            consent_row.setVisible(not replacing)
+        reader.show_text("parameters" if replacing else "current", converted if replacing else text)
+        proceed.setEnabled(bool(choice()))
+
+    selected = None
+
+    def accept():
+        nonlocal selected
+        selected = choice()
+        if selected:
+            dialog.accept()
+
+    if converted:
+        consent.toggled.connect(proceed.setEnabled)
+        convert.toggled.connect(refresh)
+    refresh()
+    _Click(proceed, choice, accept)
+    back.setFocus()
+    accepted = exec_child_dialog(dialog) == QDialog.Accepted
+    if not isValid(dialog):
+        return None
+    result = selected if accepted and selected == choice() else None
+    reader.show_text("", "")
+    dialog.deleteLater()
+    return result
 
 
 def history_text(latest, records):
