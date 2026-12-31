@@ -30,6 +30,10 @@ class _Screen(QAbstractButton):
         self.setAccessibleName(host.label + " · " + self.platform)
         self.setAccessibleDescription(self.caption + " · " + tr("仅可查看屏幕，每次都需对方同意"))
         self.setToolTip(self.accessibleName() + "\n" + self.accessibleDescription())
+        if not host.available and self.hasFocus():
+            # Disabling a focused button lets Qt select the next computer.
+            # A subsequent Return must never request that unrelated screen.
+            self.shelf._focus_pager()
         self.setEnabled(host.available)
         self.show()
         self.update()
@@ -154,6 +158,11 @@ class HostShelf(QWidget):
         for button in self.buttons.values():
             button.cancel()
 
+    def _focus_pager(self, step=1):
+        arrows = (self.next, self.prev) if step > 0 else (self.prev, self.next)
+        target = next((b for b in arrows if b.isVisible() and b.isEnabled()), self)
+        target.setFocus(Qt.OtherFocusReason)
+
     def sync(self, hosts, *, updating=False, force=False):
         area = self.view.contentsRect()
         if area.width() < 240 or area.height() < 120:
@@ -162,6 +171,16 @@ class HostShelf(QWidget):
         if not force and self.hosts == hosts and self._layout == layout and self.updating == updating:
             return False
         previous = self.depth
+        # Preserve the exact focused registration across resizes and insertions.
+        # Explicit paging and arrow navigation choose their own destinations.
+        for index, button in enumerate(self.buttons.values(), self.first):
+            if button.hasFocus() and button.host in hosts:
+                self.first = hosts.index(button.host)
+                if self.first != index or layout != self._layout:
+                    button.cancel()
+                break
+        if not hosts:
+            self._wheel = 0.
         if updating != self.updating:
             self.cancel()
             self.updating = updating
@@ -198,11 +217,19 @@ class HostShelf(QWidget):
             progress = f"{start}/{count}"
         self.title.setText(caption + "\n" + progress if count else "")
         self.title.setVisible(bool(heading))
+        lost_arrow = False
         for button, left in ((self.prev, True), (self.next, False)):
             place(button, heading + 4 if left else width - edge - 4, edge)
             button.setArrowType(Qt.LeftArrow if left != rtl else Qt.RightArrow)
+            enabled = self.first > 0 if left else self.first + len(visible) < count
+            if button.hasFocus() and not (paging and enabled):
+                # A directory update can remove the last page mid-keystroke.
+                self.setFocus(Qt.OtherFocusReason)
+                lost_arrow = True
             button.setVisible(paging)
-            button.setEnabled(self.first > 0 if left else self.first + len(visible) < count)
+            button.setEnabled(enabled)
+        if lost_arrow:
+            self._focus_pager()
         old, self.buttons = self.buttons, {}
         for index, host in enumerate(visible):
             previous = old.get(host.ref)
@@ -220,8 +247,13 @@ class HostShelf(QWidget):
             button.deleteLater()
 
     def _page(self, step):
-        target = self.first + self.limit * step
-        if 0 <= target < len(self.hosts):
+        if not self.hosts or self.updating:
+            return
+        last = (len(self.hosts) - 1) // self.limit * self.limit
+        target = max(0, min(last, self.first + self.limit * step))
+        if target != self.first:
+            if any(button.hasFocus() for button in self.buttons.values()):
+                self._focus_pager(step)
             self.first = target
             self._place()
 
@@ -243,13 +275,18 @@ class HostShelf(QWidget):
         pixels = event.pixelDelta()
         delta = pixels or event.angleDelta()
         self._wheel += (delta.y() or delta.x()) / (80 if pixels else 120)
-        if abs(self._wheel) >= 1:
-            self._page(-1 if self._wheel > 0 else 1)
-            self._wheel = 0.
+        # Coalesced wheel events can span several pages. Rebuild only once
+        # and retain any fractional trackpad motion for the next event.
+        if steps := int(self._wheel):
+            self._wheel -= steps
+            self._page(-steps)
         event.accept()
 
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Left, Qt.Key_Right):
+        jumps = {Qt.Key_PageUp: -1, Qt.Key_PageDown: 1, Qt.Key_Home: -len(self.hosts), Qt.Key_End: len(self.hosts)}
+        if not event.modifiers() and event.key() in jumps:
+            self._page(jumps[event.key()])
+        elif event.key() in (Qt.Key_Left, Qt.Key_Right):
             self._page(1 if (event.key() == Qt.Key_Right) != self.isRightToLeft() else -1)
         else:
             super().keyPressEvent(event)
