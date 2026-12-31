@@ -1,468 +1,468 @@
 {
   "schema": 1,
-  "version": "2.6.0",
+  "version": "2.7.0",
   "notes": {
     "zh-CN": [
-      "在设置中升级 Jarvis 服务器",
-      "通过安装向导部署的 Ubuntu 服务器，可用 SSH 密钥从桌面端升级。",
-      "升级前会核对服务器身份和当前任务。升级只重启 Jarvis 服务。",
-      "远程连接会检查设备是否已重新配对。撤销共享后会停止现有连接。",
-      "在 Mac 上从插件保存文件后，改进了窗口和键盘焦点的恢复。"
+      "受邀查看屏幕与模型问答",
+      "可邀请其他电脑共享屏幕。每次查看都需对方同意，仅可查看。",
+      "聊天中可按次选择其他模型提问，把回答插入草稿。",
+      "搜索结果在索引完成后自动刷新。移动文件时，若无法确认附加数据已复制，会保留相关原件。",
+      "手机端可停止等待中的任务。改进短时断线处理和剪贴板共享撤销。"
     ],
     "en-US": [
-      "Upgrade the Jarvis server in Settings",
-      "You can use an SSH key in the desktop app to upgrade an Ubuntu server deployed with the setup wizard.",
-      "The upgrade checks the server’s identity and current tasks first. Only the Jarvis service restarts.",
-      "Remote connections check whether a device has been paired again. Revoking sharing ends existing connections.",
-      "On Mac, window and keyboard focus are restored more reliably after you save a file from a plugin."
+      "View-only screen sharing and model Q&A",
+      "Invite another computer to share its screen. You can only view it, and the other person must approve each session.",
+      "Choose another model for an individual question in chat and insert its answer into your draft.",
+      "Search results refresh when indexing finishes. When moving files, the relevant originals are kept if the copy of the additional data can’t be verified.",
+      "You can stop waiting tasks from your phone. Brief disconnections and revoking clipboard sharing are handled more reliably."
     ],
     "zh-TW": [
-      "在「設定」中升級 Jarvis 伺服器",
-      "透過安裝精靈部署的 Ubuntu 伺服器，可在桌面應用程式中使用 SSH 金鑰升級。",
-      "升級前會核對伺服器身分和目前的任務。升級時只會重新啟動 Jarvis 服務。",
-      "建立遠端連線時會檢查裝置是否已重新配對。撤銷分享後，現有連線會中斷。",
-      "在 Mac 上透過外掛程式儲存檔案後，視窗和鍵盤焦點現在能更穩定地恢復。"
+      "受邀檢視螢幕與模型問答",
+      "可邀請其他電腦分享螢幕。您只能檢視畫面，每次都必須取得對方同意。",
+      "在聊天中，每次提問都可另選模型，並將回答插入草稿。",
+      "索引建立完成後，搜尋結果會自動重新整理。移動檔案時，若無法確認附加資料已完整複製，會保留相關原始檔案。",
+      "可在手機上停止等待中的任務。短暫斷線和撤銷剪貼簿分享時的處理更穩定。"
     ],
     "zh-HK": [
-      "在「設定」中升級 Jarvis 服務器",
-      "透過安裝精靈部署的 Ubuntu 服務器，可在桌面應用程式中使用 SSH 密鑰升級。",
-      "升級前會核對服務器身份及目前的任務。升級時只會重新啟動 Jarvis 服務。",
-      "建立遙距連接時會檢查設備是否已重新配對。撤銷共享後，現有連接會中斷。",
-      "在 Mac 上透過插件保存文件後，視窗及鍵盤焦點現在能更穩定地恢復。"
+      "受邀查看螢幕及模型問答",
+      "可邀請其他電腦分享螢幕。你只可查看畫面，每次均須對方同意。",
+      "聊天時，每次提問都可另選模型，並將回答插入草稿。",
+      "索引建立完成後，搜索結果會自動刷新。移動文件時，如未能確認附加資料已完整複製，會保留相關原件。",
+      "可在手機上停止等候中的任務。處理短暫斷線及撤銷剪貼板共享時更穩定。"
     ],
     "ja-JP": [
-      "設定から Jarvis サーバーをアップグレード",
-      "セットアップウィザードでデプロイした Ubuntu サーバーを、デスクトップアプリから SSH 鍵を使ってアップグレードできるようになりました。",
-      "アップグレード前にサーバーの識別情報と現在のタスクを確認します。再起動するのは Jarvis サービスのみです。",
-      "リモート接続時にデバイスが再ペアリングされたかどうかを確認します。共有を解除すると既存の接続が切断されます。",
-      "Mac でプラグインからファイルを保存した後、ウィンドウとキーボードフォーカスがより確実に元に戻るようになりました。"
+      "招待制の画面共有とモデルへの質問",
+      "ほかのコンピューターを画面共有に招待できます。閲覧のみ可能で、毎回相手の許可が必要です。",
+      "チャットで質問ごとに別のモデルを選び、回答を下書きに挿入できるようになりました。",
+      "インデックスの作成が完了すると検索結果が自動的に更新されます。ファイル移動時に追加データのコピーを確認できない場合は、該当する元のファイルを残します。",
+      "スマートフォンから待機中のタスクを停止できるようになりました。短時間の切断への対応とクリップボード共有の解除処理を改善しました。"
     ],
     "ko-KR": [
-      "설정에서 Jarvis 서버 업그레이드",
-      "설치 마법사로 배포한 Ubuntu 서버를 데스크톱 앱에서 SSH 키로 업그레이드할 수 있습니다.",
-      "업그레이드 전에 서버의 신원과 현재 작업을 확인합니다. 업그레이드 시 Jarvis 서비스만 다시 시작합니다.",
-      "원격 연결 시 장치가 다시 페어링되었는지 확인합니다. 공유 권한을 취소하면 기존 연결이 종료됩니다.",
-      "Mac에서 플러그인을 통해 파일을 저장한 후 창과 키보드 포커스가 더 안정적으로 복원되도록 개선했습니다."
+      "초대를 통한 화면 보기 및 모델 질의응답",
+      "다른 컴퓨터를 초대해 화면을 공유해 달라고 요청할 수 있습니다. 화면만 볼 수 있으며 매번 상대방의 동의가 필요합니다.",
+      "채팅에서 질문할 때마다 다른 모델을 선택하고 답변을 초안에 삽입할 수 있습니다.",
+      "색인 생성이 끝나면 검색 결과가 자동으로 새로 고쳐집니다. 파일 이동 시 추가 데이터가 복사되었는지 확인할 수 없으면 해당 원본을 남겨 둡니다.",
+      "휴대폰에서 대기 중인 작업을 중지할 수 있습니다. 일시적인 연결 끊김 처리와 클립보드 공유 권한 취소 기능을 개선했습니다."
     ],
     "am": [
-      "የJarvis ሰርቨርን በ«ቅንብሮች» ውስጥ አሻሽል",
-      "በመጫኛ አዋቂው የተጫነ የUbuntu ሰርቨርን ከዴስክቶፕ መተግበሪያው በSSH ቁልፍ ማሻሻል ይችላሉ።",
-      "ከማሻሻያው በፊት የሰርቨሩ ማንነትና በሂደት ላይ ያሉ ስራዎች ይፈተሻሉ። እንደገና የሚጀምረው የJarvis አገልግሎት ብቻ ነው።",
-      "የርቀት ግንኙነቶች መሣሪያው እንደገና መጣመሩን ይፈትሻሉ። የማጋራት ፈቃድ ሲሰረዝ ነባር ግንኙነቶች ይቋረጣሉ።",
-      "በMac ላይ ከተሰኪ ፋይል ካስቀመጡ በኋላ የመስኮቱና የቁልፍ ሰሌዳው ትኩረት አሁን በተሻለ ሁኔታ ይመለሳል።"
+      "በግብዣ ማያ ገጽን ማየትና ሞዴሎችን መጠየቅ",
+      "ሌላ ኮምፒውተር ማያ ገጹን እንዲያጋራ መጋበዝ ይችላሉ። ማየት ብቻ ይችላሉ። በእያንዳንዱ ጊዜ የሌላኛው ወገን ፈቃድ ያስፈልጋል።",
+      "በውይይት ውስጥ ለእያንዳንዱ ጥያቄ ሌላ ሞዴል መምረጥና መልሱን በረቂቅዎ ውስጥ ማስገባት ይችላሉ።",
+      "የፍለጋ መረጃ ጠቋሚው ሲጠናቀቅ ውጤቶቹ በራስ-ሰር ይታደሳሉ። ፋይሎችን ሲያዛውሩ ተጨማሪ ውሂቡ መቀዳቱን ማረጋገጥ ካልተቻለ የሚመለከታቸው ዋና ፋይሎች ይጠበቃሉ።",
+      "በመጠበቅ ላይ ያሉ ስራዎችን ከስልክዎ ማቆም ይችላሉ። የአጭር ጊዜ የግንኙነት መቋረጦች አያያዝና የቅንጥብ ሰሌዳ ማጋራት ፈቃድን መሰረዝ ተሻሽለዋል።"
     ],
     "ar": [
-      "ترقية خادم Jarvis من الإعدادات",
-      "يمكنك استخدام مفتاح SSH في تطبيق سطح المكتب لترقية خادم Ubuntu نُشر باستخدام معالج التثبيت.",
-      "يجري التحقق من هوية الخادم والمهام الحالية قبل الترقية. تقتصر إعادة التشغيل على خدمة Jarvis.",
-      "عند الاتصال عن بُعد، يجري التحقق مما إذا كان الجهاز قد أُقرن من جديد. يؤدي إلغاء المشاركة إلى إنهاء الاتصالات القائمة.",
-      "على Mac، أصبحت استعادة النافذة وتركيز لوحة المفاتيح أكثر موثوقية بعد حفظ ملف من مكوّن إضافي."
+      "مشاهدة الشاشة بدعوة وطرح الأسئلة على النماذج",
+      "يمكنك دعوة كمبيوتر آخر لمشاركة شاشته. يقتصر إذنك على المشاهدة، ويلزم الحصول على موافقة الطرف الآخر في كل مرة.",
+      "يمكنك اختيار نموذج آخر لكل سؤال في المحادثة وإدراج إجابته في مسودتك.",
+      "تُحدَّث نتائج البحث تلقائيًا عند اكتمال الفهرسة. عند نقل الملفات، يُحتفظ بالملفات الأصلية المعنية إذا تعذّر تأكيد نسخ البيانات الإضافية.",
+      "يمكنك إيقاف المهام المنتظرة من هاتفك. حسّنّا التعامل مع انقطاع الاتصال لفترات قصيرة وإلغاء مشاركة الحافظة."
     ],
     "bg-BG": [
-      "Надстройване на сървъра на Jarvis от „Настройки“",
-      "Ако сте разположили сървър с Ubuntu чрез съветника за инсталиране, можете да го надстроите от настолното приложение с ключ за SSH.",
-      "Преди надстройването се проверяват самоличността на сървъра и текущите задачи. Рестартира се само услугата Jarvis.",
-      "При отдалечено свързване се проверява дали устройството е сдвоено отново. Оттеглянето на разрешението за споделяне прекратява съществуващите връзки.",
-      "На Mac фокусът на прозореца и клавиатурата се възстановява по-надеждно след записване на файл от приставка."
+      "Преглед на екран с покана и въпроси към модели",
+      "Можете да поканите друг компютър да сподели екрана си. Имате право само на преглед и всеки път е нужно съгласието на отсрещната страна.",
+      "В чата можете да изберете друг модел за отделен въпрос и да вмъкнете отговора му в черновата.",
+      "Резултатите от търсенето се обновяват автоматично след индексирането. При преместване на файлове съответните оригинали се запазват, ако копирането на допълнителните данни не може да се потвърди.",
+      "От телефона можете да спирате чакащи задачи. Подобрени са работата при кратки прекъсвания на връзката и отмяната на споделянето на клипборда."
     ],
     "bn-BD": [
-      "সেটিংস থেকে Jarvis সার্ভার আপগ্রেড করুন",
-      "সেটআপ উইজার্ড দিয়ে স্থাপন করা Ubuntu সার্ভার ডেস্কটপ অ্যাপ থেকে SSH কী দিয়ে আপগ্রেড করতে পারেন।",
-      "আপগ্রেডের আগে সার্ভারের পরিচয় ও চলমান কাজগুলো যাচাই করা হয়। শুধু Jarvis পরিষেবা রিস্টার্ট হয়।",
-      "দূর থেকে সংযোগ করার সময় ডিভাইসটি আবার পেয়ার করা হয়েছে কি না যাচাই করা হয়। শেয়ার করার অনুমতি প্রত্যাহার করলে বিদ্যমান সংযোগগুলো বিচ্ছিন্ন হয়।",
-      "Mac-এ প্লাগইন থেকে ফাইল সংরক্ষণ করার পর উইন্ডো ও কিবোর্ডের ফোকাস এখন আরও নির্ভরযোগ্যভাবে ফিরে আসে।"
+      "আমন্ত্রণে স্ক্রিন দেখা ও মডেলকে প্রশ্ন করা",
+      "অন্য কম্পিউটারকে স্ক্রিন শেয়ার করতে আমন্ত্রণ জানাতে পারেন। আপনি শুধু স্ক্রিন দেখতে পারবেন এবং প্রতিবার অন্য পক্ষের অনুমতি লাগবে।",
+      "চ্যাটে প্রতিটি প্রশ্নের জন্য আলাদাভাবে অন্য মডেল বেছে নিয়ে তার উত্তর খসড়ায় যোগ করতে পারেন।",
+      "ইনডেক্স তৈরি শেষ হলে অনুসন্ধানের ফলাফল স্বয়ংক্রিয়ভাবে রিফ্রেশ হয়। ফাইল স্থানান্তরের সময় অতিরিক্ত ডেটা কপি হয়েছে কি না নিশ্চিত হওয়া না গেলে সংশ্লিষ্ট মূল ফাইলগুলো রেখে দেওয়া হয়।",
+      "ফোন থেকে অপেক্ষমাণ কাজ থামাতে পারবেন। অল্প সময়ের জন্য সংযোগ বিচ্ছিন্ন হলে তা সামলানো ও ক্লিপবোর্ড শেয়ার করার অনুমতি প্রত্যাহারের প্রক্রিয়া উন্নত হয়েছে।"
     ],
     "bs-BA": [
-      "Nadogradnja servera Jarvis u postavkama",
-      "Ako je server sa sistemom Ubuntu postavljen putem čarobnjaka za instalaciju, možete ga nadograditi iz aplikacije za računar pomoću SSH ključa.",
-      "Prije nadogradnje provjeravaju se identitet servera i trenutni zadaci. Ponovo se pokreće samo servis Jarvis.",
-      "Pri povezivanju na daljinu provjerava se je li uređaj ponovo uparen. Opozivom dijeljenja prekidaju se postojeće veze.",
-      "Na računarima Mac pouzdanije se vraća fokus prozora i tastature nakon što iz dodatka sačuvate datoteku."
+      "Gledanje ekrana na poziv i pitanja za modele",
+      "Možete pozvati drugi računar da podijeli svoj ekran. Ekran možete samo gledati, a druga osoba mora dati saglasnost svaki put.",
+      "U razgovoru možete odabrati drugi model za pojedinačno pitanje i umetnuti odgovor u skicu.",
+      "Rezultati pretraživanja automatski se osvježavaju nakon indeksiranja. Pri premještanju datoteka zadržavaju se originali za koje nije moguće potvrditi da su svi dodatni podaci kopirani.",
+      "S telefona možete zaustaviti zadatke na čekanju. Poboljšano je postupanje pri kratkim prekidima veze i opozivu dijeljenja međuspremnika."
     ],
     "ca-ES": [
-      "Actualitzeu el servidor del Jarvis des de Configuració",
-      "Des de l’aplicació d’escriptori, podeu fer servir una clau SSH per actualitzar un servidor Ubuntu desplegat amb l’auxiliar d’instal·lació.",
-      "Abans de l’actualització, es comproven la identitat del servidor i les tasques en curs. Només es reinicia el servei del Jarvis.",
-      "Les connexions remotes comproven si el dispositiu s’ha tornat a aparellar. En revocar la compartició, es tanquen les connexions existents.",
-      "Al Mac, el focus de la finestra i del teclat es recupera de manera més fiable després de desar un fitxer des d’un connector."
+      "Pantalla compartida per invitació i preguntes a altres models",
+      "Podeu convidar un altre ordinador a compartir la pantalla. Només podreu veure-la i l’altra persona haurà d’autoritzar cada sessió.",
+      "Al xat podeu triar un altre model per a cada pregunta i inserir la resposta a l’esborrany.",
+      "Els resultats de la cerca s’actualitzen automàticament en acabar la indexació. Quan moveu fitxers, es conserven els originals afectats si no es pot verificar la còpia de totes les dades addicionals.",
+      "Podeu aturar les tasques en espera des del mòbil. S’han millorat la gestió de les desconnexions breus i la revocació de la compartició del porta-retalls."
     ],
     "cs-CZ": [
-      "Aktualizace serveru Jarvis v Nastavení",
-      "Server se systémem Ubuntu nasazený pomocí instalačního průvodce můžete aktualizovat z desktopové aplikace s využitím klíče SSH.",
-      "Před aktualizací se ověří identita serveru a zkontrolují aktuální úkoly. Restartuje se pouze služba Jarvis.",
-      "Při vzdáleném připojení se kontroluje, zda bylo zařízení znovu spárováno. Po zrušení sdílení se stávající připojení ukončí.",
-      "Na počítači Mac se po uložení souboru ze zásuvného modulu spolehlivěji obnovuje aktivní okno i zaměření klávesnice."
+      "Zobrazení obrazovky na pozvání a dotazy na modely",
+      "Můžete pozvat jiný počítač ke sdílení jeho obrazovky. Obrazovku můžete pouze sledovat a druhá strana musí pokaždé souhlasit.",
+      "V chatu můžete pro jednotlivou otázku vybrat jiný model a jeho odpověď vložit do konceptu.",
+      "Po dokončení indexování se výsledky hledání automaticky obnoví. Pokud při přesouvání souborů nelze ověřit zkopírování dalších dat, originály dotčených souborů se zachovají.",
+      "Čekající úkoly můžete zastavit z telefonu. Vylepšili jsme zpracování krátkých výpadků spojení a ukončování sdílení schránky."
     ],
     "da-DK": [
-      "Opgrader Jarvis-serveren i Indstillinger",
-      "Du kan bruge en SSH-nøgle i skrivebordsappen til at opgradere en Ubuntu-server, der er installeret med installationsguiden.",
-      "Før opgraderingen kontrolleres serverens identitet og de igangværende opgaver. Kun Jarvis-tjenesten genstartes.",
-      "Ved fjernforbindelser kontrolleres det, om enheden er blevet parret igen. Når du tilbagekalder tilladelsen til deling, afbrydes de eksisterende forbindelser.",
-      "På Mac gendannes det aktive vindue og tastaturfokus mere pålideligt, når du har gemt en fil fra et plugin."
+      "Skærmvisning efter invitation og spørgsmål til modeller",
+      "Du kan invitere en anden computer til at dele sin skærm. Du kan kun se med, og den anden person skal give tilladelse hver gang.",
+      "I chatten kan du vælge en anden model til et enkelt spørgsmål og indsætte svaret i din kladde.",
+      "Søgeresultaterne opdateres automatisk, når indekseringen er færdig. Når du flytter filer, bevares de berørte originaler på kildeenheden, hvis det ikke kan bekræftes, at alle ekstra data er kopieret.",
+      "Du kan stoppe ventende opgaver fra telefonen. Korte forbindelsesafbrydelser håndteres bedre, og det er nu mere pålideligt at slå deling af udklipsholderen fra."
     ],
     "de-DE": [
-      "Jarvis-Server in den Einstellungen aktualisieren",
-      "Wenn der Ubuntu-Server mit dem Einrichtungsassistenten bereitgestellt wurde, kannst du ihn in der Desktop-App per SSH-Schlüssel aktualisieren.",
-      "Vor dem Upgrade werden die Serveridentität und die laufenden Aufgaben geprüft. Nur der Jarvis-Dienst wird neu gestartet.",
-      "Bei Remoteverbindungen wird geprüft, ob das Gerät erneut gekoppelt wurde. Wenn du die Freigabe widerrufst, werden bestehende Verbindungen getrennt.",
-      "Auf dem Mac werden das aktive Fenster und der Tastaturfokus nach dem Speichern einer Datei aus einem Plugin zuverlässiger wiederhergestellt."
+      "Bildschirmansicht auf Einladung und Fragen an Modelle",
+      "Du kannst einen anderen Computer einladen, seinen Bildschirm freizugeben. Du kannst nur zusehen, und die andere Person muss jeder Sitzung zustimmen.",
+      "Im Chat kannst du für eine einzelne Frage ein anderes Modell auswählen und dessen Antwort in deinen Entwurf einfügen.",
+      "Nach der Indizierung werden die Suchergebnisse automatisch aktualisiert. Beim Verschieben von Dateien bleiben die betroffenen Originale auf dem Quellgerät, wenn sich nicht bestätigen lässt, dass alle zusätzlichen Daten kopiert wurden.",
+      "Auf dem Smartphone kannst du wartende Aufgaben stoppen. Wir haben den Umgang mit kurzen Verbindungsabbrüchen und das Widerrufen der Zwischenablagefreigabe verbessert."
     ],
     "el-GR": [
-      "Αναβάθμιση του διακομιστή Jarvis από τις Ρυθμίσεις",
-      "Από την εφαρμογή υπολογιστή μπορείτε να αναβαθμίσετε με κλειδί SSH έναν διακομιστή Ubuntu που εγκαταστάθηκε με τον οδηγό εγκατάστασης.",
-      "Πριν από την αναβάθμιση ελέγχονται η ταυτότητα του διακομιστή και οι τρέχουσες εργασίες. Επανεκκινείται μόνο η υπηρεσία Jarvis.",
-      "Κατά την απομακρυσμένη σύνδεση ελέγχεται αν η συσκευή έχει συζευχθεί ξανά. Η ανάκληση της κοινής χρήσης τερματίζει τις υπάρχουσες συνδέσεις.",
-      "Σε Mac, μετά την αποθήκευση αρχείου από πρόσθετο, η εστίαση του παραθύρου και του πληκτρολογίου αποκαθίσταται πιο αξιόπιστα."
+      "Προβολή οθόνης με πρόσκληση και ερωτήσεις σε μοντέλα",
+      "Προσκαλέστε άλλον υπολογιστή να μοιραστεί την οθόνη του. Έχετε δικαίωμα μόνο προβολής και ο άλλος χρήστης πρέπει να εγκρίνει κάθε σύνδεση.",
+      "Στη συνομιλία μπορείτε να επιλέγετε άλλο μοντέλο για κάθε ερώτηση και να εισάγετε την απάντησή του στο προσχέδιό σας.",
+      "Τα αποτελέσματα αναζήτησης ανανεώνονται αυτόματα μόλις ολοκληρωθεί η δημιουργία του ευρετηρίου. Κατά τη μετακίνηση αρχείων διατηρούνται τα αντίστοιχα πρωτότυπα αν δεν επιβεβαιωθεί η αντιγραφή των πρόσθετων δεδομένων.",
+      "Μπορείτε να σταματάτε εργασίες που βρίσκονται σε αναμονή από το κινητό σας. Βελτιώθηκαν η διαχείριση σύντομων αποσυνδέσεων και η ανάκληση της κοινής χρήσης του προχείρου."
     ],
     "es-ES": [
-      "Actualiza el servidor de Jarvis desde Configuración",
-      "Puedes usar una clave SSH en la aplicación de escritorio para actualizar un servidor Ubuntu desplegado con el asistente de instalación.",
-      "Antes de actualizar se comprueban la identidad del servidor y las tareas en curso. Solo se reinicia el servicio de Jarvis.",
-      "Las conexiones remotas comprueban si el dispositivo se ha vuelto a emparejar. Al revocar el acceso compartido, se cierran las conexiones existentes.",
-      "En Mac, se ha mejorado la recuperación del foco de la ventana y del teclado tras guardar un archivo desde un complemento."
+      "Pantalla compartida por invitación y consultas a otros modelos",
+      "Puedes invitar a otro ordenador a compartir su pantalla. Solo podrás verla y necesitarás el permiso de la otra persona en cada sesión.",
+      "En el chat puedes elegir otro modelo para una pregunta concreta e insertar la respuesta en el borrador.",
+      "Los resultados de búsqueda se actualizan automáticamente al terminar la indexación. Al mover archivos se conservan los originales afectados si no se puede verificar la copia de todos los datos adicionales.",
+      "Puedes detener tareas en espera desde el móvil. Se han mejorado la gestión de las desconexiones breves y la revocación del uso compartido del portapapeles."
     ],
     "es-419": [
-      "Actualizar el servidor de Jarvis desde Configuración",
-      "Puedes usar una clave SSH en la aplicación de escritorio para actualizar un servidor Ubuntu desplegado con el asistente de instalación.",
-      "Antes de la actualización, se comprueban la identidad del servidor y las tareas en curso. Solo se reinicia el servicio de Jarvis.",
-      "Al establecer una conexión remota, se comprueba si el dispositivo se volvió a vincular. Al revocar el uso compartido, se cierran las conexiones existentes.",
-      "En Mac, la ventana activa y el foco del teclado se restablecen de forma más confiable después de guardar un archivo desde un complemento."
+      "Pantalla compartida por invitación y consultas a modelos",
+      "Puedes invitar a otra computadora a compartir su pantalla. Solo podrás verla y la otra persona deberá dar su permiso en cada sesión.",
+      "En el chat puedes elegir otro modelo para una pregunta específica e insertar su respuesta en tu borrador.",
+      "Los resultados de búsqueda se actualizan automáticamente al terminar la indexación. Al mover archivos, si no se puede verificar la copia de los datos adicionales, se conservan los originales afectados.",
+      "Puedes detener las tareas en espera desde el celular. Se mejoraron el manejo de las desconexiones breves y la revocación del uso compartido del portapapeles."
     ],
     "et-EE": [
-      "Rakenduse Jarvis serveri uuendamine seadetes",
-      "Paigaldusviisardiga juurutatud Ubuntu serverit saab uuendada töölauarakendusest SSH-võtme abil.",
-      "Enne uuendamist kontrollitakse serveri identiteeti ja pooleliolevaid ülesandeid. Taaskäivitatakse ainult rakenduse Jarvis teenus.",
-      "Kaugühenduse loomisel kontrollitakse, kas seade on uuesti seotud. Jagamisõiguse tühistamisel lõpetatakse olemasolevad ühendused.",
-      "Mac-arvutis taastuvad pärast faili salvestamist pistikprogrammi kaudu nii akna kui ka klaviatuuri fookus varasemast töökindlamalt."
+      "Ekraani jagamine kutse alusel ja küsimused mudelitele",
+      "Saad kutsuda teise arvuti oma ekraani jagama. Ekraani saab ainult vaadata ja teine pool peab iga kord nõusoleku andma.",
+      "Vestluses saad üksiku küsimuse jaoks valida teise mudeli ja lisada selle vastuse mustandisse.",
+      "Pärast indekseerimist värskendatakse otsingutulemusi automaatselt. Failide teisaldamisel jäävad asjaomased originaalid alles, kui lisaandmete kopeerimist ei saa kinnitada.",
+      "Telefonist saab peatada ootel ülesandeid. Täiustati lühikeste ühenduskatkestuste käsitlemist ja lõikelaua jagamisõiguse tühistamist."
     ],
     "fa": [
-      "ارتقای سرور Jarvis در تنظیمات",
-      "اگر سرور Ubuntu را با راهنمای نصب راه‌اندازی کرده‌اید، می‌توانید آن را با کلید SSH از برنامهٔ دسکتاپ ارتقا دهید.",
-      "پیش از ارتقا، هویت سرور و کارهای در حال اجرا بررسی می‌شوند. فقط سرویس Jarvis دوباره راه‌اندازی می‌شود.",
-      "هنگام اتصال از راه دور بررسی می‌شود که آیا دستگاه دوباره جفت شده است یا خیر. با لغو اشتراک‌گذاری، اتصال‌های موجود قطع می‌شوند.",
-      "در Mac پس از ذخیرهٔ فایل از طریق افزونه، فوکوس پنجره و صفحه‌کلید با اطمینان بیشتری بازمی‌گردد."
+      "مشاهدهٔ صفحه با دعوت و پرسش از مدل‌ها",
+      "می‌توانید از رایانهٔ دیگری دعوت کنید تا صفحه‌اش را به اشتراک بگذارد. فقط امکان مشاهده دارید و هر بار باید از طرف مقابل اجازه بگیرید.",
+      "در گفت‌وگو می‌توانید برای هر پرسش مدلی دیگر انتخاب کنید و پاسخ آن را در پیش‌نویس خود درج کنید.",
+      "پس از پایان نمایه‌سازی، نتایج جستجو خودکار تازه می‌شوند. هنگام جابه‌جایی فایل‌ها، اگر کپی شدن داده‌های اضافی تأیید نشود، نسخه‌های اصلی مربوطه حفظ می‌شوند.",
+      "می‌توانید کارهای در انتظار را از گوشی متوقف کنید. مدیریت قطع کوتاه‌مدت اتصال و لغو اشتراک‌گذاری کلیپ‌بورد بهبود یافته است."
     ],
     "fi-FI": [
-      "Jarvis-palvelimen päivitys asetuksissa",
-      "Jos Ubuntu-palvelin on otettu käyttöön ohjatulla asennustoiminnolla, voit päivittää sen työpöytäsovelluksesta SSH-avaimella.",
-      "Ennen päivitystä tarkistetaan palvelimen identiteetti ja käynnissä olevat tehtävät. Vain Jarvis-palvelu käynnistetään uudelleen.",
-      "Etäyhteyttä muodostettaessa tarkistetaan, onko laite liitetty pariksi uudelleen. Jakamisen peruuttaminen katkaisee nykyiset yhteydet.",
-      "Mac-tietokoneella ikkunan ja näppäimistön kohdistus palautuu luotettavammin, kun tallennat tiedoston lisäosasta."
+      "Näytön jakaminen vain katseluun ja kysymykset malleille",
+      "Voit kutsua toisen tietokoneen jakamaan näyttönsä. Saat vain katseluoikeuden, ja jokaiseen katselukertaan tarvitaan toisen osapuolen lupa.",
+      "Voit valita keskustelussa toisen mallin yksittäistä kysymystä varten ja lisätä vastauksen luonnokseen.",
+      "Hakutulokset päivittyvät automaattisesti indeksoinnin valmistuttua. Jos siirron aikana ei voida varmistaa, että tiedoston kaikki lisätiedot on kopioitu, alkuperäinen tiedosto säilytetään lähdelaitteella.",
+      "Voit pysäyttää odottavia tehtäviä puhelimella. Lyhyiden yhteyskatkosten käsittelyä ja leikepöydän jakamisen peruuttamista on parannettu."
     ],
     "fr-FR": [
-      "Mettre le serveur Jarvis à niveau dans les paramètres",
-      "Depuis l’application de bureau, vous pouvez utiliser une clé SSH pour mettre à niveau un serveur Ubuntu déployé avec l’assistant d’installation.",
-      "L’identité du serveur et les tâches en cours sont vérifiées avant la mise à niveau. Seul le service Jarvis redémarre.",
-      "À chaque connexion à distance, le système vérifie si l’appareil a été associé à nouveau. La révocation du partage met fin aux connexions en cours.",
-      "Sur Mac, le rétablissement de la fenêtre active et du focus clavier est plus fiable après l’enregistrement d’un fichier depuis un module."
+      "Partage d’écran sur invitation et questions aux modèles",
+      "Invitez un autre ordinateur à partager son écran. Vous pouvez uniquement regarder l’écran et devez obtenir l’accord de l’autre personne à chaque fois.",
+      "Dans la conversation, vous pouvez choisir un autre modèle pour une question et insérer sa réponse dans votre brouillon.",
+      "Les résultats de recherche s’actualisent automatiquement à la fin de l’indexation. Lors du déplacement de fichiers, les originaux concernés sont conservés si la copie des données supplémentaires ne peut pas être vérifiée.",
+      "Vous pouvez arrêter les tâches en attente depuis votre téléphone. La gestion des brèves déconnexions et de la révocation du partage du presse-papiers a été améliorée."
     ],
     "fr-CA": [
-      "Mettre le serveur Jarvis à niveau dans les paramètres",
-      "Dans l’application de bureau, vous pouvez utiliser une clé SSH pour mettre à niveau un serveur Ubuntu déployé à l’aide de l’assistant d’installation.",
-      "L’identité du serveur et les tâches en cours sont vérifiées avant la mise à niveau. Seul le service Jarvis redémarre.",
-      "À chaque connexion à distance, le système vérifie si l’appareil a été jumelé de nouveau. La révocation du partage met fin aux connexions en cours.",
-      "Sur Mac, le rétablissement de la fenêtre active et du focus du clavier est plus fiable après l’enregistrement d’un fichier à partir d’un module."
+      "Partage d’écran sur invitation et questions aux modèles",
+      "Invitez un autre ordinateur à partager son écran. L’accès est limité à l’affichage et l’autre personne doit autoriser chaque session.",
+      "Dans une conversation, vous pouvez choisir un autre modèle pour une seule question et insérer sa réponse dans votre brouillon.",
+      "Les résultats de recherche s’actualisent automatiquement une fois l’indexation terminée. Lors du déplacement de fichiers, les originaux concernés sont conservés si la copie des données supplémentaires ne peut pas être vérifiée.",
+      "Vous pouvez arrêter les tâches en attente à partir de votre téléphone. La gestion des brèves déconnexions et de la révocation du partage du presse-papiers a été améliorée."
     ],
     "gu-IN": [
-      "સેટિંગ્સમાં Jarvis સર્વર અપગ્રેડ કરો",
-      "સેટઅપ વિઝાર્ડ વડે ઇન્સ્ટૉલ કરેલા Ubuntu સર્વરને ડેસ્કટૉપ ઍપમાંથી SSH કી વડે અપગ્રેડ કરી શકાય છે.",
-      "અપગ્રેડ પહેલાં સર્વરની ઓળખ અને હાલનાં કાર્યો ચકાસાય છે. ફક્ત Jarvis સેવા ફરી શરૂ થાય છે.",
-      "રિમોટ કનેક્શન વખતે ઉપકરણ ફરી પેર થયું છે કે નહીં તે ચકાસાય છે. શેરિંગની પરવાનગી પાછી ખેંચતાં હાલનાં કનેક્શન બંધ થાય છે.",
-      "Mac પર પ્લગઇનમાંથી ફાઇલ સાચવ્યા પછી વિન્ડો અને કીબોર્ડનું ફોકસ હવે વધુ વિશ્વસનીય રીતે પાછું આવે છે."
+      "આમંત્રણથી સ્ક્રીન જોવી અને મોડેલને પ્રશ્નો પૂછવા",
+      "બીજા કમ્પ્યુટરને તેની સ્ક્રીન શેર કરવા આમંત્રણ આપી શકો છો. તમે ફક્ત સ્ક્રીન જોઈ શકો છો અને દર વખતે સામેની વ્યક્તિની સંમતિ જરૂરી છે.",
+      "ચૅટમાં દરેક પ્રશ્ન માટે અલગથી બીજું મોડેલ પસંદ કરી શકો છો અને તેનો જવાબ ડ્રાફ્ટમાં ઉમેરી શકો છો.",
+      "ઇન્ડેક્સિંગ પૂરું થાય ત્યારે શોધનાં પરિણામો આપમેળે રિફ્રેશ થાય છે. ફાઇલો ખસેડતી વખતે વધારાના ડેટાની નકલ થયાની ખાતરી ન થઈ શકે તો સંબંધિત મૂળ ફાઇલો જાળવી રાખવામાં આવે છે.",
+      "ફોન પરથી રાહ જોઈ રહેલાં કાર્યો અટકાવી શકો છો. થોડા સમય માટે કનેક્શન તૂટી જાય ત્યારે થતી કામગીરી અને ક્લિપબોર્ડ શેર કરવાની પરવાનગી પાછી ખેંચવાની પ્રક્રિયા સુધારી છે."
     ],
     "hi-IN": [
-      "सेटिंग्स से Jarvis सर्वर अपग्रेड करें",
-      "सेटअप विज़ार्ड से डिप्लॉय किए गए Ubuntu सर्वर को डेस्कटॉप ऐप से SSH कुंजी के ज़रिए अपग्रेड कर सकते हैं।",
-      "अपग्रेड से पहले सर्वर की पहचान और चालू कार्यों की जाँच होती है। अपग्रेड के दौरान सिर्फ़ Jarvis सेवा रीस्टार्ट होती है।",
-      "रिमोट कनेक्शन के समय जाँच होती है कि उपकरण को दोबारा पेयर किया गया है या नहीं। शेयरिंग की अनुमति वापस लेते ही मौजूदा कनेक्शन बंद हो जाते हैं।",
-      "Mac पर किसी प्लगइन से फ़ाइल सहेजने के बाद अब विंडो और कीबोर्ड फ़ोकस ज़्यादा भरोसेमंद तरीके से बहाल होते हैं।"
+      "निमंत्रण पर स्क्रीन देखना और मॉडल से सवाल-जवाब",
+      "दूसरे कंप्यूटर को अपनी स्क्रीन शेयर करने के लिए आमंत्रित कर सकते हैं। आप सिर्फ़ स्क्रीन देख सकते हैं और हर बार दूसरे व्यक्ति की अनुमति ज़रूरी है।",
+      "चैट में हर सवाल के लिए अलग मॉडल चुन सकते हैं और उसका जवाब ड्राफ़्ट में डाल सकते हैं।",
+      "इंडेक्सिंग पूरी होने पर खोज के नतीजे अपने आप ताज़ा होते हैं। फ़ाइलें ले जाते समय अतिरिक्त डेटा कॉपी होने की पुष्टि न हो सके तो संबंधित मूल प्रतियाँ रखी जाती हैं।",
+      "अब फ़ोन से इंतज़ार कर रहे कार्य रोक सकते हैं। थोड़ी देर के लिए कनेक्शन टूटने पर उसे सँभालने और क्लिपबोर्ड शेयरिंग की अनुमति वापस लेने में सुधार किया गया है।"
     ],
     "hi-Latn": [
-      "Settings mein Jarvis server upgrade karein",
-      "Setup wizard se deploy kiye gaye Ubuntu server ko desktop app mein SSH key se upgrade kar sakte hain.",
-      "Upgrade se pehle server ki pehchaan aur chal rahe tasks check hote hain. Upgrade ke dauraan sirf Jarvis service restart hoti hai.",
-      "Remote connection ke waqt check hota hai ki device ko dobara pair kiya gaya hai ya nahi. Sharing ki permission waapas lete hi maujooda connections band ho jaate hain.",
-      "Mac par plugin se file save karne ke baad ab window aur keyboard focus zyada bharosemand tareeke se restore hote hain."
+      "Invitation par screen dekhna aur model se sawaal-jawaab",
+      "Doosre computer ko apni screen share karne ke liye invite kar sakte hain. Aap sirf dekh sakte hain aur har baar doosre vyakti ki permission chahiye.",
+      "Chat mein har sawaal ke liye doosra model chun sakte hain aur uska jawaab draft mein daal sakte hain.",
+      "Indexing poori hote hi khoj ke nateeje apne aap refresh hote hain. Files move karte waqt agar extra data copy hone ki pushti na ho sake to un files ke originals rakhe jaate hain.",
+      "Ab phone se intezaar kar rahe tasks rok sakte hain. Thodi der ke liye connection tootne par use sambhaalne aur clipboard sharing ki permission waapas lene mein sudhaar hua hai."
     ],
     "hr-HR": [
-      "Nadogradnja poslužitelja Jarvis u postavkama",
-      "Poslužitelj sa sustavom Ubuntu postavljen čarobnjakom za instalaciju možete nadograditi iz aplikacije za računala s pomoću ključa SSH.",
-      "Prije nadogradnje provjeravaju se identitet poslužitelja i trenutačni zadaci. Ponovno se pokreće samo servis Jarvis.",
-      "Pri povezivanju na daljinu provjerava se je li uređaj ponovno uparen. Opozivom dijeljenja prekidaju se postojeće veze.",
-      "Na računalima Mac pouzdanije se vraća fokus prozora i tipkovnice nakon što iz dodatka spremite datoteku."
+      "Gledanje zaslona na poziv i pitanja za modele",
+      "Možete pozvati drugo računalo da podijeli svoj zaslon. Zaslon možete samo gledati, a druga osoba mora dati privolu za svaku sesiju.",
+      "U razgovoru možete odabrati drugi model za pojedinačno pitanje i umetnuti odgovor u skicu.",
+      "Rezultati pretraživanja automatski se osvježavaju nakon indeksiranja. Pri premještanju datoteka zadržavaju se izvornici za koje nije moguće potvrditi da su svi dodatni podaci kopirani.",
+      "S mobitela možete zaustaviti zadatke na čekanju. Poboljšano je postupanje pri kratkim prekidima veze i opozivu dijeljenja međuspremnika."
     ],
     "hu-HU": [
-      "A Jarvis szerver frissítése a Beállításokban",
-      "A telepítővarázslóval telepített Ubuntu-szervert SSH-kulccsal frissítheted az asztali alkalmazásból.",
-      "Frissítés előtt ellenőrizzük a szerver azonosságát és a futó feladatokat. Csak a Jarvis szolgáltatás indul újra.",
-      "Távoli csatlakozáskor ellenőrizzük, hogy az eszközt újra párosították-e. A megosztás visszavonásakor a meglévő kapcsolatok megszakadnak.",
-      "Mac gépeken az ablak és a billentyűzet fókusza megbízhatóbban áll helyre, miután egy beépülő modulból fájlt mentettél."
+      "Képernyőmegosztás meghívásra és kérdések modellekhez",
+      "Meghívhatsz egy másik számítógépet a képernyője megosztására. Csak megtekintési jogot kapsz, és minden alkalommal a másik fél jóváhagyása szükséges.",
+      "A csevegésben kérdésenként másik modellt választhatsz, és a választ beillesztheted a piszkozatba.",
+      "Az indexelés után a keresési eredmények automatikusan frissülnek. Ha áthelyezéskor nem igazolható az összes kiegészítő adat átmásolása, az érintett fájlok eredeti példányai megmaradnak a forráseszközön.",
+      "Telefonról is leállíthatod a várakozó feladatokat. Javítottuk a rövid kapcsolatkimaradások kezelését és a vágólap megosztásának visszavonását."
     ],
     "hy-AM": [
-      "Թարմացրեք Jarvis-ի սերվերը «Կարգավորումներ» բաժնում",
-      "Տեղադրման օգնականով տեղակայված Ubuntu սերվերը կարող եք թարմացնել համակարգչային հավելվածից՝ օգտագործելով SSH բանալի։",
-      "Թարմացումից առաջ ստուգվում են սերվերի ինքնությունն ու ընթացիկ առաջադրանքները։ Վերագործարկվում է միայն Jarvis-ի ծառայությունը։",
-      "Հեռակա միացման ժամանակ ստուգվում է՝ արդյոք սարքը կրկին զուգակցվել է։ Համօգտագործումը չեղարկելիս գործող կապերն ընդհատվում են։",
-      "Mac-ում հավելումից ֆայլ պահպանելուց հետո պատուհանի և ստեղնաշարի ֆոկուսն այժմ ավելի հուսալի է վերականգնվում։"
+      "Էկրանի դիտում հրավերով և հարցուպատասխան մոդելների հետ",
+      "Կարող եք հրավիրել այլ համակարգչի՝ ցուցադրելու իր էկրանը։ Դուք կարող եք միայն դիտել այն՝ ամեն անգամ ստանալով մյուս կողմի համաձայնությունը։",
+      "Զրույցում յուրաքանչյուր հարցի համար կարող եք ընտրել այլ մոդել և դրա պատասխանը տեղադրել սևագրում։",
+      "Ինդեքսավորման ավարտից հետո որոնման արդյունքներն ավտոմատ թարմացվում են։ Ֆայլեր տեղափոխելիս համապատասխան բնօրինակները պահպանվում են, եթե հնարավոր չէ հաստատել լրացուցիչ տվյալների ամբողջական պատճենումը։",
+      "Հեռախոսից կարող եք դադարեցնել սպասող առաջադրանքները։ Բարելավվել են կապի կարճատև ընդհատումների մշակումը և փոխանակման բուֆերի համօգտագործման չեղարկումը։"
     ],
     "id-ID": [
-      "Tingkatkan versi server Jarvis di Pengaturan",
-      "Server Ubuntu yang disiapkan melalui panduan instalasi dapat ditingkatkan versinya dari aplikasi desktop menggunakan kunci SSH.",
-      "Identitas server dan tugas yang sedang berjalan diperiksa sebelum peningkatan versi. Hanya layanan Jarvis yang dimulai ulang.",
-      "Saat membuat koneksi jarak jauh, sistem memeriksa apakah perangkat telah disandingkan ulang. Mencabut izin berbagi akan memutuskan koneksi yang ada.",
-      "Di Mac, fokus jendela dan papan ketik kini dipulihkan dengan lebih andal setelah Anda menyimpan berkas dari plugin."
+      "Berbagi layar lewat undangan dan tanya jawab dengan model",
+      "Anda dapat mengundang komputer lain untuk membagikan layarnya. Anda hanya dapat melihat layar dan harus mendapat persetujuan pihak lain untuk setiap sesi.",
+      "Dalam obrolan, Anda dapat memilih model lain untuk tiap pertanyaan dan menyisipkan jawabannya ke draf.",
+      "Hasil pencarian otomatis disegarkan setelah pengindeksan selesai. Saat berkas dipindahkan, berkas asli yang terkait tetap disimpan jika penyalinan data tambahan tidak dapat diverifikasi.",
+      "Anda dapat menghentikan tugas yang menunggu dari ponsel. Penanganan koneksi yang terputus sesaat dan pencabutan izin berbagi papan klip telah ditingkatkan."
     ],
     "is-IS": [
-      "Uppfæra Jarvis-þjóninn í stillingum",
-      "Þú getur notað SSH-lykil í skjáborðsforritinu til að uppfæra Ubuntu-þjón sem settur var upp með uppsetningarhjálpinni.",
-      "Auðkenni þjónsins og verk í gangi eru athuguð fyrir uppfærslu. Aðeins Jarvis-þjónustan er endurræst.",
-      "Við fjartengingu er athugað hvort tækið hafi verið parað aftur. Þegar heimild til deilingar er afturkölluð rofna virkar tengingar.",
-      "Á Mac er nú áreiðanlegra að réttur gluggi og innsláttarreitur verði aftur virkir eftir að skrá er vistuð úr viðbót."
+      "Skjádeiling með boði og spurningar til líkana",
+      "Þú getur boðið annarri tölvu að deila skjánum sínum. Þú getur aðeins skoðað skjáinn og hinn aðilinn þarf að samþykkja í hvert sinn.",
+      "Í spjalli geturðu valið annað líkan fyrir einstaka spurningu og sett svarið inn í drögin.",
+      "Leitarniðurstöður endurnýjast sjálfkrafa þegar uppfærslu leitarvísis lýkur. Við flutning skráa eru viðkomandi frumrit varðveitt ef ekki er hægt að staðfesta að viðbótargögn hafi verið afrituð.",
+      "Í símanum geturðu nú stöðvað verk sem bíða. Meðhöndlun stuttra tengirofa og afturköllun deilingar á klippispjaldi hafa verið bættar."
     ],
     "it-IT": [
-      "Aggiorna il server Jarvis dalle Impostazioni",
-      "Puoi usare una chiave SSH nell’app desktop per aggiornare i server Ubuntu installati con la procedura guidata.",
-      "Prima dell’aggiornamento vengono controllate l’identità del server e le attività in corso. Viene riavviato solo il servizio Jarvis.",
-      "Le connessioni remote verificano se il dispositivo è stato abbinato di nuovo. La revoca della condivisione interrompe le connessioni attive.",
-      "Su Mac, il ripristino della finestra e del focus della tastiera è più affidabile dopo il salvataggio di un file da un plugin."
+      "Condivisione dello schermo su invito e domande ai modelli",
+      "Puoi invitare un altro computer a condividere lo schermo. Puoi solo visualizzarlo e l’altra persona deve autorizzare ogni sessione.",
+      "In chat puoi scegliere un altro modello per una singola domanda e inserire la risposta nella bozza.",
+      "I risultati della ricerca si aggiornano automaticamente al termine dell’indicizzazione. Quando sposti i file, se non è possibile verificare la copia dei dati aggiuntivi, i relativi originali vengono conservati.",
+      "Dal telefono puoi interrompere le attività in attesa. Abbiamo migliorato la gestione delle brevi disconnessioni e della revoca della condivisione degli appunti."
     ],
     "ka-GE": [
-      "Jarvis-ის სერვერის განახლება პარამეტრებიდან",
-      "დაყენების ოსტატით განთავსებული Ubuntu სერვერის განახლება კომპიუტერის აპიდან SSH გასაღებით შეგიძლიათ.",
-      "განახლებამდე მოწმდება სერვერის იდენტობა და მიმდინარე დავალებები. ხელახლა გაეშვება მხოლოდ Jarvis-ის სერვისი.",
-      "დისტანციური დაკავშირებისას მოწმდება, დაწყვილდა თუ არა მოწყობილობა ხელახლა. გაზიარების გაუქმებისას არსებული კავშირები წყდება.",
-      "Mac-ზე დანამატიდან ფაილის შენახვის შემდეგ ფანჯრისა და კლავიატურის ფოკუსი ახლა უფრო საიმედოდ აღდგება."
+      "ეკრანის ნახვა მოწვევით და კითხვა-პასუხი მოდელებთან",
+      "შეგიძლიათ სხვა კომპიუტერი მოიწვიოთ ეკრანის გასაზიარებლად. მხოლოდ ნახვის უფლება გექნებათ და ყოველ ჯერზე საჭირო იქნება მეორე მხარის თანხმობა.",
+      "ჩატში თითოეული კითხვისთვის შეგიძლიათ სხვა მოდელი აირჩიოთ და მისი პასუხი მონახაზში ჩასვათ.",
+      "ინდექსირების დასრულებისას ძიების შედეგები ავტომატურად განახლდება. თუ ფაილების გადატანისას დამატებითი მონაცემების სრულად კოპირება ვერ დადასტურდება, შესაბამისი ორიგინალები შენარჩუნდება.",
+      "ტელეფონიდან შეგიძლიათ შეაჩეროთ მომლოდინე დავალებები. გაუმჯობესდა კავშირის ხანმოკლე წყვეტების დამუშავება და გაცვლის ბუფერის გაზიარების გაუქმება."
     ],
     "kk": [
-      "Jarvis серверін «Параметрлер» бөлімінде жаңарту",
-      "Орнату шеберімен бапталған Ubuntu серверін компьютерге арналған қолданбадан SSH кілті арқылы жаңартуға болады.",
-      "Жаңарту алдында сервердің түпнұсқалығы мен ағымдағы тапсырмалар тексеріледі. Тек Jarvis қызметі қайта іске қосылады.",
-      "Қашықтан қосылғанда құрылғының қайта жұптастырылғаны тексеріледі. Ортақ пайдалануға берілген рұқсатты қайтарып алғанда қолданыстағы қосылымдар үзіледі.",
-      "Mac компьютерінде плагиннен файл сақтағаннан кейін терезенің белсенді күйі мен пернетақта фокусы енді сенімдірек қалпына келеді."
+      "Шақыру арқылы экранды көру және модельдерге сұрақ қою",
+      "Басқа компьютерге экранын көрсетуге шақыру жібере аласыз. Экранды тек көруге болады және әр жолы екінші тараптың келісімі қажет.",
+      "Чатта әр сұраққа басқа модель таңдап, оның жауабын нобайға кірістіре аласыз.",
+      "Индекстеу аяқталғанда іздеу нәтижелері автоматты түрде жаңарады. Файлдарды жылжыту кезінде қосымша деректердің толық көшірілгенін растау мүмкін болмаса, тиісті түпнұсқалар сақталады.",
+      "Күтіп тұрған тапсырмаларды телефоннан тоқтатуға болады. Қосылымның қысқа үзілістерін өңдеу және алмасу буферін ортақ пайдалануға берілген рұқсатты қайтарып алу жақсартылды."
     ],
     "kn-IN": [
-      "ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ Jarvis ಸರ್ವರ್ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ",
-      "ಸ್ಥಾಪನಾ ವಿಝಾರ್ಡ್ ಮೂಲಕ ನಿಯೋಜಿಸಿದ Ubuntu ಸರ್ವರ್ ಅನ್ನು ಡೆಸ್ಕ್‌ಟಾಪ್ ಆ್ಯಪ್‌ನಿಂದ SSH ಕೀ ಬಳಸಿ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಬಹುದು.",
-      "ಅಪ್‌ಗ್ರೇಡ್‌ಗೆ ಮೊದಲು ಸರ್ವರ್‌ನ ಗುರುತು ಮತ್ತು ಚಾಲನೆಯಲ್ಲಿರುವ ಕಾರ್ಯಗಳನ್ನು ಪರಿಶೀಲಿಸಲಾಗುತ್ತದೆ. ಅಪ್‌ಗ್ರೇಡ್ ವೇಳೆ Jarvis ಸೇವೆಯನ್ನು ಮಾತ್ರ ಮರುಪ್ರಾರಂಭಿಸಲಾಗುತ್ತದೆ.",
-      "ರಿಮೋಟ್ ಸಂಪರ್ಕದ ವೇಳೆ ಸಾಧನವನ್ನು ಮತ್ತೆ ಜೋಡಿಸಲಾಗಿದೆಯೇ ಎಂದು ಪರಿಶೀಲಿಸಲಾಗುತ್ತದೆ. ಹಂಚಿಕೆಯ ಅನುಮತಿ ಹಿಂಪಡೆದಾಗ ಈಗಿರುವ ಸಂಪರ್ಕಗಳು ಕೊನೆಗೊಳ್ಳುತ್ತವೆ.",
-      "Mac ನಲ್ಲಿ ಪ್ಲಗಿನ್ ಮೂಲಕ ಫೈಲ್ ಉಳಿಸಿದ ನಂತರ ಕಿಟಕಿ ಮತ್ತು ಕೀಬೋರ್ಡ್ ಫೋಕಸ್ ಈಗ ಹೆಚ್ಚು ವಿಶ್ವಾಸಾರ್ಹವಾಗಿ ಮರುಸ್ಥಾಪನೆಯಾಗುತ್ತವೆ."
+      "ಆಹ್ವಾನದ ಮೂಲಕ ಪರದೆ ವೀಕ್ಷಣೆ ಮತ್ತು ಮಾದರಿಯೊಂದಿಗೆ ಪ್ರಶ್ನೋತ್ತರ",
+      "ಪರದೆ ಹಂಚಿಕೊಳ್ಳಲು ಇನ್ನೊಂದು ಕಂಪ್ಯೂಟರ್‌ಗೆ ಆಹ್ವಾನ ಕಳುಹಿಸಬಹುದು. ನಿಮಗೆ ವೀಕ್ಷಿಸಲು ಮಾತ್ರ ಅವಕಾಶವಿದೆ. ಪ್ರತಿ ಬಾರಿಯೂ ಇನ್ನೊಬ್ಬರ ಒಪ್ಪಿಗೆ ಅಗತ್ಯ.",
+      "ಚಾಟ್‌ನಲ್ಲಿ ಪ್ರತಿ ಪ್ರಶ್ನೆಗೂ ಬೇರೆ ಮಾದರಿಯನ್ನು ಆಯ್ಕೆಮಾಡಿ ಅದರ ಉತ್ತರವನ್ನು ಕರಡಿಗೆ ಸೇರಿಸಬಹುದು.",
+      "ಸೂಚೀಕರಣ ಮುಗಿದಾಗ ಹುಡುಕಾಟದ ಫಲಿತಾಂಶಗಳು ಸ್ವಯಂಚಾಲಿತವಾಗಿ ನವೀಕರಣಗೊಳ್ಳುತ್ತವೆ. ಫೈಲ್ ಸರಿಸುವಾಗ ಹೆಚ್ಚುವರಿ ಡೇಟಾ ನಕಲಾಗಿದೆಯೇ ಎಂದು ಖಚಿತಪಡಿಸಲು ಸಾಧ್ಯವಾಗದಿದ್ದರೆ ಸಂಬಂಧಿಸಿದ ಮೂಲ ಪ್ರತಿಗಳನ್ನು ಉಳಿಸಿಕೊಳ್ಳಲಾಗುತ್ತದೆ.",
+      "ಕಾಯುತ್ತಿರುವ ಕಾರ್ಯಗಳನ್ನು ಈಗ ಫೋನ್‌ನಿಂದ ನಿಲ್ಲಿಸಬಹುದು. ಅಲ್ಪಕಾಲದ ಸಂಪರ್ಕ ಕಡಿತಗಳನ್ನು ನಿರ್ವಹಿಸುವ ಮತ್ತು ಕ್ಲಿಪ್‌ಬೋರ್ಡ್ ಹಂಚಿಕೆಯ ಅನುಮತಿ ಹಿಂಪಡೆಯುವ ವಿಧಾನವನ್ನು ಸುಧಾರಿಸಲಾಗಿದೆ."
     ],
     "lt": [
-      "„Jarvis“ serverio naujinimas nustatymuose",
-      "Diegimo vedikliu įdiegtą „Ubuntu“ serverį galite atnaujinti darbalaukio programoje naudodami SSH raktą.",
-      "Prieš naujinant patikrinama serverio tapatybė ir vykdomos užduotys. Iš naujo paleidžiama tik „Jarvis“ paslauga.",
-      "Jungiantis nuotoliniu būdu tikrinama, ar įrenginys buvo susietas iš naujo. Atšaukus bendrinimą nutraukiami esami ryšiai.",
-      "„Mac“ kompiuteriuose išsaugojus failą per papildinį patikimiau atkuriamas aktyvus langas ir klaviatūros įvesties vieta."
+      "Ekrano bendrinimas tik peržiūrai ir klausimai modeliams",
+      "Galite pakviesti kitą kompiuterį bendrinti ekraną. Ekraną galima tik peržiūrėti, ir kaskart reikia kito naudotojo sutikimo.",
+      "Pokalbyje konkrečiam klausimui galite pasirinkti kitą modelį ir įterpti jo atsakymą į juodraštį.",
+      "Baigus indeksuoti paieškos rezultatai atnaujinami automatiškai. Perkeliant failus atitinkami originalai paliekami, jei nepavyksta patvirtinti, kad nukopijuoti papildomi duomenys.",
+      "Telefonu galite sustabdyti laukiančias užduotis. Patobulintas trumpalaikių ryšio sutrikimų valdymas ir mainų srities bendrinimo atšaukimas."
     ],
     "lv-LV": [
-      "Jarvis servera jaunināšana iestatījumos",
-      "Datora lietotnē ar SSH atslēgu varat jaunināt Ubuntu serveri, kas izvietots ar instalēšanas vedni.",
-      "Pirms jaunināšanas pārbauda servera identitāti un aktīvos uzdevumus. Tiek restartēts tikai Jarvis pakalpojums.",
-      "Veidojot attālo savienojumu, tiek pārbaudīts, vai ierīce ir atkārtoti savienota pārī. Atsaucot kopīgošanu, esošie savienojumi tiek pārtraukti.",
-      "Mac datoros pēc faila saglabāšanas no spraudņa tagad uzticamāk atjaunojas aktīvais logs un tastatūras fokuss."
+      "Ekrāna kopīgošana pēc uzaicinājuma un jautājumi modeļiem",
+      "Varat uzaicināt citu datoru kopīgot ekrānu. Ekrānu var tikai skatīt, un tam katru reizi vajadzīga otras personas piekrišana.",
+      "Tērzēšanā katram jautājumam varat izvēlēties citu modeli un ievietot tā atbildi melnrakstā.",
+      "Pēc indeksēšanas meklēšanas rezultāti tiek automātiski atsvaidzināti. Ja failu pārvietošanas laikā nevar apstiprināt papildu datu nokopēšanu, attiecīgie oriģināli tiek saglabāti.",
+      "Tālrunī varat apturēt gaidošos uzdevumus. Uzlabota īslaicīgu savienojuma pārtraukumu apstrāde un starpliktuves kopīgošanas atsaukšana."
     ],
     "mk-MK": [
-      "Надградба на серверот Jarvis во поставките",
-      "Сервер со Ubuntu поставен со волшебникот за инсталација може да го надградите преку десктоп-апликацијата со клуч за SSH.",
-      "Пред надградбата се проверуваат идентитетот на серверот и тековните задачи. Се рестартира само услугата Jarvis.",
-      "При далечинско поврзување се проверува дали уредот е повторно спарен. Со повлекувањето на дозволата за споделување се прекинуваат постојните врски.",
-      "На компјутерите Mac фокусот на прозорецот и на тастатурата се враќа посигурно откако ќе зачувате датотека преку приклучок."
+      "Гледање екран со покана и прашања до модели",
+      "Може да поканите друг компјутер да го сподели својот екран. Екранот може само да го гледате, а другата страна мора да даде согласност секојпат.",
+      "Во разговорот може да изберете друг модел за поединечно прашање и да го вметнете одговорот во скицата.",
+      "Резултатите од пребарувањето автоматски се освежуваат по индексирањето. При преместување датотеки се задржуваат оригиналите за кои не може да се потврди дека се копирани сите дополнителни податоци.",
+      "Од телефонот може да ги запрете задачите на чекање. Подобрено е справувањето со кратки прекини на врската и повлекувањето на дозволата за споделување на таблата со исечоци."
     ],
     "ml": [
-      "ക്രമീകരണങ്ങളിൽ നിന്ന് Jarvis സെർവർ അപ്‌ഗ്രേഡ് ചെയ്യുക",
-      "ഇൻസ്റ്റാളേഷൻ വിസാർഡ് വഴി വിന്യസിച്ച Ubuntu സെർവർ ഡെസ്‌ക്‌ടോപ്പ് ആപ്പിൽ നിന്ന് SSH കീ ഉപയോഗിച്ച് അപ്‌ഗ്രേഡ് ചെയ്യാം.",
-      "അപ്‌ഗ്രേഡിന് മുമ്പ് സെർവറിന്റെ ഐഡന്റിറ്റിയും പ്രവർത്തിക്കുന്ന ജോലികളും പരിശോധിക്കും. അപ്‌ഗ്രേഡ് ചെയ്യുമ്പോൾ Jarvis സേവനം മാത്രമേ പുനരാരംഭിക്കൂ.",
-      "റിമോട്ട് കണക്ഷൻ സമയത്ത് ഉപകരണം വീണ്ടും പെയർ ചെയ്തിട്ടുണ്ടോ എന്ന് പരിശോധിക്കും. പങ്കിടാനുള്ള അനുമതി പിൻവലിച്ചാൽ നിലവിലെ കണക്ഷനുകൾ അവസാനിക്കും.",
-      "Mac-ൽ പ്ലഗിനിൽ നിന്ന് ഫയൽ സംരക്ഷിച്ച ശേഷം വിൻഡോയും കീബോർഡ് ഫോക്കസും ഇപ്പോൾ കൂടുതൽ വിശ്വസനീയമായി പുനഃസ്ഥാപിക്കും."
+      "ക്ഷണം വഴി സ്ക്രീൻ കാണലും മോഡലുമായുള്ള ചോദ്യോത്തരവും",
+      "സ്ക്രീൻ പങ്കിടാൻ മറ്റൊരു കമ്പ്യൂട്ടറിനെ ക്ഷണിക്കാം. കാണാൻ മാത്രമാണ് അനുമതി. ഓരോ തവണയും മറുവശത്തുള്ള വ്യക്തിയുടെ സമ്മതം വേണം.",
+      "ചാറ്റിൽ ഓരോ ചോദ്യത്തിനും മറ്റൊരു മോഡൽ തിരഞ്ഞെടുത്ത് ഉത്തരം കരടിൽ ചേർക്കാം.",
+      "ഇൻഡക്സിങ് പൂർത്തിയാകുമ്പോൾ തിരയൽ ഫലങ്ങൾ സ്വയമേവ പുതുക്കും. ഫയലുകൾ നീക്കുമ്പോൾ അധിക ഡാറ്റ പകർത്തിയിട്ടുണ്ടോ എന്ന് ഉറപ്പാക്കാനായില്ലെങ്കിൽ ബന്ധപ്പെട്ട മൂലപ്രതികൾ സൂക്ഷിക്കും.",
+      "കാത്തിരിക്കുന്ന ജോലികൾ ഫോണിൽ നിന്ന് നിർത്താം. ഹ്രസ്വമായ കണക്ഷൻ തടസ്സങ്ങൾ കൈകാര്യം ചെയ്യുന്നതും ക്ലിപ്പ്ബോർഡ് പങ്കിടാനുള്ള അനുമതി പിൻവലിക്കുന്നതും മെച്ചപ്പെടുത്തി."
     ],
     "mn": [
-      "«Тохиргоо» хэсгээс Jarvis серверийг шинэчлэх",
-      "Суулгах хөтчөөр суулгасан Ubuntu серверийг компьютерын аппаас SSH түлхүүр ашиглан шинэчлэх боломжтой.",
-      "Шинэчлэхийн өмнө серверийн таних мэдээлэл болон одоогийн даалгавруудыг шалгана. Зөвхөн Jarvis үйлчилгээг дахин эхлүүлнэ.",
-      "Алсаас холбогдох үед төхөөрөмжийг дахин хослуулсан эсэхийг шалгана. Хуваалцах эрхийг цуцлахад одоогийн холболтууд тасарна.",
-      "Mac дээр нэмэлтээс файл хадгалсны дараа цонх болон гарын оролтын фокус илүү найдвартай сэргэдэг боллоо."
+      "Урилгаар дэлгэц харах ба моделиос асуух",
+      "Өөр компьютерт дэлгэцээ хуваалцах урилга илгээж болно. Та зөвхөн дэлгэцийг нь харах эрхтэй бөгөөд тухай бүрд нь нөгөө тал зөвшөөрөх шаардлагатай.",
+      "Чатад асуулт бүрдээ өөр модель сонгож, хариултыг нь ноорогтоо оруулах боломжтой.",
+      "Индексжүүлж дуусахад хайлтын үр дүн автоматаар шинэчлэгдэнэ. Файл зөөхөд нэмэлт өгөгдөл хуулагдсан эсэхийг баталгаажуулж чадахгүй бол холбогдох эх хувиудыг үлдээнэ.",
+      "Хүлээгдэж буй даалгаврыг гар утаснаасаа зогсоох боломжтой боллоо. Холболт түр тасрах үеийн ажиллагаа болон түр санах ой хуваалцах эрхийг цуцлах үйлдлийг сайжрууллаа."
     ],
     "mr-IN": [
-      "सेटिंग्जमधून Jarvis सर्व्हर अपग्रेड करा",
-      "सेटअप विझार्डने तैनात केलेला Ubuntu सर्व्हर डेस्कटॉप ॲपमधून SSH की वापरून अपग्रेड करता येतो.",
-      "अपग्रेडपूर्वी सर्व्हरची ओळख आणि सध्या सुरू असलेली कार्ये तपासली जातात. फक्त Jarvis सेवा रीस्टार्ट होते.",
-      "दूरस्थ जोडणी करताना साधनाचे पुन्हा पेअरिंग झाले आहे का ते तपासले जाते. शेअरिंगची परवानगी मागे घेतल्यास सध्याच्या जोडण्या बंद होतात.",
-      "Mac वर प्लगइनमधून फाइल जतन केल्यानंतर विंडो आणि कीबोर्डचा फोकस आता अधिक विश्वासार्हपणे पूर्ववत होतो."
+      "आमंत्रणावरून स्क्रीन पाहणे आणि मॉडेलशी प्रश्नोत्तरे",
+      "दुसऱ्या संगणकाला स्क्रीन शेअर करण्याचे आमंत्रण देता येते. तुम्हाला फक्त पाहता येते आणि प्रत्येक वेळी समोरच्या व्यक्तीची परवानगी घ्यावी लागते.",
+      "चॅटमध्ये प्रत्येक प्रश्नासाठी दुसरे मॉडेल निवडता येते आणि त्याचे उत्तर मसुद्यात घालता येते.",
+      "अनुक्रमण पूर्ण झाल्यावर शोधाचे निकाल आपोआप रिफ्रेश होतात. फाइली हलवताना अतिरिक्त डेटा कॉपी झाल्याची खात्री न झाल्यास संबंधित मूळ फाइली ठेवल्या जातात.",
+      "प्रतीक्षेत असलेली कार्ये फोनवरून थांबवता येतात. जोडणी थोड्या वेळासाठी तुटल्यावर ती हाताळण्याची पद्धत आणि क्लिपबोर्ड शेअरिंगची परवानगी मागे घेण्याची प्रक्रिया सुधारली आहे."
     ],
     "ms-MY": [
-      "Naik taraf pelayan Jarvis dalam Tetapan",
-      "Pelayan Ubuntu yang dipasang melalui pembantu pemasangan boleh dinaik taraf daripada aplikasi desktop menggunakan kunci SSH.",
-      "Identiti pelayan dan tugas semasa disemak sebelum naik taraf. Hanya perkhidmatan Jarvis dimulakan semula.",
-      "Semasa sambungan jauh dibuat, sistem menyemak sama ada peranti telah dipasangkan semula. Apabila perkongsian ditarik balik, sambungan sedia ada ditamatkan.",
-      "Pada Mac, fokus tetingkap dan papan kekunci kini dipulihkan dengan lebih konsisten selepas anda menyimpan fail daripada pemalam."
+      "Perkongsian skrin melalui jemputan dan soal jawab dengan model",
+      "Anda boleh menjemput komputer lain untuk berkongsi skrinnya. Anda hanya boleh melihat skrin dan mesti mendapatkan kelulusan pihak satu lagi bagi setiap sesi.",
+      "Dalam sembang, anda boleh memilih model lain untuk setiap soalan dan menyisipkan jawapannya ke dalam draf.",
+      "Hasil carian disegar semula secara automatik selepas pengindeksan selesai. Semasa fail dialihkan, fail asal yang terlibat dikekalkan jika salinan data tambahan tidak dapat disahkan.",
+      "Anda boleh menghentikan tugas yang menunggu melalui telefon. Pengendalian gangguan sambungan singkat dan penarikan balik keizinan perkongsian papan klip telah ditambah baik."
     ],
     "my-MM": [
-      "ဆက်တင်များတွင် Jarvis ဆာဗာကို အဆင့်မြှင့်ရန်",
-      "တပ်ဆင်မှုလမ်းညွှန်ဖြင့် တပ်ဆင်ထားသည့် Ubuntu ဆာဗာကို ဒက်စ်တော့အက်ပ်မှ SSH ကီးဖြင့် အဆင့်မြှင့်နိုင်သည်။",
-      "အဆင့်မမြှင့်မီ ဆာဗာအထောက်အထားနှင့် လက်ရှိလုပ်ငန်းများကို စစ်ဆေးသည်။ အဆင့်မြှင့်ချိန်တွင် Jarvis ဝန်ဆောင်မှုကိုသာ ပြန်စတင်သည်။",
-      "အဝေးမှ ချိတ်ဆက်ချိန်တွင် ကိရိယာကို ပြန်လည်ချိတ်တွဲထားခြင်းရှိမရှိ စစ်ဆေးသည်။ မျှဝေခွင့်ကို ရုပ်သိမ်းလျှင် လက်ရှိချိတ်ဆက်မှုများ ရပ်သွားသည်။",
-      "Mac ပေါ်တွင် ပလပ်အင်မှ ဖိုင်သိမ်းပြီးနောက် မူလဝင်းဒိုး ပြန်လည်အသက်ဝင်ပြီး ကီးဘုတ်ဖြင့် ဆက်သုံးနိုင်ရန် ပိုမိုကောင်းမွန်အောင် ပြင်ဆင်ထားသည်။"
+      "ဖိတ်ကြားချက်ဖြင့် မျက်နှာပြင်ကြည့်ခြင်းနှင့် မော်ဒယ်အမေးအဖြေ",
+      "အခြားကွန်ပျူတာကို မျက်နှာပြင်မျှဝေရန် ဖိတ်ကြားနိုင်သည်။ ကြည့်ရုံသာ ကြည့်နိုင်ပြီး ကြည့်တိုင်း တစ်ဖက်လူ၏ သဘောတူညီချက် လိုသည်။",
+      "စကားဝိုင်းတွင် မေးခွန်းတစ်ခုစီအတွက် အခြားမော်ဒယ်ကို ရွေးမေးနိုင်ပြီး အဖြေကို မူကြမ်းထဲ ထည့်နိုင်သည်။",
+      "အညွှန်းပြုစုပြီးလျှင် ရှာဖွေမှုရလဒ်များကို အလိုအလျောက် အသစ်ပြန်ပြမည်။ ဖိုင်ရွှေ့ချိန်တွင် နောက်ဆက်တွဲဒေတာ မိတ္တူကူးပြီးကြောင်း အတည်မပြုနိုင်ပါက သက်ဆိုင်ရာ မူရင်းများကို သိမ်းထားမည်။",
+      "စောင့်နေသည့် လုပ်ငန်းများကို ဖုန်းမှ ရပ်နိုင်သည်။ ခေတ္တချိတ်ဆက်မှုပြတ်တောက်မှုကို ကိုင်တွယ်ပုံနှင့် ကလစ်ဘုတ်မျှဝေခွင့် ရုပ်သိမ်းမှုကို ပိုမိုကောင်းမွန်အောင် ပြင်ဆင်ထားသည်။"
     ],
     "nb-NO": [
-      "Oppgrader Jarvis-tjeneren i Innstillinger",
-      "Du kan bruke en SSH-nøkkel i skrivebordsappen til å oppgradere en Ubuntu-tjener som er satt opp med veiviseren.",
-      "Tjenerens identitet og pågående oppgaver kontrolleres før oppgraderingen. Bare Jarvis-tjenesten startes på nytt.",
-      "Ved fjerntilkobling kontrolleres det om enheten er koblet sammen på nytt. Når du trekker tilbake delingstillatelsen, avsluttes eksisterende tilkoblinger.",
-      "På Mac gjenopprettes vindus- og tastaturfokus mer pålitelig etter at du har lagret en fil fra et programtillegg."
+      "Skjermdeling etter invitasjon og spørsmål til modeller",
+      "Du kan invitere en annen datamaskin til å dele skjermen sin. Du kan bare se på, og den andre parten må godkjenne hver gang.",
+      "I chatten kan du velge en annen modell for hvert enkelt spørsmål og sette svaret inn i utkastet.",
+      "Søkeresultatene oppdateres automatisk når indekseringen er ferdig. Når du flytter filer, beholdes de berørte originalene hvis det ikke kan bekreftes at alle tilleggsdata er kopiert.",
+      "Du kan stoppe ventende oppgaver fra mobilen. Korte frakoblinger og tilbaketrekking av tillatelse til å dele utklippstavlen håndteres nå bedre."
     ],
     "nl-NL": [
-      "De Jarvis-server upgraden in Instellingen",
-      "Je kunt een Ubuntu-server die met de installatiewizard is ingesteld, vanuit de desktopapp upgraden met een SSH-sleutel.",
-      "Voor de upgrade worden de identiteit van de server en de lopende taken gecontroleerd. Alleen de Jarvis-service wordt opnieuw gestart.",
-      "Bij externe verbindingen wordt gecontroleerd of het apparaat opnieuw is gekoppeld. Als je de toestemming voor delen intrekt, worden bestaande verbindingen verbroken.",
-      "Op Mac worden de venster- en toetsenbordfocus betrouwbaarder hersteld nadat je vanuit een plugin een bestand hebt opgeslagen."
+      "Meekijken op uitnodiging en vragen aan modellen",
+      "Nodig een andere computer uit om het scherm te delen. Je kunt alleen meekijken en de ander moet elke keer toestemming geven.",
+      "Je kunt in de chat per vraag een ander model kiezen en het antwoord in je concept invoegen.",
+      "De zoekresultaten worden automatisch vernieuwd zodra de indexering klaar is. Bij het verplaatsen van bestanden blijven de betreffende originelen behouden als niet kan worden bevestigd dat alle extra gegevens zijn gekopieerd.",
+      "Je kunt wachtende taken nu vanaf je telefoon stoppen. Korte verbindingsonderbrekingen en het intrekken van toestemming voor het delen van het klembord worden beter afgehandeld."
     ],
     "pa": [
-      "ਸੈਟਿੰਗਾਂ ਵਿੱਚ Jarvis ਸਰਵਰ ਅੱਪਗ੍ਰੇਡ ਕਰੋ",
-      "ਸੈੱਟਅੱਪ ਸਹਾਇਕ ਨਾਲ ਤੈਨਾਤ ਕੀਤੇ Ubuntu ਸਰਵਰ ਨੂੰ ਡੈਸਕਟਾਪ ਐਪ ਤੋਂ SSH ਕੁੰਜੀ ਨਾਲ ਅੱਪਗ੍ਰੇਡ ਕਰ ਸਕਦੇ ਹੋ।",
-      "ਅੱਪਗ੍ਰੇਡ ਤੋਂ ਪਹਿਲਾਂ ਸਰਵਰ ਦੀ ਪਛਾਣ ਅਤੇ ਮੌਜੂਦਾ ਟਾਸਕਾਂ ਦੀ ਜਾਂਚ ਹੁੰਦੀ ਹੈ। ਸਿਰਫ਼ Jarvis ਸੇਵਾ ਮੁੜ ਚਾਲੂ ਹੁੰਦੀ ਹੈ।",
-      "ਰਿਮੋਟ ਕਨੈਕਸ਼ਨ ਵੇਲੇ ਜਾਂਚ ਹੁੰਦੀ ਹੈ ਕਿ ਜੰਤਰ ਮੁੜ ਪੇਅਰ ਕੀਤਾ ਗਿਆ ਹੈ ਜਾਂ ਨਹੀਂ। ਸਾਂਝਾ ਕਰਨ ਦੀ ਇਜਾਜ਼ਤ ਵਾਪਸ ਲੈਣ ਨਾਲ ਮੌਜੂਦਾ ਕਨੈਕਸ਼ਨ ਬੰਦ ਹੋ ਜਾਂਦੇ ਹਨ।",
-      "Mac ਉੱਤੇ ਪਲੱਗਇਨ ਤੋਂ ਫ਼ਾਈਲ ਸੰਭਾਲਣ ਮਗਰੋਂ ਵਿੰਡੋ ਅਤੇ ਕੀਬੋਰਡ ਦਾ ਫੋਕਸ ਹੁਣ ਵਧੇਰੇ ਭਰੋਸੇਯੋਗ ਢੰਗ ਨਾਲ ਬਹਾਲ ਹੁੰਦਾ ਹੈ।"
+      "ਸੱਦੇ ਉੱਤੇ ਸਕ੍ਰੀਨ ਵੇਖਣਾ ਅਤੇ ਮਾਡਲਾਂ ਨਾਲ ਸਵਾਲ-ਜਵਾਬ",
+      "ਦੂਜੇ ਕੰਪਿਊਟਰ ਨੂੰ ਸਕ੍ਰੀਨ ਸਾਂਝੀ ਕਰਨ ਦਾ ਸੱਦਾ ਦੇ ਸਕਦੇ ਹੋ। ਤੁਸੀਂ ਸਿਰਫ਼ ਵੇਖ ਸਕਦੇ ਹੋ ਅਤੇ ਹਰ ਵਾਰ ਦੂਜੀ ਧਿਰ ਦੀ ਇਜਾਜ਼ਤ ਲੈਣੀ ਪਵੇਗੀ।",
+      "ਚੈਟ ਵਿੱਚ ਹਰ ਸਵਾਲ ਲਈ ਕੋਈ ਹੋਰ ਮਾਡਲ ਚੁਣ ਸਕਦੇ ਹੋ ਅਤੇ ਉਸ ਦਾ ਜਵਾਬ ਖਰੜੇ ਵਿੱਚ ਪਾ ਸਕਦੇ ਹੋ।",
+      "ਇੰਡੈਕਸਿੰਗ ਪੂਰੀ ਹੋਣ ਉੱਤੇ ਖੋਜ ਨਤੀਜੇ ਆਪਣੇ ਆਪ ਤਾਜ਼ਾ ਹੋ ਜਾਂਦੇ ਹਨ। ਫ਼ਾਈਲਾਂ ਦੀ ਥਾਂ ਬਦਲਣ ਵੇਲੇ ਜੇ ਵਾਧੂ ਡਾਟਾ ਕਾਪੀ ਹੋਣ ਦੀ ਪੁਸ਼ਟੀ ਨਾ ਹੋ ਸਕੇ ਤਾਂ ਸੰਬੰਧਿਤ ਮੂਲ ਫ਼ਾਈਲਾਂ ਰੱਖੀਆਂ ਜਾਂਦੀਆਂ ਹਨ।",
+      "ਫ਼ੋਨ ਤੋਂ ਉਡੀਕ ਵਿੱਚ ਪਏ ਟਾਸਕ ਰੋਕ ਸਕਦੇ ਹੋ। ਥੋੜ੍ਹੇ ਸਮੇਂ ਲਈ ਕਨੈਕਸ਼ਨ ਟੁੱਟਣ ਨਾਲ ਨਜਿੱਠਣ ਅਤੇ ਕਲਿੱਪਬੋਰਡ ਸਾਂਝਾ ਕਰਨ ਦੀ ਇਜਾਜ਼ਤ ਵਾਪਸ ਲੈਣ ਵਿੱਚ ਸੁਧਾਰ ਕੀਤਾ ਹੈ।"
     ],
     "pl-PL": [
-      "Aktualizacja serwera Jarvis w ustawieniach",
-      "W aplikacji komputerowej możesz użyć klucza SSH, aby zaktualizować serwer Ubuntu wdrożony za pomocą kreatora instalacji.",
-      "Przed aktualizacją sprawdzane są tożsamość serwera i bieżące zadania. Ponownie uruchamiana jest tylko usługa Jarvis.",
-      "Podczas łączenia zdalnego sprawdzane jest, czy urządzenie zostało ponownie sparowane. Wyłączenie udostępniania kończy istniejące połączenia.",
-      "Na komputerze Mac po zapisaniu pliku z poziomu wtyczki sprawniej przywracane są aktywne okno i fokus klawiatury."
+      "Podgląd ekranu na zaproszenie i pytania do modeli",
+      "Możesz zaprosić inny komputer do udostępnienia ekranu. Masz tylko podgląd, a druga strona musi każdorazowo wyrazić zgodę.",
+      "Na czacie możesz wybrać inny model do pojedynczego pytania i wstawić jego odpowiedź do wersji roboczej.",
+      "Po zakończeniu indeksowania wyniki wyszukiwania odświeżają się automatycznie. Jeśli podczas przenoszenia plików nie można potwierdzić skopiowania dodatkowych danych, zachowywane są oryginały tych plików.",
+      "Z telefonu możesz zatrzymać oczekujące zadania. Usprawniliśmy obsługę krótkich przerw w połączeniu i wyłączanie udostępniania schowka."
     ],
     "pt-BR": [
-      "Atualize o servidor do Jarvis em Configurações",
-      "No aplicativo para computador, você pode usar uma chave SSH para atualizar um servidor Ubuntu implantado com o assistente de instalação.",
-      "Antes da atualização, são verificadas a identidade do servidor e as tarefas em andamento. Somente o serviço do Jarvis é reiniciado.",
-      "As conexões remotas verificam se o dispositivo foi pareado novamente. Revogar o compartilhamento encerra as conexões existentes.",
-      "No Mac, melhoramos a restauração do foco da janela e do teclado depois de salvar um arquivo por meio de um plugin."
+      "Compartilhamento de tela por convite e perguntas a outros modelos",
+      "Convide outro computador para compartilhar a tela. Você só poderá visualizá-la e a outra pessoa terá que autorizar cada sessão.",
+      "No chat, você pode escolher outro modelo para cada pergunta e inserir a resposta no rascunho.",
+      "Os resultados da pesquisa são atualizados automaticamente ao fim da indexação. Ao mover arquivos, os originais afetados são mantidos se não for possível confirmar a cópia de todos os dados adicionais.",
+      "Você pode interromper tarefas em espera pelo celular. Melhoramos o tratamento de quedas breves de conexão e a revogação do compartilhamento da área de transferência."
     ],
     "pt-PT": [
-      "Atualize o servidor do Jarvis nas Definições",
-      "Na aplicação de ambiente de trabalho, pode utilizar uma chave SSH para atualizar um servidor Ubuntu implementado com o assistente de instalação.",
-      "Antes da atualização, são verificadas a identidade do servidor e as tarefas em curso. Só o serviço do Jarvis é reiniciado.",
-      "As ligações remotas verificam se o dispositivo voltou a ser emparelhado. A revogação da partilha termina as ligações existentes.",
-      "No Mac, o foco da janela e do teclado é reposto de forma mais fiável depois de guardar um ficheiro através de um plugin."
+      "Partilha de ecrã por convite e perguntas a outros modelos",
+      "Pode convidar outro computador a partilhar o ecrã. Só poderá vê-lo e a outra pessoa terá de autorizar cada sessão.",
+      "Na conversa, pode escolher outro modelo para cada pergunta e inserir a resposta no rascunho.",
+      "Os resultados da pesquisa são atualizados automaticamente no fim da indexação. Ao mover ficheiros, os originais afetados são mantidos se não for possível confirmar a cópia de todos os dados adicionais.",
+      "Pode parar tarefas em espera a partir do telemóvel. Melhorámos a gestão de interrupções breves da ligação e a revogação da partilha da área de transferência."
     ],
     "ro-RO": [
-      "Actualizează serverul Jarvis din Setări",
-      "Din aplicația desktop, poți folosi o cheie SSH pentru a actualiza serverele Ubuntu instalate cu expertul de configurare.",
-      "Înainte de actualizare se verifică identitatea serverului și sarcinile în curs. Se repornește doar serviciul Jarvis.",
-      "La conectarea la distanță se verifică dacă dispozitivul a fost asociat din nou. Revocarea partajării închide conexiunile active.",
-      "Pe Mac, fereastra și focalizarea tastaturii se restabilesc mai fiabil după ce salvezi un fișier dintr-un modul de extensie."
+      "Partajarea ecranului pe bază de invitație și întrebări pentru modele",
+      "Poți invita un alt computer să își partajeze ecranul. Ai acces doar pentru vizualizare, iar cealaltă persoană trebuie să aprobe fiecare sesiune.",
+      "În conversație, poți alege un alt model pentru o singură întrebare și poți insera răspunsul în ciornă.",
+      "Rezultatele căutării se reîmprospătează automat la finalul indexării. La mutarea fișierelor, dacă nu se poate confirma copierea integrală a datelor suplimentare, originalele respective sunt păstrate.",
+      "Poți opri de pe telefon sarcinile în așteptare. Am îmbunătățit gestionarea deconectărilor scurte și revocarea partajării clipboardului."
     ],
     "ru-RU": [
-      "Обновление сервера Jarvis в настройках",
-      "В настольном приложении можно с помощью ключа SSH обновить сервер Ubuntu, развёрнутый через мастер установки.",
-      "Перед обновлением проверяются подлинность сервера и текущие задачи. Перезапускается только служба Jarvis.",
-      "При удалённом подключении проверяется, выполнялось ли повторное сопряжение устройства. При отключении общего доступа текущие соединения разрываются.",
-      "На Mac после сохранения файла из плагина надёжнее восстанавливаются активное окно и фокус клавиатуры."
+      "Просмотр экрана по приглашению и вопросы моделям",
+      "Можно пригласить другой компьютер к показу экрана. Доступен только просмотр, и каждый раз требуется согласие другой стороны.",
+      "В чате можно выбрать другую модель для отдельного вопроса и вставить её ответ в черновик.",
+      "После индексации результаты поиска обновляются автоматически. Если при перемещении файлов не удаётся подтвердить копирование дополнительных данных, оригиналы этих файлов сохраняются.",
+      "С телефона можно остановить ожидающие задачи. Приложение лучше справляется с кратковременными обрывами связи и надёжнее отключает общий доступ к буферу обмена."
     ],
     "sk-SK": [
-      "Aktualizácia servera Jarvis v nastaveniach",
-      "Server Ubuntu nasadený sprievodcom inštaláciou môžete z počítačovej aplikácie aktualizovať pomocou kľúča SSH.",
-      "Pred aktualizáciou sa overí identita servera a skontrolujú sa aktuálne úlohy. Reštartuje sa iba služba Jarvis.",
-      "Pri vzdialenom pripojení sa kontroluje, či bolo zariadenie znova spárované. Odobratím povolenia na zdieľanie sa ukončia existujúce pripojenia.",
-      "Po uložení súboru z doplnku na počítači Mac sa teraz spoľahlivejšie obnoví aktívne okno aj zameranie vstupu z klávesnice."
+      "Zdieľanie obrazovky na pozvanie a otázky pre modely",
+      "Môžete pozvať iný počítač, aby zdieľal svoju obrazovku. Obrazovku môžete iba sledovať a druhá strana musí každú reláciu schváliť.",
+      "V čete si môžete pre každú otázku vybrať iný model a jeho odpoveď vložiť do konceptu.",
+      "Po dokončení indexovania sa výsledky vyhľadávania automaticky obnovia. Ak pri presúvaní súborov nemožno overiť, či sa skopírovali všetky ďalšie údaje, príslušné originály zostanú na zdrojovom zariadení.",
+      "Z telefónu môžete zastaviť čakajúce úlohy. Vylepšili sme spracovanie krátkych výpadkov pripojenia a rušenie zdieľania schránky."
     ],
     "sl-SI": [
-      "Nadgradnja strežnika Jarvis v nastavitvah",
-      "Strežnik s sistemom Ubuntu, nastavljen s čarovnikom za namestitev, lahko nadgradite iz namizne aplikacije s ključem SSH.",
-      "Pred nadgradnjo se preverijo identiteta strežnika in trenutne naloge. Znova se zažene samo storitev Jarvis.",
-      "Pri oddaljenem povezovanju se preveri, ali je bila naprava znova seznanjena. Preklic skupne rabe prekine obstoječe povezave.",
-      "V računalnikih Mac se po shranjevanju datoteke iz vtičnika zanesljiveje obnovita fokus okna in fokus tipkovnice."
+      "Ogled zaslona na povabilo in vprašanja za modele",
+      "Drug računalnik lahko povabite, naj da svoj zaslon v skupno rabo. Zaslon si lahko le ogledujete, druga oseba pa mora odobriti vsako sejo.",
+      "V klepetu lahko za posamezno vprašanje izberete drug model in njegov odgovor vstavite v osnutek.",
+      "Rezultati iskanja se po končanem indeksiranju samodejno osvežijo. Pri premikanju datotek se ohranijo izvirniki, za katere ni mogoče potrditi, da so bili kopirani vsi dodatni podatki.",
+      "V telefonu lahko ustavite čakajoče naloge. Izboljšali smo obravnavo kratkih prekinitev povezave in preklic skupne rabe odložišča."
     ],
     "so-SO": [
-      "Ka cusboonaysii seerfarka Jarvis qaybta Dejinta",
-      "Barnaamijka kombiyuutarka waxaad ku adeegsan kartaa furaha SSH si aad u cusboonaysiiso seerfarrada Ubuntu ee lagu rakibay hagaha rakibidda.",
-      "Cusboonaysiinta ka hor waxaa la hubiyaa aqoonsiga seerfarka iyo hawlaha socda. Adeegga Jarvis oo keliya ayaa dib loo bilaabaa.",
-      "Marka meel fog laga soo xiriiro, waxaa la hubiyaa in qalabka mar kale la lammaaniyay iyo in kale. Ka noqoshada oggolaanshaha wadaagistu waxay joojisaa xiriirrada jira.",
-      "Marka aad Mac ku kaydiso fayl ka yimid kaabe, daaqadda iyo meesha uu kiiboodhku wax ku qorayo ayaa hadda si ka wanaagsan loogu soo celiyaa sidii hore."
+      "Daawashada shaashadda ee martiqaadka ku xiran iyo su’aalaha moodeellada",
+      "Waxaad ku martiqaadi kartaa kombiyuutar kale inuu wadaago shaashaddiisa. Waxaad awooddaa daawasho keliya, qofka kalena waa inuu oggolaadaa mar kasta.",
+      "Wada sheekaysiga dhexdiisa, waxaad su’aal gaar ah u dooran kartaa moodeel kale oo aad jawaabtiisa gelin kartaa qabyoqoraalka.",
+      "Natiijooyinka raadintu si toos ah ayay u cusboonaanayaan marka tusmayntu dhammaato. Marka faylal la rarayo, haddii aan la xaqiijin karin in xogta dheeraadka ah la koobiyay, faylasha asalka ah ee ay khusayso waa la reebayaa.",
+      "Taleefankaaga ayaad ka joojin kartaa hawlaha sugaya. Waxaa la hagaajiyay maaraynta xiriirrada muddada gaaban go’a iyo ka noqoshada wadaagista sabuuradda nuqulka."
     ],
     "sq-AL": [
-      "Përditëso serverin Jarvis te Cilësimet",
-      "Nga aplikacioni për kompjuter mund të përdorësh një çelës SSH për të përditësuar serverët Ubuntu të instaluar me udhëzuesin e instalimit.",
-      "Para përditësimit kontrollohen identiteti i serverit dhe detyrat në ekzekutim. Riniset vetëm shërbimi Jarvis.",
-      "Gjatë lidhjes në distancë kontrollohet nëse pajisja është çiftuar sërish. Revokimi i ndarjes ndërpret lidhjet ekzistuese.",
-      "Në Mac, pas ruajtjes së një skedari nga një shtojcë, dritarja dhe fokusi i tastierës rikthehen në mënyrë më të besueshme."
+      "Shikimi i ekranit me ftesë dhe pyetje për modelet",
+      "Mund të ftosh një kompjuter tjetër të ndajë ekranin e vet. Ke vetëm të drejtë shikimi dhe personi tjetër duhet të miratojë çdo sesion.",
+      "Në bisedë mund të zgjedhësh një model tjetër për një pyetje të vetme dhe ta futësh përgjigjen në draft.",
+      "Rezultatet e kërkimit rifreskohen automatikisht kur përfundon indeksimi. Gjatë zhvendosjes së skedarëve, origjinalet përkatëse ruhen nëse nuk vërtetohet dot kopjimi i plotë i të dhënave shtesë.",
+      "Nga telefoni mund t’i ndalosh detyrat në pritje. Janë përmirësuar trajtimi i shkëputjeve të shkurtra të lidhjes dhe revokimi i ndarjes së kujtesës së fragmenteve."
     ],
     "sr-RS": [
-      "Надоградња сервера Jarvis у одељку „Подешавања“",
-      "Сервер са системом Ubuntu постављен помоћу чаробњака за инсталацију можете надоградити из апликације за рачунар уз SSH кључ.",
-      "Пре надоградње проверавају се идентитет сервера и тренутни задаци. Поново се покреће само услуга Jarvis.",
-      "При удаљеном повезивању проверава се да ли је уређај поново упарен. Искључивањем дељења прекидају се постојеће везе.",
-      "На рачунару Mac се после чувања фајла из додатка поузданије враћају активни прозор и фокус тастатуре."
+      "Преглед екрана по позиву и питања за моделе",
+      "Можете позвати други рачунар да дели свој екран. Екран можете само да гледате и за то вам је сваки пут потребна сагласност друге стране.",
+      "У разговору можете за појединачно питање изабрати други модел и уметнути његов одговор у нацрт.",
+      "Резултати претраживања се аутоматски освежавају по завршетку индексирања. Ако при премештању фајлова није могуће потврдити копирање додатних података, одговарајући оригинали се задржавају.",
+      "Са телефона можете зауставити задатке на чекању. Побољшано је поступање при кратким прекидима везе и опозиву дељења оставе."
     ],
     "sv-SE": [
-      "Uppgradera Jarvis-servern i Inställningar",
-      "Du kan använda en SSH-nyckel i skrivbordsappen för att uppgradera en Ubuntu-server som installerats med installationsguiden.",
-      "Serverns identitet och pågående uppgifter kontrolleras före uppgraderingen. Bara Jarvis-tjänsten startas om.",
-      "Vid fjärranslutning kontrolleras om enheten har parkopplats på nytt. När du återkallar delningsbehörigheten avslutas befintliga anslutningar.",
-      "På Mac återställs fönster- och tangentbordsfokus mer tillförlitligt när du har sparat en fil från ett insticksprogram."
+      "Skärmdelning via inbjudan och frågor till modeller",
+      "Du kan bjuda in en annan dator att dela sin skärm. Du kan bara titta och den andra personen måste godkänna varje gång.",
+      "I chatten kan du välja en annan modell för en enskild fråga och infoga svaret i utkastet.",
+      "Sökresultaten uppdateras automatiskt när indexeringen är klar. När du flyttar filer behålls de berörda originalen om det inte går att bekräfta att alla ytterligare data har kopierats.",
+      "Nu kan du stoppa väntande uppgifter från mobilen. Hanteringen av korta anslutningsavbrott och återkallelse av behörighet att dela urklipp har förbättrats."
     ],
     "sw-TZ": [
-      "Boresha seva ya Jarvis katika Mipangilio",
-      "Unaweza kutumia ufunguo wa SSH katika programu ya kompyuta ili kuboresha seva ya Ubuntu iliyowekwa kwa kutumia kisaidizi cha usakinishaji.",
-      "Utambulisho wa seva na kazi za sasa hukaguliwa kabla ya uboreshaji. Huduma ya Jarvis pekee ndiyo huanzishwa upya.",
-      "Muunganisho wa mbali hukagua kama kifaa kimeoanishwa tena. Kuondoa ruhusa ya kushiriki hukatisha miunganisho iliyopo.",
-      "Kwenye Mac, baada ya kuhifadhi faili kutoka kwenye programu-jalizi, dirisha na fokasi ya kibodi sasa hurejeshwa kwa uhakika zaidi."
+      "Kutazama skrini kwa mwaliko na kuuliza modeli maswali",
+      "Unaweza kualika kompyuta nyingine ishiriki skrini yake. Unaweza kuitazama tu, na mtu aliyealikwa lazima akubali kila mara.",
+      "Katika mazungumzo, unaweza kuchagua modeli nyingine kwa kila swali na kuingiza jibu lake kwenye rasimu yako.",
+      "Matokeo ya utafutaji huonyeshwa upya kiotomatiki faharasa ikikamilika. Unapohamisha faili, nakala asili zinazohusika huhifadhiwa ikiwa haiwezekani kuthibitisha kuwa data ya ziada imenakiliwa.",
+      "Unaweza kusimamisha kazi zinazosubiri kupitia simu yako. Tumeboresha ushughulikiaji wa miunganisho inayokatika kwa muda mfupi na ubatilishaji wa ruhusa ya kushiriki ubao wa kunakili."
     ],
     "ta-IN": [
-      "அமைப்புகளில் Jarvis சேவையகத்தை மேம்படுத்துதல்",
-      "நிறுவல் வழிகாட்டி மூலம் அமைத்த Ubuntu சேவையகத்தை டெஸ்க்டாப் செயலியிலிருந்து SSH விசையைப் பயன்படுத்தி மேம்படுத்தலாம்.",
-      "மேம்படுத்தும் முன் சேவையகத்தின் அடையாளமும் தற்போதைய பணிகளும் சரிபார்க்கப்படும். Jarvis சேவை மட்டுமே மறுதொடக்கம் செய்யப்படும்.",
-      "தொலைநிலையிலிருந்து இணைக்கும்போது சாதனம் மீண்டும் இணைசேர்க்கப்பட்டதா எனச் சரிபார்க்கப்படும். பகிர்வு அனுமதியைத் திரும்பப் பெற்றால் ஏற்கெனவே உள்ள இணைப்புகள் துண்டிக்கப்படும்.",
-      "Mac இல் செருகுநிரல் மூலம் கோப்பைச் சேமித்ததும் முந்தைய சாளரம் மீண்டும் செயலில் வந்து, விசைப்பலகை உள்ளீடு சரியான இடத்துக்குத் திரும்பும் வசதி மேம்படுத்தப்பட்டுள்ளது."
+      "அழைப்பின் பேரில் திரைப் பார்வையும் மாதிரிகளுடன் கேள்வி பதிலும்",
+      "திரையைப் பகிர மற்றொரு கணினியை அழைக்கலாம். நீங்கள் திரையைப் பார்க்க மட்டுமே முடியும். ஒவ்வொரு முறையும் மற்றவரின் ஒப்புதல் தேவை.",
+      "உரையாடலில் ஒவ்வொரு கேள்விக்கும் வேறொரு மாதிரியைத் தேர்ந்தெடுத்து அதன் பதிலை வரைவில் செருகலாம்.",
+      "அட்டவணையிடல் முடிந்ததும் தேடல் முடிவுகள் தானாகப் புதுப்பிக்கப்படும். கோப்புகளை நகர்த்தும்போது கூடுதல் தரவு நகலெடுக்கப்பட்டதை உறுதிப்படுத்த முடியாவிட்டால் தொடர்புடைய அசல்கள் தக்கவைக்கப்படும்.",
+      "காத்திருக்கும் பணிகளை உங்கள் கைப்பேசியிலிருந்து நிறுத்தலாம். தற்காலிக இணைப்புத் துண்டிப்புகளைக் கையாள்வதும் கிளிப்போர்டு பகிர்வு அனுமதியைத் திரும்பப் பெறுவதும் மேம்படுத்தப்பட்டுள்ளன."
     ],
     "te-IN": [
-      "సెట్టింగ్‌లలో Jarvis సర్వర్‌ను అప్‌గ్రేడ్ చేయండి",
-      "సెటప్ విజార్డ్‌తో డిప్లాయ్ చేసిన Ubuntu సర్వర్‌ను డెస్క్‌టాప్ యాప్ నుంచి SSH కీతో అప్‌గ్రేడ్ చేయవచ్చు.",
-      "అప్‌గ్రేడ్‌కు ముందు సర్వర్ గుర్తింపును, ప్రస్తుత పనులను తనిఖీ చేస్తాం. Jarvis సేవ మాత్రమే మళ్లీ ప్రారంభమవుతుంది.",
-      "రిమోట్‌గా కనెక్ట్ అయ్యేటప్పుడు పరికరాన్ని మళ్లీ జత చేశారో లేదో తనిఖీ చేస్తాం. షేరింగ్ అనుమతిని ఉపసంహరిస్తే ప్రస్తుత కనెక్షన్‌లు ముగుస్తాయి.",
-      "Mac లో ప్లగిన్ నుంచి ఫైల్‌ను సేవ్ చేసిన తర్వాత విండో, కీబోర్డ్ ఫోకస్ ఇప్పుడు మరింత నమ్మకంగా పునరుద్ధరించబడతాయి."
+      "ఆహ్వానంతో స్క్రీన్ వీక్షణ, మోడల్‌తో ప్రశ్నోత్తరాలు",
+      "స్క్రీన్ పంచుకోవడానికి మరో కంప్యూటర్‌ను ఆహ్వానించవచ్చు. మీకు స్క్రీన్‌ను చూడటానికి మాత్రమే అనుమతి ఉంటుంది. ప్రతిసారీ అవతలి వ్యక్తి అంగీకరించాలి.",
+      "చాట్‌లో ఒక్కో ప్రశ్నకు వేరే మోడల్‌ను ఎంచుకుని దాని సమాధానాన్ని డ్రాఫ్ట్‌లో చేర్చవచ్చు.",
+      "ఇండెక్సింగ్ పూర్తవగానే శోధన ఫలితాలు ఆటోమేటిక్‌గా రిఫ్రెష్ అవుతాయి. ఫైల్‌లను తరలించేటప్పుడు అదనపు డేటా కాపీ అయిందని నిర్ధారించలేకపోతే సంబంధిత అసలు ప్రతులను అలాగే ఉంచుతాం.",
+      "వేచి ఉన్న పనులను ఫోన్ నుంచే ఆపవచ్చు. కొద్దిసేపు కనెక్షన్ తెగినప్పుడు వ్యవహరించే విధానాన్ని, క్లిప్‌బోర్డ్ షేరింగ్ అనుమతి ఉపసంహరణను మెరుగుపరిచాం."
     ],
     "th-TH": [
-      "อัปเกรดเซิร์ฟเวอร์ Jarvis ในการตั้งค่า",
-      "คุณอัปเกรดเซิร์ฟเวอร์ Ubuntu ที่ติดตั้งผ่านตัวช่วยติดตั้งได้จากแอปเดสก์ท็อปโดยใช้คีย์ SSH",
-      "ระบบจะตรวจสอบตัวตนของเซิร์ฟเวอร์และงานปัจจุบันก่อนอัปเกรด และจะรีสตาร์ทเฉพาะบริการ Jarvis เท่านั้น",
-      "เมื่อเชื่อมต่อระยะไกล ระบบจะตรวจสอบว่าอุปกรณ์ได้รับการจับคู่ใหม่หรือไม่ เมื่อเพิกถอนสิทธิ์การแชร์ ระบบจะตัดการเชื่อมต่อที่มีอยู่",
-      "บน Mac ระบบจะคืนโฟกัสของหน้าต่างและแป้นพิมพ์ได้ดีขึ้นหลังบันทึกไฟล์จากปลั๊กอิน"
+      "การดูหน้าจอตามคำเชิญและการถามตอบกับโมเดล",
+      "เชิญคอมพิวเตอร์อีกเครื่องให้แชร์หน้าจอได้ คุณดูได้อย่างเดียวและอีกฝ่ายต้องอนุญาตทุกครั้ง",
+      "ในแชท คุณเลือกโมเดลอื่นสำหรับคำถามแต่ละครั้งและแทรกคำตอบลงในแบบร่างได้",
+      "ผลการค้นหาจะรีเฟรชโดยอัตโนมัติเมื่อทำดัชนีเสร็จ เมื่อย้ายไฟล์ หากยืนยันไม่ได้ว่าคัดลอกข้อมูลเพิ่มเติมครบถ้วน ระบบจะเก็บต้นฉบับที่เกี่ยวข้องไว้",
+      "คุณหยุดงานที่รออยู่ได้จากโทรศัพท์ ปรับปรุงการรับมือกับการเชื่อมต่อที่ขาดหายชั่วครู่และการเพิกถอนสิทธิ์แชร์คลิปบอร์ด"
     ],
     "tl": [
-      "I-upgrade ang server ng Jarvis sa Mga setting",
-      "Gamit ang SSH key sa desktop app, puwede mong i-upgrade ang server ng Ubuntu na na-deploy gamit ang setup wizard.",
-      "Bago mag-upgrade, sinusuri ang pagkakakilanlan ng server at ang mga kasalukuyang gawain. Serbisyo lang ng Jarvis ang nire-restart.",
-      "Sa mga remote na koneksyon, sinusuri kung muling naipares ang device. Kapag binawi ang pahintulot sa pagbabahagi, mapuputol ang mga kasalukuyang koneksyon.",
-      "Sa Mac, mas maaasahan na ang pagbabalik ng focus ng window at keyboard pagkatapos mong mag-save ng file mula sa isang plugin."
+      "Pagtingin sa screen sa pamamagitan ng imbitasyon at pagtatanong sa mga modelo",
+      "Puwede kang mag-imbita ng ibang computer na ibahagi ang screen nito. Pagtingin lang ang pinapayagan at kailangan ang pahintulot ng kabilang panig sa bawat pagkakataon.",
+      "Sa bawat tanong sa chat, puwede kang pumili ng ibang modelo at isingit ang sagot nito sa draft mo.",
+      "Awtomatikong magre-refresh ang mga resulta ng paghahanap kapag tapos na ang pag-index. Kapag naglilipat ng mga file, pananatilihin ang mga apektadong orihinal kung hindi matiyak na nakopya ang karagdagang data.",
+      "Puwede mo nang ihinto sa telepono ang mga gawaing naghihintay. Pinahusay ang paghawak sa mga panandaliang pagkaputol ng koneksyon at ang pagbawi ng pahintulot sa pagbabahagi ng clipboard."
     ],
     "tr-TR": [
-      "Ayarlar’dan Jarvis sunucusunu yükseltme",
-      "Kurulum sihirbazıyla yüklenen Ubuntu sunucusunu masaüstü uygulamasından SSH anahtarıyla yükseltebilirsiniz.",
-      "Yükseltmeden önce sunucu kimliği ve mevcut görevler kontrol edilir. Yalnızca Jarvis hizmeti yeniden başlatılır.",
-      "Uzaktan bağlanırken cihazın yeniden eşleştirilip eşleştirilmediği kontrol edilir. Paylaşım izni kaldırıldığında mevcut bağlantılar kesilir.",
-      "Mac üzerinde bir eklentiden dosya kaydettikten sonra etkin pencere ve klavye odağı artık daha güvenilir biçimde geri yükleniyor."
+      "Davetle ekran görüntüleme ve modellere soru sorma",
+      "Başka bir bilgisayarı ekranını paylaşmaya davet edebilirsiniz. Yalnızca görüntüleme izniniz olur ve her seferinde karşı tarafın onayı gerekir.",
+      "Sohbette her soru için başka bir model seçebilir ve yanıtını taslağınıza ekleyebilirsiniz.",
+      "Dizinleme bitince arama sonuçları otomatik olarak yenilenir. Dosyaları taşırken ek verilerin kopyalandığı doğrulanamazsa ilgili dosyaların asılları korunur.",
+      "Bekleyen görevleri telefonunuzdan durdurabilirsiniz. Kısa süreli bağlantı kesintilerinin yönetimi ve pano paylaşım izninin iptali iyileştirildi."
     ],
     "uk-UA": [
-      "Оновлення сервера Jarvis у налаштуваннях",
-      "Сервер Ubuntu, розгорнутий за допомогою майстра встановлення, можна оновити з настільної програми, використовуючи ключ SSH.",
-      "Перед оновленням перевіряються ідентичність сервера й поточні завдання. Перезапускається лише служба Jarvis.",
-      "Під час віддаленого підключення перевіряється, чи було пристрій спарено повторно. Після відкликання спільного доступу активні з’єднання припиняються.",
-      "На Mac після збереження файлу з плагіна надійніше відновлюються активне вікно й фокус клавіатури."
+      "Перегляд екрана за запрошенням і запитання до моделей",
+      "Можна запросити інший комп’ютер показати свій екран. Доступний лише перегляд, і щоразу потрібна згода іншої сторони.",
+      "У чаті можна вибрати іншу модель для окремого запитання та вставити її відповідь у чернетку.",
+      "Після індексування результати пошуку оновлюються автоматично. Якщо під час переміщення файлів не вдається підтвердити копіювання всіх додаткових даних, відповідні оригінали залишаються на вихідному пристрої.",
+      "З телефона можна зупиняти завдання, що очікують на виконання. Покращено обробку короткочасних розривів зв’язку та скасування спільного доступу до буфера обміну."
     ],
     "ur": [
-      "ترتیبات میں Jarvis سرور اپ گریڈ کریں",
-      "سیٹ اپ وزرڈ سے تعینات کیا گیا Ubuntu سرور ڈیسک ٹاپ ایپ سے SSH کلید کے ذریعے اپ گریڈ کیا جا سکتا ہے۔",
-      "اپ گریڈ سے پہلے سرور کی شناخت اور جاری کاموں کی جانچ ہوتی ہے۔ صرف Jarvis سروس دوبارہ شروع ہوتی ہے۔",
-      "ریموٹ کنکشن کے وقت چیک کیا جاتا ہے کہ آیا آلے کی پیئرنگ دوبارہ ہوئی ہے۔ اشتراک کی اجازت واپس لینے سے موجودہ کنکشن ختم ہو جاتے ہیں۔",
-      "Mac پر پلگ ان سے فائل محفوظ کرنے کے بعد ونڈو اور کی بورڈ کا فوکس اب زیادہ قابلِ اعتماد طریقے سے بحال ہوتا ہے۔"
+      "دعوت پر اسکرین دیکھنا اور ماڈلز سے سوال جواب",
+      "آپ دوسرے کمپیوٹر کو اسکرین شیئر کرنے کی دعوت دے سکتے ہیں۔ آپ صرف اسکرین دیکھ سکتے ہیں اور ہر بار دوسرے فریق کی اجازت ضروری ہے۔",
+      "چیٹ میں آپ ہر سوال کے لیے کوئی اور ماڈل منتخب کر سکتے ہیں اور اس کا جواب مسودے میں شامل کر سکتے ہیں۔",
+      "انڈیکسنگ مکمل ہونے پر تلاش کے نتائج خودکار طور پر تازہ ہو جاتے ہیں۔ فائلیں منتقل کرتے وقت اضافی ڈیٹا نقل ہونے کی تصدیق نہ ہو سکے تو متعلقہ اصل فائلیں برقرار رکھی جاتی ہیں۔",
+      "آپ فون سے انتظار میں موجود کام روک سکتے ہیں۔ عارضی طور پر کنکشن ٹوٹنے کی صورت میں کارکردگی اور کلپ بورڈ کی شیئرنگ کی اجازت واپس لینے کا عمل بہتر بنایا گیا ہے۔"
     ],
     "vi-VN": [
-      "Nâng cấp máy chủ Jarvis trong Cài đặt",
-      "Bạn có thể dùng khóa SSH trong ứng dụng máy tính để nâng cấp máy chủ Ubuntu được triển khai bằng trình hướng dẫn cài đặt.",
-      "Hệ thống kiểm tra danh tính máy chủ và các công việc hiện tại trước khi nâng cấp. Chỉ dịch vụ Jarvis được khởi động lại.",
-      "Khi kết nối từ xa, hệ thống kiểm tra xem thiết bị đã được ghép đôi lại hay chưa. Việc thu hồi quyền chia sẻ sẽ ngắt các kết nối hiện có.",
-      "Trên Mac, cửa sổ và tiêu điểm bàn phím được khôi phục ổn định hơn sau khi bạn lưu tệp từ trình cắm."
+      "Xem màn hình theo lời mời và hỏi đáp với mô hình",
+      "Bạn có thể mời máy tính khác chia sẻ màn hình. Bạn chỉ có quyền xem và mỗi lần xem đều cần sự đồng ý của bên kia.",
+      "Trong cuộc trò chuyện, bạn có thể chọn mô hình khác cho từng câu hỏi và chèn câu trả lời vào bản nháp.",
+      "Kết quả tìm kiếm tự động làm mới khi lập chỉ mục xong. Khi di chuyển tệp, nếu không thể xác nhận dữ liệu bổ sung đã được sao chép, hệ thống sẽ giữ lại các bản gốc liên quan.",
+      "Bạn có thể dừng các công việc đang chờ từ điện thoại. Hệ thống xử lý ổn định hơn khi mất kết nối trong thời gian ngắn và khi thu hồi quyền chia sẻ bảng tạm."
     ]
   }
 }
