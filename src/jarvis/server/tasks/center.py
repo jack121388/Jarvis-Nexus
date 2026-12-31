@@ -384,8 +384,10 @@ class Tasks(Recovery):
                     if row["status"] != "completed":
                         job = self._followup(row, device)
                         result = job[0]
-                        if on_accept is not None:
-                            on_accept(self.db, cid, result)
+                    # A verified completion also needs a durable phone receipt,
+                    # even though no successor was submitted.
+                    if on_accept is not None:
+                        on_accept(self.db, cid, result)
                 self.db.execute("INSERT INTO task_controls VALUES(?,?,?,?)",
                                 (device, req["requestId"], digest, result))
             if stop:

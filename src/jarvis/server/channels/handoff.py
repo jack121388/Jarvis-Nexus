@@ -68,6 +68,8 @@ def prepare(db):
     db.execute("""CREATE TABLE IF NOT EXISTS channel_dispatch(
         turn TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE, channel TEXT NOT NULL,
         peer TEXT NOT NULL, generation TEXT NOT NULL, ticket TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS channel_resolution(
+        turn TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE, proof BLOB NOT NULL)""")
     db.execute("CREATE INDEX IF NOT EXISTS by_phone_recent ON chats(updated DESC,id) WHERE archived=0")
 
 
@@ -376,10 +378,19 @@ class Handoff:
             check(current and tuple(current) == (cid, tid) and self.route(peer) == route
                   and self.store._head_id(cid) == tid, STALE)
 
+        scope = (self.channel, peer, self.generation, cid, tid, route or "", rid, plan["confirmation"])
+        proof = hashlib.sha256("\0".join(scope).encode()).digest()
+
         def bind(db, chat, turn):
             authorize()
             check(chat == cid, STALE)
-            self.session.record(db, peer, rid, route, chat, turn)
+            if turn == tid:
+                # In-place recovery owns no new dispatch. Save only a proof of
+                # this exact confirmation in the task control transaction.
+                bound()
+                db.execute("INSERT INTO channel_resolution(turn,proof) VALUES(?,?)", (tid, proof))
+            else:
+                self.session.record(db, peer, rid, route, chat, turn)
 
         # A crash between Store commit and channel-queue commit must recover
         # the already accepted successor without launching a second one.
@@ -391,6 +402,12 @@ class Handoff:
             """, (rid, peer, cid, self.generation, (route or "").partition(":")[0])).fetchone()
             if old:
                 return self._resumed(peer, cid, old["turn"])
+            if plan["confirmation"] and self.store.db.execute("""
+                SELECT 1 FROM channel_resolution r JOIN task_controls c ON c.result=r.turn
+                WHERE r.turn=? AND r.proof=? AND c.device=? AND c.request_id=?
+            """, (tid, proof, self.channel, rid)).fetchone():
+                bound()
+                return self._resumed(peer, cid, tid)
 
         task = tasks.handle(self.channel, dict(action="detail", id=tid), authorize=bound)["task"]
         check(task["chat"] == cid and task["turn"] == tid and task["kind"] == "turn", STALE)
