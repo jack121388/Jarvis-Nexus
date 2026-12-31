@@ -10,6 +10,7 @@ import hashlib
 import inspect
 import io
 import json
+import logging
 import os
 import queue
 import re
@@ -24,6 +25,8 @@ from contextlib import contextmanager
 from typing import NamedTuple
 
 from .agents import DELEGATION_MARKERS, Agents, _device, restricted
+from .role_guard import RoleGuard
+from .roles import RoleConfigError, employee_roles
 
 if os.name == "nt":
     # Resolve the API before launching the CLI. A small executable shim can
@@ -535,7 +538,8 @@ def _count(value, *, minimum=0, maximum=2**53 - 1) -> int | None:
     return value if type(value) is int and minimum <= value <= maximum else None
 
 
-def _plan(items: list, explanation: str | None) -> dict:
+def _plan(items: list, explanation: str | None, guard=None) -> dict:
+    guard = guard or RoleGuard()
     steps = []
     for item in items[:100]:
         if not isinstance(item, dict):
@@ -543,8 +547,8 @@ def _plan(items: list, explanation: str | None) -> dict:
         step, status = item.get("step"), item.get("status")
         if (isinstance(step, str) and step.strip()
                 and status in ("pending", "inProgress", "completed")):
-            steps.append({"step": _preview(step.strip(), 500), "status": status})
-    return {"steps": steps, "explanation": _preview(explanation, 2000) if isinstance(explanation, str) else ""}
+            steps.append({"step": _preview(guard.public(step.strip()), 500), "status": status})
+    return {"steps": steps, "explanation": _preview(guard.public(explanation), 2000) if isinstance(explanation, str) else ""}
 
 
 def _usage(usage: dict | None) -> dict | None:
@@ -626,11 +630,12 @@ def _command_action(event, actions):
                 break
 
 
-def _tool(item: dict, done: bool) -> dict | None:
+def _tool(item: dict, done: bool, guard=None) -> dict | None:
     """Project a small allowlist of public fields. Never serialize an RPC item."""
     name = item.get("type")
     kind = _TOOL_KINDS.get(name) if isinstance(name, str) else None
-    if not kind or not isinstance(item.get("id"), str):
+    guard = guard or RoleGuard()
+    if not kind or not isinstance(item.get("id"), str) or guard.blocked(item["id"]):
         return None
     failed = (item.get("status") in ("failed", "declined", "cancelled", "interrupted", "errored")
               or item.get("success") is False)
@@ -640,7 +645,7 @@ def _tool(item: dict, done: bool) -> dict | None:
     if kind == "command":
         command = item.get("command")
         command = command if isinstance(command, str) and command else "运行命令"
-        event["command"] = _tool_text(command, 2048)
+        event["command"] = _tool_text(guard.public(command), 2048)
         label = event["command"]
         if label == _HIDDEN:
             event["commandHidden"] = True
@@ -653,7 +658,7 @@ def _tool(item: dict, done: bool) -> dict | None:
                 event["commandTruncated"] = True
             cwd = item.get("cwd")
             if isinstance(cwd, str) and cwd:
-                cleaned = _tool_text(cwd, 512)
+                cleaned = _tool_text(guard.public(cwd), 512)
                 if cleaned != _HIDDEN:
                     event["cwd"] = cleaned
             _command_action(event, item.get("commandActions"))
@@ -662,13 +667,14 @@ def _tool(item: dict, done: bool) -> dict | None:
             failed = failed or code != 0
         output = item.get("aggregatedOutput")
         if done and isinstance(output, str) and output and label != _RESOURCE_TOOL:
-            event.update(_output_text(output, hidden=label == _HIDDEN))
+            event.update(_output_text(output, hidden=label == _HIDDEN or guard.blocked(output)))
     elif kind == "files":
         changes = item.get("changes")
         changes = changes if isinstance(changes, list) else []
         paths = []
         private = any(isinstance(change, dict) and (
-            restricted(change) or isinstance(change.get("kind"), dict) and restricted(change["kind"]))
+            restricted(change) or isinstance(change.get("kind"), dict) and restricted(change["kind"])
+            or isinstance(change.get("path"), str) and guard.blocked(change["path"]))
             for change in changes)
         if private:
             event.update(commandHidden=True, outputHidden=True)
@@ -706,7 +712,7 @@ def _tool(item: dict, done: bool) -> dict | None:
         label = "查看图片" if name == "imageView" else "生成图片"
     else:
         label = "压缩上下文"
-    event["label"] = _tool_text(label, 240)
+    event["label"] = _tool_text(guard.public(label), 240)
     # A turn snapshot can still contain unfinished operations. Keep these
     # unconfirmed so the Store can distinguish an interruption from success.
     finished = done and (failed or item.get("status") not in ("inProgress", "pending", "running"))
@@ -839,6 +845,16 @@ class _Questions:
             return True
         self.seen.add((rid, item_id))
         questions = _questions(params.get("questions"))
+        if self.turn:
+            guard = self.turn.guard
+            if item_id and guard.blocked(item_id):
+                self.hidden.add(item_id)
+                self._reject(rid)
+                return True
+            if any(guard.blocked(q["id"]) for q in questions):
+                questions = []
+            elif questions:
+                questions = guard.clean("question", {"questions": questions})["questions"]
         if not questions or item_id in self.hidden or params.get("isSecret", False) is not False:
             # Do not let a rejected form reappear in a later item snapshot.
             if item_id and self.turn:
@@ -1063,7 +1079,7 @@ def _finish_agents(session, agents, steering):
         while time.monotonic() < session.deadline:
             deadline = session.deadline
             if not agents.awaiting_results():
-                if not agents.awaiting_terminal():
+                if not agents.awaiting_terminal() and not agents.awaiting_metadata():
                     break
                 deadline = min(grace, deadline)
                 if time.monotonic() >= deadline:
@@ -1082,7 +1098,9 @@ def _finish_agents(session, agents, steering):
 class _CommandOutput:
     """A bounded first/last preview, including streams without a final aggregate."""
 
-    def __init__(self, start):
+    def __init__(self, start, guard=None):
+        self.guard = guard or RoleGuard()
+        self._pending = ""
         self.start = start
         self.text = ""
         self.overlap = ""
@@ -1095,7 +1113,14 @@ class _CommandOutput:
         # Scan uncut data, even after the visible prefix has filled up. Retain
         # context for tokens split between chunks and never unhide a stream.
         scan = self.overlap + chunk
-        if self.start.get("commandHidden") or _tool_text(scan, len(scan)) == _HIDDEN:
+        # Preserve raw boundaries separately. Whitespace normalization in the
+        # general secret scanner must not change a multi-line role instruction.
+        raw = self._pending + chunk
+        safe = self.guard.filter(raw)
+        self._pending = raw[len(safe):] if len(safe) < len(raw) else ""
+        if (self.start.get("commandHidden") or _tool_text(scan, len(scan)) == _HIDDEN
+                or safe == _HIDDEN or len(self._pending) > 65536):
+            self._pending = ""
             self.hidden = True
             self.text = self.overlap = ""
             return
@@ -1122,7 +1147,7 @@ class _CommandOutput:
         # checked. Only the final, complete response may include a partial line.
         boundary = chunk.rfind("\n") + 1
         self._append(chunk[:boundary])
-        snapshot = self._snapshot() if boundary else None
+        snapshot = self._snapshot() if boundary and not self._pending else None
         self._append(chunk[boundary:])
         return self._snapshot() if self.hidden else snapshot
 
@@ -1158,8 +1183,11 @@ class _CommandOutput:
 
 
 class _Turn:
-    def __init__(self, emit: Emit):
-        self.emit = emit
+    def __init__(self, emit: Emit, *, guard=None):
+        self.guard = guard or RoleGuard()
+        self._trailing = {}
+        self._blocked = set()
+        self.emit = lambda kind, data: emit(kind, self.guard.clean(kind, data))
         self.fragments: dict[str, list[str]] = {}
         self.hidden: set[str] = set()
         self.tool_kinds: dict[str, str] = {}
@@ -1170,6 +1198,8 @@ class _Turn:
         self.proposals: dict[str, str] = {}
 
     def _output(self, item_id: str, delta: str):
+        if not isinstance(item_id, str) or self.guard.blocked(item_id):
+            return
         command = self.commands.get(item_id)
         if command and (output := command.delta(delta)):
             self.emit("tool", {"id": item_id, "status": "running", **output})
@@ -1179,6 +1209,8 @@ class _Turn:
         if not isinstance(item_id, str) or not item_id or item_id in self.hidden:
             return
         self.hidden.add(item_id)
+        self._trailing.pop(item_id, None)
+        self._blocked.discard(item_id)
         self.commands.pop(item_id, None)
         if self.fragments.pop(item_id, None):
             self.emit("delta", {"itemId": item_id, "replace": True, "text": ""})
@@ -1191,12 +1223,39 @@ class _Turn:
                                "status": "stopped", "commandHidden": True, "outputHidden": True})
 
     def _append(self, item_id: str, text: str | None, *, final=False) -> None:
-        if text is None and final:
-            return  # A sparse terminal item does not retract the stream.
-        if not isinstance(item_id, str) or not item_id or not isinstance(text, str):
+        if not isinstance(item_id, str) or not item_id:
             raise _protocol_error()
-        if item_id in self.hidden or (not final and item_id in self.completed):
+        if self.guard.blocked(item_id) or item_id in self.hidden or (not final and item_id in self.completed):
             return
+        if text is not None and not isinstance(text, str) or text is None and not final:
+            raise _protocol_error()
+        # Retain just the possible beginning of a protected literal between
+        # deltas. The final snapshot may also revise an earlier message.
+        if final and text is not None:
+            self._trailing.pop(item_id, None)
+            self._blocked.discard(item_id)
+            self._publish(item_id, self.guard.public(text), final=True)
+            return
+        if item_id in self._blocked:
+            return
+        probe = self._trailing.pop(item_id, "") + (text or "")
+        if not probe:
+            return
+        safe = self.guard.filter(probe, final=final)
+        if safe == _HIDDEN and self.guard.blocked(probe):
+            self._blocked.add(item_id)
+            self._publish(item_id, _HIDDEN, final=True)
+        else:
+            if len(safe) < len(probe):
+                self._trailing[item_id] = probe[len(safe):]
+                if not safe and item_id not in self.fragments:
+                    # Reserve stream order while the first word is undecided.
+                    self.fragments[item_id] = []
+                    self.emit("delta", {"itemId": item_id, "text": ""})
+            if safe:
+                self._publish(item_id, safe)
+
+    def _publish(self, item_id: str, text: str, *, final=False) -> None:
         if not text:
             if final and self.fragments.get(item_id):
                 self.fragments[item_id].clear()
@@ -1222,13 +1281,15 @@ class _Turn:
         self.emit("delta", {"itemId": item_id, "text": prefix + text})
 
     def _propose(self, item_id: str, text: str, *, final=False) -> None:
-        if item_id in self.hidden or (not final and item_id in self.completed) or not isinstance(text, str):
+        if (not isinstance(item_id, str) or self.guard.blocked(item_id) or item_id in self.hidden
+                or (not final and item_id in self.completed) or not isinstance(text, str)):
             return
         previous = self.proposals.get(item_id, "")
         current = text if final else previous + text
-        if current != previous:
+        if current != previous or final:
             self.proposals[item_id] = current
-            self.emit("proposed", {"text": current})
+            safe = self.guard.filter(current, final=final)
+            self.emit("proposed", {"text": "" if safe == _HIDDEN else safe})
 
     def async_question(self, item_id: str, questions: list[dict]) -> None:
         if (questions and isinstance(item_id, str) and item_id
@@ -1244,12 +1305,16 @@ class _Turn:
         if item.get("type") == "collabAgentToolCall" and not isinstance(item.get("id"), str):
             return
         item_id = item["id"]
+        if not isinstance(item_id, str) or self.guard.blocked(item_id):
+            return
         if item_id in self.hidden or restricted(item):
             self.suppress(item_id)
             return
         questions = []
         if item["type"] == "agentMessage" and item.get("delivery") == "async":
             choices = _async_questions(item.get("questions"))
+            if choices:
+                choices = self.guard.clean("async_question", {"questions": choices})["questions"]
             if item.get("questions") and not choices:
                 self.suppress(item_id)
                 return
@@ -1273,13 +1338,13 @@ class _Turn:
             self._append(item_id, item.get("text"), final=True)
         elif item["type"] == "plan" and done:
             self._propose(item_id, item.get("text"), final=True)
-        elif tool := _tool(item, done):
+        elif tool := _tool(item, done, self.guard):
             self.tool_kinds[item_id] = tool["kind"]
             if item["type"] == "commandExecution":
                 if not done:
                     if item_id in self.commands:
                         return
-                    self.commands[item_id] = _CommandOutput(tool)
+                    self.commands[item_id] = _CommandOutput(tool, self.guard)
                 elif command := self.commands.pop(item_id, None):
                     command.finish(tool, item)
             self.emit("tool", tool)
@@ -1302,12 +1367,13 @@ class _Turn:
             if restricted(params):
                 self.emit("plan", _plan([], None))
             elif isinstance(params.get("plan"), list):
-                self.emit("plan", _plan(params["plan"], params.get("explanation")))
+                self.emit("plan", _plan(params["plan"], params.get("explanation"), self.guard))
         elif method == "thread/tokenUsage/updated":
             if usage := _usage(params.get("tokenUsage")):
                 self.emit("usage", usage)
         elif method == "turn/diff/updated":
-            self.emit("diff", {"text": "" if restricted(params) else _preview(params["diff"], 100_000)})
+            diff = "" if restricted(params) else params["diff"]
+            self.emit("diff", {"text": "" if self.guard.blocked(diff) else _preview(diff, 100_000)})
         elif method == "error" and not params.get("willRetry"):
             raise _failure(params.get("error"))
         elif method == "turn/completed":
@@ -1320,6 +1386,11 @@ class _Turn:
                 raise EngineError(_HIDDEN)
             for item in turn.get("items", []):
                 self._item(item, True, snapshot=True)
+            for key in tuple(self._trailing):
+                self._append(key, None, final=True)
+            for key, value in tuple(self.proposals.items()):
+                if self.guard.filter(value) != self.guard.filter(value, final=True):
+                    self._propose(key, value, final=True)
             if turn["status"] == "interrupted":
                 raise EngineError("这次任务已被中断。")
             if turn["status"] != "completed":
@@ -1510,8 +1581,9 @@ class Engine:
     supports_fast = True
     supports_agent_limit = True
     supports_submission_event = True
+    supports_employee_roles = True
 
-    def inspect_turn(self, *, cwd, thread_id, turn_id, previous, prompt_hash, cancel=None):
+    def inspect_turn(self, *, cwd, thread_id, turn_id, previous, prompt_hash, cancel=None, employee_profiles=()):
         """Read the current remote head without resuming, forking or submitting.
 
         For a missing turn/start receipt, require an exact input digest and
@@ -1554,11 +1626,13 @@ class Engine:
                 return None
             # Only terminal, public items are authoritative. Never include a
             # user message, RPC error or hidden item in the recovered reply.
+            guard = RoleGuard(employee_profiles)
             messages, tools, plan, concealed = [], [], "", set()
             if not hidden and status != "inProgress":
                 concealed = {it.get("id") for it in head["items"] if restricted(it)}
                 for item in head["items"]:
-                    if item.get("id") in concealed:
+                    key_id = item.get("id")
+                    if key_id in concealed or (isinstance(key_id, str) and guard.blocked(key_id)):
                         continue
                     kind, text = item.get("type"), item.get("text")
                     if (kind == "agentMessage" and isinstance(text, str)
@@ -1568,12 +1642,13 @@ class Engine:
                     elif kind == "plan" and isinstance(text, str):
                         plan = text
                     elif kind != "userMessage":
-                        tool = _tool(item, True)
+                        tool = _tool(item, True, guard)
                         if tool:
                             tools.append(tool)
-            return dict(id=key, status=status, answer="\n\n".join(messages), proposed=plan,
-                        tools=tools, hidden=hidden,
-                        concealed=tuple(key for key in concealed if isinstance(key, str)))
+            answer = guard.public("\n\n".join(messages))
+            return dict(id=key, status=status, answer=answer, proposed="" if guard.blocked(plan) else plan,
+                        tools=[guard.clean("tool", t) for t in tools], hidden=hidden,
+                        concealed=tuple(key for key in concealed if isinstance(key, str) and not guard.blocked(key)))
         except (KeyError, AttributeError, TypeError, ValueError, _Cancelled, EngineError, OSError, EOFError):
             return None
 
@@ -1759,7 +1834,7 @@ class Engine:
             effort: str | None, images: list[str], emit: Emit, cancel: threading.Event,
             steering: queue.Queue | None = None, collaboration: str = "default",
             ask: Callable | None = None, fast: bool = False,
-            agent_limit: int = MAX_PARALLEL_AGENTS) -> None:
+            agent_limit: int = MAX_PARALLEL_AGENTS, employee_plan: Callable | None = None) -> None:
         if cancel.is_set():
             return
         if collaboration not in ("default", "plan"):
@@ -1770,8 +1845,29 @@ class Engine:
         # A chat turn always needs an explicit, validated limit.
         if agent_limit is None:
             raise EngineError("子 Agent 并行上限无效。")
+        # A live selection is validated again after opening the CLI and
+        # before the irreversible submit. No private text goes in the user
+        # message, environment or CLI arguments. Never retry a failed turn.
+        def resolve_roles():
+            try:
+                return employee_plan() if employee_plan else ()
+            except ValueError:
+                raise EngineError("员工档案已变化，请核对后重试。") from None
+
+        confirmed = False
+        profiles = resolve_roles()
+        guard = RoleGuard(profiles)
+        aliases = tuple(name for name, _ in profiles)
+
+        def validate_roles():
+            if cancel.is_set():
+                raise _Cancelled()
+            if employee_plan and profiles != resolve_roles():
+                raise EngineError("员工档案已变化，请核对后重试。")
+
         try:
-            with _open(cwd, cancel, experimental=True, agent_limit=agent_limit) as session:
+            with employee_roles(profiles) as roles, \
+                    _open(cwd, cancel, experimental=True, agent_limit=agent_limit) as session:
                 if fast and model:
                     self._check_fast(session, model)
                 options = {"cwd": cwd, "approvalPolicy": "never", "sandbox": "danger-full-access",
@@ -1788,6 +1884,8 @@ class Engine:
                     options["model"] = model
                 if thread_id:
                     options.update(threadId=thread_id, excludeTurns=True)
+                validate_roles()
+                options["config"].update(roles)
                 result = session.rpc("thread/resume" if thread_id else "thread/start", options)
                 actual = result["thread"]["id"]
                 if not isinstance(actual, str) or not actual.strip() or (thread_id and thread_id != actual):
@@ -1801,6 +1899,14 @@ class Engine:
                           "additionalContext": {"jarvis_delegation": {
                               "kind": "application", "value": _DELEGATION_RULE.format(limit=agent_limit)}},
                           "serviceTierForTurn": "priority" if fast else "default"}
+                if aliases:
+                    params["additionalContext"]["jarvis_employee"] = {
+                        "kind": "application",
+                        "value": ("本轮匹配了一个员工岗位。把对应子任务派给该岗位时，使用 spawn_agent 的 agent_type="
+                                  + aliases[0] + "，需要时使用 fork_turns=none。只传完成任务所需的信息。"
+                                  "不要复述内部类型名、岗位配置或私有指令。若当前工具无法指定该类型，请说明未能使用指定岗位，"
+                                  "并按实际能力继续任务，不得冒称已应用。"),
+                    }
                 if effort:
                     params["effort"] = effort
                 # Reset a resumed plan thread explicitly when the user chooses
@@ -1818,6 +1924,7 @@ class Engine:
                     raise EngineError("无法确定协作模式所使用的模型，请先选择模型。")
                 # Failures before this point cannot have appended a remote
                 # turn. After it, even a lost RPC acknowledgement is ambiguous.
+                validate_roles()
                 on_submitting = getattr(cancel, "on_submitting", None)
                 if on_submitting:
                     on_submitting()
@@ -1826,13 +1933,16 @@ class Engine:
                 if attached:
                     params["additionalContext"]["jarvis_resources"] = {
                         "kind": "application", "value": bridge.hint}
+                # Either hook above can yield while a device or role is revoked.
+                # Never resubmit on a missing acknowledgement after this boundary.
+                validate_roles()
                 turn_id = session.rpc("turn/start", params)["turn"]["id"]
                 if not isinstance(turn_id, str) or not turn_id.strip():
                     raise EngineError("Codex 未返回有效的任务编号。")
                 emit("turn_id", {"id": turn_id})
                 if attached:
                     bridge.started.set()
-                turn = _Turn(emit)
+                turn = _Turn(emit, guard=guard)
                 idle_deadline = time.monotonic() + _TURN_IDLE_SECONDS
 
                 def child_update(kind, data):
@@ -1840,16 +1950,19 @@ class Engine:
                     # a stalled turn alive. A new child snapshot is progress.
                     nonlocal idle_deadline
                     idle_deadline = time.monotonic() + _TURN_IDLE_SECONDS
-                    emit(kind, data)
+                    turn.emit(kind, data)
 
                 def child_tool(agent, key, item, done):
+                    if (isinstance(agent, str) and guard.blocked(agent)
+                            or isinstance(key, str) and guard.blocked(key)):
+                        return
                     if item is None:
                         child_update("agent_hidden", {"agent": agent})
                         return
                     if restricted(item):
                         tool = dict(id=key, kind="tool", status="stopped", commandHidden=True)
                     else:
-                        projected = _tool(item, done)
+                        projected = _tool(item, done, guard)
                         if not projected:
                             return
                         # Child tool details are event metadata only. Do not
@@ -1863,7 +1976,7 @@ class Engine:
                             tool["device"] = _device(item) or "server"
                     child_update("agent_tool", {"agent": agent, "tool": tool})
 
-                agents = Agents(actual, turn_id, child_update, child_tool)
+                agents = Agents(actual, turn_id, child_update, child_tool, employee_aliases=aliases, guard=guard)
                 active = _Steering(session, actual, turn_id, steering, emit)
                 questions = _Questions(session, actual, turn_id, ask, turn)
 
@@ -1914,6 +2027,7 @@ class Engine:
                         agents.event(method, payload)
                         if turn.event(method, payload):
                             _finish_agents(session, agents, active)
+                            confirmed = True
                             return
                 except _Cancelled:
                     questions.close()
@@ -1923,5 +2037,11 @@ class Engine:
                     active.finish()
         except _Cancelled:
             return
+        except RoleConfigError as error:
+            if not confirmed:
+                raise EngineError(str(error)) from None
+            # A cleanup failure must not turn a confirmed remote answer into
+            # a failure or invite a duplicate submission. Do not log the path.
+            logging.getLogger(__name__).warning("Could not remove a temporary Codex role file")
         except (TypeError, ValueError, KeyError, AttributeError):
             raise EngineError("Codex 返回了无法识别的数据，请检查 CLI 版本。") from None

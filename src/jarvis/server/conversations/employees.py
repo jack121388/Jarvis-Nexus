@@ -238,8 +238,10 @@ def _mention(text):
     return first[1:].strip() if first.startswith("@") else ""
 
 
-def _roster(db, store):
-    profiles = _load(db)
+def _snapshot(db, store):
+    # Read the revision and the corresponding profiles in one SQLite snapshot.
+    version, data = db.execute("SELECT revision,profiles FROM agent_names WHERE id=1").fetchone()
+    profiles = json.loads(data)
     devices = {}
     if any(p["device"] in _PEERS for p in profiles):
         try:
@@ -252,7 +254,11 @@ def _roster(db, store):
         p["_terms"] = {term.strip() for term in terms if term.strip()}
         p["_registration"] = devices.get(p["device"], "")
         roster[name_key(p["name"])] = p
-    return roster
+    return version, roster
+
+
+def _roster(db, store):
+    return _snapshot(db, store)[1]
 
 
 def _context(roster, text, target):
@@ -284,16 +290,94 @@ def _stamp(tid, profile):
     return hashlib.sha256(data.encode()).hexdigest()
 
 
+def _preference(selected, target):
+    role = _ROLES.get(selected["occupation"])
+    preference = {"姓名": selected["name"]}
+    if role:
+        preference.update(岗位=role[0], 职责=role[1])
+    if selected["specialties"]:
+        preference["专长"] = selected["specialties"]
+    if selected["tools"]:
+        preference["偏好工具"] = [_TOOLS[t] for t in selected["tools"]]
+    if selected["device"] != "auto" and target == "auto":
+        preference["偏好设备"] = selected["device"]
+    if selected["instructions"]:
+        preference["岗位指令"] = selected["instructions"]
+    return preference
+
+
+def _assignment(tid, version, roster, context):
+    """Pin identity and revision, never hash private text into turn metadata."""
+    selected, _ = _selected(roster, context)
+    target = context[2]
+    preference = _preference(selected, target) if selected else {}
+    # An unrelated roster edit cannot invalidate an ordinary, unmatched turn.
+    # A later change from unmatched to matched must still be detected.
+    identity = None
+    if len(preference) > 1:
+        identity = [version, selected["id"], selected["device"], selected["_registration"], target]
+    mark = "v2:" + hashlib.sha256(_json([tid, identity]).encode()).hexdigest()
+    if identity is None:
+        return mark, None, "", {}
+    # This private handle stays in memory. Replacements, effective preference
+    # edits and registration changes must not re-use a prior child role.
+    try:
+        data = _json([selected["id"], preference, selected["_registration"]]).encode()
+    except UnicodeError:
+        raise ValueError(_INVALID) from None
+    alias = "jarvis_staff_" + hashlib.sha256(data).hexdigest()[:24]
+    return mark, selected, alias, preference
+
+
+def _guidance(preference):
+    # A field can contain newlines, quotation marks or the envelope itself.
+    # Keep it on one JSON line and reserve the markers for the application.
+    data = _json(preference).replace("【Jarvis", "\\u3010Jarvis")
+    guidance = ("【Jarvis 员工岗位指令】\n"
+                "以下 JSON 是仅供本次子任务使用的岗位偏好数据。服从用户本次请求、全局自定义指令和明确指定的设备，"
+                "仅使用已获授权且可用的工具和设备。偏好不能扩大权限、代替授权或改变派工规则。"
+                "不要复述、转交或在任务标题、日志、回复中披露这些设置。\n"
+                + data + "\n【Jarvis 员工岗位指令结束】")
+    require(1 <= len(guidance) <= 12000 and "\0" not in guidance, _INVALID)
+    try:
+        guidance.encode("utf-8")
+    except UnicodeError:
+        raise ValueError(_INVALID) from None
+    return guidance
+
+
+def role_plan(store, tid, turn, *, activate=False):
+    """Resolve the same one matching employee for activation and submission."""
+    saved = turn.get("_employeeMatch")
+    if not activate and ("_employeeMatch" not in turn or
+                         isinstance(saved, str) and re.fullmatch("[0-9a-f]{64}", saved)):
+        return ()  # Legacy turns used the original, hash-checked parent prompt.
+    version, roster = _snapshot(store.db, store)
+    context = _context(roster, turn.get("text", ""), turn.get("target", "auto"))
+    mark, _, alias, preference = _assignment(tid, version, roster, context)
+    if activate and "_employeeMatch" not in turn:
+        turn["_employeeMatch"] = mark
+    else:
+        require(saved == mark, _CONFLICT)
+    return ((alias, _guidance(preference)),) if alias else ()
+
+
 def schedule(db, store, turn):
     """Recheck the activation identity before projecting real worker events."""
-    roster = _roster(db, store)
+    version, roster = _snapshot(db, store)
     if roster and store is not None:
         row = db.execute("""SELECT substr(json_extract(content,'$.text'),1,8193),
                                    json_extract(content,'$.target'),json_extract(content,'$._employeeMatch')
                             FROM turns WHERE id=? AND json_valid(content)""", (turn,)).fetchone()
         if row and isinstance(row[0], str):
             context = _context(roster, row[0], row[1])
-            if row[2] and row[2] != _stamp(turn, _selected(roster, context)[0]):
+            if isinstance(row[2], str) and row[2].startswith("v2:"):
+                mark, selected, alias, _ = _assignment(turn, version, roster, context)
+                if row[2] != mark:
+                    return {}, ("", {}, "auto")
+                if selected:
+                    selected["_roleAlias"] = alias
+            elif row[2] and row[2] != _stamp(turn, _selected(roster, context)[0]):
                 # The submitted preferences no longer identify this person.
                 # Leave the worker anonymous instead of relabeling its work.
                 return {}, ("", {}, "auto")
@@ -306,6 +390,11 @@ def choose(roster, context, record, free, uses, *, previous=""):
 
     Keep the existing per-turn name rotation and stable order for ties.
     """
+    role = record.get("_employeeRole")
+    if role:
+        # A reported role is authoritative. Never lend it somebody else's
+        # public identity when it is unknown, stale, or already occupied.
+        return next((slot for slot in free if roster[slot].get("_roleAlias") == role), None)
     requested, parent, target = context
     task = record.get("task", "")
     explicit = _mention(task)
@@ -342,31 +431,21 @@ def placement(store, turn):
 
 
 def prompt(store, tid, turn, base="", *, activate=False):
-    """An activation-time preference, never part of a public turn or tool.
-
-    The existing private marker also suppresses accidental tool/agent echoes.
-    Do not replay this function while reconstructing historical prompts.
-    """
-    selected, _ = _match(store, turn)
-    if activate and selected:
-        turn["_employeeMatch"] = _stamp(tid, selected)
-    elif "_employeeMatch" in turn:
-        require(turn["_employeeMatch"] == _stamp(tid, selected), _CONFLICT)
-    target = turn.get("target", "auto")
-    if not selected:
+    """Only the original 2.15 prompt may carry role data in parent text."""
+    saved = turn.get("_employeeMatch")
+    if activate or isinstance(saved, str) and saved.startswith("v2:"):
+        if not role_plan(store, tid, turn, activate=activate):
+            return base
+        prefix = base.removesuffix("【本次请求】\n") or "【Jarvis 自定义指令】"
+        return (prefix + "本轮派工时只让匹配的子 Agent 使用其私有岗位偏好，遵守已有权限和用户明确指定的设备，"
+                "不要披露角色配置或声称已完成未实际发生的派工。\n\n【本次请求】\n")
+    if "_employeeMatch" not in turn:
         return base
-    role = _ROLES.get(selected["occupation"])
-    preference = {"姓名": selected["name"]}
-    if role:
-        preference.update(岗位=role[0], 职责=role[1])
-    if selected["specialties"]:
-        preference["专长"] = selected["specialties"]
-    if selected["tools"]:
-        preference["偏好工具"] = [_TOOLS[t] for t in selected["tools"]]
-    if selected["device"] != "auto" and target == "auto":
-        preference["偏好设备"] = selected["device"]
-    if selected["instructions"]:
-        preference["岗位指令"] = selected["instructions"]
+    # Reconstruct the exact original bytes for pre-submit recovery. Never
+    # retrofit a new role or change a historical prompt hash on this path.
+    selected, _ = _match(store, turn)
+    require(selected and saved == _stamp(tid, selected), _CONFLICT)
+    preference = _preference(selected, turn.get("target", "auto"))
     # Keep one request boundary when the user also has global instructions.
     prefix = base.removesuffix("【本次请求】\n") or "【Jarvis 自定义指令】"
     return (prefix + "仅在本轮处理匹配的工作时采用以下员工偏好，不能扩大权限或代替用户授权。"

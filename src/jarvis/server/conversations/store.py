@@ -17,6 +17,7 @@ from pathlib import Path
 from ..channels.session import chat_origins, current_chats
 from ..projects import editing
 from ..codex import engine as codex
+from ..codex.role_guard import RoleGuard
 from . import agents, employees, personalization
 from ._task_state import project_tasks, revised_turn
 from ..tasks import deliveries
@@ -2601,6 +2602,7 @@ class Store:
         outcome, error = "error", "本轮任务未能完成，请检查 Codex 连接后重试"
         snapshot = None
         evidence = None
+        error_guard = RoleGuard()
         try:
             if self.tasks:
                 dispatch = getattr(getattr(self, "workflows", None), "dispatch", None)
@@ -2618,6 +2620,16 @@ class Store:
             options = {"steering": cancel.steering} if getattr(self.engine, "supports_steer", False) else {}
             if getattr(self.engine, "supports_agent_limit", False):
                 options["agent_limit"] = agent_limit
+            if getattr(self.engine, "supports_employee_roles", False) and turn.get("_employeeMatch"):
+                def resolve_employee():
+                    nonlocal error_guard
+                    with self.lock:
+                        require(self.running.get(cid) is cancel, "任务状态已变化，请刷新后重试")
+                        profiles = employees.role_plan(self, tid, turn)
+                        if profiles:
+                            error_guard = RoleGuard(profiles)
+                        return profiles
+                options["employee_plan"] = resolve_employee
             if getattr(self.engine, "supports_collaboration", False):
                 options.update(collaboration=turn.get("collaboration", "default"), ask=ask)
             if turn.get("fast") is True:
@@ -2657,7 +2669,7 @@ class Store:
             if isinstance(e, RuntimeError):
                 with suppress(UnicodeEncodeError):
                     detail = str(e)
-                    if ("【Jarvis 自定义指令】" not in detail and
+                    if (not error_guard.blocked(detail) and
                             not any(line.strip() in detail for line in instructions.splitlines()
                                     if len(line.strip()) >= 6)):
                         detail = detail[:500]

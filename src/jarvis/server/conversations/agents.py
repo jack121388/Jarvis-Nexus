@@ -23,6 +23,9 @@ _REDACTED = """EXISTS(SELECT 1 FROM subagent_withdrawals AS w
                        WHERE w.chat=subagents.chat AND w.turn=subagents.turn
                          AND w.agent=subagents.id AND w.active=1) AS redacted"""
 _ID = re.compile("[0-9a-f]{32}")
+_STAFF = re.compile("jarvis_staff_[0-9a-f]{24}")
+_PRIVATE_ROLE = re.compile(r"(?i)jarvis[-_]staff[-_]|【Jarvis 员工岗位指令")
+_UNKNOWN_ROLE = "jarvis_staff_"
 _KEEP = ("parentId", "name", "role", "model", "task")
 _RECENT = 100
 _SIGNAL_TTL = 8
@@ -57,6 +60,13 @@ def recover(db):
           PRIMARY KEY(turn,slot,agent)) WITHOUT ROWID
     """)
     db.execute("DELETE FROM temp.subagent_name_uses")  # Recovery also ends turns on a reused connection.
+    # Only a boolean distinction is needed to protect real roles from
+    # provisional name rotation. Never put the private role handle in SQL.
+    db.execute("""
+        CREATE TEMP TABLE IF NOT EXISTS subagent_role_claims(
+          turn TEXT NOT NULL, agent TEXT NOT NULL, PRIMARY KEY(turn,agent)) WITHOUT ROWID
+    """)
+    db.execute("DELETE FROM temp.subagent_role_claims")
     db.execute("""
         CREATE TABLE IF NOT EXISTS subagents(
           chat TEXT NOT NULL REFERENCES chats(id), turn TEXT NOT NULL REFERENCES turns(id),
@@ -126,7 +136,11 @@ def save_names(db, req):
 
 
 def _text(value, limit):
-    return _tool_text(value, limit) if isinstance(value, str) and "\0" not in value else ""
+    if not isinstance(value, str) or "\0" in value:
+        return ""
+    # Keep the broad prefix check for identity fields only. Public file
+    # names with the same prefix are handled by the shared tool filters.
+    return _HIDDEN if value == _UNKNOWN_ROLE else _tool_text(value, limit)
 
 
 def _visible(value):
@@ -159,8 +173,18 @@ def record(data, seen, pending):
             text = _text(event.get("text"), 2048)
             if text:
                 history.append(dict(kind=event["kind"], status=event["status"], text=text))
-    row = dict(id=key, parentId=parent, status=data["status"], name=_text(data.get("name"), 128),
-               role=_text(data.get("role"), 128), model=_text(data.get("model"), 128),
+    # Extract the verified role before the general preview filter conceals
+    # it. A missing update keeps its prior evidence within this turn only.
+    previous = seen.get(key)
+    staff = (previous or {}).get("_employeeRole", "")
+    raw = data.get("role")
+    if isinstance(raw, str) and _PRIVATE_ROLE.search(raw):
+        staff = raw if _STAFF.fullmatch(raw) and (not staff or staff == raw) else _UNKNOWN_ROLE
+    # For a private role, only the resolved employee can supply a name.
+    # A stale nickname must not impersonate a current employee on fallback.
+    name = "" if staff else _text(data.get("name"), 128)
+    row = dict(id=key, parentId=parent, status=data["status"], name=name,
+               role="" if staff else _text(raw, 128), model=_text(data.get("model"), 128),
                task=_text(data.get("task"), 2048), activity=_text(data.get("activity"), 512),
                result=_text(data.get("result"), 8192),
                events=json.dumps(history, ensure_ascii=False, separators=(",", ":")))
@@ -168,7 +192,8 @@ def record(data, seen, pending):
     # Track work even when the start and completion arrive in the same flush.
     row["observed"] = (row["status"] not in _ACTIVE and
                        all(e["kind"] in ("status", "result") and e["status"] not in _ACTIVE for e in history))
-    previous = seen.get(key)
+    if staff:
+        row["_employeeRole"] = staff
     # Only the public projection can retract an earlier result. Never
     # project an isSecret envelope, even to obtain a worker identifier.
     redacted = data.get("redacted", False) is not False
@@ -213,7 +238,8 @@ def record(data, seen, pending):
     if previous:
         row["observed"] &= previous["observed"]
         for field in _KEEP:
-            row[field] = row[field] or previous[field]
+            if not staff or field not in ("name", "role"):
+                row[field] = row[field] or previous[field]
         if row == previous:
             return False
     # Keep one full snapshot per worker. Only changes that affect name
@@ -253,38 +279,63 @@ def _allocate(db, turn, prior, changes, pending, store):
     # Several provisional workers can receive their first real titles in
     # one flush. Release their reservations together so they can swap slots.
     provisional = set()
+    reported = set()
     for key, old in prior.items():
         record = pending[key]
+        if record.get("_employeeRole") and not record["observed"]:
+            reported.add(key)
+            continue
         if (old and old["turn"] == turn and old["status"] in _ACTIVE and not old["task"]
                 and not record.get("redacted") and record.get("task") != _HIDDEN
                 and (record.get("task") or not old["role"] and record.get("role"))):
             provisional.add(key)
-    # Other, still untitled workers from the same turn may be holding a
-    # needed slot. Re-seat only those placeholders after this batch. Never
-    # move a titled worker, a known role, or a worker from a different turn.
+    # Keep real role assignments stable. Ordinary guesses can be corrected
+    # within this turn only, including if definitive metadata arrives late.
     placeholders = {}
-    plan = employees.schedule(db, store, turn) if provisional else None
-    if plan and plan[0] and not plan[1][0]:
+    plan = employees.schedule(db, store, turn) if provisional or reported else None
+    claimed = set()
+    if reported:
+        db.executemany("INSERT OR IGNORE INTO temp.subagent_role_claims VALUES(?,?)",
+                       ((turn, key) for key in reported))
+        eligible = {p["_roleAlias"]: p["id"] for p in plan[0].values() if "_roleAlias" in p}
+        for key in reported:
+            old = prior[key]
+            employee = eligible.get(pending[key]["_employeeRole"], "")
+            if employee and pending[key]["status"] in _ACTIVE:
+                claimed.add(employee)
+            if old and old["turn"] == turn and old["employeeId"] != employee:
+                provisional.add(key)
+    if plan and plan[0] and (claimed or provisional and not plan[1][0]):
         for item in db.execute(f"""
-                SELECT id,alias,name,employeeId,occupation,avatar,preferredDevice,status,started FROM subagents
-                WHERE turn=? AND {_LIVE} AND alias<>'' AND task='' AND role=''
+                SELECT id,alias,name,employeeId,occupation,avatar,preferredDevice,status,started,task,role
+                FROM subagents WHERE turn=? AND {_LIVE} AND alias<>'' AND NOT EXISTS (
+                    SELECT 1 FROM temp.subagent_role_claims AS r
+                    WHERE r.turn=subagents.turn AND r.agent=subagents.id)
         """, (turn,)):
             key = item["id"]
-            if key not in prior:
+            # An actual role takes precedence over a guessed name in the
+            # same turn, even when that earlier guess already had a title.
+            displaced = item["employeeId"] in claimed
+            if key in prior:
+                if displaced and not pending[key]["observed"]:
+                    provisional.add(key)
+            elif displaced or not plan[1][0] and not item["task"] and not item["role"]:
                 placeholders[key] = prior[key] = dict(item, turn=turn)
                 provisional.add(key)
                 changes.append((next(_ARRIVAL), key, (item["status"], item["name"], False, item["started"])))
     for key in provisional:
         old = prior[key]
-        occupied[name_key(_display_name(old))] -= 1
-        assigned[old["employeeId"]] -= 1
+        if old["status"] in _ACTIVE:
+            occupied[name_key(_display_name(old))] -= 1
+            assigned[old["employeeId"]] -= 1
         if old["alias"]:
             db.execute("DELETE FROM temp.subagent_name_uses WHERE turn=? AND slot=? AND agent=?",
                        (turn, name_key(old["alias"]), key))
     changes.sort()
     for _, key, (status, name, observed, started) in changes:
         old = prior[key]
-        row = dict(id=key, status=status, name=name or (old["name"] if old else ""),
+        fallback = old["name"] if old and key not in reported else ""
+        row = dict(id=key, status=status, name=name or fallback,
                    alias=old["alias"] if old else "", turn=turn, started=started)
         row.update({k: old[k] for k in _EMPLOYEE} if old else _EMPLOYEE)
         late = key in provisional
@@ -309,8 +360,9 @@ def _allocate(db, turn, prior, changes, pending, store):
             # Re-resolve resumptions by identity, including renamed profiles
             # and revoked device registrations. An alias is not an identity.
             free = (slot for slot, profile in roster.items()
-                    if not occupied[slot] and not assigned[profile["id"]])
-            choice = employees.choose(roster, context, pending.get(key, {}), free, uses,
+                    if not occupied[slot] and not assigned[profile["id"]]
+                    and (key in reported or profile["id"] not in claimed))
+            choice = employees.choose(roster, context, pending.get(key, placeholders.get(key, {})), free, uses,
                                       previous="" if late and key not in placeholders else row["employeeId"])
             if choice is None:
                 row.update(_EMPLOYEE, alias="")
@@ -338,6 +390,7 @@ def _allocate(db, turn, prior, changes, pending, store):
 
 def clear_name_uses(db, turn):
     """End a turn's rotation, including when a newer head superseded it."""
+    db.execute("DELETE FROM temp.subagent_role_claims WHERE turn=?", (turn,))
     if db.execute("SELECT 1 FROM temp.subagent_name_uses WHERE turn=? LIMIT 1", (turn,)).fetchone():
         db.execute("DELETE FROM temp.subagent_name_uses WHERE turn=?", (turn,))
 
@@ -355,6 +408,7 @@ def write(db, chat, turn, pending, final, *, store=None):
             FROM subagents WHERE chat=? AND id=?
         """, (chat, key)).fetchone()
         row = dict(record, chat=chat, turn=turn, alias=old["alias"] if old else "")
+        staff = row.pop("_employeeRole", "")
         row.pop("_signal", None)
         row.pop("_withdrawals", None)
         redacted = row.pop("redacted", False)
@@ -379,6 +433,8 @@ def write(db, chat, turn, pending, final, *, store=None):
             for field in _KEEP:
                 # A resumed thread's previous title belongs to another turn.
                 # Do not let it suppress the new worker's first real title.
+                if staff and field in ("name", "role"):
+                    continue
                 if field != "task" or observed or old["turn"] == turn:
                     row[field] = row[field] or old[field]
             if (observed and not redacted and not protected

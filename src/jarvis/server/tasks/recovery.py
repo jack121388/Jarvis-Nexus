@@ -458,6 +458,16 @@ class Recovery(Journal):
             cwd = store.project_path(chat["project"])
             turn = body_of(self.db.execute("SELECT content FROM turns WHERE id=?", (tid,)).fetchone())
             require(turn.get("state") == "stopped" and self._local(tid, turn), _UNCERTAIN)
+            # An old selected role embedded the instructions in user input.
+            # Require review rather than replaying those bytes or silently
+            # replacing the approved prompt with a new one.
+            if "_employeeMatch" in turn:
+                require(isinstance(turn["_employeeMatch"], str)
+                        and turn["_employeeMatch"].startswith("v2:"), _CHANGED)
+            else:
+                # A legacy, unmatched local turn must remain unmatched. Pin
+                # that choice now so edits before actual submission are caught.
+                require(not employees.role_plan(store, tid, turn, activate=True), _CHANGED)
             instructions = employees.prompt(store, tid, turn, personalization.prompt(self.db))
             require(row["prompt_hash"] and row["prompt_hash"] == store._prompt_hash(tid, turn, instructions),
                     _CHANGED)
@@ -572,9 +582,27 @@ class Recovery(Journal):
             WHERE chat=? AND t.id<>? AND CASE WHEN json_valid(t.content)
               THEN coalesce(json_extract(t.content,'$._localOnly'),0)=0 ELSE 1 END
             ORDER BY created DESC,t.rowid DESC LIMIT 1""", (cid, tid)).fetchone()
+        options = {}
+        if getattr(self.store.engine, "supports_employee_roles", False):
+            turn = body_of(self.db.execute("SELECT content FROM turns WHERE id=?", (tid,)).fetchone())
+            # The same in-memory-only guard must cover a recovered final
+            # response. A changed role cannot authorize an old inspection.
+            marker = turn.get("_employeeMatch")
+            if isinstance(marker, str) and not marker.startswith("v2:"):
+                # Read-only reconciliation of an already submitted legacy
+                # turn is safe only with the exact original preferences.
+                legacy = employees.prompt(self.store, tid, turn, personalization.prompt(self.db))
+                require(row["prompt_hash"] == self.store._prompt_hash(tid, turn, legacy), _CHANGED)
+                del turn["_employeeMatch"]
+                profiles = employees.role_plan(self.store, tid, turn, activate=True)
+                require(profiles, _CHANGED)
+            else:
+                profiles = employees.role_plan(self.store, tid, turn)
+            if profiles:
+                options["employee_profiles"] = profiles
         return dict(cwd=self.store.project_path(chat["project"]), thread_id=chat["remote"],
                     turn_id=remote[0] if remote else "", previous=previous[0] if previous else "",
-                    prompt_hash=row["prompt_hash"], cancel=self.closed)
+                    prompt_hash=row["prompt_hash"], cancel=self.closed, **options)
 
     def _inspect(self, probe):
         inspect = getattr(self.store.engine, "inspect_turn", None)
