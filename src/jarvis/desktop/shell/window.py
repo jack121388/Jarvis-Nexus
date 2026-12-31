@@ -718,11 +718,17 @@ class Window(QMainWindow):
             return self.open_resources()
         if action == "taskCenter":
             return self.open_tasks()
+        if action == "workflows":
+            return self.open_workflows()
         if action in ("new", "recall", "plan", "default", "find", "outline"):
             self.reveal_chat()
         if action in ("find", "outline") and self.s.cid:
             self.set_office(False)
         return actions.dispatch(self, action, *args)
+
+    def open_workflows(self, kind="dashboard", workflow=""):
+        from ..workflows.shell import open_workflows
+        return open_workflows(self, kind, workflow)
 
     def open_tasks(self, kind="center", task=""):
         from ..tasks.shell import open_tasks
