@@ -33,7 +33,7 @@ I primarily use Codex as my main tool. Therefore, currently, I have only impleme
 - In the cloud security group and host firewall, allow SSH from the first computer and open **TCP 8787**, **TCP/UDP 3478** and **UDP 49160–49259**.
 - Enable an Ed25519 SSH host key. Sign in by key as a non-root user and verify passwordless sudo with `sudo -n true`.
 
-### 2. Install Jarvis 1.5.0
+### 2. Install Jarvis 2.0.0
 
 Install Chrome and check `ssh -V` on your first computer. The installer defaults to Simplified Chinese.
 
@@ -78,7 +78,7 @@ install -m 600 /dev/null "$HOME/.config/jarvis/linux-desktop.enabled"
 - 在云安全组和服务器防火墙放行 **TCP 8787**、**TCP 和 UDP 3478**、**UDP 49160–49259**，并允许第一台电脑访问 SSH 端口。
 - 使用支持 SSH 密钥登录和免密 sudo 的普通账户，在 Ubuntu 上确认 `sudo -n true` 执行成功。SSH 服务端需启用 Ed25519 主机密钥。
 
-### 2. 安装 Jarvis 1.5.0
+### 2. 安装 Jarvis 2.0.0
 
 安装 Google Chrome。在第一台电脑的终端运行 `ssh -V`，确认系统自带的 OpenSSH 可用。安装时可选语言，默认简体中文。
 
