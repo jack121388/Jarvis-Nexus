@@ -46,6 +46,10 @@ def scope_name(scope):
     return tr(SCOPE_NAMES[scope])
 
 
+def action_name(row, action):
+    return action["name"] if row.get("schema") == 2 else tr(action["name"])
+
+
 def field_label(field):
     if "required" not in field:
         return field["name"]
@@ -425,7 +429,7 @@ class Detail(QWidget):
             index = self.menu.currentIndex()
             self.menu.clear()
             for item in row["actions"]:
-                name = item["name"] if row.get("schema") == 2 else tr(item["name"])
+                name = action_name(row, item)
                 self.menu.addItem(name, item["id"])
                 self.menu.setItemData(self.menu.count() - 1, tip(name), Qt.ToolTipRole)
             self.menu.setCurrentIndex(max(0, index))

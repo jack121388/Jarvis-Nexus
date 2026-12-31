@@ -17,7 +17,7 @@ from ..remote.access import scope_of
 from ..tasks._center_view import Button, Caption
 from ..workflows._flow_panel import combo, control
 from .plugin_host import PluginError, PluginHost
-from .plugin_view import Detail, choose_workbook, scope_name, state, tip, title, version
+from .plugin_view import Detail, action_name, choose_workbook, scope_name, state, tip, title, version
 from .plugin_view_manifest import ManifestDialog
 
 
@@ -265,9 +265,13 @@ class Page(QWidget):
 
     def _matches_text(self, row):
         query = self.search.text().strip().casefold()
+        if not query:
+            return True
         description = row["description"] if row["custom"] else tr(row["description"])
-        actions = [action["name"] for action in row["actions"]] if row.get("schema") == 2 else []
-        return not query or query in " ".join((title(row), row["id"], description, *actions)).casefold()
+        # Use only the labels shown by Detail. Searching must never inspect
+        # templates, form values or results, or change the chosen operation.
+        actions = (action_name(row, action) for action in row["actions"])
+        return query in " ".join((title(row), row["id"], description, *actions)).casefold()
 
     def _filter(self):
         self._populate()
