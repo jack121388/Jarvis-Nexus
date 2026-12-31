@@ -10,7 +10,7 @@ from shiboken6 import isValid
 from ...resources.protocol import ROLES, ResourceError, valid_binding
 from ..i18n import tr
 from .transfer_engine import require, validate
-from .transfer_store import ACTIVE, FINISHED, WAITING, Job
+from .transfer_store import ACTIVE, FINISHED, WAITING, Job, batch_action
 from .transfer_ui import Page, Prompt, failure
 from .transfer_worker import Worker
 
@@ -104,6 +104,14 @@ class Manager(QObject):
     def retry(self, group):
         self.resume(group)
 
+    def batch(self, action, groups):
+        if action not in ("pause", "resume", "retry"):
+            return
+        targets = frozenset(group for group in groups if group in self.jobs
+                            and batch_action(self.jobs[group]) == action)
+        if targets:
+            self._post("batch", action, targets)
+
     def cancel(self, group):
         self._post("cancel", group)
 
@@ -168,9 +176,13 @@ class Manager(QObject):
         op = event[0]
         if op == "storage":
             self.unavailable = True
+            self._pending.clear()
+            if self._dialog and isValid(self._dialog):
+                self._dialog.reject()
             for group, job in self.jobs.items():
                 if job["status"] not in FINISHED:
-                    job.update(status="failed", error="storage")
+                    # The view caches non-running rows by snapshot identity.
+                    self.jobs[group] = dict(job, status="failed", error="storage")
                     self.failed.emit(group, "storage")
             self.hub.notify(failure("storage"))
         elif op == "forget":

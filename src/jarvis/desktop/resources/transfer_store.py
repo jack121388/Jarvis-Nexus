@@ -14,6 +14,22 @@ from .browser_data import path_module
 ACTIVE = {"queued", "running", "retrying", "pausing", "cancelling"}
 WAITING = {"confirm", "conflict"}
 FINISHED = {"done", "cancelled"}
+_RETRY_COPY = {"busy", "offline", "timeout", "unavailable", "no_space", "io", "checksum"}
+
+
+def batch_action(job):
+    """One permitted selection action for a checked queue snapshot."""
+    if job["status"] in ("queued", "running", "retrying"):
+        return "pause"
+    # A decision, an outstanding mutation or a potentially destructive
+    # recovery needs its own review. Never broaden a batch into consent.
+    if job["intent"] or job["prompt"] or job.get("unconfirmed") or job["error"] in ("uncertain", "storage"):
+        return ""
+    if job["status"] == "paused" and not (job["move"] and job["error"]):
+        return "resume"
+    if job["status"] == "failed" and not job["move"] and job["error"] in _RETRY_COPY:
+        return "retry"
+    return ""
 
 
 @dataclass

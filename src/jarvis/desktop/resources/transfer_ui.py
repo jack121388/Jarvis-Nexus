@@ -3,23 +3,24 @@ from __future__ import annotations
 
 import math
 import time
+from fractions import Fraction
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QItemSelectionModel, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit,
-    QProgressBar, QPushButton, QSizePolicy, QToolButton, QTreeWidget, QTreeWidgetItem,
-    QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QBoxLayout, QCheckBox, QDialog, QHBoxLayout, QHeaderView,
+    QLabel, QLineEdit, QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy, QToolButton,
+    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
 
-from .._selection import bind_selection, selected_item
+from .._selection import selected_item
 from ..design import icon
 from ..i18n import tr
 from .browser_data import display, path_module
 from .browser_view import date_text, size_text
 from .labels import error_text, role_name
-from .transfer_store import ACTIVE, FINISHED, WAITING
+from .transfer_store import ACTIVE, FINISHED, WAITING, batch_action
 
 
 def failure(code):
@@ -38,6 +39,13 @@ def failure(code):
 
 def _route(job):
     return role_name(job["source"]) + "  →  " + role_name(job["target"])
+
+
+def _paths(job):
+    source = job["current"] or job["paths"][0]
+    target = job["output"] or job["directory"]
+    return (role_name(job["source"]) + "  ·  " + display(source)
+            + "   →   " + role_name(job["target"]) + "  ·  " + display(target))
 
 
 def _title(job):
@@ -68,7 +76,6 @@ def _stats(job):
     done = job["copied"] + job["offset"]
     total = job["size"] - job["skipped_size"]
     speed, eta = "—", "—"
-    ratio = done / total if total else 0
     if job["phase"] == "scan":
         return 0, tr("已发现 {} 项", job["count"]), speed, eta
     if not total and job["count"] > 1:
@@ -76,16 +83,22 @@ def _stats(job):
         # completed entries only during copy; later phases reuse the cursor.
         count = job["count"]
         copied = job["position"] if job["phase"] == "copy" else count
-        return copied / count, f"{copied} / {count}", speed, eta
+        return Fraction(copied, count), f"{copied} / {count}", speed, eta
+    # Floats can round the last unacknowledged byte up to 100%.
+    ratio = Fraction(done, total) if total else 0
     if job["status"] == "done":
         ratio = 1
     rate = job.get("speed", 0)
-    if (rate > 0 and job["phase"] == "copy" and not job.get("activity")
+    if (rate > 0 and job["status"] == "running" and job["phase"] == "copy" and not job.get("activity")
             and time.monotonic() - job.get("sampled", 0) < 5 and total > done):
         speed = size_text(round(rate)) + "/s"
         seconds = math.ceil((total - done) / rate)
         eta = f"{seconds // 3600:02d}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
-    return ratio, f"{size_text(done)} / {size_text(total)}", speed, eta
+    sent, expected = size_text(done), size_text(total)
+    amount = f"{sent} / {expected}"
+    if done < total and sent == expected:
+        amount += "  ·  " + tr("剩余 {}", size_text(total - done))
+    return ratio, amount, speed, eta
 
 
 def _label(*, muted=False, heading=False):
@@ -97,11 +110,12 @@ def _label(*, muted=False, heading=False):
     return label
 
 
-def _caption(button, glyph, source):
+def _caption(button, glyph, source, *values):
+    text = tr(source, *values)
     button.setIcon(icon(glyph))
-    button.setText(tr(source))
-    button.setToolTip(tr(source))
-    button.setAccessibleName(tr(source))
+    button.setText(text)
+    button.setToolTip(text)
+    button.setAccessibleName(text)
 
 
 class Prompt(QDialog):
@@ -268,6 +282,7 @@ class Page(QWidget):
         self.hub = hub
         self.manager = hub.files
         self.rows = {}
+        self._selection = ()
         self.closed = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -275,12 +290,15 @@ class Page(QWidget):
         header = QHBoxLayout()
         self.summary = _label(heading=True)
         header.addWidget(self.summary, 1)
+        self.select_all = self._button(header, self._toggle_selection)
+        self.select_all.setToolButtonStyle(Qt.ToolButtonTextOnly)
         self.clear = self._button(header, self.manager.clear_finished)
         layout.addLayout(header)
         self.empty = _label(muted=True)
         self.empty.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.empty, 1)
         self.list = QTreeWidget()
+        self.list.setProperty("wrapItemTips", True)
         self.list.setRootIsDecorated(False)
         self.list.setUniformRowHeights(True)
         self.list.setColumnCount(6)
@@ -288,14 +306,32 @@ class Page(QWidget):
         self.list.setAlternatingRowColors(False)
         self.list.header().setStretchLastSection(False)
         self.list.header().setSectionResizeMode(0, QHeaderView.Stretch)
-        bind_selection(self.list, self._details)
+        self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.list.itemSelectionChanged.connect(self._selection_changed)
+        self.list.currentItemChanged.connect(self._details)
         self.list.itemActivated.connect(self._activate)
         layout.addWidget(self.list, 1)
+        self.batch_panel = QWidget()
+        batch = QVBoxLayout(self.batch_panel)
+        batch.setContentsMargins(0, 0, 0, 0)
+        batch.setSpacing(6)
+        self.batch_summary = _label(heading=True)
+        self.batch_summary.setWordWrap(True)
+        batch.addWidget(self.batch_summary)
+        self.batch_row = QHBoxLayout()
+        self.batch_row.addStretch()
+        self.batch_buttons = {}
+        for op in ("pause", "resume", "retry"):
+            self.batch_buttons[op] = self._button(self.batch_row, lambda op=op: self._batch(op))
+            self.batch_buttons[op].setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        batch.addLayout(self.batch_row)
+        layout.addWidget(self.batch_panel)
         self.panel = QWidget()
         detail = QVBoxLayout(self.panel)
         detail.setContentsMargins(0, 0, 0, 0)
         detail.setSpacing(6)
         self.caption = _label(heading=True)
+        self.caption.setWordWrap(True)
         detail.addWidget(self.caption)
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
@@ -324,6 +360,7 @@ class Page(QWidget):
         for key, fn in ((Qt.Key_Space, self._activate), (Qt.Key_Delete, self._cancel)):
             shortcut = QShortcut(QKeySequence(key), self.list)
             shortcut.setContext(Qt.WidgetShortcut)
+            shortcut.setAutoRepeat(False)
             shortcut.activated.connect(fn)
         self.refresh_language()
 
@@ -353,6 +390,67 @@ class Page(QWidget):
     def _tick(self):
         if self.isVisible() and self.manager.busy():
             self.refresh()
+
+    def _toggle_selection(self):
+        if len(self.list.selectedItems()) == self.list.topLevelItemCount():
+            self.list.clearSelection()
+        else:
+            self.list.selectAll()
+        self.list.setFocus()
+
+    def _selection_changed(self):
+        # Keep the single-item shortcuts tied to a real selection after
+        # Ctrl/Command-click deselects the row carrying the keyboard cursor.
+        self._selection = self._groups()
+        item = selected_item(self.list)
+        if item is not None and item is not self.list.currentItem():
+            self.list.selectionModel().setCurrentIndex(self.list.indexFromItem(item), QItemSelectionModel.NoUpdate)
+        self._details()
+
+    def _groups(self):
+        usable = Qt.ItemIsEnabled | Qt.ItemIsSelectable
+        return tuple(item.data(0, Qt.UserRole) for item in self.list.selectedItems()
+                     if item.flags() & usable == usable)
+
+    def _batch(self, action):
+        # Re-read Qt's selection at the click, even if a row disappeared
+        # between drawing the count and dispatching the action.
+        groups = self._groups()
+        if len(groups) > 1:
+            self.manager.batch(action, groups)
+
+    def _batch_details(self, groups):
+        counts = {"pause": 0, "resume": 0, "retry": 0}
+        ended = pending = moves = 0
+        for group in groups:
+            job = self.manager.jobs.get(group)
+            if not job or job["status"] in FINISHED:
+                ended += 1
+                continue
+            if job["status"] in ("pausing", "cancelling"):
+                pending += 1
+                continue
+            op = batch_action(job)
+            if op:
+                counts[op] += 1
+                if op == "resume" and job["move"]:
+                    moves += 1
+        parts = [tr("已选 {} 个任务", len(groups))]
+        if moves:
+            parts.append(tr("继续时包含 {} 个移动任务", moves))
+        if ended:
+            parts.append(tr("{} 个已结束", ended))
+        if pending:
+            parts.append(tr("{} 个正在处理", pending))
+        separate = len(groups) - ended - pending - sum(counts.values())
+        if separate:
+            parts.append(tr("{} 个需单独处理", separate))
+        self.batch_summary.setText("  ·  ".join(parts))
+        for op, glyph, label in (("pause", "pause", "暂停 {} 项"), ("resume", "play", "继续 {} 项"),
+                                 ("retry", "retry", "重试 {} 项")):
+            button = self.batch_buttons[op]
+            _caption(button, glyph, label, counts[op])
+            button.setEnabled(bool(counts[op]) and not self.manager.unavailable)
 
     def _selected(self):
         item = selected_item(self.list)
@@ -406,20 +504,30 @@ class Page(QWidget):
             self._browse()
 
     def _details(self, *_):
-        job = self._selected()
+        groups = self._selection
+        many = len(groups) > 1
+        count = self.list.topLevelItemCount()
+        self.select_all.setVisible(count > 1)
+        text = tr("取消全选") if many and len(groups) == count else tr("全选")
+        self.select_all.setText(text)
+        self.select_all.setAccessibleName(text)
+        self.select_all.setToolTip(text + "  ·  " + tr("仅对选中的任务批量暂停、继续或重试"))
+        self.batch_panel.setVisible(many)
+        if many:
+            self._batch_details(groups)
+        job = None if many else self._selected()
         self.panel.setVisible(bool(job))
         if not job:
+            self._fit()
             return
         state = job["status"]
         ratio, amount, rate, eta = _stats(job)
-        self.bar.setValue(round(ratio * 1000))
+        self.bar.setValue(math.floor(ratio * 1000))
         parts = [_status(job), amount]
         if rate != "—":
             parts.extend((rate, tr("预计剩余 {}", eta)))
         self.caption.setText("   ·   ".join(parts))
-        source = job["current"] or job["paths"][0]
-        info = role_name(job["source"]) + "  ·  " + display(source)
-        info += "   →   " + role_name(job["target"]) + "  ·  " + display(job["output"] or job["directory"])
+        info = _paths(job)
         if self.path.text() != info:
             self.path.setText(info)
             if job["output"]:
@@ -430,6 +538,8 @@ class Page(QWidget):
         notes = []
         if job["error"]:
             notes.append(failure(job["error"]))
+        if job.get("unconfirmed") and job["error"] != "uncertain":
+            notes.append(failure("uncertain"))
         reselect = state == "failed" and job["error"] in ("changed", "not_found", "incomplete_tree")
         retained = state == "done" and job["move"] and bool(job["error"])
         self.origin.setVisible(reselect or retained)
@@ -480,14 +590,19 @@ class Page(QWidget):
                 self.list.insertTopLevelItem(0, row)
                 self.rows[group] = row, None
             row, previous = self.rows[group]
-            if not force and previous is job and job["status"] not in ACTIVE:
+            if not force and previous is job and job["status"] != "running":
                 continue
             ratio, amount, speed, eta = _stats(job)
             progress = amount if job["phase"] == "scan" else f"{math.floor(ratio * 100)}%"
             values = (_title(job), _route(job), _status(job), progress, speed, eta)
+            # Multi-selection replaces the detail panel, and the device
+            # column collapses on narrow screens. Disambiguate equal names.
+            info = (tr("移动") if job["move"] else tr("复制")) + "  ·  " + _paths(job)
+            row.setData(0, Qt.AccessibleDescriptionRole, info)
+            tips = (values[0] + "  ·  " + info, values[1], values[2], amount, speed, eta)
             for index, value in enumerate(values):
                 row.setText(index, value)
-                row.setToolTip(index, amount if index == 3 else value)
+                row.setToolTip(index, tips[index])
             glyph, tone = {"done": ("check", "ok"), "failed": ("alert", "error"),
                            "paused": ("pause", "muted"), "cancelled": ("cancel", "muted"),
                            "conflict": ("alert", "permission"), "confirm": ("alert", "permission")}.get(
@@ -504,8 +619,8 @@ class Page(QWidget):
                               and not self.manager.unavailable)
         # Follow a newly added transfer once. Progress updates must never
         # pull the selection away from a result the user chose afterwards.
-        selected = self._selected()
-        if (new_active and (not selected or selected["status"] in FINISHED)
+        selected = self._selected() if new_active else None
+        if (new_active and (not self._selection or (selected and selected["status"] in FINISHED))
                 and self._sole_active() == new_active):
             self.list.setCurrentItem(self.rows[new_active][0])
         elif jobs and not self.list.currentItem():
@@ -513,19 +628,29 @@ class Page(QWidget):
         self._details()
 
     def _fit(self):
+        if not self.batch_panel.isHidden():
+            width = sum(b.sizeHint().width() for b in self.batch_buttons.values()) + 2 * self.batch_row.spacing()
+            self.batch_row.setDirection(QBoxLayout.LeftToRight if self.width() >= width else QBoxLayout.TopToBottom)
         room = self.width() - 40
-        for button in (self.action, self.cancel, self.folder, self.origin, self.clear):
-            if button.isHidden() and button is not self.clear:
+        header = self.summary.fontMetrics().horizontalAdvance(self.summary.text()) + 64
+        if not self.select_all.isHidden():
+            header += self.select_all.sizeHint().width()
+        full = header + self.clear.fontMetrics().horizontalAdvance(self.clear.text()) <= self.width()
+        self.clear.setToolButtonStyle(Qt.ToolButtonTextBesideIcon if full else Qt.ToolButtonIconOnly)
+        for button in (self.action, self.cancel, self.folder, self.origin):
+            if button.isHidden():
                 continue
             width = button.fontMetrics().horizontalAdvance(button.text()) + 46
-            full = room >= width + 80 or button is self.clear and width < self.width() * .6
+            full = room >= width + 80
             button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon if full else Qt.ToolButtonIconOnly)
             room -= width if full else 36
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         width = event.size().width()
-        for column, size, threshold in ((1, 155, 820), (2, 128, 0), (3, 94, 0), (4, 106, 530), (5, 98, 620)):
+        compact = width < 350
+        for column, size, threshold in ((1, 155, 820), (2, 94 if compact else 128, 230),
+                                        (3, 64 if compact else 94, 0), (4, 106, 530), (5, 98, 620)):
             self.list.setColumnHidden(column, width < threshold)
             self.list.setColumnWidth(column, size)
         self._fit()
@@ -538,7 +663,7 @@ class Page(QWidget):
             if active and job["id"] != active:
                 continue
             if not role or role in (job["source"], job["target"]):
-                self.list.setCurrentItem(row)
+                self.list.setCurrentItem(row, 0, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
                 break
         self.list.setFocus()
 

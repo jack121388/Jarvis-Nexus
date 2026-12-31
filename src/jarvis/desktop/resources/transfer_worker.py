@@ -10,7 +10,7 @@ import unicodedata
 from ...resources.protocol import ResourceError, cancel_digest, expect, guarded, pinned
 from .browser_data import path_module
 from .transfer_engine import Engine
-from .transfer_store import ACTIVE, FINISHED, WAITING, Store
+from .transfer_store import ACTIVE, FINISHED, WAITING, Store, batch_action
 
 _RETRY = (2, 6, 20)
 # Leave channels, file descriptors and memory for browsing and other tools.
@@ -102,8 +102,22 @@ class Worker:
     def _active(self, job):
         return next((lane for lane in self._lanes if lane.job is job), None)
 
-    def report(self, job, results=None):
+    def _snapshot(self, job):
         data = job.snapshot()
+        # A failed commit can look like a retryable I/O error even though
+        # the target was published. Keep receipt recovery a single-job action.
+        if job.status in ("paused", "failed"):
+            try:
+                if self._cancel_error(job):
+                    data["unconfirmed"] = True
+            except (TypeError, ValueError):
+                # A missing or malformed entry cannot authorize a batch or
+                # prevent restoration of other, independent jobs.
+                data["unconfirmed"] = True
+        return data
+
+    def report(self, job, results=None):
+        data = self._snapshot(job)
         if job.status == "running":
             lane = self._active(job)
             lane.reported = time.monotonic()
@@ -126,6 +140,15 @@ class Worker:
             return
         if op == "clear":
             self._prune(0)
+            return
+        if op == "batch":
+            action, groups = args
+            if action in ("pause", "resume", "retry"):
+                # Recheck under the journal lock, in original enqueue order.
+                # A delayed Continue must not become a retry after a failure.
+                for group, job in self.jobs.items():
+                    if group in groups and batch_action(self._snapshot(job)) == action:
+                        self._control(("pause" if action == "pause" else "resume", group))
             return
         job = self.jobs.get(args[0])
         if op == "cleanup":
@@ -276,7 +299,7 @@ class Worker:
                 else:
                     job.status, job.error = "paused", "interrupted"
                 self.store.save(job)
-            self.emit(("restored", job.snapshot()))
+            self.emit(("restored", self._snapshot(job)))
         self._prune(200)
 
     def _shutdown(self, *, failed=False):
