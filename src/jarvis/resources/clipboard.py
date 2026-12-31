@@ -197,7 +197,8 @@ class Service:
         self._activity = None
         self._lock = threading.RLock()
         self._receiver = self._grant = self._partial = None
-        self._delivering = self._closed = False
+        self._delivering = None
+        self._closed = False
         self._identity = None
         self._enabled = True
         self._seen = OrderedDict()
@@ -389,6 +390,11 @@ class Service:
             if self._partial and self._partial[0] <= time.monotonic():
                 self._partial = None
 
+    @property
+    def delivery_started(self):
+        """Local first-chunk arrival time during the single receiver callback."""
+        return self._delivering
+
     def dispatch(self, source, action, params, data=b""):
         if self.role not in DESKTOP or action not in ("ready", "push"):
             raise ResourceError("unsupported")
@@ -418,7 +424,7 @@ class Service:
                     or type(offset) is not int or not 0 <= offset < total
                     or len(data) != min(CHUNK, total - offset)):
                 raise ResourceError("invalid")
-            if self._delivering:
+            if self._delivering is not None:
                 raise ResourceError("busy")
             if event in self._seen:
                 raise ResourceError("changed")
@@ -426,18 +432,19 @@ class Service:
             self.expire()
             metadata = event, kind, automatic, total
             if offset == 0:
-                self._partial = (time.monotonic() + 120, metadata, bytearray())
+                started = time.monotonic()
+                self._partial = (started + 120, metadata, bytearray(), started)
             if not self._partial or self._partial[1] != metadata or len(self._partial[2]) != offset:
                 raise ResourceError("changed")
             buffer = self._partial[2]
             buffer.extend(data)
             if len(buffer) < total:
                 return {"offset": len(buffer)}, b""
+            self._delivering = self._partial[3]
             self._partial = None
             self._seen[event] = None
             if len(self._seen) > 256:
                 self._seen.popitem(last=False)
-            self._delivering = True
         # The callback may decode an image or wait briefly for the desktop event loop.
         # Never hold a service lock across it. Revocation invalidates even a queued delivery.
         try:
@@ -447,7 +454,7 @@ class Service:
             return {"offset": total}, b""
         finally:
             with self._lock:
-                self._delivering = False
+                self._delivering = None
 
     def send(self, call, grant, kind, payload, automatic, cancelled):
         if not isinstance(kind, str) or kind not in LIMITS or type(automatic) is not bool or type(payload) is not bytes:
@@ -460,7 +467,9 @@ class Service:
         pins = {grant.peer: grant.identity}
         if grant.local:
             pins[self.role] = grant.local
-        with protocol.pinned(pins):
+        # A call can wait for a channel after the per-chunk checks below.
+        # Keep cancellation and consent in scope through the actual wire I/O.
+        with protocol.pinned(pins), protocol.guarded(lambda: self.active(grant) and not cancelled.is_set()):
             # A peer must opt in before any clipboard bytes can leave this computer.
             state, _ = call(grant.peer, "clipboard.ready", {"automatic": automatic})
             generation = state.get("generation")

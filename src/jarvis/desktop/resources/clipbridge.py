@@ -70,6 +70,14 @@ class _Delivery:
     error: str = "denied"
 
 
+@dataclass(repr=False)
+class _CopyCheck:
+    revision: int
+    serial: object
+    ready: threading.Event = field(default_factory=threading.Event)
+    current: bool = False
+
+
 @dataclass(eq=False, frozen=True, repr=False)
 class _FileOffer:
     """Ephemeral menu selection minted only after authenticated delivery."""
@@ -81,6 +89,7 @@ class _FileOffer:
 class Bridge(QObject):
     changed = Signal()
     _incoming = Signal(object)
+    _checking = Signal(object)
 
     def __init__(self, hub, service):
         super().__init__(hub)
@@ -91,6 +100,7 @@ class Bridge(QObject):
         self._report_after = 0.
         self._history = OrderedDict()
         self._writes = OrderedDict()
+        self._echoes = ()
         self._downloads = {}
         self._file_offer = None
         self._trimmed = QTimer(self, interval=0, singleShot=True)
@@ -98,6 +108,7 @@ class Bridge(QObject):
         self._clipboard = QApplication.clipboard()
         self._watching = self._writing = self._queued = False
         self._revision, self._serial = 0, None
+        self._last_copy = time.monotonic()
         self._debounce = QTimer(self, interval=160, singleShot=True)
         self._debounce.timeout.connect(self._automatic)
         self._poll = QTimer(self, interval=750)
@@ -106,6 +117,7 @@ class Bridge(QObject):
         self._expiry.timeout.connect(self._expire)
         self._expiry.start()
         self._incoming.connect(self._accept)
+        self._checking.connect(self._check_copy)
         self.service.attach(self._receive)
         hub.changed.connect(self._refresh)
         hub.files.completed.connect(self._downloaded)
@@ -197,6 +209,12 @@ class Bridge(QObject):
         else:
             self.service.revoke(self._peer)
             grant = None
+        # Preserve user-queued transfers across a transient disconnect, but
+        # stop them on explicit denial, even before the route is refreshed.
+        if self._downloads:
+            route = self.hub.route(self._peer)
+            if self.paused() or route == "denied" or (route in _ROUTES and not self._files_enabled(grant)):
+                self._cancel_downloads()
         if self._grant is not grant:
             self._stop_job()
             self._watch(False)
@@ -258,6 +276,15 @@ class Bridge(QObject):
     def _unchanged(self, serial):
         return serial is not _UNKNOWN and serial == self._sequence()
 
+    @Slot(object)
+    def _check_copy(self, request):
+        """A sender worker can check the generation, never fetch clipboard data."""
+        try:
+            request.current = (not self._closed and request.revision == self._revision
+                               and self._unchanged(request.serial))
+        finally:
+            request.ready.set()
+
     def _new_copy(self):
         if self._writing or not self._watching:
             return
@@ -266,6 +293,8 @@ class Bridge(QObject):
             return
         self._serial = serial
         self._revision += 1
+        self._last_copy = time.monotonic()
+        self._echoes = ()
         # A transport outage may begin and end between two periodic Hub.refresh calls.
         # Content copied while offline must never be picked up by the delayed reader.
         # A failed pasteboard read is not a copy event. Re-establish the
@@ -274,6 +303,9 @@ class Bridge(QObject):
             self._queued = False
             self._debounce.stop()
             return
+        # A busy worker can delay the read beyond the echo window. Use the
+        # time of the copy event, even if the expiry timer runs in between.
+        self._echoes = tuple(key for key, until in self._writes.items() if until > self._last_copy)
         self._debounce.start()
 
     def _automatic(self):
@@ -285,6 +317,7 @@ class Bridge(QObject):
 
     def _stop_job(self):
         self._queued = False
+        self._echoes = ()
         self._debounce.stop()
         if self._job:
             self._job.set()
@@ -322,9 +355,11 @@ class Bridge(QObject):
             if not automatic:
                 self._error("denied")
             return
-        # A slow image encoder or file metadata lookup must not expire this check.
-        observed = time.monotonic()
-        recent = tuple(key for key, until in self._writes.items() if until > observed) if automatic else ()
+        if role and not automatic:
+            serial = self._sequence()
+        recent = self._echoes if automatic else ()
+        if automatic:
+            self._echoes = ()
         try:
             snap = native.snapshot(self._clipboard)
         except ResourceError as exc:
@@ -342,16 +377,19 @@ class Bridge(QObject):
                     return clip
 
         def prepared(clip):
-            if clip is None or (automatic and (revision != self._revision or not self._unchanged(serial))):
+            if clip is None:
                 return
             if role and not self._active(grant):
+                return
+            if role and (revision != self._revision or not self._unchanged(serial)):
+                self._error("changed", automatic)
                 return
             # A deliberate local read should select the captured item even
             # when the same value is already first and hidden by a search.
             record, repeat = self._remember(self.hub.role, clip, renew=not role)
             # A failed attempt must not suppress the next deliberate copy of the same value.
             if role and not (automatic and repeat and time.monotonic() < record.synced_until):
-                self._send(record, grant, automatic)
+                self._send(record, grant, automatic, origin=(revision, serial))
 
         self._run(encode, prepared, automatic)
 
@@ -365,11 +403,34 @@ class Bridge(QObject):
             return
         self._send(record, self._grant, False, from_history=True)
 
-    def _send(self, record, grant, automatic, from_history=False):
+    def _send(self, record, grant, automatic, from_history=False, *, origin=None):
         def work(cancelled):
+            def current():
+                if cancelled.is_set() or self._closed or self._revision != origin[0]:
+                    return False
+                request = _CopyCheck(*origin)
+                self._checking.emit(request)
+                return request.ready.wait(4) and request.current and not cancelled.is_set()
+
+            def checked_call(peer, action, params, *data):
+                # The clipboard may change during ready, between chunks, or
+                # while a channel is being allocated before its first write.
+                if not current():
+                    raise ResourceError("changed")
+                if action == "clipboard.ready":
+                    return self.hub.call(peer, action, params)
+                with protocol.guarded(current):
+                    try:
+                        return self.hub.call(peer, action, params, *data)
+                    except ResourceError as exc:
+                        if exc.code == "denied" and not current():
+                            raise ResourceError("changed") from None
+                        raise
+
             if from_history and record.clip.kind == "files":
                 verify_files(record.source, record.clip, self.hub.call, cancelled)
-            self.service.send(self.hub.call, grant, record.clip.kind, record.clip.data, automatic, cancelled)
+            call = checked_call if origin else self.hub.call
+            self.service.send(call, grant, record.clip.kind, record.clip.data, automatic, cancelled)
 
         def sent(_result):
             record.synced_until = time.monotonic() + 3
@@ -382,6 +443,11 @@ class Bridge(QObject):
     def _receive(self, grant, kind, data):
         """Called by the authenticated RPC worker. Only an accepted history entry is acknowledged."""
         revision = self._revision
+        # Large images arrive in chunks. A local copy made between the first
+        # and last chunk takes precedence, even after its debounce has run.
+        started = getattr(self.service, "delivery_started", None)
+        if started is not None and self._last_copy > started:
+            revision = -1
         clip, image = incoming(grant.peer, kind, data)
         if not self.service.active(grant) or not protocol.authorized():
             raise ResourceError("denied")
@@ -401,9 +467,15 @@ class Bridge(QObject):
             if (request.ready.is_set() or not self._active(grant)
                     or not request.context.run(protocol.authorized)):
                 return
+            # Deduplication can move or reuse an existing entry. A cancelled
+            # delivery must leave the previous history and file offer intact.
+            history, offer = self._history.copy(), self._file_offer
             record, repeat = self._remember(grant.peer, clip)
             if request.ready.is_set() or not self._active(grant) or not request.context.run(protocol.authorized):
-                self._history.pop(record.key, None)
+                if grant is self._grant:
+                    self._history, self._file_offer = history, offer
+                else:
+                    self._history.pop(record.key, None)
                 self._trimmed.start()
                 return
             record.synced_until = time.monotonic() + 3
@@ -514,7 +586,7 @@ class Bridge(QObject):
 
             def decoded(image):
                 if self._record(key) is record and self._unchanged(serial):
-                    self._write(record, image=image)
+                    self._write(record, image=image, serial=serial)
                 else:
                     self._error("changed")
 
@@ -522,39 +594,67 @@ class Bridge(QObject):
         else:
             self._write(record)
 
-    def _write(self, record, *, image=None, paths=None, automatic=False):
+    def _write(self, record, *, image=None, paths=None, automatic=False, serial=_UNKNOWN):
+        grant = self._grant
+        if automatic:
+            serial = self._serial
+        changed = False
+
+        def allowed():
+            nonlocal changed
+            if self._closed or self.paused() or self._history.get(record.key) is not record:
+                return False
+            if (automatic or paths) and not self._active(grant):
+                return False
+            if paths and not self._files_enabled(grant):
+                return False
+            # Keep the original generation through the final native write,
+            # including delayed image decoding and file transfers.
+            changed = serial is not _UNKNOWN and not self._unchanged(serial)
+            return not changed
+
         self._writing = True
         self._queued = False
+        self._echoes = ()
         self._debounce.stop()
         self._revision += 1
-        # Track what was actually published, including local destinations of downloaded
-        # files. A clipboard manager may re-publish these without the Jarvis marker.
-        key = echo_key(record.clip, paths)
-        self._writes[key] = time.monotonic() + 3
-        self._writes.move_to_end(key)
-        if len(self._writes) > 8:
-            self._writes.popitem(last=False)
+        self._last_copy = time.monotonic()
         try:
-            native.apply(self._clipboard, record.clip, image, paths, automatic)
-        except (ResourceError, OSError, RuntimeError, ValueError, AttributeError):
+            with protocol.guarded(allowed):
+                native.apply(self._clipboard, record.clip, image, paths, automatic)
+        except (ResourceError, OSError, RuntimeError, ValueError, AttributeError) as exc:
+            changed = changed or isinstance(exc, ResourceError) and exc.code == "changed"
             if automatic:
                 self._notify("已存入历史记录，未能替换本机剪贴板。")
             else:
-                self._error("io")
+                self._error("changed" if changed else "io")
         else:
+            # A manager can re-publish our output without the Jarvis marker.
+            # Failed writes must not suppress a subsequent genuine copy.
+            key = echo_key(record.clip, paths)
+            self._writes[key] = time.monotonic() + 3
+            self._writes.move_to_end(key)
+            if len(self._writes) > 8:
+                self._writes.popitem(last=False)
             record.applied_revision = self._revision
             if not automatic:
                 self._notify("已复制")
         finally:
             self._writing = False
-            self._serial = self._sequence()
+            if changed and self._watching:
+                self._new_copy()
+            else:
+                self._serial = self._sequence()
+
+    def _files_enabled(self, grant):
+        return bool(grant and "files" in self.hub.features(self.hub.role)
+                    and "files" in self.hub.features(grant.peer))
 
     def file_offer(self):
         offer = self._file_offer
         if (not offer or self.busy() or not self._active(offer.grant)
                 or DESKTOP.get(self.hub.role) != offer.grant.peer
-                or "files" not in self.hub.features(self.hub.role)
-                or "files" not in self.hub.features(offer.grant.peer)
+                or not self._files_enabled(offer.grant)
                 or any(item[0] == offer.key for item in self._downloads.values())):
             return None
         record = self._record(offer.key)
@@ -569,15 +669,35 @@ class Bridge(QObject):
                 or not absolute(directory) or not isinstance(identity, str) or not 0 < len(identity) <= 128):
             self._error("changed")
             return
-        grant, clip = offer.grant, self._history[offer.key].clip
+        self._download(self._history[offer.key], offer.grant, directory, offer, identity)
+
+    def download(self, key, directory):
+        record = self._record(key)
+        if (not record or record.source != self._peer or record.clip.kind != "files"
+                or not absolute(directory) or not self._active(self._grant)
+                or not self._files_enabled(self._grant)):
+            self._error("denied")
+            return
+        if self.busy() or any(item[0] == key for item in self._downloads.values()):
+            self._error("busy")
+            return
+        self._download(record, self._grant, directory)
+
+    def _download(self, record, grant, directory, offer=None, identity=""):
+        """History downloads and file-browser pastes require the same live consent."""
+        role, key, clip = self.hub.role, record.key, record.clip
+        serial, revision = (None, None) if offer else (self._sequence(), self._revision)
         pins = {grant.peer: grant.identity, role: grant.local}
         service, call = self.service, self.hub.call
 
         def check(cancelled):
+            def active():
+                return service.active(grant) and not cancelled.is_set()
+
             def ready():
                 # The peer may have disabled clipboard sharing after it sent
                 # the file names. This request never reads a remote clipboard.
-                if cancelled.is_set() or not service.active(grant):
+                if not active():
                     raise ResourceError("denied")
                 answer, _ = call(grant.peer, "clipboard.ready", {"automatic": False})
                 token = answer.get("generation") if isinstance(answer, dict) else None
@@ -585,61 +705,39 @@ class Bridge(QObject):
                     raise ResourceError("denied")
                 return token
 
-            with protocol.pinned(pins), protocol.guarded(lambda: not cancelled.is_set()):
+            with protocol.pinned(pins), protocol.guarded(active):
                 generation = ready()
                 folder, _ = call(role, "files.stat", {"path": directory})
-                if (folder.get("kind") != "dir" or folder.get("identity") != identity
-                        or not absolute(folder.get("path")) or not same_path(directory, folder["path"])):
+                parent = folder.get("identity")
+                if (folder.get("kind") != "dir" or not isinstance(parent, str) or not 0 < len(parent) <= 128
+                        or (identity and parent != identity) or not absolute(folder.get("path"))
+                        or not same_path(directory, folder["path"])):
                     raise ResourceError("changed")
                 verify_files(grant.peer, clip, call, cancelled)
                 if ready() != generation:
                     raise ResourceError("changed")
+                return parent
 
-        def enqueue(_result):
-            if offer is not self.file_offer():
+        def enqueue(parent):
+            if (self._record(key) is not record or not self._active(grant)
+                    or not self._files_enabled(grant)
+                    or (offer and offer is not self.file_offer())):
                 self._error("changed")
                 return
             try:
                 group = self.hub.files.enqueue(
                     grant.peer, list(clip.paths), role, directory, versions=dict(zip(clip.paths, clip.versions)),
-                    expected_pins=pins, parent_id=identity)
+                    expected_pins=pins, parent_id=parent)
             except ResourceError as exc:
                 self._error(exc.code)
                 return
-            if group:
-                if not self._active(grant):
-                    self.hub.files.cancel(group)
-                    return
-                self._downloads[group] = offer.key, grant, None, None
-                self._notify("已加入传输队列。")
-
-        self._run(check, enqueue)
-
-    def download(self, key, directory):
-        record = self._record(key)
-        if (not record or record.source != self._peer or record.clip.kind != "files"
-                or not directory or not self._active(self._grant)):
-            self._error("denied")
-            return
-        if self.busy() or any(item[0] == key for item in self._downloads.values()):
-            self._error("busy")
-            return
-        clip, grant, serial, revision = record.clip, self._grant, self._sequence(), self._revision
-
-        def check(cancelled):
-            with protocol.pinned({grant.peer: grant.identity, self.hub.role: grant.local}):
-                verify_files(record.source, clip, self.hub.call, cancelled)
-
-        def enqueue(_result):
-            if self._record(key) is not record or not self._active(grant):
-                return
-            try:
-                group = self.hub.files.enqueue(record.source, list(clip.paths), self.hub.role, directory,
-                                               versions=dict(zip(clip.paths, clip.versions)))
-            except (ResourceError, ValueError, OSError):
+            except (ValueError, OSError):
                 self._error("io")
                 return
             if group:
+                if not self._active(grant) or not self._files_enabled(grant):
+                    self.hub.files.cancel(group)
+                    return
                 self._downloads[group] = key, grant, serial, revision
                 self._notify("已加入传输队列。")
 
@@ -658,18 +756,19 @@ class Bridge(QObject):
         if revision is None:  # Direct file browser paste already has an explicit destination.
             return
         record = self._record(key)
-        if not record or not self._active(grant):
+        if not record or not self._active(grant) or not self._files_enabled(grant):
             return
         try:
-            if (not paths or len(paths) != len(record.clip.paths) or not self._unchanged(serial)
-                    or revision != self._revision):
+            if not paths or len(paths) != len(record.clip.paths):
                 raise ResourceError("changed")
             for path in paths:
                 file_name(self.hub.role, path)
+            if revision != self._revision or not self._unchanged(serial):
+                raise ResourceError("changed")
         except ResourceError:
             self._notify("文件已下载，本机剪贴板保持不变。")
             return
-        self._write(record, paths=paths)
+        self._write(record, paths=paths, serial=serial)
 
     def _failed_download(self, group, code):
         if self._downloads.pop(group, None):

@@ -10,6 +10,7 @@ from PySide6.QtCore import QDir, QMimeData, QUrl
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QApplication, QLineEdit
 
+from ...resources import protocol
 from ...resources.clipboard import LIMITS
 from ...resources.protocol import ResourceError
 from .clipbridge_content import MAX_FILES, dimensions
@@ -204,6 +205,7 @@ def snapshot(clipboard):
 
 def apply(clipboard, clip, image=None, paths=None, automatic=False):
     """Write a new copy, never a cut, URL to a remote host, or raw native flavor."""
+    serial = sequence()
     if automatic:
         current = clipboard.mimeData()
         if current is not None and not current.hasFormat(MARK):
@@ -223,6 +225,12 @@ def apply(clipboard, clip, image=None, paths=None, automatic=False):
     token = uuid4().bytes
     data.setData(MARK, token)
     data.setData('application/x-qt-windows-mime;value="' + _EXCLUDE + '"', b"\1")
+    # Retrieving a delayed clipboard format can re-enter the owner and
+    # another application can copy something during the privacy check.
+    if not protocol.authorized():
+        raise ResourceError("denied")
+    if serial != sequence():
+        raise ResourceError("changed")
     clipboard.setMimeData(data)
     current = clipboard.mimeData()
     if current is None or bytes(current.data(MARK)) != token:
