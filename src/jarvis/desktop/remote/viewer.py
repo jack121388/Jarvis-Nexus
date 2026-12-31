@@ -187,7 +187,8 @@ class Viewer(QMainWindow):
         self._mode = QToolButton()
         self._mode.setIcon(icon("keyboard"))
         self._mode.setCheckable(True)
-        self._mode.clicked.connect(self._toggle_input)
+        # Accessible Toggle changes the checked state without emitting clicked.
+        self._mode.toggled.connect(self._toggle_input)
         self._quality = _Quality()
         self._quality_label = QLabel()
         self._quality_label.setTextFormat(Qt.PlainText)
