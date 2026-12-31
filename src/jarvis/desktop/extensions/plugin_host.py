@@ -6,10 +6,10 @@ import threading
 import time
 
 from . import adapters, manifest as spec, plugin_host_worker
-from .manifest import PluginError, SAMPLE_MANIFEST
+from .manifest import PluginError, SAMPLE_MANIFEST, SAMPLE_MANIFEST_V2
 from .plugin_host_store import Record, Store
 
-__all__ = ("PluginHost", "PluginError", "SAMPLE_MANIFEST")
+__all__ = ("PluginHost", "PluginError", "SAMPLE_MANIFEST", "SAMPLE_MANIFEST_V2")
 
 _BUSY = "插件正在运行或调用过于频繁，请稍后重试。"
 _CANCELLED = "已取消"
@@ -33,12 +33,13 @@ def _definition(record):
     return item
 
 
-def _unavailable(record):
+def _unavailable(record, reason=spec.CHANGED):
     """Allow removal of a withdrawn adapter or an unreadable definition."""
     action = dict(id="unavailable", name="不可用", scopes=[], fields=[])
-    return dict(id=record.id, name=record.id, description=spec.CHANGED, actions=[action],
+    custom = record.id.startswith("local.")
+    return dict(id=record.id, name=record.id, description=reason, actions=[] if custom else [action],
                 version="", scopes=[], installed=True, installed_version=record.version,
-                enabled=False, grants=[], custom=False, update_available=False,
+                enabled=False, grants=[], custom=custom, update_available=False,
                 revision=record.revision, unavailable=True)
 
 
@@ -83,8 +84,9 @@ class PluginHost:
         for record in installed.values():
             try:
                 items.append(_status(_definition(record), record))
-            except PluginError:
-                items.append(_unavailable(record))
+            except PluginError as exc:
+                reason = spec.INCOMPATIBLE if str(exc) == spec.INCOMPATIBLE else spec.CHANGED
+                items.append(_unavailable(record, reason))
         return items
 
     def manifest(self, key):

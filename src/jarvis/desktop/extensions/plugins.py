@@ -266,7 +266,8 @@ class Page(QWidget):
     def _matches_text(self, row):
         query = self.search.text().strip().casefold()
         description = row["description"] if row["custom"] else tr(row["description"])
-        return not query or query in " ".join((title(row), row["id"], description)).casefold()
+        actions = [action["name"] for action in row["actions"]] if row.get("schema") == 2 else []
+        return not query or query in " ".join((title(row), row["id"], description, *actions)).casefold()
 
     def _filter(self):
         self._populate()
@@ -490,11 +491,9 @@ class Page(QWidget):
 
     def _start(self):
         ticket = self._target()
-        if not ticket or not self.detail.allowed():
+        if not ticket or not self.detail.allowed() or not self.detail.form.complete():
             return
         values = self.detail.form.values()
-        if not all(value.strip() for value in values.values()):
-            return
         if any(len(value) > 4096 for value in values.values()):
             return self._message("每项输入最多 4096 个字符。", "error")
         save_to = None

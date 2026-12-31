@@ -11,14 +11,39 @@ from ..chat.attachments import _Click
 from ..i18n import bind, tr
 from ..services.connection import settings_directory
 from ..tasks._center_view import Button, Caption
-from .manifest import MAX_MANIFEST
-from .plugin_host import PluginError, SAMPLE_MANIFEST
-from .plugin_view import Paragraph, choose_path, plain_editor, scope_name, version
+from .manifest import MAX_MANIFEST, VERSION, version as version_tuple
+from .plugin_host import PluginError, SAMPLE_MANIFEST, SAMPLE_MANIFEST_V2
+from .plugin_view import Paragraph, choose_path, compatibility, field_label, plain_editor, scope_name, version
+
+
+def _editor_text(raw):
+    # Qt normalizes these characters on plain-text round trips. Preserve JSON string values.
+    return raw.replace("\u00a0", "\\u00a0").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
+def _summary(info):
+    scopes = " · ".join(map(scope_name, info["scopes"]))
+    lines = [info["name"], info["id"] + "  ·  " + version(info)]
+    if info.get("description"):
+        lines.append(info["description"])
+    if info["schema"] == 2:
+        lines.append(compatibility(info))
+    lines.extend((tr("权限") + "  ·  " + scopes, tr("安装或更新后默认停用，需要重新授权。")))
+    if info["schema"] == 1:
+        lines.extend(("", info["template"]))
+    else:
+        for index, action in enumerate(info["actions"], 1):
+            lines.extend(("", f'{index}. {action["name"]}  ·  {action["id"]}'))
+            for field in action["fields"]:
+                lines.append("{" + field["id"] + "}  " + field_label(field))
+            lines.append(action["template"])
+    return "\n".join(lines)
 
 
 class ManifestDialog(QDialog):
     def __init__(self, parent, host, ready, current=None):
-        original = host.manifest(current["id"]) if current else SAMPLE_MANIFEST
+        sample = SAMPLE_MANIFEST_V2 if version_tuple(VERSION) >= (2, 15, 0) else SAMPLE_MANIFEST
+        original = host.manifest(current["id"]) if current else sample
         super().__init__(parent)
         self.host, self.ready, self.current = host, ready, current
         self.preview = None
@@ -43,7 +68,7 @@ class ManifestDialog(QDialog):
         self.editor.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
         self.editor.setLayoutDirection(Qt.LeftToRight)
         bind(self.editor, "accessibleName", "插件清单（JSON）")
-        self.editor.setPlainText(original)
+        self.editor.setPlainText(_editor_text(original))
         layout.addWidget(self.editor, 3)
         self.review = plain_editor(True)
         bind(self.review, "accessibleName", "预览")
@@ -71,6 +96,7 @@ class ManifestDialog(QDialog):
     def _invalidate(self):
         self._generation += 1
         self.preview = None
+        self._reviewed = None
         self.message.clear()
         self.review.clear()
         self.install.hide()
@@ -100,11 +126,11 @@ class ManifestDialog(QDialog):
         except (OSError, ValueError, files.ResourceError):
             self.message.setText(tr("无法打开文件，请刷新重试"))
         else:
-            self.editor.setPlainText(raw.decode("utf-8-sig"))
+            self.editor.setPlainText(_editor_text(raw.decode("utf-8-sig")))
             self._preview()
 
     def _target(self):
-        if self.preview and self.ready():
+        if self.preview and self.ready() and self.editor.toPlainText() == self._reviewed:
             return self._generation, self.editor.document().revision()
 
     def _preview(self):
@@ -112,7 +138,8 @@ class ManifestDialog(QDialog):
         if not self.ready():
             return
         try:
-            info = self.host.preview(self.editor.toPlainText())
+            raw = self.editor.toPlainText()
+            info = self.host.preview(raw)
         except PluginError as exc:
             self.message.setText(tr(str(exc)))
             return
@@ -122,10 +149,8 @@ class ManifestDialog(QDialog):
         if info["installed"] and not info["update_available"]:
             self.message.setText(tr("更新时请使用更高的版本号。"))
             return
-        scopes = " · ".join(map(scope_name, info["scopes"]))
-        summary = [info["name"], info["id"] + "  ·  " + version(info), tr("权限") + "  ·  " + scopes,
-                   tr("安装或更新后默认停用，需要重新授权。"), "", info["template"]]
-        self.review.setPlainText("\n".join(summary))
+        self.review.setPlainText(_summary(info))
+        self._reviewed = raw
         self.preview = info
         (self.update_button if info["installed"] else self.install).show()
 
@@ -134,7 +159,7 @@ class ManifestDialog(QDialog):
             return
         info = self.preview
         try:
-            self.host.install_manifest(self.editor.toPlainText(), update=info["installed"], revision=info["revision"])
+            self.host.install_manifest(self._reviewed, update=info["installed"], revision=info["revision"])
         except PluginError as exc:
             self._invalidate()
             self.message.setText(tr(str(exc)))

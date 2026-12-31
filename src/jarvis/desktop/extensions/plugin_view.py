@@ -4,7 +4,7 @@ from html import escape
 from PySide6.QtCore import QRect, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QPainter, QTextOption
 from PySide6.QtWidgets import (
-    QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QSizePolicy,
+    QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QSizePolicy,
     QStyle, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
@@ -15,6 +15,7 @@ from ..i18n import bind, tr
 from ..tasks._center_view import Button, Caption
 from ..workflows._flow_panel import combo
 from .adapters import SCOPE_NAMES, format_result
+from .manifest import template_for
 
 
 def title(row):
@@ -45,7 +46,23 @@ def scope_name(scope):
     return tr(SCOPE_NAMES[scope])
 
 
+def field_label(field):
+    if "required" not in field:
+        return field["name"]
+    return field["name"] + ("（必填）" if field["required"] else "（选填）")
+
+
+def compatibility(row):
+    minimum = row["min_jarvis"]
+    if "max_jarvis" in row:
+        return f'适用 Jarvis 版本  {minimum} – {row["max_jarvis"]}'
+    return f"适用 Jarvis 版本  {minimum} 及以上"
+
+
 def tip(text):
+    # The themed desktop escapes raw tooltip values itself. Standalone dialogs may lack its filter.
+    if hasattr(QApplication.instance(), "_jarvis_controls") or ("<" not in text and "&" not in text):
+        return text
     return "<qt>" + escape(text).replace("\n", "<br>") + "</qt>"
 
 
@@ -148,7 +165,7 @@ class Parameters(QWidget):
         layout.setSpacing(6)
         for field in action["fields"]:
             key, kind = field["id"], field["kind"]
-            label = self._labels[key] = Caption(muted=True)
+            label = self._labels[key] = Paragraph(muted=True) if "required" in field else Caption(muted=True)
             layout.addWidget(label)
             row = QHBoxLayout()
             row.setSpacing(6)
@@ -163,7 +180,9 @@ class Parameters(QWidget):
                 edit.setClearButtonEnabled(kind == "text")
                 protect_ime(edit)
             self.inputs[key] = edit
-            label.setBuddy(edit)
+            # User-supplied labels may contain literal ampersands, never mnemonics.
+            if "required" not in field:
+                label.setBuddy(edit)
             edit.textChanged.connect(self.changed)
             row.addWidget(edit, 1)
             if kind in ("file", "directory"):
@@ -177,7 +196,7 @@ class Parameters(QWidget):
     def refresh_language(self):
         for field in self.action["fields"]:
             key = field["id"]
-            name = field["name"] if self.custom else tr(field["name"])
+            name = field_label(field) if self.custom else tr(field["name"])
             label = self._labels[key]
             label.setText(name)
             label.setToolTip(tip(name))
@@ -204,8 +223,8 @@ class Parameters(QWidget):
 
     def complete(self):
         if self.custom:
-            return all(not edit.document().isEmpty() and edit.toPlainText().strip()
-                       for edit in self.inputs.values())
+            return all(self.inputs[field["id"]].toPlainText().strip()
+                       for field in self.action["fields"] if field.get("required", True))
         return all(edit.text().strip() for edit in self.inputs.values())
 
     def clear(self):
@@ -242,6 +261,10 @@ class Detail(QWidget):
         self.description = Paragraph()
         layout.addWidget(self.meta)
         layout.addWidget(self.description)
+        if row.get("schema") == 2:
+            requirement = Paragraph(muted=True)
+            requirement.setText(compatibility(row))
+            layout.addWidget(requirement)
         self.buttons = {}
         controls = QHBoxLayout()
         controls.setSpacing(5)
@@ -249,7 +272,7 @@ class Detail(QWidget):
             self._button(controls, "install", "安装", "plus", "bg")
             controls.addStretch()
         else:
-            if row["update_available"] or row["custom"]:
+            if row["update_available"] or (row["custom"] and not row.get("unavailable")):
                 self._button(controls, "update", "更新", "refresh")
             if row["enabled"]:
                 self._button(controls, "disable", "停用", "pause")
@@ -276,23 +299,24 @@ class Detail(QWidget):
                 else:
                     self._button(line, "grant", "授权", "shield", scope=scope)
             layout.addLayout(line)
-        if row["custom"]:
-            self._section("模板插件")
-            self.template = plain_editor(True)
-            bind(self.template, "accessibleName", "模板插件")
-            self.template.setPlainText(row["template"])
-            self.template.setFixedHeight(90)
-            layout.addWidget(self.template)
         self.menu = combo("操作")
         self.menu.currentIndexChanged.connect(self._select)
+        self.menu.currentTextChanged.connect(self._menu_tip)
         self.solo = Paragraph()
         self.solo.setProperty("heading", True)
         layout.addSpacing(4)
         layout.addWidget(self.menu)
         layout.addWidget(self.solo)
         many = len(row["actions"]) > 1
-        self.solo.setVisible(not many)
+        self.solo.setVisible(len(row["actions"]) == 1)
         self.menu.setVisible(many)
+        self.template = None
+        if row["custom"] and row["actions"]:
+            self._section("模板插件")
+            self.template = plain_editor(True)
+            bind(self.template, "accessibleName", "模板插件")
+            self.template.setFixedHeight(90)
+            layout.addWidget(self.template)
         self.form_layout = QVBoxLayout()
         layout.addLayout(self.form_layout)
         self.output_title = self._section("结果")
@@ -322,8 +346,11 @@ class Detail(QWidget):
         _Click(button, self.target, lambda: self.action.emit(command, scope))
         layout.addWidget(button)
 
+    def _menu_tip(self, name):
+        self.menu.setToolTip(tip(name))
+
     def _select(self):
-        if not self.row["actions"]:
+        if not self.row:
             return
         if self.form:
             self.form.hide()
@@ -331,7 +358,16 @@ class Detail(QWidget):
                 self.form.clear()
             self.form_layout.removeWidget(self.form)
             self.form.deleteLater()
-        action = self.row["actions"][self.menu.currentIndex()]
+            self.form = None
+        index = self.menu.currentIndex()
+        if not 0 <= index < len(self.row["actions"]):
+            if self.template:
+                self.template.clear()
+            self._edited()
+            return
+        action = self.row["actions"][index]
+        if self.template:
+            self.template.setPlainText(template_for(self.row, action))
         self.form = Parameters(action, self.row["custom"], self.target)
         self.form_layout.addWidget(self.form)
         self.form.changed.connect(self._edited)
@@ -346,6 +382,7 @@ class Detail(QWidget):
     def allowed(self):
         row = self.row
         return (row["installed"] and row["enabled"] and not row["update_available"] and bool(self.form)
+                and self.menu.currentData() == self.form.action["id"]
                 and all(scope in row["grants"] for scope in self.form.action["scopes"]))
 
     def focus_control(self):
@@ -384,15 +421,16 @@ class Detail(QWidget):
             label.setText(scope_name(scope))
             if scope in self.buttons:
                 self.buttons[scope].setAccessibleDescription(scope_name(scope))
-        self.solo.setText(tr(row["actions"][0]["name"]) if row["actions"] else "")
         with QSignalBlocker(self.menu):
             index = self.menu.currentIndex()
             self.menu.clear()
             for item in row["actions"]:
-                self.menu.addItem(tr(item["name"]), item["id"])
-                self.menu.setItemData(self.menu.count() - 1, tr(item["name"]), Qt.ToolTipRole)
+                name = item["name"] if row.get("schema") == 2 else tr(item["name"])
+                self.menu.addItem(name, item["id"])
+                self.menu.setItemData(self.menu.count() - 1, tip(name), Qt.ToolTipRole)
             self.menu.setCurrentIndex(max(0, index))
-            self.menu.setToolTip(self.menu.currentText())
+            self._menu_tip(self.menu.currentText())
+            self.solo.setText(self.menu.currentText())
         if self.form:
             self.form.refresh_language()
         self.show_result(self._result)
@@ -412,6 +450,6 @@ class Detail(QWidget):
             with QSignalBlocker(self.form):
                 self.form.clear()
         self.show_result("")
-        if self.row["custom"]:
+        if self.template:
             self.template.clear()
         self.row = None

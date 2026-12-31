@@ -30,9 +30,11 @@ def _execute(req):
     else:
         item = next(it for it in adapters.catalog() if it["id"] == req["id"])
     spec.require(item["id"] == req["id"] and spec.fingerprint(item) == req["fingerprint"], spec.CHANGED)
-    spec.validate(item, req["action"], req["values"], req["grants"])
+    action = spec.validate(item, req["action"], req["values"], req["grants"])
     if raw is not None:
-        result = spec.render(item["template"], req["values"])
+        # Only the chosen action can supply slots. Omitted optional fields render as empty strings.
+        values = {field["id"]: req["values"].get(field["id"], "") for field in action["fields"]}
+        result = spec.render(spec.template_for(item, action), values)
     else:
         result = adapters.run(req["id"], req["action"], req["values"])
     if isinstance(result, tuple):
