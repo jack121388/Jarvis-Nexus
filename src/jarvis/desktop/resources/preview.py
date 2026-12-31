@@ -128,8 +128,9 @@ class Preview(QDialog):
         self.title.setAccessibleDescription(display(path))
         self.title.setAccessibleName(display(self.name))
         top.addLayout(captions, 1)
-        self.search = _tool("search", "查找", self._toggle_search)
+        self.search = _tool("search", "查找", None)
         self.search.setCheckable(True)
+        self.search.toggled.connect(self._toggle_search)
         top.addWidget(self.search)
         self.reload = _tool("refresh", "重新载入", self._reload)
         top.addWidget(self.reload)
@@ -405,24 +406,23 @@ class Preview(QDialog):
             return True
         return super().eventFilter(obj, event)
 
-    def _toggle_search(self):
-        if self.find_bar.isHidden():
-            self._open_search()
-        else:
-            self._close_search()
-
-    def _open_search(self):
-        if self.stack.currentWidget() is self.text:
-            self.search.setChecked(True)
-            self.find_bar.show()
+    def _toggle_search(self, checked):
+        text_page = self.stack.currentWidget() is self.text
+        visible = checked and text_page
+        with QSignalBlocker(self.search):
+            self.search.setChecked(visible)
+        self.find_bar.setVisible(visible)
+        if visible:
             self.query.setFocus()
             self.query.selectAll()
+        elif text_page:
+            self.text.setFocus()
+
+    def _open_search(self):
+        self._toggle_search(True)
 
     def _close_search(self):
-        self.search.setChecked(False)
-        self.find_bar.hide()
-        if self.stack.currentWidget() is self.text:
-            self.text.setFocus()
+        self._toggle_search(False)
 
     def _find(self, backward=False):
         if not self.query.text() or self.find_bar.isHidden():
