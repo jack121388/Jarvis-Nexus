@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from .._selection import bind_selection, selected_item
 from ..i18n import bind, labeled, tr
 from ..design import confirm_action, icon, tool
 from . import SearchField
@@ -69,6 +70,7 @@ class _ProjectFiles(QWidget):
         self.docs = {}
         self._stale_tabs = set()
         self._paths = None
+        self._restore = None
         self._limited = False
         self._folders = {}
         self._expanded = set()
@@ -121,6 +123,7 @@ class _ProjectFiles(QWidget):
         box.addLayout(bar)
 
         self.tree = QTreeWidget()
+        bind_selection(self.tree, guard_click=True)
         self.tree.setAccessibleName(tr("文件") if self._unscoped else tr("项目文件"))
         self.tree.setHeaderHidden(True)
         self.tree.setProperty("wrapItemTips", True)
@@ -162,6 +165,7 @@ class _ProjectFiles(QWidget):
         self._timer.stop()
         self._inventory_id += 1
         self._search_id += 1
+        self._restore = None
         for doc in self.docs.values():
             doc.dispose()
         # Let a nested exec() unwind before its editor is destroyed.
@@ -213,7 +217,7 @@ class _ProjectFiles(QWidget):
                     parent = full
             self._folders = folders
             self._expanded.intersection_update(folders)
-            self._filter()
+            self._filter(refresh=True)
 
         def failed(message):
             if ticket == self._inventory_id:
@@ -232,13 +236,37 @@ class _ProjectFiles(QWidget):
             self._stale_tabs.remove(doc)
             doc.check_external()
 
-    def _filter(self):
+    @staticmethod
+    def _identity(item):
+        return item.text(0), item.data(0, _ROLE), item.data(0, _ROLE + 1)
+
+    def _restore_selection(self):
+        saved, self._restore = self._restore, None
+        if saved:
+            identity, scroll = saved
+            if identity:
+                matches = self.tree.findItems(identity[0], Qt.MatchExactly | Qt.MatchRecursive)
+                item = next((row for row in matches if self._identity(row) == identity), None)
+                self.tree.setCurrentItem(item)
+            if scroll:
+                self.tree.doItemsLayout()
+                self.tree.verticalScrollBar().setValue(scroll)
+
+    def _filter(self, *_, refresh=False):
+        # Inventory refreshes can arrive while the user is reading a result.
+        # Preserve its path and exact hit, never the old row number.
+        if not refresh:
+            self._restore = None
+        elif self.tree.topLevelItemCount():
+            item = selected_item(self.tree)
+            self._restore = (self._identity(item) if item else None, self.tree.verticalScrollBar().value())
         self._timer.stop()
         self._search_id += 1
         self._pending = self._deferred = False
         value = self.query.text()
         if not self.search.isChecked() or not value.strip():
             self._list(value if not self.search.isChecked() else "")
+            self._restore_selection()
             return
         self.tree.clear()
         bind(self.status, 'text', "正在搜索…")
@@ -268,14 +296,16 @@ class _ProjectFiles(QWidget):
                 item = self._add(files[path], f"{line}    {hit['snippet'].strip()}", path, line, line)
                 item.setData(0, _ROLE + 1, _SearchHit(self.pid, line, hit.get("column", 1), hit["snippet"]))
             self.tree.expandAll()
-            if files:
+            if files and not self._restore:
                 self.tree.setCurrentItem(next(iter(files.values())).child(0))
+            self._restore_selection()
             suffix = tr(" · 仅显示部分结果") if data["truncated"] else ""
             self.status.setText(tr("{} 个文件 · {} 处匹配", len(files), len(data['hits'])) + suffix)
 
         def failed(message):
             if self._search_id == ticket:
                 self._pending = False
+                self._restore = None
                 self.status.setText(message)
 
         query = dict(project=self.pid, q=self.query.text(), case=int(self.case.isChecked()))
@@ -337,7 +367,7 @@ class _ProjectFiles(QWidget):
             paths = sorted((p for p in self._paths if key in p.casefold()), key=lambda p: _rank(p, key))
             for path in paths[:300]:
                 self._add(self.tree, path, path, start, end)
-            if paths:
+            if paths and not self._restore:
                 self.tree.setCurrentItem(self.tree.topLevelItem(0))
             if len(paths) > 300:
                 suffix = tr(" · 显示前 300 个") + suffix
@@ -347,7 +377,7 @@ class _ProjectFiles(QWidget):
 
     def _menu(self, position):
         item = self.tree.itemAt(position)
-        if not item:
+        if not item or item is not selected_item(self.tree) or not self.active():
             return
         path, start, end, folder = item.data(0, _ROLE)
         expected = item.data(0, _ROLE + 1)
@@ -360,7 +390,9 @@ class _ProjectFiles(QWidget):
             add = menu.addAction(tr("引用文件路径"))
         copy = menu.addAction(tr("复制路径"))
         action = menu.exec(self.tree.viewport().mapToGlobal(position))
-        if action is None or not self.active():
+        if (action is None or not self.active() or item is not selected_item(self.tree)
+                or target[2] != s.connection_epoch or getattr(self.w, "_locked", False)
+                or getattr(s, "authorization_lost", False)):
             return
         if action == copy:
             QApplication.clipboard().setText(path)
@@ -371,10 +403,10 @@ class _ProjectFiles(QWidget):
 
     def _enter(self):
         if not self._pending and not self._ime:
-            self._choose(self.tree.currentItem() or self.tree.topLevelItem(0))
+            self._choose(selected_item(self.tree))
 
     def _choose(self, node):
-        if node is None or not self.active():
+        if node is None or node is not selected_item(self.tree) or not self.active():
             return
         path, start, end, folder = node.data(0, _ROLE)
         if folder:
@@ -395,7 +427,7 @@ class _ProjectFiles(QWidget):
             if obj is self.query and key == Qt.Key.Key_Down:
                 if self.tree.topLevelItemCount():
                     self.tree.setFocus()
-                    self.tree.setCurrentItem(self.tree.currentItem() or self.tree.topLevelItem(0))
+                    self.tree.setCurrentItem(selected_item(self.tree) or self.tree.topLevelItem(0))
                 return True
             if obj is self.tree and key == Qt.Key.Key_Escape and self.query.text():
                 self.query.setFocus()

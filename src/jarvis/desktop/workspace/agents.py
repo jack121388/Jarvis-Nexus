@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from .. import i18n
 from ..chat.markdown import read_only_fragment
+from .._selection import bind_selection, selected_item
 from ..i18n import bind, labeled, labels, tr
 from ..design import color, icon, motion_enabled, on_motion_disabled, tool
 from ..services.agents import AgentFeed
@@ -246,6 +247,7 @@ class _Overview(QListWidget):
     def __init__(self):
         super().__init__()
         self.setObjectName("agentList")
+        bind_selection(self, guard_click=True)
         bind(self, 'accessibleName', "子 Agent 列表")
         self.setMouseTracking(True)
         self.setProperty("wrapItemTips", True)
@@ -311,8 +313,8 @@ class _Overview(QListWidget):
         event.accept()
         if event.isAutoRepeat() or event.modifiers() not in (Qt.NoModifier, Qt.KeypadModifier):
             return
-        item = self.currentItem()
-        if item and item.isSelected():
+        item = selected_item(self)
+        if item:
             self.itemActivated.emit(item)
 
     def select_key(self, key):
@@ -355,12 +357,12 @@ class _Overview(QListWidget):
         changed = self._order != order
         if changed:
             bar = self.verticalScrollBar()
-            scroll, top, current = bar.value(), self.itemAt(QPoint(4, 1)), self.currentItem()
+            scroll, top, current = bar.value(), self.itemAt(QPoint(4, 1)), selected_item(self)
             anchor = top.data(_KEY) if top else None
             offset = self.visualItemRect(top).y() if anchor else 0
             # clearSelection leaves Qt's current item in place. Only an
             # actual selection or the open detail may restore a highlight.
-            selected = current.data(_KEY) if current and current.isSelected() else self._active
+            selected = current.data(_KEY) if current else self._active
             self.clear()
             self._order = order
         for i, (key, row, summary) in enumerate(records):
@@ -704,6 +706,8 @@ class Agents(QWidget):
         self._render()
 
     def _open(self, item):
+        if not item or item is not selected_item(self.list):
+            return
         key = item.data(_KEY)
         if key:
             self.w.show_panel("agents", *key)

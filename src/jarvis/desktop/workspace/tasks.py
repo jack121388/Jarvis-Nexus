@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from .._selection import bind_selection, selected_item
 from ..i18n import bind, labeled, labels, tr
 from ..chat.attachments import _Click
 from ..design import color, icon, tool
@@ -457,6 +458,7 @@ class Tasks(QWidget):
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
         self.tree = _Records()
+        bind_selection(self.tree, guard_click=True)
         self.tree.setProperty("wrapItemTips", True)
         self.tree.setHeaderHidden(True)
         self.tree.setColumnCount(2)
@@ -480,7 +482,7 @@ class Tasks(QWidget):
         if (obj is self.tree and event.type() == QEvent.KeyPress
                 and event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space)
                 and event.modifiers() in (Qt.NoModifier, Qt.KeypadModifier)):
-            item = self.tree.currentItem()
+            item = selected_item(self.tree)
             if item and item.childCount():
                 if not event.isAutoRepeat():
                     self._click(item, 0)
@@ -787,7 +789,7 @@ class Tasks(QWidget):
         detail.update_body(item.data(0, _ROLE + 1))
 
     def _click(self, item, column):
-        if item.childCount():
+        if item and item is selected_item(self.tree) and item.childCount():
             item.setExpanded(not item.isExpanded())
 
     @staticmethod
@@ -832,7 +834,7 @@ class Tasks(QWidget):
     def _move(self, step):
         if not self._hits:
             return
-        current = self.tree.currentItem()
+        current = selected_item(self.tree)
         if current in self._hits:
             index = (self._hits.index(current) + step) % len(self._hits)
         else:

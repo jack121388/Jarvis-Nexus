@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QPushButton, QStyle, QStyledItemDelegate, QTabBar, QVBoxLayout,
 )
 
+from .._selection import bind_selection, selected_item
 from ..i18n import bind, labels, project_name, tr, translated
 from ..overlay import Overlay
 from ..services import changes
@@ -365,7 +366,7 @@ class _Library(Overlay):
         layout.addLayout(bottom)
         self.tabs.currentChanged.connect(self._reset)
         self.projects.currentIndexChanged.connect(self._reset)
-        self.results.itemSelectionChanged.connect(self._selection_changed)
+        bind_selection(self.results, self._selection_changed)
         self.s.projects_removed.connect(self._projects_removed)
         self.s.changed.connect(self._draw)
         if self.keys and mode == "search":
@@ -596,12 +597,6 @@ class _Library(Overlay):
     def _selection_changed(self):
         # A delayed mouse release can re-select the original row after a move.
         self._selection_epoch += 1
-        # Assistive selection can leave the current index on the previous result.
-        # Move it without selecting again or activating the row.
-        selection = self.results.selectionModel()
-        indexes = selection.selectedIndexes()
-        if len(indexes) == 1 and indexes[0] != selection.currentIndex():
-            selection.setCurrentIndex(indexes[0], QItemSelectionModel.SelectionFlag.NoUpdate)
         self._selected = self._archive_key()
         self._visit = None
         self._archive_notice = ""
@@ -632,9 +627,9 @@ class _Library(Overlay):
         self._choose()
 
     def _key(self):
-        current = self.results.currentIndex()
-        if current.isValid() and self.results.selectionModel().selectedIndexes() == [current]:
-            return current.data(Qt.ItemDataRole.UserRole)
+        item = selected_item(self.results)
+        if item and item is self.results.currentItem():
+            return item.data(Qt.ItemDataRole.UserRole)
 
     def _chat(self):
         key = self._key()

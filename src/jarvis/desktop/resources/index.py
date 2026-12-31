@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import QDate, QRect, QSignalBlocker, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QDate, QPersistentModelIndex, QRect, QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDateEdit, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
@@ -12,6 +12,8 @@ from PySide6.QtWidgets import (
 )
 
 from ...resources.protocol import ROLES, ResourceError
+from .._selection import bind_selection, selected_item, selected_row
+from ..chat.attachments import _Click
 from ..design import color, icon, protect_ime, tool
 from ..i18n import bind, labeled, tr
 from .browser_data import absolute, display, load, path_module, read_page, same_path, validate_entry
@@ -107,7 +109,7 @@ def _find(call, role, params):
 class _Action(QPushButton):
     """Keep the icon, tooltip and accessible name when a translated caption won't fit."""
 
-    def __init__(self, glyph, caption, callback, *, primary=False):
+    def __init__(self, glyph, caption, callback, *, primary=False, selection=None):
         super().__init__()
         self.setIcon(icon(glyph, 16, "bg" if primary else "fg"))
         self.setCursor(Qt.PointingHandCursor)
@@ -116,7 +118,11 @@ class _Action(QPushButton):
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         for field in ("text", "accessibleName", "toolTip"):
             bind(self, field, caption)
-        self.clicked.connect(lambda: callback())
+        if selection is None:
+            self.clicked.connect(lambda: callback())
+        else:
+            # Never apply a held click to a replacement row, even after sorting.
+            _Click(self, lambda: QPersistentModelIndex(selection.indexFromItem(selected_item(selection))), callback)
 
     def minimumSizeHint(self):
         return QSize(44, super().minimumSizeHint().height())
@@ -313,7 +319,8 @@ class _Folders(QDialog):
         self.list = QListWidget()
         self.list.setProperty("wrapItemTips", True)
         self.list.setTextElideMode(Qt.ElideMiddle)
-        self.list.itemActivated.connect(lambda item: self.go(item.data(Qt.UserRole)))
+        bind_selection(self.list, guard_click=True)
+        self.list.itemActivated.connect(self._open)
         bind(self.list, "accessibleName", "文件夹")
         box.addWidget(self.list, 1)
         self.note = _label()
@@ -332,8 +339,12 @@ class _Folders(QDialog):
     def refresh_language(self):
         self.setWindowTitle(tr("选择文件夹") + " · " + role_name(self.role))
 
+    def _open(self, item):
+        if item and item is selected_item(self.list):
+            self.go(item.data(Qt.UserRole))
+
     def go(self, path, cursor=""):
-        if self.loading:
+        if self.loading or self.editor.page.closed or self.editor.binding != self.hub.binding(self.role):
             return
         self.loading = True
         self.up.setEnabled(False)
@@ -453,7 +464,7 @@ class _Settings(QDialog):
         box.addWidget(self.folders, 1)
         row = QHBoxLayout()
         self.browse = _Action("folderPlus", "添加文件夹", self.pick)
-        self.remove = _Action("minus", "移除", self.drop)
+        self.remove = _Action("minus", "移除", self.drop, selection=self.folders)
         row.addWidget(self.browse)
         row.addWidget(self.remove)
         row.addStretch()
@@ -478,7 +489,7 @@ class _Settings(QDialog):
         outer.addLayout(row)
         self.content.toggled.connect(self.edited)
         self.ocr.toggled.connect(self.edited)
-        self.folders.currentRowChanged.connect(self.controls)
+        bind_selection(self.folders, self.controls, guard_click=True)
         self.device.currentIndexChanged.connect(self.reload)
         self.device.currentIndexChanged.connect(self.refresh)
         page.updated.connect(self.updated)
@@ -504,7 +515,11 @@ class _Settings(QDialog):
         self.folders.setCurrentItem(item)
 
     def drop(self):
-        self.folders.takeItem(self.folders.currentRow())
+        self.controls()
+        row = selected_row(self.folders)
+        if row < 0 or not self.remove.isEnabled() or self.binding != self.page.hub.binding(self.device.currentData()):
+            return
+        self.folders.takeItem(row)
         self.edited()
 
     def edited(self):
@@ -553,16 +568,28 @@ class _Settings(QDialog):
                 state.get("ocrEnabled"), state.get("ocrAvailable"), state.get("can_configure"))
 
     def reload(self):
-        state = self.page.states.get(self.device.currentData(), {})
-        self.binding = self.page.bindings.get(self.device.currentData())
+        role = self.device.currentData()
+        state = self.page.states.get(role, {})
+        self.binding = self.page.bindings.get(role)
+        same_source = getattr(self, "_source", None) == (role, self.binding)
+        self._source = (role, self.binding)
         self.loaded = self._settings(state)
         self.stale = False
         self.message.clear()
         self.dirty = False
         self.revision = state.get("revision")
-        self.folders.clear()
-        for path in state.get("roots", []):
-            self._insert(path)
+        roots = state.get("roots", [])
+        if not same_source or roots != self._paths():
+            item = selected_item(self.folders) if same_source else None
+            wanted = item.data(Qt.UserRole) if item else None
+            scroll = self.folders.verticalScrollBar().value()
+            with QSignalBlocker(self.folders):
+                self.folders.clear()
+                for path in roots:
+                    self._insert(path)
+                if same_source:
+                    self.folders.setCurrentRow(roots.index(wanted) if wanted in roots else -1)
+                    self.folders.verticalScrollBar().setValue(scroll)
         with QSignalBlocker(self.content), QSignalBlocker(self.ocr):
             self.content.setChecked(state.get("content", False))
             self.ocr.setChecked(state.get("ocrEnabled", False))
@@ -615,9 +642,12 @@ class _Settings(QDialog):
         self.ocr.setEnabled(editable and self.content.isChecked()
                             and (available or state.get("ocrEnabled") is True and self.ocr.isChecked()))
         self.browse.setEnabled(editable and self.folders.count() < 16 and (available or not self.ocr.isChecked()))
-        self.remove.setEnabled(editable and self.folders.currentRow() >= 0)
+        self.remove.setEnabled(editable and selected_row(self.folders) >= 0)
         self.revert.setEnabled(self.dirty and busy != "configure")
         self.save.setEnabled(editable and self.dirty and not busy)
+
+    def _paths(self):
+        return [self.folders.item(i).data(Qt.UserRole) for i in range(self.folders.count())]
 
     def apply(self):
         role = self.device.currentData()
@@ -627,7 +657,7 @@ class _Settings(QDialog):
         self.controls()
         if not self.save.isEnabled():
             return
-        roots = [self.folders.item(i).data(Qt.UserRole) for i in range(self.folders.count())]
+        roots = self._paths()
         params = dict(roots=roots, content=self.content.isChecked(), revision=self.revision)
         state = self.page.states[role]
         if "ocrEnabled" in state:
@@ -720,11 +750,15 @@ class _Results(QListWidget):
         self.setProperty("wrapItemTips", True)
         self.setItemDelegate(_Rows(self))
         bind(self, "accessibleName", "搜索结果")
-        self.itemActivated.connect(lambda: page.act("preview"))
+        self.itemActivated.connect(self._activate)
+
+    def _activate(self, item):
+        if item and item is selected_item(self):
+            self.page.act("preview")
 
     def contextMenuEvent(self, event):
         if event.reason() == event.Reason.Keyboard:
-            item = self.currentItem()
+            item = selected_item(self)
             if not item:
                 return
             point = self.visualItemRect(item).center()
@@ -734,12 +768,20 @@ class _Results(QListWidget):
             if not item:
                 return
             self.setCurrentItem(item)
+            if item is not selected_item(self):
+                return
+        target = QPersistentModelIndex(self.indexFromItem(item))
+
+        def choose(key):
+            if target.isValid() and target == self.indexFromItem(selected_item(self)):
+                self.page.act(key)
+
         menu = QMenu(self)
         menu.setAttribute(Qt.WA_DeleteOnClose)
         for key, (glyph, title) in _ACTIONS.items():
             action = menu.addAction(icon(glyph), tr(title))
             action.setEnabled(self.page.actions[key].isEnabled())
-            action.triggered.connect(lambda checked=False, k=key: self.page.act(k) if self.currentItem() is item else None)
+            action.triggered.connect(lambda checked=False, k=key: choose(k))
         menu.popup(self.viewport().mapToGlobal(point))
 
     def keyPressEvent(self, event):
@@ -799,7 +841,7 @@ class Page(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         self.actions = {}
         for key, (glyph, title) in _ACTIONS.items():
-            button = _Action(glyph, title, lambda k=key: self.act(k))
+            button = _Action(glyph, title, lambda k=key: self.act(k), selection=self.list)
             self.actions[key] = button
             row.addWidget(button)
         row.addStretch()
@@ -815,7 +857,7 @@ class Page(QWidget):
         self.query.textChanged.connect(self.invalidate)
         self.device.currentIndexChanged.connect(self.invalidate)
         self.kind.currentIndexChanged.connect(self.invalidate)
-        self.list.itemSelectionChanged.connect(self.selection)
+        bind_selection(self.list, self._selected, guard_click=True)
         self.hub.changed.connect(self.devices_changed)
         self.invalidate()
         self.devices_changed()
@@ -922,6 +964,7 @@ class Page(QWidget):
 
     def invalidate(self):
         self.generation += 1
+        self._initial_selection = True
         self.targets, self.waiting, self.seen = [], set(), set()
         self.params, self.cursors, self.failures = {}, {}, {}
         self.notice = ""
@@ -937,8 +980,8 @@ class Page(QWidget):
         self.cursors.pop(role, None)
         self.failures[role] = reason
         with QSignalBlocker(self.list):
-            current = self.list.currentItem()
-            if current and current.role == role:
+            current = selected_item(self.list)
+            if not current or current.role == role:
                 self.list.setCurrentRow(-1)
             for row in reversed(range(self.list.count())):
                 item = self.list.item(row)
@@ -1009,6 +1052,8 @@ class Page(QWidget):
         if code:
             self.failures[role] = code
         else:
+            # A newly arrived device page can sort ahead of the visible rows.
+            top = self.list.itemAt(1, 1) if self.list.verticalScrollBar().value() else None
             for item in result["items"]:
                 key = role, item["path"]
                 if key not in self.seen:
@@ -1017,7 +1062,9 @@ class Page(QWidget):
             if result["next"]:
                 self.cursors[role] = result["next"]
             self.list.sortItems()
-        if not self.waiting and self.list.count() and not self.list.currentItem():
+            if top:
+                self.list.scrollToItem(top, QListWidget.PositionAtTop)
+        if not self.waiting and self.list.count() and self._initial_selection:
             self.list.setCurrentRow(0)
         self.render()
 
@@ -1086,21 +1133,26 @@ class Page(QWidget):
             self.poll.stop()
         self.selection()
 
+    def _selected(self):
+        # Later pages must not replace a cleared or revoked selection.
+        self._initial_selection = False
+        self.selection()
+
     def selection(self):
-        item = self.list.currentItem()
-        ready = bool(item and item.isSelected() and not self.availability.get(item.role, "offline")
+        item = selected_item(self.list)
+        ready = bool(item and not self.availability.get(item.role, "offline")
                      and self.bindings.get(item.role) == self.hub.binding(item.role)
-                     and "files" in self.hub.features(item.role))
+                     and {"files", "index"}.issubset(self.hub.features(item.role)))
         for button in self.actions.values():
             button.setEnabled(ready)
+        return item if ready else None
 
     def act(self, action):
         if self.closed:
             return
-        self.selection()
-        if not self.actions[action].isEnabled():
+        item = self.selection()
+        if not item or not self.actions[action].isEnabled():
             return
-        item = self.list.currentItem()
         role, path = item.role, item.entry["path"]
         if action == "preview":
             self.hub.preview(role, path)

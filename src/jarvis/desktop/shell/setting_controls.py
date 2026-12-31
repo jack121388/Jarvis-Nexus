@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..design import ComposerMenu, MenuFilter, color, icon, motion_enabled, on_motion_disabled
+from .._selection import bind_selection, selected_item
 from ..i18n import bind, labeled, tr
 from .actions import _label
 
@@ -432,6 +433,7 @@ class LanguageChoice(QComboBox):
         layout = QVBoxLayout(body)
         layout.setContentsMargins(2, 2, 2, 2)
         listing = QListWidget()
+        bind_selection(listing, guard_click=True)
         listing.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         listing.viewport().setCursor(Qt.PointingHandCursor)
         listing.setUniformItemSizes(True)
@@ -453,6 +455,7 @@ class LanguageChoice(QComboBox):
             item = QListWidgetItem(self.itemText(i), listing)
             key = self.itemData(i)
             item.setData(Qt.UserRole, _language_search(item.text(), key))
+            item.setData(Qt.UserRole + 1, key)
             item.setSizeHint(QSize(1, 33))
             if i == self.currentIndex():
                 item.setIcon(icon("check", 16, "accent"))
@@ -472,7 +475,7 @@ class LanguageChoice(QComboBox):
                 item.setHidden(text not in item.data(Qt.UserRole))
                 if not item.isHidden():
                     visible.append(i)
-                    code = self.itemData(i).casefold()
+                    code = item.data(Qt.UserRole + 1).casefold()
                     if text in (code, _search_text(item.text())):
                         exact = i
                     elif code.startswith(text + "-"):
@@ -490,13 +493,15 @@ class LanguageChoice(QComboBox):
             empty.setVisible(not visible)
 
         def choose(item):
-            if item and not item.isHidden() and menu.isVisible():
-                row = listing.row(item)
+            if item and item is selected_item(listing) and menu.isVisible():
+                code = item.data(Qt.UserRole + 1)
                 menu.close()
-                self.setCurrentIndex(row)
+                row = self.findData(code)
+                if row >= 0:
+                    self.setCurrentIndex(row)
 
         query.textChanged.connect(narrow)
-        query.returnPressed.connect(lambda: choose(listing.currentItem()))
+        query.returnPressed.connect(lambda: choose(selected_item(listing)))
         listing.itemClicked.connect(choose)
         listing.itemActivated.connect(choose)
         menu.aboutToHide.connect(self.hidePopup)

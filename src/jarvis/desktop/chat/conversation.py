@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import i18n
+from .._selection import bind_selection, selected_item
 from ..i18n import bind, project_name, labels, tr
 from ..design import ProjectLabels, color, icon, motion_curve, motion_enabled, on_motion_disabled, project_text, tool
 from ..services.session import unread_target
@@ -1906,6 +1907,7 @@ class Conversation(QWidget):
         bind(field, 'placeholderText', "输入轮次编号或查找提问")
         bind(field, 'accessibleName', "输入轮次编号或查找提问")
         entries = QListWidget()
+        bind_selection(entries, guard_click=True)
         bind(entries, 'accessibleName', "对话目录")
         status = _label("", True)
         layout.addWidget(field)
@@ -1913,8 +1915,16 @@ class Conversation(QWidget):
         layout.addWidget(status)
         preview = {key: _preview(row.record) for key, row in self.rows.items()}
 
-        def display():
+        def display(*_, refresh=False):
             query = field.text().strip().casefold()
+            # Late previews may change which rows match. Preserve the chosen
+            # turn and the top visible turn independently of their row numbers.
+            keep = refresh and entries.count()
+            current = selected_item(entries) if keep else None
+            top = entries.itemAt(QPoint(1, 1)) if keep else None
+            wanted = current.data(Qt.UserRole) if current else None
+            anchor = top.data(Qt.UserRole) if top else None
+            selected, first = -1, None
             entries.clear()
             for i, tid in enumerate(ids, 1):
                 text = preview.get(tid, tr("读取中…"))
@@ -1923,13 +1933,20 @@ class Conversation(QWidget):
                 item = QListWidgetItem(f"{i}    {text}", entries)
                 item.setData(Qt.ItemDataRole.UserRole, tid)
                 item.setToolTip(text)
-            entries.setCurrentRow(0 if query else entries.count() - 1)
+                if tid == wanted:
+                    selected = entries.row(item)
+                if tid == anchor:
+                    first = item
+            entries.setCurrentRow(selected if keep else 0 if query else entries.count() - 1)
+            if first:
+                entries.scrollToItem(first, QListWidget.PositionAtTop)
             status.setText(tr("共 {} 轮  ·  选择一轮回到提问", len(ids)))
 
         def activate(item):
-            if item and self.cid == cid:
+            if item and item is selected_item(entries) and self.cid == cid == self.s.cid:
+                tid = item.data(Qt.UserRole)
                 dialog.accept()
-                self.w.show_turn(item.data(Qt.ItemDataRole.UserRole))
+                self.w.show_turn(tid)
 
         def load(start=0):
             if closed or self.cid != cid or not dialog.isVisible():
@@ -1944,7 +1961,7 @@ class Conversation(QWidget):
                 if not closed and dialog.isVisible() and self.cid == cid:
                     for row in response.get("items", []):
                         preview[row["id"]] = row["text"]
-                    display()
+                    display(refresh=True)
                     load(end)
 
             def failed(_):
@@ -1954,7 +1971,7 @@ class Conversation(QWidget):
             self.s.api.get("outline", dict(chat=cid, first=ids[start], last=ids[end-1]), ready, failed)
 
         field.textChanged.connect(display)
-        field.returnPressed.connect(lambda: activate(entries.currentItem()))
+        field.returnPressed.connect(lambda: activate(selected_item(entries)))
         entries.itemClicked.connect(activate)
         entries.itemActivated.connect(activate)
         display()

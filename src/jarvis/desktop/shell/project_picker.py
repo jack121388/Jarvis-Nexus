@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QStyle, QStyledItemDelegate, QStyleOptionViewItem, QVBoxLayout, QWidget, QWidgetAction,
 )
 
+from .._selection import bind_selection, selected_item
 from ..i18n import bind, project_name, labeled, tr
 from ..design import ComposerMenu, MenuFilter, ProjectLabels, color, icon, project_text
 
@@ -58,8 +59,9 @@ class _Row(QStyledItemDelegate):
 class _List(QListWidget):
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
-            if not event.isAutoRepeat() and self.currentItem():
-                self.itemActivated.emit(self.currentItem())
+            item = selected_item(self)
+            if item and not event.isAutoRepeat():
+                self.itemActivated.emit(item)
             return
         super().keyPressEvent(event)
 
@@ -80,6 +82,7 @@ class ProjectPicker(ComposerMenu):
         layout.setSpacing(2)
 
         items = self.items = _List()
+        bind_selection(items, guard_click=True)
         query = self.query = MenuFilter(items)
         query.setObjectName("projectFilter")
         bind(query, 'accessibleName', "搜索项目")
@@ -155,7 +158,7 @@ class ProjectPicker(ComposerMenu):
         self.content.setDefaultWidget(panel)
         self.addAction(self.content)
         query.textChanged.connect(self._search)
-        query.returnPressed.connect(lambda: self._choose(items.currentItem()))
+        query.returnPressed.connect(lambda: self._choose(selected_item(items)))
         items.itemClicked.connect(self._choose)
         items.itemActivated.connect(self._choose)
         create.clicked.connect(lambda: self._finish("", False))
@@ -192,16 +195,15 @@ class ProjectPicker(ComposerMenu):
             item.setHidden(hidden)
             if first is None and not hidden and item.flags() & Qt.ItemIsEnabled:
                 first = item
-        current = self.items.currentItem()
         if not first:
             self.items.setCurrentRow(-1)
-        elif not current or current.isHidden() or not current.flags() & Qt.ItemIsEnabled:
+        elif not selected_item(self.items):
             self.items.setCurrentItem(first)
         self.empty.setGeometry(self.items.viewport().rect())
         self.empty.setVisible(not first and self.items.item(0).isHidden())
 
     def _choose(self, item):
-        if item and not item.isHidden() and item.data(_ID) and item.flags() & Qt.ItemIsEnabled:
+        if item and item is selected_item(self.items) and item.data(_ID):
             self._finish(item.data(_ID), self.items.row(item) == 0)
 
     def _delete(self):
