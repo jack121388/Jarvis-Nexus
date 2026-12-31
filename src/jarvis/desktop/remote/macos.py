@@ -145,6 +145,22 @@ def _missing_permission(api, control: bool) -> str:
     return ""
 
 
+def permission_status() -> tuple[bool | None, bool | None]:
+    """Independent, non-prompting probes for Settings. Never authorize a session here."""
+    api = _api()
+    if api is None:
+        return None, None
+    try:
+        recording = bool(api.screen())
+    except (OSError, RuntimeError):
+        recording = None
+    try:
+        control = bool(api.trusted(None) and api.can_post())
+    except (OSError, RuntimeError):
+        control = None
+    return recording, control
+
+
 def permission_guidance(control: bool) -> str | None:
     """Local settings guidance only. A permission pane never authorizes sharing."""
     api = _api()

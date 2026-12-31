@@ -212,6 +212,13 @@ class Devices(_Connections):
         self.sharing.note.show()
         self.sharing.hide()
         bind(self.sharing, "toolTip", "共享时，屏幕上会显示停止按钮。请先关闭含有隐私信息的窗口。")
+        self._mac_checks = None, None
+        recheck = _button("", lambda: self._refresh_sharing(check=True))
+        recheck.setObjectName("refreshSharingPermissions")
+        bind(recheck, "text", "重新检查")
+        self.mac_permissions = self.row("此 Mac 的系统权限", recheck, symbol="mac", divider=False)
+        self.mac_permissions.note.show()
+        self.mac_permissions.hide()
         settings = _button("", self._request_permission)
         settings.setObjectName("openSharingPermissions")
         bind(settings, "text", "打开系统权限设置")
@@ -273,6 +280,20 @@ class Devices(_Connections):
                 self.w.resource_hub.refresh()
         self._refresh_sharing(check=True)
 
+    def _show_mac_checks(self):
+        def status(value):
+            if value is None:
+                return tr("无法确认")
+            return tr("已允许") if value else tr("未允许")
+
+        recording, control = self._mac_checks
+        text = (tr("屏幕录制 · {}", status(recording)) + "\n"
+                + tr("辅助功能（键盘和鼠标） · {}", status(control)))
+        if False in self._mac_checks:
+            text += "\n" + tr("更新后若权限已开启却仍未生效，请在“隐私与安全性”中核对当前版本的 Jarvis，完全退出并重新打开应用，再点“重新检查”。")
+        self.mac_permissions.note.setText(text)
+        self.mac_permissions.control.setAccessibleDescription(text)
+
     def _refresh_sharing(self, *, check=False):
         if not self.isVisible():
             return
@@ -286,6 +307,8 @@ class Devices(_Connections):
         self._sharing_rule.setVisible(supported or legacy)
         self.sharing.setVisible(supported or legacy)
         self.sharing.control.setChecked(bool(supported and remote.sharing_requested))
+        mac = sys.platform == "darwin"
+        self.mac_permissions.setVisible(supported and mac)
         if not supported:
             self._permission = None
             self._save_failed = False
@@ -302,15 +325,24 @@ class Devices(_Connections):
         if self._asking:
             return
         if check or self._permission is None:
+            self._mac_checks = None, None
             try:
                 host = platform()
+                if mac:
+                    checks = host.permission_status()
+                    if isinstance(checks, tuple) and len(checks) == 2:
+                        self._mac_checks = checks
                 self._permission = host.availability(True)
-                if self._permission == "locked" and sys.platform == "darwin":
+                if self._permission == "locked" and mac:
                     self._permission = host.permission_guidance(True) or "locked"
             except (OSError, RuntimeError):
                 self._permission = "unsupported"
+        if mac:
+            self._show_mac_checks()
         need = self._permission
-        show_settings = sys.platform == "darwin" and need in ("screen", "permission")
+        # Invalid main-display geometry also returns "screen" on macOS.
+        display_unavailable = mac and need == "screen" and self._mac_checks[0] is True
+        show_settings = mac and not display_unavailable and need in ("screen", "permission")
         self.permissions.setVisible(show_settings)
         if show_settings:
             guidance = (reason("mac_recording")
@@ -322,10 +354,14 @@ class Devices(_Connections):
             note = tr("请以普通用户身份运行 Jarvis 才能共享屏幕。")
         elif need == "permission":
             note += "\n" + tr("仅查看")
+        elif display_unavailable:
+            note += "\n" + tr("主显示器暂时无法共享。请确认显示器已唤醒且可用，再点“重新检查”。")
         elif need and not show_settings:
             note += "\n" + reason(need)
         failed = self._save_failed or remote.revocation_pending
-        if remote.revocation_pending:
+        if remote.revocation_pending and remote.revocation_recorded:
+            note = tr("当前版本已暂停共享，重启后仍会保持关闭。旧授权尚未清除，请再次关闭共享，清理完成前请勿使用旧版。")
+        elif remote.revocation_pending:
             note = tr("共享已暂停，但未能保存关闭设置。重启后共享可能恢复，请在退出前再次关闭共享。")
         elif failed:
             note = tr("未能保存，请核对后重试") + "\n" + note
@@ -340,11 +376,12 @@ class Devices(_Connections):
             return
         need = self._permission
         self._refresh_sharing(check=True)
-        if need not in ("screen", "permission") or need != self._permission:
+        if need not in ("screen", "permission") or need != self._permission or not self.permissions.isVisible():
             return
         # A native permission sheet can run a nested event loop.
         self._asking = True
         self.permissions.control.setEnabled(False)
+        self.mac_permissions.control.setEnabled(False)
         try:
             platform().request_permission(need)
         except (OSError, RuntimeError):
@@ -353,6 +390,7 @@ class Devices(_Connections):
             self._asking = False
             if isValid(self):
                 self.permissions.control.setEnabled(True)
+                self.mac_permissions.control.setEnabled(True)
                 # A foreground System Settings pane intentionally reports a locked desktop.
                 if QApplication.applicationState() == Qt.ApplicationActive:
                     self._refresh_sharing(check=self._permission == need)

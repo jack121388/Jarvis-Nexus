@@ -101,6 +101,10 @@ class DesktopSharing(QObject):
         return bool(self._consent and self._consent.revoked.is_set())
 
     @property
+    def revocation_recorded(self):
+        return self.revocation_pending and self._consent.recorded
+
+    @property
     def sharing_enabled(self):
         return self.can_enable_sharing and self._enabled and not self._revoked.is_set()
 
