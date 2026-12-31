@@ -211,15 +211,20 @@ class Query:
             if word and word not in ("文件", "file", "files"):
                 self._term(_FIELDS, *(_PRODUCTS if word in _PRODUCTS else (word,)))
 
-    def select(self, fts, before):
+    def select(self, fts, before, *, ocr=False):
         clauses, args = self.where.copy(), self.args.copy()
         if fts and self.candidates:
-            clauses.append("id IN (SELECT rowid FROM terms WHERE terms MATCH ?)")
-            args.append(" AND ".join(self.candidates))
+            terms = " AND ".join(self.candidates)
+            matches = "SELECT rowid FROM terms WHERE terms MATCH ?"
+            args.append(terms)
+            if ocr:
+                matches += " UNION ALL SELECT rowid FROM image_terms WHERE image_terms MATCH ?"
+                args.append(terms)
+            clauses.append("id IN (" + matches + ")")
         if before:
             clauses.append("(mtime,id)<(?,?)")
             args.extend(before)
-        sql = "SELECT * FROM documents"
+        sql = "SELECT * FROM searchable" if ocr else "SELECT * FROM documents"
         if clauses:
             sql += " WHERE " + " AND ".join(clauses)
         return sql + " ORDER BY mtime DESC, id DESC LIMIT ?", args + [max(64, self.limit + 1)]

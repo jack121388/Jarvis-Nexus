@@ -27,10 +27,40 @@ CREATE INDEX IF NOT EXISTS modified ON documents(mtime DESC, id DESC);
 CREATE INDEX IF NOT EXISTS created ON documents(created);
 CREATE INDEX IF NOT EXISTS by_kind ON documents(kind,mtime DESC,id DESC);
 CREATE INDEX IF NOT EXISTS by_ext ON documents(ext,mtime DESC,id DESC);
+CREATE TABLE IF NOT EXISTS image_permission(revision INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS image_reads(
+    id INTEGER PRIMARY KEY, name TEXT, body TEXT, original TEXT, description TEXT
+);
+CREATE VIEW IF NOT EXISTS searchable AS
+    SELECT d.id,d.root,d.path,d.version,d.mtime,d.created,d.kind,d.ext,d.name,
+           coalesce(i.body,d.body) AS body,coalesce(i.original,d.original) AS original,
+           d.description,d.tags
+    FROM documents d LEFT JOIN image_reads i ON i.id=d.id;
+CREATE TRIGGER IF NOT EXISTS forget_image AFTER DELETE ON documents WHEN OLD.kind='image'
+BEGIN
+    DELETE FROM image_reads WHERE id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS revoke_images AFTER UPDATE OF revision,content,roots ON state
+WHEN NOT NEW.content OR NOT EXISTS (SELECT 1 FROM image_permission WHERE revision=NEW.revision)
+BEGIN
+    DELETE FROM image_permission;
+    DELETE FROM image_reads;
+END;
 """
 _TRIGRAM = """CREATE VIRTUAL TABLE IF NOT EXISTS terms USING fts5(
     name,body,description,content='documents',content_rowid='id',
     tokenize='trigram',detail='none',columnsize=0)"""
+_IMAGE_TRIGRAM = """CREATE VIRTUAL TABLE IF NOT EXISTS image_terms USING fts5(
+    name,body,description,content='image_reads',content_rowid='id',
+    tokenize='trigram',detail='none',columnsize=0)"""
+# FTS5's individual deletes can retain old trigrams in unmerged segments.
+# Drop those segments too on the last removal, including legacy revocations.
+_UNPOST_IMAGE = """CREATE TRIGGER IF NOT EXISTS unpost_image AFTER DELETE ON image_reads
+BEGIN
+    INSERT INTO image_terms(image_terms,rowid,name,body,description)
+        VALUES('delete',OLD.id,OLD.name,OLD.body,OLD.description);
+    INSERT INTO image_terms(image_terms) SELECT 'delete-all' WHERE NOT EXISTS (SELECT 1 FROM image_reads);
+END"""
 
 
 class Store:
@@ -91,6 +121,11 @@ class Store:
                                 self.fts = True
                                 if not exists:
                                     db.execute("INSERT INTO terms(terms) VALUES('rebuild')")
+                                present = db.execute("SELECT 1 FROM sqlite_master WHERE name='image_terms'").fetchone()
+                                db.execute(_IMAGE_TRIGRAM)
+                                db.execute(_UNPOST_IMAGE)
+                                if not present:
+                                    db.execute("INSERT INTO image_terms(image_terms) VALUES('rebuild')")
                             # Old snippets predate the credential and slide
                             # filters. Never serve them during the first rescan.
                             if db.execute("PRAGMA user_version").fetchone()[0] == 0:
@@ -105,9 +140,12 @@ class Store:
 
     @staticmethod
     def state(db):
-        row = dict(db.execute("SELECT * FROM state").fetchone())
+        row = dict(db.execute("""SELECT state.*,EXISTS(
+            SELECT 1 FROM image_permission WHERE revision=state.revision
+        ) AS ocrEnabled FROM state""").fetchone())
         row["roots"] = dict(json.loads(row["roots"]))
         row["content"], row["limited"] = bool(row["content"]), bool(row["limited"])
+        row["ocrEnabled"] = row["content"] and bool(row["ocrEnabled"])
         del row["singleton"]
         return row
 
@@ -120,7 +158,8 @@ class Store:
             db.execute("INSERT INTO terms(terms) VALUES('delete-all')")
         db.execute("DELETE FROM documents")
 
-    def configure(self, db, revision, roots, content, guard):
+    def configure(self, db, revision, roots, content, guard, *, ocr=False):
+        require(type(ocr) is bool and (not ocr or content))
         with db:
             db.execute("BEGIN IMMEDIATE")
             self.check(db, revision)
@@ -129,8 +168,30 @@ class Store:
             # available, including while the first replacement scan is running.
             if old["content"] != content or not old["roots"].items() <= roots.items():
                 self._clear(db)
+            # Legacy callers never grant OCR. Even a downgraded binary updating
+            # state revokes the old grant via the revision trigger above.
+            db.execute("DELETE FROM image_permission")
+            if ocr:
+                db.execute("INSERT INTO image_permission VALUES(?)", (revision + 1,))
             db.execute("""UPDATE state SET revision=revision+1, roots=?, content=?,
                           last_scan=0, skipped=0, limited=0""", (json.dumps(roots), content))
+            guard()
+
+    def image_text(self, db, revision, row, body, original, guard):
+        # Never put recognized text in the ordinary body or postings. Earlier
+        # releases can still read their original metadata after a downgrade.
+        key = row["id"]
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            self.check(db, revision)
+            require(db.execute("SELECT 1 FROM image_permission WHERE revision=?", (revision,)).fetchone(), "denied")
+            require(db.execute("SELECT 1 FROM documents WHERE id=? AND path=? AND version=? AND kind='image'",
+                               (key, row["path"], row["version"])).fetchone(), "changed")
+            fields = (row["name"], body, original, row["description"]) if body else (None,) * 4
+            db.execute("INSERT INTO image_reads VALUES(?,?,?,?,?)", (key, *fields))
+            if self.fts:
+                db.execute("INSERT INTO image_terms(rowid,name,body,description) VALUES(?,?,?,?)",
+                           (key, fields[0], fields[1], fields[3]))
             guard()
 
     def write(self, db, revision, changes, stale, guard):

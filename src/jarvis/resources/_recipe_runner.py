@@ -115,7 +115,7 @@ raise SystemExit(supervise())
 
 
 @contextmanager
-def _job(process):
+def _job(process, *, active=16, memory=2 << 30):
     if os.name != "nt":
         yield
         return
@@ -144,8 +144,8 @@ def _job(process):
     try:
         limits = Extended()
         limits.basic.flags = 0x2000 | 0x8 | 0x200  # Kill on close, active processes, job memory.
-        limits.basic.active = 16
-        limits.job_memory = 2 << 30
+        limits.basic.active = active
+        limits.job_memory = memory
         require(kernel.SetInformationJobObject(job, 9, c.byref(limits), c.sizeof(limits))
                 and kernel.AssignProcessToJobObject(job, int(process._handle)), "unsupported")
         yield

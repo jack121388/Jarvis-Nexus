@@ -251,6 +251,9 @@ class _Scan:
             self._flush()
             if time.monotonic() - self.slice > .04:
                 self._yield_worker()
+        if self.config["content"] and self.config["ocrEnabled"]:
+            from ._index_read import read_images
+            read_images(self)
         self.session.store.finish(self.db, self.revision, time.time(), self.skipped, self.limited, self._guard)
 
 
@@ -300,14 +303,19 @@ class _Session:
                 self.changed.wait(_REFRESH)
 
     def status(self, db, can_configure):
+        from ._index_read import available
+
         state = self.store.state(db)
         state.update(roots=list(state["roots"]), count=db.execute("SELECT count(*) FROM documents").fetchone()[0],
-                     running=self.running or self.changed.is_set(), can_configure=can_configure, error=self.error)
+                     running=self.running or self.changed.is_set(), can_configure=can_configure, error=self.error,
+                     ocrAvailable=available())
         return state
 
     def configure(self, db, data):
-        require(data.keys() == {"revision", "roots", "content"} and type(data["roots"]) is list
+        require(data.keys() - {"ocrEnabled"} == {"revision", "roots", "content"} and type(data["roots"]) is list
                 and len(data["roots"]) <= 16 and type(data["content"]) is bool)
+        ocr = data.get("ocrEnabled", False)
+        require(type(ocr) is bool and (not ocr or data["content"]))
         revision = number(data["revision"])
         roots, remote = {}, _remote_mounts()
         for raw in data["roots"]:
@@ -320,10 +328,16 @@ class _Session:
                     require(os.fstatvfs(folder.fd).f_flag & os.ST_LOCAL, "denied")
                 require(folder.id not in roots.values())
                 roots[str(path)] = folder.id
-        self.store.configure(db, revision, roots, data["content"], self.guard)
+        if ocr:
+            from ._index_read import available
+            if not available():
+                old = self.store.state(db)
+                require(old["ocrEnabled"] and roots.items() <= old["roots"].items(), "unsupported")
+        self.store.configure(db, revision, roots, data["content"], self.guard, ocr=ocr)
         self.scan(force=True)
 
-    def _current(self, row, roots, remote):
+    @contextmanager
+    def _pinned(self, row, roots, remote, *, recheck=False):
         expected = roots.get(row["root"])
         require(expected, "denied")
         root = _root(self.access, row["root"], remote)
@@ -340,8 +354,16 @@ class _Session:
             require(info.st_dev == base.info.st_dev, "denied")
             with folder.file(path.name) as fd:
                 verify(snapshot(fd), row["version"])
+                yield fd, path, info
+                if recheck:
+                    verify(snapshot(fd), row["version"])
+                    verify(folder.stat(path.name), row["version"])
+                    _visible(folder, root)
                 folder.check()
                 base.check()
+
+    def _current(self, row, roots, remote):
+        with self._pinned(row, roots, remote) as (_, path, info):
             return entry(path, info)
 
     def search(self, db, values):
@@ -362,7 +384,7 @@ class _Session:
         db.set_progress_handler(lambda: self.stop.is_set() or time.monotonic() > deadline, 5000)
         for _ in range(8):
             self.guard()
-            statement, args = query.select(self.store.fts, before)
+            statement, args = query.select(self.store.fts, before, ocr=config["ocrEnabled"])
             rows = db.execute(statement, args).fetchall()
             for row in rows:
                 if len(items) == query.limit or time.monotonic() >= deadline:
