@@ -17,6 +17,7 @@ from ...resources.protocol import ResourceError
 from ..codex import engine
 from ..projects import workspace
 from ..values import uid
+from . import _delivery_formats as formats
 
 
 FILE_LIMIT = 1 << 20
@@ -170,6 +171,8 @@ class Inventory:
     folders: set = field(default_factory=set)
     complete: bool = True
     limited: bool = False
+    # In-memory evidence for download-only receipts. No extra file reads.
+    artifacts: dict = field(default_factory=dict, repr=False)
 
     def missing(self, name):
         if not self.complete or hash(name.casefold()) in self.folders:
@@ -220,11 +223,19 @@ def scan(root, root_id, budget):
                             continue
                         if visible is not None and name not in visible:
                             continue
+                        artifact = None
+                        if (len(index.artifacts) < 256 and formats.extension(entry.name) in formats.TYPES
+                                and fs.kind(info) == "file" and info.st_nlink == 1):
+                            artifact = hashlib.sha256(name.encode()).digest()
+                            index.artifacts[artifact] = (info.st_size, fs.version(info), folder.id,
+                                                         fs.identity(info), "")
                         if info.st_size > min(FILE_LIMIT, budget) or len(files) >= 4000:
                             index.limited = True
                             continue
                         check_file(info, device)
                         body = read(folder, entry.name, info)
+                        if artifact:
+                            index.artifacts[artifact] = (*index.artifacts[artifact][:4], hashlib.sha256(body).hexdigest())
                         budget -= info.st_size
                         if public(body, name):
                             files[name] = (body, info.st_mode & 0o777, folder.id, fs.version(info))

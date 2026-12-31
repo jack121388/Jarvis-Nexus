@@ -1,6 +1,7 @@
 """File nominations in a completed answer. Never resolve URLs or scan the project."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import io
 import os
@@ -17,7 +18,7 @@ from ...resources.protocol import ResourceError
 from ..codex import engine
 from ..projects import workspace
 from ..values import require
-from . import _snapshot_files as safety
+from . import _delivery_formats as formats, _snapshot_files as safety
 
 
 LIMIT = 24 << 20
@@ -28,7 +29,7 @@ _LINK = re.compile(r"(?<![\\\x60])\[[^\[\]\r\n]{0,512}\]\("
                    r"(<[^<>]{1,2048}>|(?:[^()\r\n]|\([^()\r\n]{0,255}\)){1,2048})\)"
                    r"|(?<![\\\x60])\x60([^\x60]{1,2048})\x60(?!\x60)")
 _UNSAFE = re.compile(r'[<>:"\\|?*#%]|(?:^|/)(?:~|\$)|[. ](?:/|$)')
-_ACTIVE = re.compile(r"\.(?:exe|dll|com|scr|lnk|url|desktop|webloc|command|app|msi|hta|bat|cmd|ps1|"
+_ACTIVE = re.compile(r"\.(?:exe|dll|com|scr|lnk|url|desktop|webloc|command|app|msi|dmg|deb|pkg|rpm|hta|bat|cmd|ps1|"
                      r"reg|vbs|jse|wsf|scf|pif|cpl|jar|docm|xlsm|pptm|xlam|bin)$", re.I)
 _OFFICE = {".docx", ".xlsx", ".pptx", ".dotx", ".xltx", ".ppsx", ".odt", ".ods", ".odp"}
 _FILE_ERRORS = (OSError, ResourceError, ValueError, workspace._Unavailable, zipfile.BadZipFile,
@@ -42,9 +43,10 @@ _PROBES = tuple(word.encode() for word in (
 ).split())
 
 
-def eligible(path):
+def eligible(path, *, installer=False):
     if (not isinstance(path, str) or not path or not path.isprintable() or len(path) > 1024
-            or _UNSAFE.search(path) or _ACTIVE.search(path) or not Path(path).suffix
+            or _UNSAFE.search(path) or not Path(path).suffix
+            or (_ACTIVE.search(path) and not (installer and formats.extension(path) in formats.INSTALLERS))
             or not safety.eligible(path)):
         return False
     parts = path.split("/")
@@ -53,26 +55,27 @@ def eligible(path):
                and "/" not in unicodedata.normalize("NFKC", p) for p in parts)
 
 
-def _relative(cwd, raw):
-    path = raw.removeprefix("sandbox:")
+def _relative(cwd, raw, *, download=False):
+    path = raw if download else raw.removeprefix("sandbox:")
     if _BAD_ENCODING.search(path):
         return ""
     try:
         path = unquote(path, errors="strict")
     except UnicodeError:
         return ""
-    if os.name == "nt":
-        path = path.replace("\\", "/")
-    prefix = Path(cwd).as_posix().rstrip("/") + "/"
-    if path.startswith(prefix) and prefix != "/":
-        path = path[len(prefix):]
+    if not download:
+        if os.name == "nt":
+            path = path.replace("\\", "/")
+        prefix = Path(cwd).as_posix().rstrip("/") + "/"
+        if path.startswith(prefix) and prefix != "/":
+            path = path[len(prefix):]
     path = path.removeprefix("./")
-    return path if eligible(path) else ""
+    return path if eligible(path, installer=download) else ""
 
 
-def nominated(cwd, answer):
+def nominated(cwd, answer, *, downloads=False):
     """Only explicit file links, inline paths and standalone output paths."""
-    seen, fence = set(), ""
+    seen, fence, comment = set(), "", False
     for line in answer[:200000].splitlines():
         text = line.strip()
         if fence:
@@ -85,8 +88,20 @@ def nominated(cwd, answer):
             continue
         if line.startswith(("    ", "\t")) or text.startswith(">"):
             continue
-        tokens = [m[1] or m[2] for m in _LINK.finditer(text)]
-        if not tokens:
+        if downloads:
+            # A binary requires a labelled relative Markdown link in prose.
+            # Never infer one from examples, image references or commands.
+            if comment or "<!--" in text:
+                comment = "-->" not in text.split("<!--")[-1]
+                continue
+            if "\x60\x60" in text or text.count("\x60") % 2:
+                continue
+            tokens = [m[1] for m in _LINK.finditer(text) if m[1]
+                      and (not m.start() or text[m.start()-1] != "!")
+                      and m[0][1:].partition("]")[0].strip()]
+        else:
+            tokens = [m[1] or m[2] for m in _LINK.finditer(text)]
+        if not tokens and not downloads:
             # A standalone path is also common in a compact answer. Never
             # search the body of ordinary prose, quoted text or commands.
             bare = text.removeprefix("- ").removeprefix("* ")
@@ -95,7 +110,9 @@ def nominated(cwd, answer):
         for token in tokens:
             if token.startswith("<") and token.endswith(">"):
                 token = token[1:-1]
-            path = _relative(cwd, token)
+            path = _relative(cwd, token, download=downloads)
+            if downloads and formats.extension(path) not in formats.TYPES:
+                continue
             if path and path not in seen:
                 seen.add(path)
                 yield path
@@ -153,12 +170,13 @@ def _public(data, path):
     require(not _private(data))
 
 
-def read(cwd, path, *, expected=None, budget=LIMIT):
-    """Pin the directory and file across validation, reading and hashing."""
+@contextmanager
+def pinned(cwd, path, *, expected=None, budget, installer=False):
+    """Pin the directory and file across validation and all reads."""
     try:
-        require(eligible(path))
+        require(eligible(path, installer=installer))
         leaf, entry, root = workspace.visible_artifact(cwd, path)
-        require(entry.st_size <= min(budget, LIMIT))
+        require(entry.st_size <= budget)
         with fs.directory(root) as base, fs.directory(leaf.parent) as parent:
             with parent.file(leaf.name) as fd:
                 live = native.snapshot(fd)
@@ -170,12 +188,20 @@ def read(cwd, path, *, expected=None, budget=LIMIT):
                 if expected is not None:
                     require(all(expected.get(k) == v for k, v in attrs.items()))
                 with open(fd, "rb", closefd=False) as stream:
-                    data = stream.read(live.st_size + 1)
-                require(len(data) == live.st_size)
+                    yield stream, attrs, live
                 fs.verify(native.snapshot(fd), attrs["version"])
             fs.verify(parent.stat(leaf.name), attrs["version"])
             parent.check()
             base.check()
+    except _FILE_ERRORS:
+        raise ValueError(UNAVAILABLE) from None
+
+
+def read(cwd, path, *, expected=None, budget=LIMIT):
+    try:
+        with pinned(cwd, path, expected=expected, budget=min(budget, LIMIT)) as (stream, attrs, live):
+            data = stream.read(live.st_size + 1)
+            require(len(data) == live.st_size)
         attrs["sha256"] = hashlib.sha256(data).hexdigest()
         if expected is not None:
             require(expected.get("sha256") == attrs["sha256"])

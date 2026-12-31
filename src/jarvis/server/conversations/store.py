@@ -2539,6 +2539,7 @@ class Store:
 
         outcome, error = "error", "本轮任务未能完成，请检查 Codex 连接后重试"
         snapshot = None
+        evidence = None
         try:
             if self.tasks:
                 dispatch = getattr(getattr(self, "workflows", None), "dispatch", None)
@@ -2572,10 +2573,15 @@ class Store:
                         (bridge.turn(cid, cancel, cwd, writable=writable) if bridge else nullcontext()):
                     if not getattr(self.engine, "supports_submission_event", False):
                         cancel.on_submitting()  # Uninstrumented engines may submit immediately.
+                    if writable and not cancel.is_set():
+                        with suppress(Exception):
+                            evidence = deliveries.begin(self, cid, tid, cwd)
                     if not cancel.is_set():
                         self.engine.run(cwd=cwd, thread_id=remote, text=packet["text"], model=turn["model"] or None,
                                         effort=turn["effort"] or None, images=packet["images"], emit=emit,
                                         cancel=cancel, **options)
+                        if evidence:
+                            evidence.finish()
             if not turn["answer"] and not turn["tools"] and not turn.get("proposed") and not cancel.is_set():
                 raise RuntimeError("没有收到模型回复，请重试")
             outcome, error = "done", ""
@@ -2604,7 +2610,7 @@ class Store:
             items = []
             if outcome == "done" and (not cancel.is_set() or cancel.terminal):
                 with suppress(Exception):
-                    items = deliveries.record(self, cid, tid, dict(turn, state="done"), cwd)
+                    items = deliveries.record(self, cid, tid, dict(turn, state="done"), cwd, evidence=evidence)
             with self.changed:
                 turn["state"], turn["error"] = outcome, error
                 turn["duration"] = round(time.monotonic() - started, 2)
