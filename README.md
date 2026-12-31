@@ -33,7 +33,7 @@ I primarily use Codex as my main tool. Therefore, currently, I have only impleme
 - In the cloud security group and host firewall, allow SSH from the first computer and open **TCP 8787**, **TCP/UDP 3478** and **UDP 49160–49259**.
 - Enable an Ed25519 SSH host key. Sign in by key as a non-root user and verify passwordless sudo with `sudo -n true`.
 
-### 2. Install Jarvis 2.6.0
+### 2. Install Jarvis 2.7.0
 
 Install Chrome and check `ssh -V` on your first computer. The installer defaults to Simplified Chinese.
 
@@ -51,12 +51,14 @@ Both installers include the [Linux server](https://raw.githubusercontent.com/jac
 
 ### 4. Pair a second computer
 
-Install Jarvis on your second computer. Each server accepts one Windows PC and one Mac.
+Install Jarvis on the second computer. Each server supports one primary Windows PC and one primary Mac.
 
 1. On the first computer, choose **Settings → Devices and permissions → Generate one-time pairing code → Copy pairing code**.
 2. On the second, choose **Pair this computer**, paste the code within five minutes and click **Next**. Verify the address, accept the permissions, then select **Confirm pairing → Open Jarvis**. Keep the code private.
 
 ### Optional setup
+
+- **Invited computers** — Under **Settings → Devices and permissions → Invited computers**, click **Invite computer** and generate a code. On an unpaired computer, select **Share screen by invitation** during setup, paste the code within five minutes, verify the server and choose **Register this computer → Receive viewing requests**. Each view-only session requires **Allow once**.
 
 - **Device resources and remote desktop** — On each trusted computer, allow sharing under **Settings → Devices and permissions**. On Mac, use **Open system permissions** to grant Screen Recording and Accessibility. Run Jarvis without administrator privileges on Windows.
 - **DingTalk** — Open **Settings → Mobile chats** and click **Add** beside **DingTalk**. Scan the QR code in Chrome with DingTalk, choose your organization and click **Create Jarvis**. Approve the prompts and send the full `绑定 <code>` line only in the bot’s private chat.
@@ -79,7 +81,7 @@ install -m 600 /dev/null "$HOME/.config/jarvis/linux-desktop.enabled"
 - 在云安全组和服务器防火墙放行 **TCP 8787**、**TCP 和 UDP 3478**、**UDP 49160–49259**，并允许第一台电脑访问 SSH 端口。
 - 使用支持 SSH 密钥登录和免密 sudo 的普通账户，在 Ubuntu 上确认 `sudo -n true` 执行成功。SSH 服务端需启用 Ed25519 主机密钥。
 
-### 2. 安装 Jarvis 2.6.0
+### 2. 安装 Jarvis 2.7.0
 
 安装 Google Chrome。在第一台电脑的终端运行 `ssh -V`，确认系统自带的 OpenSSH 可用。安装时可选语言，默认简体中文。
 
@@ -97,12 +99,14 @@ install -m 600 /dev/null "$HOME/.config/jarvis/linux-desktop.enabled"
 
 ### 4. 配对第二台电脑
 
-每台服务器可登记 Windows 和 Mac 各一台。先在第二台电脑上安装 Jarvis。
+先在第二台电脑上安装 Jarvis。主设备支持一台 Windows 和一台 Mac。
 
 1. 在已连接的电脑上打开「设置 → 设备与权限」，点「生成一次性配对码」，再点「复制配对码」。
 2. 在第二台电脑上选「配对这台电脑」，5 分钟内粘贴配对码，点「下一步」。核对地址并同意权限，点「确认配对」→「进入 Jarvis」。请勿分享配对码。
 
 ### 可选配置
+
+- **额外电脑**　在「设置 → 设备与权限 → 受邀电脑」邀请电脑并生成配对码。另一台未配对的电脑首次启动时选择「受邀共享屏幕」，在 5 分钟内粘贴配对码，核对地址，依次点击「登记这台电脑」「接收查看请求」。受邀电脑每次点击「仅允许这一次」后，对方只能查看屏幕。
 
 - **设备资源与远程桌面**　在每台可信电脑的「设置 → 设备与权限」中允许共享。Mac 点「打开系统权限设置」，按提示授予录屏和辅助功能权限。Windows 用普通权限运行 Jarvis。
 - **钉钉**　在「设置 → 手机对话」点「钉钉」旁的「添加」。用钉钉扫描 Chrome 中的二维码，选择组织，点「确认创建 Jarvis」。按提示完成授权，仅在 Jarvis 机器人单聊发送完整的 `绑定 <口令>`。
