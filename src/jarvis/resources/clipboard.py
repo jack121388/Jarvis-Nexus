@@ -19,6 +19,117 @@ DESKTOP = protocol.SIBLING
 CHUNK = 1024 * 1024
 LIMITS = {"text": CHUNK, "html": CHUNK, "files": CHUNK, "image": 16 * CHUNK}
 _ID = re.compile("[0-9a-f]{32}")
+_stores = {}
+_stores_lock = threading.Lock()
+
+
+def _stamp(path):
+    try:
+        info = path.lstat()
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+    except FileNotFoundError:
+        return ()
+
+
+def _remove(path):
+    path.unlink(missing_ok=True)
+    if _stamp(path):
+        raise PermissionError
+
+
+def _read(path):
+    if path.is_symlink():
+        return None
+    with path.open("rb") as stream:
+        raw = stream.read(1025)
+    return json.loads(raw) if len(raw) <= 1024 else None
+
+
+def _valid(item, role):
+    return (isinstance(item, dict) and item.keys() == {"peer", "automatic", "local", "identity"}
+            and role in DESKTOP and item["peer"] == DESKTOP[role]
+            and type(item["automatic"]) is bool
+            and all(protocol.valid_binding(item[k]) for k in ("local", "identity")))
+
+
+class _Sharing:
+    """One setting per private enrollment directory, across hub replacements."""
+
+    def __init__(self, path):
+        self.path = path
+        self.marker = path.with_name("sharing.disabled")
+        self.gate = threading.Lock()
+        self.writer = threading.Lock()
+        self.version, self.activity = object(), object()
+        self.paused = False
+        self.pending = None
+        try:
+            self.denied = bool(_stamp(self.marker))
+            if self.denied:
+                self.pending = _stamp(self.path), True
+        except OSError:
+            self.denied = True
+
+    def _mark_disabled(self):
+        if not _stamp(self.marker):
+            with self.marker.open("xb") as marker:
+                marker.write(b"off\n")
+                marker.flush()
+                os.fsync(marker.fileno())
+
+    def retire(self, version, *, retry=False):
+        # Called with the writer lock. A retry from a retired hub must
+        # never remove a grant that has since been explicitly reapproved.
+        if self.version is not version:
+            return
+        if retry:
+            if not self.pending:
+                return
+            # Another process can approve a new setting while the old
+            # file is locked. Never clean up a replacement on its behalf.
+            original, marked = self.pending
+            if original is None:
+                # Never erase a file we could not identify at withdrawal.
+                self._mark_disabled()
+                self.pending = None
+                return
+            if _stamp(self.path) != original or (marked and not _stamp(self.marker)):
+                self.pending = None
+                return
+        try:
+            _remove(self.path)
+        except OSError:
+            # A locked file may still be readable on the next launch.
+            # Persist a separate denial without storing either registration.
+            try:
+                original = _stamp(self.path)
+            except OSError:
+                original = None
+            self.pending = original, False
+            self._mark_disabled()
+            self.pending = (original, True) if original is not None else None
+        else:
+            self.pending = None
+
+    def publish(self, version, item):
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temporary = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent,
+                                                delete=False)
+        try:
+            with temporary:
+                json.dump(item, temporary)
+                temporary.flush()
+                os.fsync(temporary.fileno())
+            if self.version is not version:
+                raise PermissionError
+            os.replace(temporary.name, self.path)
+            if self.version is not version or _read(self.path) != item:
+                raise PermissionError
+            if _stamp(self.marker):
+                _remove(self.marker)
+        except BaseException:
+            Path(temporary.name).unlink(missing_ok=True)
+            raise
 
 
 @dataclass(frozen=True, eq=False)
@@ -35,7 +146,13 @@ class Service:
 
     def __init__(self, root: Path, role: str):
         self.role = role
-        self._file = root / "sharing.json"
+        path = Path(os.path.abspath(root / "sharing.json"))
+        with _stores_lock:
+            if path not in _stores:
+                _stores[path] = _Sharing(path)
+            self._sharing = _stores[path]
+        self._version = self._sharing.version
+        self._activity = None
         self._lock = threading.RLock()
         self._receiver = self._grant = self._partial = None
         self._delivering = self._closed = False
@@ -57,37 +174,82 @@ class Service:
 
     def preference(self):
         """Persist only consent pinned to both registrations. No clip data or content hashes."""
+        version = self._version
+        if not self.current():
+            return None
         try:
-            if self._file.is_symlink():
-                return None
-            with self._file.open("rb") as stream:
-                raw = stream.read(1025)
-            if len(raw) > 1024:
-                return None
-            item = json.loads(raw)
-            if (isinstance(item, dict) and item.keys() == {"peer", "automatic", "local", "identity"}
-                    and item.get("peer") == DESKTOP[self.role]
-                    and type(item.get("automatic")) is bool
-                    and all(protocol.valid_binding(item[k]) for k in ("local", "identity"))):
+            item = _read(self._sharing.path)
+            if (_valid(item, self.role) and not _stamp(self._sharing.marker)
+                    and self._version is version and self.current()):
                 return item
         except (OSError, ValueError, KeyError, RecursionError):
             pass
         return None
 
-    def save(self, item):
-        if not item:
-            self._file.unlink(missing_ok=True)
+    def current(self):
+        return not self._closed and not self._sharing.denied and self._version is self._sharing.version
+
+    def paused(self):
+        return self._sharing.paused
+
+    def pause(self, paused):
+        store = self._sharing
+        with store.gate:
+            if self._closed or self._version is not store.version or paused == store.paused:
+                return
+            store.paused = bool(paused)
+            store.activity = object()
+        self.revoke(DESKTOP.get(self.role))
+
+    def retry_removal(self):
+        store = self._sharing
+        version = self._version
+        if self._closed or not store.pending or not store.writer.acquire(blocking=False):
             return
-        self._file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        temporary = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self._file.parent, delete=False)
         try:
-            with temporary:
-                json.dump(item, temporary)
-                temporary.flush()
-                os.fsync(temporary.fileno())
-            os.replace(temporary.name, self._file)
+            store.retire(version, retry=True)
+        except OSError:
+            pass
         finally:
-            Path(temporary.name).unlink(missing_ok=True)
+            store.writer.release()
+
+    def _invalidate(self, *, enabling=False):
+        store = self._sharing
+        with store.gate:
+            if self._closed or self._version is not store.version:
+                if enabling:
+                    raise PermissionError
+                return
+            # Invalidate every old grant before waiting for a writer or
+            # touching the disk, even if neither file can be changed.
+            store.denied = True
+            version = self._version = store.version = object()
+        self.revoke(DESKTOP.get(self.role))
+        return version
+
+    def forget(self):
+        version = self._invalidate()
+        if version is not None:
+            with self._sharing.writer:
+                self._sharing.retire(version)
+
+    def save(self, item):
+        if not _valid(item, self.role):
+            return self.forget()
+        store = self._sharing
+        version = self._invalidate(enabling=True)
+        with store.writer:
+            try:
+                if self._closed or store.version is not version:
+                    raise PermissionError
+                store.publish(version, item)
+                with store.gate:
+                    if self._closed or store.version is not version:
+                        raise PermissionError
+                    store.denied, store.pending = False, None
+            except (OSError, ValueError, RecursionError):
+                store.retire(version)
+                raise PermissionError from None
 
     def attach(self, receiver):
         with self._lock:
@@ -99,15 +261,17 @@ class Service:
                 or not protocol.valid_binding(identity) or type(automatic) is not bool):
             raise ResourceError("denied")
         with self._lock:
-            if not self._enabled or self._closed or not self._receiver:
+            if not self._enabled or not self.current() or self.paused() or not self._receiver:
                 return None
             if self._identity and (not protocol.valid_binding(local)
                                    or self._identity(self.role) != local or self._identity(peer) != identity):
                 self.revoke(peer)
                 return None
             current = self._grant
-            if not current or (current.identity, current.automatic, current.local) != (identity, automatic, local):
+            if (not current or self._activity is not self._sharing.activity
+                    or (current.identity, current.automatic, current.local) != (identity, automatic, local)):
                 self._partial = None
+                self._activity = self._sharing.activity
                 self._grant = Grant(peer, identity, automatic, local)
             return self._grant
 
@@ -119,7 +283,8 @@ class Service:
 
     def active(self, grant):
         with self._lock:
-            return (grant is not None and self._grant is grant
+            return (grant is not None and self._grant is grant and self.current()
+                    and not self.paused() and self._activity is self._sharing.activity
                     and (not self._identity or (self._identity(self.role) == grant.local
                                                 and self._identity(grant.peer) == grant.identity)))
 

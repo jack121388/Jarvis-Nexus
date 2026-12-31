@@ -75,7 +75,7 @@ class Bridge(QObject):
         super().__init__(hub)
         self.hub, self.service = hub, service
         self._peer = DESKTOP.get(hub.role)
-        self._closed = self._paused = self._loaded = False
+        self._closed = self._loaded = False
         self._grant = self._saved = self._job = None
         self._report_after = 0.
         self._history = OrderedDict()
@@ -117,7 +117,8 @@ class Bridge(QObject):
         online = bool(supported and protocol.valid_binding(identity)
                       and protocol.valid_binding(self.hub.binding(self.hub.role))
                       and self.hub.route(role) in _ROUTES and "clipboard" in self.hub.features(role))
-        enabled = bool(supported and self._saved and (not identity or self._saved["identity"] == identity))
+        enabled = bool(supported and self._saved and self.service.current()
+                       and (not identity or self._saved["identity"] == identity))
         return dict(enabled=enabled, automatic=bool(enabled and self._saved["automatic"]),
                     supported=supported, online=online, identity=identity)
 
@@ -133,12 +134,19 @@ class Bridge(QObject):
             return False
         item = dict(peer=role, local=self.hub.binding(self.hub.role),
                     identity=state["identity"], automatic=automatic)
+        if not protocol.valid_binding(item["local"]):
+            self._error("offline")
+            return False
         try:
             self.service.save(item)
         except OSError:
-            if not automatic:
-                self.revoke(role)
+            self.revoke(role)
             self._notify("未能保存剪贴板同步设置。")
+            return False
+        if (self.hub.binding(self.hub.role) != item["local"]
+                or self.hub.binding(role) != item["identity"]):
+            self.revoke(role)
+            self._error("changed")
             return False
         self._loaded, self._saved = True, item
         self._refresh()
@@ -152,12 +160,13 @@ class Bridge(QObject):
         self.service.revoke(role)
         self._grant = None
         self._watch(False)
+        self._stop_job()
         self._cancel_downloads()
-        self.clear()
         try:
-            self.service.save(None)
+            self.service.forget()
         except OSError:
             self._notify("本次会话已关闭同步，未能清除已保存的设置。")
+        self.clear()
 
     def _refresh(self):
         """A disconnected device may return. A different registration never inherits consent."""
@@ -168,10 +177,10 @@ class Bridge(QObject):
             self._loaded, self._saved = True, self.service.preference()
         state = self.settings(self._peer)
         local = self.hub.binding(self.hub.role)
-        if self._saved and ((local and local != self._saved["local"])
+        if self._saved and (not self.service.current() or (local and local != self._saved["local"])
                             or (state["identity"] and not state["enabled"])):
             return self.revoke(self._peer)
-        if state["enabled"] and state["online"] and not self._paused:
+        if state["enabled"] and state["online"] and not self.paused():
             grant = self.service.enable(self._peer, state["identity"], state["automatic"], local)
         else:
             self.service.revoke(self._peer)
@@ -187,22 +196,22 @@ class Bridge(QObject):
             self.changed.emit()
 
     def _active(self, grant):
-        if self._closed or self._paused or grant is not self._grant or not self.service.active(grant):
+        if self._closed or self.paused() or grant is not self._grant or not self.service.active(grant):
             return False
         state = self.settings(grant.peer)
         return state["enabled"] and state["online"] and self.hub.binding(self.hub.role) == self._saved["local"]
 
     def pause(self, paused):
-        if self._closed or paused == self._paused:
+        if self._closed or paused == self.paused():
             return
-        self._paused = bool(paused)
-        if self._paused:
+        self.service.pause(bool(paused))
+        if self.paused():
             self._stop_job()
         self._refresh()
         self.changed.emit()
 
     def paused(self):
-        return self._paused
+        return self.service.paused()
 
     def busy(self):
         return self._job is not None
@@ -291,7 +300,7 @@ class Bridge(QObject):
         self._capture(role, False)
 
     def _capture(self, role, automatic):
-        if self._closed or self._paused or self.busy():
+        if self._closed or self.paused() or self.busy():
             return
         grant, revision, serial = self._grant, self._revision, self._serial
         if automatic and not self._unchanged(serial):
@@ -335,7 +344,7 @@ class Bridge(QObject):
 
     def send(self, key, role):
         record = self._record(key)
-        if self._paused or self._closed or self.busy():
+        if self.paused() or self._closed or self.busy():
             return
         if (not record or record.source != self.hub.role or role != self._peer
                 or not self._active(self._grant)):
@@ -388,7 +397,8 @@ class Bridge(QObject):
             request.error = ""
         finally:
             request.ready.set()
-        if (grant.automatic and clip.kind != "files" and record.applied_revision != self._revision
+        if (grant.automatic and self._active(grant) and clip.kind != "files"
+                and record.applied_revision != self._revision
                 and request.revision == self._revision and not self.busy() and self._unchanged(self._serial)
                 and not self._debounce.isActive() and not self._queued):
             self._write(record, image=image, automatic=True)
@@ -430,6 +440,9 @@ class Bridge(QObject):
 
     def _expire(self):
         self.service.expire()
+        self.service.retry_removal()
+        if self._grant and not self._active(self._grant):
+            self._refresh()
         self._trim()
         now = time.monotonic()
         for key, until in list(self._writes.items()):
@@ -467,7 +480,7 @@ class Bridge(QObject):
 
     def copy(self, key):
         record = self._record(key)
-        if not record or self._closed or self._paused or self.busy():
+        if not record or self._closed or self.paused() or self.busy():
             return
         clip = record.clip
         if clip.kind == "files" and record.source != self.hub.role:
