@@ -1,4 +1,4 @@
-"""Read-only, bounded activity history from the task transaction log."""
+"""Read-only, bounded activity history from the existing operation journals."""
 
 import json
 import re
@@ -121,15 +121,17 @@ def _event(row):
 
 
 class Timeline:
-    """No second writer or background replay. Tasks owns retention and deletion."""
+    """Each journal keeps ownership of its retention and deletion rules."""
 
     def __init__(self, store):
         self.store = store
 
-    def handle(self, device, req):
+    def handle(self, device, req, *, authorize=None):
         require(device in ("mac", "windows", "dev") and isinstance(req, dict)
-                and req.get("action") == "list"
-                and set(req) <= {"action", "start", "end", "device", "chat", "task", "before", "limit"},
+                and req.get("action") == "list", _BAD_FILTER)
+        mixed = "includeRuns" in req
+        extra = {"includeRuns", "kind", "cursor"} if mixed else {"before"}
+        require(req.keys() <= {"action", "start", "end", "device", "chat", "task", "limit"} | extra,
                 _BAD_FILTER)
         limit, before = req.get("limit", 60), req.get("before", 0)
         start, end = req.get("start", 0), req.get("end", 253402300800)
@@ -139,7 +141,7 @@ class Timeline:
                 and role in (*_ROLES, "unknown") and isinstance(chat, str) and (not chat or _ID.fullmatch(chat))
                 and isinstance(task, str) and (not task or _PREFIX.fullmatch(task)), _BAD_FILTER)
 
-        # Seek by monotonically increasing sequence, even across clock changes.
+        # Legacy readers seek by sequence even across clock changes.
         # Include children of a selected turn as well as an exact agent task.
         supported = ",".join("?" for _ in _CODES)
         clauses, params = [f"kind IN ({supported})", "at>=?", "at<?"], [*_CODES, start, end]
@@ -155,6 +157,13 @@ class Timeline:
         if task:
             clauses.append("(task GLOB ? OR turn GLOB ?)")
             params.extend((task + "*", task + "*"))
+
+        if mixed:
+            from ._timeline_query import page
+
+            require(req["includeRuns"] is True and device in ("mac", "windows") and callable(authorize),
+                    _BAD_FILTER)
+            return page(self.store, device, authorize, req, clauses, params, limit)
 
         sql = ("SELECT seq,at,task,chat,turn,kind,status,role,agent,code,files FROM task_events WHERE "
                + " AND ".join(clauses) + " ORDER BY seq DESC LIMIT ?")

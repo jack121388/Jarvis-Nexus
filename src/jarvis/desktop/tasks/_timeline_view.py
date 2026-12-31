@@ -7,9 +7,11 @@ from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate
 
-from ._center_view import ROLE, device, stamp, state
+from ._center_view import ROLE, STATES, device, stamp, state
 from ..design import color, icon
 from ..i18n import tr
+from ..workflows._editor_summary import ACTIONS
+from ..workflows._flow_view import reason
 
 
 ID = re.compile("[0-9a-f]{32}")
@@ -31,37 +33,100 @@ _LABELS = {
     "restarted": "已记录恢复检查点", "plan": "更新计划",
 }
 _OPS = {"add": "新增", "update": "修改", "delete": "删除"}
-_GLYPHS = {"status": "activity", "agent": "branch", "checkpoint": "save", "plan": "plan",
+_GLYPHS = {"status": "activity", "agent": "branch", "checkpoint": "save", "plan": "plan", "workflow": "branch",
            "command": "terminal", "files": "files", "read": "paper", "list": "folder",
            "search": "search", "image": "image", "imageView": "image", "imageGeneration": "image"}
 
 
-def rows(data, before):
+def event_key(item):
+    # Workflow rowids can be reused after a deletion. Include the run identity.
+    return item.get("run", ""), item["seq"]
+
+
+def _workflow(item):
+    if (item.keys() != {"kind", "at", "seq", "workflow", "run", "action", "role", "code", "task", "chat"}
+            or not ID.fullmatch(item["run"]) or not ID.fullmatch(item["workflow"])
+            or item["action"] not in ("", "unknown", *ACTIONS) or not item["action"] and item["role"]
+            or not re.fullmatch("[a-z0-9_]{1,80}", item["code"])
+            or (item["task"], item["chat"]) != ("", "") and not (
+                ID.fullmatch(item["task"]) and ID.fullmatch(item["chat"]))):
+        raise ValueError
+
+
+def _matches(item, query):
+    kind = query.get("kind", "")
+    if kind == "task":
+        if item["kind"] == "workflow":
+            return False
+    elif kind and item["kind"] != kind:
+        return False
+    role, chat, task = (query.get(k, "") for k in ("device", "chat", "task"))
+    return (query.get("start", 0) <= item["at"] < query.get("end", 253402300800)
+            and (not role or (item["role"] or "unknown") == role)
+            and (not chat or item["chat"] == chat)
+            and (not task or item["task"].startswith(task) or item.get("turn", "").startswith(task)))
+
+
+def _task(item):
+    if ("run" in item or not ID.fullmatch(item["task"]) or not ID.fullmatch(item["chat"])
+            or item["turn"] != "" and not ID.fullmatch(item["turn"])
+            or item["agent"] != "" and not ID.fullmatch(item["agent"])
+            or item["kind"] not in ("status", "tool", "agent", "checkpoint", "plan")
+            or not isinstance(item["code"], str) or not isinstance(item["status"], str)
+            or not isinstance(item["files"], list) or type(item["fileCount"]) is not int
+            or not len(item["files"]) <= item["fileCount"] < 2**31 or len(item["files"]) > 20):
+        raise ValueError
+    for change in item["files"]:
+        if (change["op"] not in _OPS or not re.fullmatch(r"[\w.+/-]{1,200}", change["path"])
+                or type(change["shortened"]) is not bool):
+            raise ValueError
+
+
+def rows(data, before, *, query=None):
     """Reject malformed replies before replacing the visible page."""
     items, more = data["items"], data["more"]
     if type(more) is not bool or not isinstance(items, list) or len(items) > _LIMIT or (more and not items):
         raise ValueError
+    query = query or {}
+    mixed = query.get("includeRuns") is True
     upper = before or 2**53
+    if mixed:
+        upper = tuple(before[:3]) if before else (253402300800,)
+    seen = set()
     for item in items:
-        if (not isinstance(item, dict) or type(item["seq"]) is not int or not 0 < item["seq"] < upper
-                or not stamp(item["at"]) or not ID.fullmatch(item["task"]) or not ID.fullmatch(item["chat"])
-                or item["turn"] != "" and not ID.fullmatch(item["turn"])
-                or item["agent"] != "" and not ID.fullmatch(item["agent"])
-                or item["role"] not in ("", "mac", "windows", "server")
-                or item["kind"] not in ("status", "tool", "agent", "checkpoint", "plan")
-                or not isinstance(item["code"], str) or not isinstance(item["status"], str)
-                or not isinstance(item["files"], list) or type(item["fileCount"]) is not int
-                or not len(item["files"]) <= item["fileCount"] < 2**31 or len(item["files"]) > 20):
+        if (not isinstance(item, dict) or type(item["seq"]) is not int or not 0 < item["seq"] < 2**53
+                or not stamp(item["at"]) or not 0 <= item["at"] <= 253402300799
+                or item["role"] not in ("", "mac", "windows", "server")):
             raise ValueError
-        upper = item["seq"]
-        for change in item["files"]:
-            if (change["op"] not in _OPS or not re.fullmatch(r"[\w.+/-]{1,200}", change["path"])
-                    or type(change["shortened"]) is not bool):
+        flow = item["kind"] == "workflow"
+        if flow:
+            if not mixed:
                 raise ValueError
+            _workflow(item)
+        else:
+            _task(item)
+        key = (item["at"], int(flow), item["seq"]) if mixed else item["seq"]
+        if (key >= upper or (flow, item["seq"]) in seen or not _matches(item, query)
+                or mixed and before and item["seq"] > before[3 + int(flow)]):
+            raise ValueError
+        seen.add((flow, item["seq"]))
+        upper = key
+    if mixed:
+        cursor = data["cursor"]
+        if more:
+            if (not isinstance(cursor, list) or len(cursor) != 5 or type(cursor[0]) not in (int, float)
+                    or not all(type(x) is int and 0 <= x < 2**53 for x in cursor[1:])
+                    or tuple(cursor[:3]) != upper or before and cursor[3:] != before[3:]
+                    or any(seq > cursor[3 + int(flow)] for flow, seq in seen)):
+                raise ValueError
+        elif cursor is not None:
+            raise ValueError
     return items, more
 
 
 def _operation(item):
+    if item["kind"] == "workflow":
+        return tr(ACTIONS.get(item["action"], "工作流步骤" if item["action"] else "工作流运行"))
     if item["kind"] == "agent":
         return tr("员工任务")
     if item["code"] == "files" and item["fileCount"]:
@@ -73,13 +138,26 @@ def _operation(item):
 
 
 def _context(item):
+    if item["kind"] == "workflow":
+        assignment = tr("当前登记设备") + " " + device(item["role"]) if item["action"] else ""
+        return "  ·  ".join(filter(None, (assignment, tr("工作流") + " " + item["workflow"][:8],
+                                         tr("运行编号") + " " + item["run"][:8])))
     agent = tr("子 Agent") + " " + item["agent"][:8] if item["agent"] else ""
     return "  ·  ".join(filter(None, (device(item["role"]), agent, tr("任务") + " " + item["task"][:8],
                                     tr("对话") + " " + item["chat"][:8])))
 
 
+def _result(item):
+    if item["kind"] == "workflow":
+        code = item["code"]
+        if code in STATES:
+            return state(code)
+        return reason(code), "branch", "muted"
+    return state(item["status"])
+
+
 def describe(item):
-    return "  ·  ".join((stamp(item["at"]), _operation(item), state(item["status"])[0], _context(item)))
+    return "  ·  ".join((stamp(item["at"]), _operation(item), _result(item)[0], _context(item)))
 
 
 class EventDelegate(QStyledItemDelegate):
@@ -121,7 +199,7 @@ class EventDelegate(QStyledItemDelegate):
         small = QFont(option.font)
         small.setPixelSize(12)
         metrics = QFontMetrics(small)
-        status, _, tone = state(item["status"])
+        status, _, tone = _result(item)
         date, clock = stamp(item["at"]).split()
         rail = max(metrics.horizontalAdvance(clock), metrics.horizontalAdvance(date)) + 26
         label(clock, area(6, center - line - 1, rail - 24), small, "sideText", True)
@@ -151,9 +229,21 @@ def details(item, rtl):
                        f'{escape(tr(label))}</span> &nbsp; <span style="color:{color(tone)}">'
                        f'{escape(value)}</span></p>')
 
-    result, _, tone = state(item["status"])
+    result, _, tone = _result(item)
     content.append(f'<h3 style="margin:0">{escape(_operation(item))}</h3>')
     line("操作时间", stamp(item["at"]))
+    if item["kind"] == "workflow":
+        line("运行记录", result, tone)
+        if item["action"]:
+            line("当前登记设备", device(item["role"]))
+            note = tr("步骤日志未记录当时的执行设备。")
+            content.append(f'<p style="margin:5px 0;color:{color("muted")}">{escape(note)}</p>')
+        line("工作流编号", item["workflow"])
+        line("运行编号", item["run"])
+        if item["task"]:
+            line("所属对话", item["chat"][:8])
+            line("关联任务", item["task"])
+        return f'<div dir="{direction}" align="{align}">{"".join(content)}</div>'
     line("结果" if item["status"] in ("completed", "failed", "cancelled") else "当时状态", result, tone)
     line("等待设备" if item["status"] == "waiting_device" else "执行设备", device(item["role"]))
     if item["agent"]:

@@ -13,7 +13,8 @@ from .._selection import bind_selection, selected_row
 from ..design import color, icon, tool
 from ..i18n import bind, tr
 from ._center_view import ROLE, Button, Caption, Reader, device
-from ._timeline_view import EventDelegate, ID, _LIMIT, describe, details, rows
+from ._runs import grant
+from ._timeline_view import EventDelegate, ID, _LIMIT, describe, details, event_key, rows
 
 
 def _tool(glyph, label, callback):
@@ -42,6 +43,7 @@ class Page(QWidget):
         self._ticket = self._chat_ids = None
         self._scope = self._session()
         self._items, self._cursors = [], [0]
+        self._next = None
         self._message = ""
         self._delay = QTimer(self, singleShot=True)
         self._delay.timeout.connect(self.refresh)
@@ -54,7 +56,9 @@ class Page(QWidget):
         bar = QHBoxLayout()
         bar.setSpacing(5)
         self.period = self._combo("按时间筛选")
-        self.device = self._combo("按执行设备筛选")
+        self.device = self._combo("按设备筛选")
+        self.device.currentTextChanged.connect(self._device_hint)
+        self.kind = self._combo("按操作类型筛选")
         self.chat = self._combo("按对话筛选")
         self.task = QLineEdit()
         self.task.setMinimumWidth(80)
@@ -66,7 +70,7 @@ class Page(QWidget):
         bind(self.task, "toolTip", "输入任务编号前 4 位或更多字符，也会显示其子任务")
         self.task.textChanged.connect(lambda: self._reset(250))
         self.task.returnPressed.connect(self.refresh)
-        for control, weight in ((self.period, 3), (self.device, 3), (self.chat, 4), (self.task, 4)):
+        for control, weight in ((self.period, 3), (self.device, 3), (self.kind, 3), (self.chat, 4), (self.task, 4)):
             bar.addWidget(control, weight)
         self.reset = _tool("restore", "清除筛选", self._clear)
         self.reload = _tool("refresh", "刷新时间线", self.refresh)
@@ -119,7 +123,10 @@ class Page(QWidget):
         self.open_task = Button("查看任务", "newTab")
         self.open_task.clicked.connect(self._open)
         self.open_task.setProperty("primary", True)
-        for button in (self.focus_chat, self.focus_one, self.open_task):
+        self.open_flow = Button("在工作流中查看", "branch")
+        self.open_flow.clicked.connect(self._open_flow)
+        self.open_flow.setProperty("primary", True)
+        for button in (self.focus_chat, self.focus_one, self.open_task, self.open_flow):
             actions.addWidget(button)
         right.addLayout(actions)
         splitter.addWidget(pane)
@@ -210,6 +217,9 @@ class Page(QWidget):
                                ("custom", tr("自定义时间"))])
         _options(self.device, [("", tr("所有设备"))] + [(role, device(role)) for role in
                                                       ("server", "windows", "mac", "unknown")])
+        _options(self.kind, [("", tr("全部类型")), ("task", tr("任务")), ("workflow", tr("工作流")),
+                             ("status", tr("任务状态")), ("tool", tr("调用工具")), ("agent", tr("员工任务")),
+                             ("checkpoint", tr("检查点")), ("plan", tr("计划"))])
         self.start.setLocale(QLocale(i18n._active))
         self.end.setLocale(QLocale(i18n._active))
         self._arrange_dates()
@@ -243,14 +253,16 @@ class Page(QWidget):
                  and api is not None and not getattr(api, "_closed", False)
                  and not getattr(s, "_closed", False) and (not binding or binding == s._identity(s.data)))
         origin = api, getattr(api, "base", ""), binding, s.data.get("device"), s.data.get("initialProject")
-        return origin, getattr(s, "connection_epoch", 0), ready
+        version = s.data.get("workflowTimeline")
+        reader = grant(s) if ready and type(version) is int and version == 1 else None
+        return origin, getattr(s, "connection_epoch", 0), reader, ready
 
     def _changed(self):
         if self._closed:
             return
         old, self._scope = self._scope, self._session()
         if old != self._scope:
-            if (old[0] != self._scope[0] or getattr(self.s, "authorization_lost", False)
+            if (old[0] != self._scope[0] or old[2] != self._scope[2] or getattr(self.s, "authorization_lost", False)
                     or self.w.s is not self.s or getattr(self.w, "_locked", False)):
                 self._clear()
                 self._chats()
@@ -295,7 +307,7 @@ class Page(QWidget):
     def focus_task(self, tid):
         if self._closed or not isinstance(tid, str) or tid and not ID.fullmatch(tid):
             return
-        for combo in (self.period, self.device, self.chat):
+        for combo in (self.period, self.device, self.kind, self.chat):
             with QSignalBlocker(combo):
                 combo.setCurrentIndex(0)
                 combo.setToolTip(combo.currentText())
@@ -305,7 +317,7 @@ class Page(QWidget):
         self._reset()
 
     def _only_chat(self):
-        if item := self._current():
+        if (item := self._current()) and item["chat"]:
             index = self.chat.findData(item["chat"])
             if index < 0:
                 self.chat.addItem(item["chat"][:8], item["chat"])
@@ -313,7 +325,7 @@ class Page(QWidget):
             self.chat.setCurrentIndex(index)
 
     def _only_task(self):
-        if item := self._current():
+        if (item := self._current()) and item["task"]:
             with QSignalBlocker(self.task):
                 self.task.setText(item["task"])
                 self.task.setCursorPosition(0)
@@ -321,12 +333,21 @@ class Page(QWidget):
 
     def _open(self):
         item = self._current()
-        if item and self._scope == self._session() and self._scope[-1] and not self._closed:
+        if (item and item["kind"] != "workflow" and self._scope == self._session()
+                and self._scope[-1] and not self._closed):
             self.w.open_tasks(kind="center", task=item["task"])
+
+    def _open_flow(self):
+        from ..workflows.shell import open_workflows
+
+        item = self._current()
+        if (item and item["kind"] == "workflow" and self._scope[2]
+                and self._scope == self._session() and not self._closed):
+            open_workflows(self.w, workflow=item["workflow"], run=item["run"])
 
     def _move(self, direction):
         if direction > 0 and self._items and self._more:
-            self._cursors.append(self._items[-1]["seq"])
+            self._cursors.append(self._next)
         elif direction < 0 and len(self._cursors) > 1:
             self._cursors.pop()
         else:
@@ -350,8 +371,14 @@ class Page(QWidget):
         task = self.task.text().lower()
         if task and len(task) < 4:
             raise ValueError("请至少输入任务编号的前 4 位")
-        query = dict(action="list", before=self._cursors[-1], limit=_LIMIT, task=task,
+        query = dict(action="list", limit=_LIMIT, task=task,
                      device=self.device.currentData(), chat=self.chat.currentData())
+        if self._scope[2]:
+            query.update(includeRuns=True, kind=self.kind.currentData())
+            if self._cursors[-1]:
+                query["cursor"] = self._cursors[-1]
+        else:
+            query["before"] = self._cursors[-1]
         period = self.period.currentData()
         if period == "custom":
             start = self.start.dateTime().toSecsSinceEpoch()
@@ -396,13 +423,14 @@ class Page(QWidget):
                 self._changed()
                 return
             try:
-                items, more = rows(data, params["before"])
+                items, more = rows(data, self._cursors[-1], query=params)
             except (KeyError, ValueError, TypeError, OverflowError):
                 self._message = "暂时无法读取时间线，请刷新重试"
                 self._replace([], False)
             else:
+                self._next = (data["cursor"] if "includeRuns" in params else items[-1]["seq"]) if more else None
                 self._message = "" if items else ("没有符合条件的操作记录"
-                                                 if self.reset.isEnabled() or params["before"] else "暂无操作记录")
+                                                 if self.reset.isEnabled() or self._cursors[-1] else "暂无操作记录")
                 self._replace(items, more)
 
         self.s.api.post("timeline", params, finish, lambda error: finish(None))
@@ -429,7 +457,7 @@ class Page(QWidget):
                     self._describe(entry, item)
                     entry.setData(ROLE, item)
                     self.events.addItem(entry)
-                    if current and item["seq"] == current["seq"]:
+                    if current and event_key(item) == event_key(current):
                         selected = i
                 if items:
                     self.events.setCurrentRow(selected)
@@ -443,24 +471,36 @@ class Page(QWidget):
 
     def _selection(self):
         item = self._current()
-        for button in (self.focus_chat, self.focus_one, self.open_task):
+        for button in (self.focus_chat, self.focus_one, self.open_task, self.open_flow):
             button.setDown(False)
-        self.focus_chat.setEnabled(bool(item and item["chat"] != self.chat.currentData()))
-        self.focus_one.setEnabled(bool(item and item["task"] != self.task.text().lower()))
-        self.open_task.setEnabled(bool(item))
+        flow = bool(item and item["kind"] == "workflow")
+        self.focus_chat.setEnabled(bool(item and item["chat"] and item["chat"] != self.chat.currentData()))
+        self.focus_one.setEnabled(bool(item and item["task"] and item["task"] != self.task.text().lower()))
+        self.open_task.setVisible(not flow)
+        self.open_task.setEnabled(bool(item and not flow))
+        self.open_flow.setVisible(flow)
+        self.open_flow.setEnabled(flow)
         if item:
-            self.detail.show_text(item["seq"], details(item, self.isRightToLeft()), formatted=True)
+            self.detail.show_text(event_key(item), details(item, self.isRightToLeft()), formatted=True)
         else:
             self.detail.show_text("", "")
 
+    def _device_hint(self):
+        mixed = self._scope[2] and self.kind.currentData() in ("", "workflow")
+        note = tr("工作流步骤按当前登记设备筛选。") if mixed else ""
+        self.device.setToolTip("\n".join(filter(None, (self.device.currentText(), note))))
+        self.device.setAccessibleDescription(note)
+
     def _status(self):
         online = self._scope[-1]
+        self.kind.setVisible(bool(self._scope[2]))
+        self._device_hint()
         self.stack.setCurrentIndex(int(bool(self._items)))
         self.empty.setText(tr(self._message) if online else tr("连接服务器后可查看操作时间线"))
         self.count.setText(tr("第 {} 页 · {} 条记录 · 本地时间", len(self._cursors), len(self._items)) if self._items
                            else tr("仅显示已记录的操作，时间为本地时间"))
         self.previous.setEnabled(online and len(self._cursors) > 1)
         self.next.setEnabled(online and self._more)
-        self.reset.setEnabled(bool(self.period.currentData() or self.device.currentData()
+        self.reset.setEnabled(bool(self.period.currentData() or self.device.currentData() or self.kind.currentData()
                                    or self.chat.currentData() or self.task.text()))
         self.reload.setEnabled(online and self._ticket is None)

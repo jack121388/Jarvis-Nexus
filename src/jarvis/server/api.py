@@ -716,7 +716,7 @@ class Handler(BaseHTTPRequestHandler):
 
                     authorize()
                     if path == "/api/timeline":
-                        result = store.timeline.handle(device, req)
+                        result = store.timeline.handle(device, req, authorize=authorize)
                     elif path == "/api/employees":
                         result = employees.handle(store, device, req, authorize=authorize)
                     elif path == "/api/exchange":
@@ -841,6 +841,7 @@ class Handler(BaseHTTPRequestHandler):
                 if device in ("mac", "windows"):
                     data = dict(data, linuxViewer=1, desktopTargetBinding=1, desktopHosts=1,
                                 powerBusy=store.resources.services["power"].busy())
+                workflow_reader = int(device in ("mac", "windows") and bool(store.resources.binding(device)))
                 return self.respond(dict(**data, token=gate.token(device, self.client_address), device=device,
                                          **gate.presence(self.client_address),
                                          serverVersion=updates.VERSION, api=API_VERSION,
@@ -848,8 +849,7 @@ class Handler(BaseHTTPRequestHandler):
                                          remoteDesktop=1 if device in ("mac", "windows") else 0,
                                          taskCenter=1 if device in ("mac", "windows") else 0,
                                          workflows=1 if device in ("mac", "windows") else 0,
-                                         workflowTasks=int(device in ("mac", "windows")
-                                                           and bool(store.resources.binding(device))),
+                                         workflowTasks=workflow_reader, workflowTimeline=workflow_reader,
                                          workflowGithubFetch=1 if device in ("mac", "windows") else 0,
                                          workflowSourceCancel=1 if device in ("mac", "windows") else 0,
                                          workflowGithubReview=1 if device in ("mac", "windows") else 0,
