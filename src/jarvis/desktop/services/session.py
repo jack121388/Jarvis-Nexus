@@ -13,6 +13,7 @@ from ..office.scenes import SCENES, valid_scene
 from ._task_state import mutable_head, pending_task
 from .changes import ChangeRequests, version
 from .channels import channels_from
+from .host_directory import HostDirectory
 from .transport import Api
 
 
@@ -240,6 +241,7 @@ class Session(QObject):
     """Commit server state atomically. A new local draft can be edited earlier."""
 
     changed = Signal()
+    hosts_changed = Signal()
     projects_removed = Signal(object, object)
     profileRefreshChanged = Signal()
     quotaChanged = Signal()
@@ -290,6 +292,17 @@ class Session(QObject):
         self._renew = self._timer(self.refresh_profile)
         self._quota_reset = self._timer(self.refresh_quota)
         self._quota_reset.setTimerType(Qt.TimerType.PreciseTimer)
+        self._hosts = HostDirectory(self)
+
+    @property
+    def host_origin(self):
+        return self._hosts.origin
+
+    def refresh_hosts(self):
+        self._hosts.refresh()
+
+    def host_action(self, action, body, done, failed):
+        self._hosts.action(action, body, done, failed)
 
     def _timer(self, callback):
         timer = QTimer(self)
@@ -415,6 +428,7 @@ class Session(QObject):
         if self._closed:
             return
         self._closed = True
+        self._hosts.sync()
         self._deletions.close()
         self._pending_stops.clear()
         self._focus_event = None

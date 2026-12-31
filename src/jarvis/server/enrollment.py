@@ -234,6 +234,13 @@ def issue_viewer(parent, expected, install):
     return _issue(parent, expected, "linux", install)
 
 
+def issue_host(parent, expected, install):
+    """A desktop host has its own credential type and cannot bootstrap a CA."""
+    if not expected:
+        raise ValueError
+    return _issue(parent, expected, "host", install)
+
+
 def _issue(parent, expected, role, install):
     with _identity(parent, expected) as (_, pin, ca, ca_key):
         key, cert = _leaf(ca, ca_key, role)

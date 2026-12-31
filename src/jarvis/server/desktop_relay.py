@@ -15,7 +15,7 @@ import threading
 import time
 
 from .. import remote
-from ..link import secure
+from ..link import hosts, secure
 from . import desktop_linux
 from .values import require, validate_request_id
 
@@ -25,6 +25,12 @@ _VIEWERS = (*_PEERS, "linux")
 _WAIT = 45
 # A visible prompt checks in every 1.7 seconds. Tolerate two missed checks.
 _OFFER_LEASE = 6
+# A companion only advertises the visible listener. Allow a short gap
+# between successive HTTPS requests, but never treat presence as consent.
+_HOST_POLL = 5
+_HOST_LEASE = _HOST_POLL + 2
+_HOST_WAITERS = 24
+_HOST_RETRY = 3
 
 
 class _Closed(Exception):
@@ -60,11 +66,13 @@ class _Peer:
         with suppress(OSError, ValueError):
             self.write(remote.message("end", code=code))
 
-    def read(self, delay, stop):
+    def read(self, delay, stop, *, prompt=None):
         def check():
             if stop.is_set():
                 # The caller preserves the first recorded terminal reason.
                 raise _Closed("ended")
+            if prompt:
+                prompt()
             now = time.monotonic()
             if now - self.last_rx >= 12:
                 raise _Closed("timeout")
@@ -100,13 +108,14 @@ def _grants(viewer, host=None):
 
 
 class _Call:
-    def __init__(self, viewer, target, control, target_pin, target_check=None):
+    def __init__(self, viewer, target, control, target_pin, target_check=None, *, ref=None):
         self.id = None
         self.reoffer_at = 0.
         self.viewer = viewer
         self.target = target
         self.target_pin = target_pin
         self.target_check = target_check
+        self.ref = ref
         self.control = control
         self.host = None
         self.deadline = time.monotonic() + _WAIT
@@ -130,8 +139,23 @@ class _Call:
                 raise _Closed("denied")
         if self.target_check and self.target_check() != self.target_pin:
             raise _Closed("updated")
+        if self.ref:
+            self._check_prompt()
         if self.stop.is_set():
             raise _Closed(self.reason)
+
+    def _check_prompt(self):
+        if self.host is not None:
+            return
+        now = time.monotonic()
+        remaining = self.deadline - now
+        if remaining <= 0 or (self.id is None and remaining < _WAIT - 9):
+            raise _Closed("timeout" if self.id else "offline")
+        # A dismissed or disconnected companion must not occupy the single
+        # call until the full deadline. Allow a lost poll to get a new ID,
+        # but the old ID can no longer be approved during this retry window.
+        if self.ref and self.reoffer_at and now >= self.reoffer_at + _HOST_RETRY:
+            raise _Closed("expired")
 
     def revalidate(self):
         try:
@@ -184,10 +208,13 @@ class _Call:
         while self.host is None:
             if self.stop.is_set():
                 return
-            remaining = self.deadline - time.monotonic()
-            if remaining <= 0 or (self.id is None and remaining < _WAIT - 9):
-                raise _Closed("timeout" if self.id else "offline")
-            _allowed(viewer.read(0.15, self.stop) is None)
+            if self.ref:
+                # Keep observing the prompt lease even mid-packet.
+                packet = viewer.read(0.15, self.stop, prompt=self._check_prompt)
+            else:
+                self._check_prompt()
+                packet = viewer.read(0.15, self.stop)
+            _allowed(packet is None)
         outgoing, incoming = self._prepare_grants()
         self.flow = remote.SignalFlow(outgoing, viewer=True)
         self.deadline = time.monotonic() + 30
@@ -259,7 +286,7 @@ class DesktopHub:
             c.revalidate()
         return not c.stop.is_set() and time.monotonic() < c.deadline
 
-    def _listen(self, device, pin, deadline, *, linux=False):
+    def _listen(self, device, pin, deadline, *, linux=False, once=False):
         # A restarted client can leave an old long poll behind. Issuing its
         # HTTP response does not mean a prompt was displayed. Wait for a
         # check or a decision before offering again to this same device.
@@ -284,16 +311,48 @@ class DesktopHub:
                     return {"id": call.id, "from": call.viewer.device,
                             "control": call.control, "remaining": remaining}
                 wait = min(wait, call.reoffer_at - now)
+            if once:
+                break
             self.changed.wait(wait)
         return {}
+
+    def host_status(self):
+        """Snapshot only. Gate filters by sponsor and matches the current pin."""
+        with self.changed:
+            if self.closed:
+                return {}
+            now = time.monotonic()
+            active = {}
+            for device, (pin, last) in tuple(self.seen.items()):
+                if not hosts.is_host(device):
+                    continue
+                if now - last < _HOST_LEASE:
+                    active[device] = pin, "listening"
+                else:
+                    del self.seen[device]
+            call = self.call
+            if call and call.ref and not call.stop.is_set():
+                if call.host:
+                    active[call.target] = call.target_pin, "connected"
+                elif now < call.deadline and (not call.id or now < call.reoffer_at + _HOST_RETRY):
+                    active[call.target] = call.target_pin, "pending"
+            return active
+
+    def host_request(self, device, req, peer):
+        require(hosts.is_host(device) and isinstance(req, dict) and len(peer) == 3)
+        return self._request(device, req, peer, companion=True)
 
     def request(self, device, req, peer):
         require(device in _PEERS and isinstance(req, dict))
         if req == {"action": "status"}:
             with self.changed:
                 active = [key for key, (pin, last) in self.seen.items()
-                          if time.monotonic() - last < 30 and self.gate.registration(key) == pin]
+                          if key in _PEERS and time.monotonic() - last < 30
+                          and self.gate.registration(key) == pin]
             return {"linux": desktop_linux.status(), "active": active}
+        return self._request(device, req, peer)
+
+    def _request(self, device, req, peer, *, companion=False):
         with self.changed:
             if not self.gate.valid(peer, device):
                 raise PermissionError
@@ -306,6 +365,8 @@ class DesktopHub:
                 validate_request_id(req.get("id"))
                 current = bool(self._pending(device, pin) and self.call.id == req["id"])
                 if req["action"] == "check":
+                    if current and companion and time.monotonic() >= self.call.reoffer_at:
+                        return {"pending": False}
                     if current:
                         self.call.reoffer_at = time.monotonic() + _OFFER_LEASE
                     return {"pending": current}
@@ -313,25 +374,62 @@ class DesktopHub:
                     self.call.finish(req.get("reason", "declined"))
                     self.changed.notify_all()
                 return {}
-            linux = req == {"action": "listen", "linuxViewer": 1} and type(req["linuxViewer"]) is int
+            linux = (not companion and req == {"action": "listen", "linuxViewer": 1}
+                     and type(req["linuxViewer"]) is int)
             require(linux or req == {"action": "listen"})
             if self.closed or self.listeners.get(device) == pin:
                 return {}
-            self.listeners[device] = pin
             now = time.monotonic()
+            # A second poll cannot renew a visible prompt or leave a stale
+            # listener behind after this call is declined or stopped.
+            if (companion and self.call and self.call.target == device
+                    and (self.call.host or now < self.call.reoffer_at)):
+                return {}
+            self.listeners[device] = pin
             self.seen[device] = pin, now
             try:
-                return self._listen(device, pin, now + 20, linux=linux)
+                # Leave room for primary requests. Excess listeners can still
+                # collect an offer on this poll, without holding a worker.
+                once = companion and sum(map(hosts.is_host, self.listeners)) > _HOST_WAITERS
+                offer = self._listen(device, pin, now + (_HOST_POLL if companion else 20),
+                                     linux=linux, once=once)
+                if companion and offer:
+                    # An outstanding prompt is not a standing listener.
+                    self.seen.pop(device, None)
+                return offer
             finally:
                 if self.listeners.get(device) == pin:
                     del self.listeners[device]
 
-    def _join(self, peer, req):
+    def _join_companion(self, peer, req, ref):
+        # Under self.changed. Neither platform nor a display name is a target.
+        if req["role"] == "viewer":
+            target_check = partial(self.gate.host_target, peer.pin, peer.device, ref)
+            pin = target_check()
+            if pin is None:
+                raise _Closed("updated")
+            if self.call:
+                raise _Closed("busy")
+            listener = self.seen.get(ref.device_id)
+            if not listener or listener[0] != pin or time.monotonic() - listener[1] >= _HOST_LEASE:
+                raise _Closed("offline")
+            self.call = _Call(peer, ref.device_id, False, pin, target_check, ref=ref)
+            self.changed.notify_all()
+        else:
+            if (not self._pending(peer.device, peer.pin) or self.call.ref != ref
+                    or self.call.id != req["id"] or time.monotonic() >= self.call.reoffer_at):
+                raise _Closed("superseded")
+            self.call.host = peer
+        return self.call
+
+    def _join(self, peer, req, *, ref=None):
         with self.changed:
             if self.closed:
                 raise _Closed("updated")
             if not peer.check():
                 raise _Closed("denied")
+            if ref is not None:
+                return self._join_companion(peer, req, ref)
             _allowed(type(req.get("control")) is bool)
             if req.get("role") == "viewer":
                 target = req.get("target")
@@ -382,14 +480,26 @@ class DesktopHub:
                 self.call.host = peer
             return self.call
 
+    def host_stream(self, handler, device, req):
+        ref = hosts.validate_stream(req)
+        require(len(handler.client_address) == 3
+                and (device in _PEERS if req["role"] == "viewer" else device == ref.device_id))
+        return self._stream(handler, device, req, ref)
+
     def stream(self, handler, device, req):
         require(device in _VIEWERS and isinstance(req, dict))
+        return self._stream(handler, device, req, None)
+
+    def _stream(self, handler, device, req, ref):
+        protocol = "Jarvis-Desktop/2" if ref else "Jarvis-Desktop/1"
         require(handler.request_version == "HTTP/1.1"
                 and handler.headers.get_all("Connection", []) == ["Upgrade"]
-                and handler.headers.get_all("Upgrade", []) == ["Jarvis-Desktop/1"])
+                and handler.headers.get_all("Upgrade", []) == [protocol])
         ip = handler.client_address[0]
         require(ip == handler.connection.getpeername()[0])
         direct = handler.headers.get_all(remote.DIRECT_HEADER, []) == [remote.DIRECT_CAPABILITY]
+        if ref:
+            require(direct)
         if device == "linux":
             # Deny a host role, a second target or an old transport before 101.
             require(direct and len(handler.client_address) == 3 and req.get("role") == "viewer"
@@ -418,7 +528,7 @@ class DesktopHub:
         handler.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         handler.send_response(101, "Switching Protocols")
         handler.send_header("Connection", "Upgrade")
-        handler.send_header("Upgrade", "Jarvis-Desktop/1")
+        handler.send_header("Upgrade", protocol)
         handler.send_header(remote.DIRECT_HEADER, remote.DIRECT_CAPABILITY)
         handler.end_headers()
         handler.wfile.flush()
@@ -427,9 +537,9 @@ class DesktopHub:
         call, code = None, "ended"
         try:
             peer.sock.settimeout(10)
-            if direct and req.get("role") == "host" and scope is None:
+            if not ref and direct and req.get("role") == "host" and scope is None:
                 raise _Closed("denied")
-            call = self._join(peer, req)
+            call = self._join(peer, req, ref=ref)
             if call.viewer is peer:
                 call.view()
             else:

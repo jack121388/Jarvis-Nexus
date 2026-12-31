@@ -27,6 +27,7 @@ _SECURITY = "https://chatgpt.com/#settings/Security"
 _CHROME_ERROR = "未能打开 Google Chrome。请安装或启动 Chrome 后重试。"
 _AUTH_ERROR = "未找到 Google Chrome，请在可信设备上用 Chrome 打开上方地址。"
 _DEVICES = labels({"windows": "Windows", "mac": "Mac", "dev": "本机开发环境"})
+_COMPANION = 2
 
 
 class _Progress(QWidget):
@@ -164,6 +165,13 @@ class SetupDialog(QDialog):
         self.pages = QStackedWidget()
         layout.addWidget(self.pages, 1)
         self.connection = Connection(self, base or self._pending_base or "")
+        if startup and parent is None and sys.platform in ("win32", "darwin"):
+            share = labeled(_button, "受邀共享屏幕", self._companion)
+            share.setIcon(icon("desktop", 16))
+            row = ActionRow()
+            row.addWidget(share)
+            row.addStretch()
+            self.connection.layout().insertLayout(self.connection.layout().count() - 1, row)
         self.server = self.connection.server
         self._add_page(self.connection)
         self.permissions = Permissions(self)
@@ -218,6 +226,11 @@ class SetupDialog(QDialog):
         layout.addLayout(footer)
         self._show_step(0)
         self.connection.show_mode(self.connection.mode)
+
+    def _companion(self):
+        if (self.step == 0 and not self._restoring and self.connection.isVisible()
+                and self.connection.isEnabled()):
+            self.done(_COMPANION)
 
     def _language_changed(self):
         self._step_labels()
@@ -784,6 +797,12 @@ def setup(parent=None, base="", *, startup=False) -> str:
             dialog.finished.disconnect(wait.quit)
             if ended:
                 return dialog.base if ended[0] == QDialog.DialogCode.Accepted else ""
-        return dialog.base if dialog.exec() == QDialog.DialogCode.Accepted else ""
+        result = dialog.exec()
+        if result == _COMPANION and startup and parent is None:
+            # End the modal setup before exposing the host's stop control.
+            # This path never saves a workspace address or creates a Session.
+            from .companion import run_companion
+            run_companion()
+        return dialog.base if result == QDialog.DialogCode.Accepted else ""
     finally:
         dialog.deleteLater()

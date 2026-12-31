@@ -38,9 +38,10 @@ class SharingBar(QWidget):
     stopped = Signal()
     blocked = Signal()
 
-    def __init__(self, parent, key):
+    def __init__(self, parent, key, *, sponsored=False):
         super().__init__(parent, Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint)
         self._key = key
+        self._sponsored = sponsored
         self._control = None
         self._display = 1
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -83,6 +84,8 @@ class SharingBar(QWidget):
         self._language = i18n._active
         self.setWindowTitle(tr("正在共享屏幕") + " · Jarvis")
         peer = {"windows": tr("Windows"), "mac": tr("Mac"), "linux": "Linux"}[self._key]
+        if self._sponsored:
+            peer = tr("{} 邀请端", peer)
         if self._control is None:
             self._notice.setText(peer + " · " + tr("正在检查远程桌面…"))
             self._stop.setText(tr("取消"))

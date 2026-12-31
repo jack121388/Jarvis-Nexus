@@ -13,6 +13,7 @@ import secrets
 import stat
 import subprocess
 import sys
+import threading
 import time
 
 from . import enrollment
@@ -74,23 +75,36 @@ def _unique(pairs):
     return result
 
 
-def _read(parent, name):
+def _read(parent, name, *, limit=_MAX_CONFIG, private=False):
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-    try:
-        details = os.stat(name, dir_fd=parent, follow_symlinks=False)
-    except FileNotFoundError:
-        return None
-    if not stat.S_ISREG(details.st_mode) or details.st_size > _MAX_CONFIG:
-        raise RuntimeError("配置文件类型或大小不正确。")
-    with os.fdopen(os.open(name, flags, dir_fd=parent), "rb") as f:
-        current = os.fstat(f.fileno())
-        if (not os.path.samestat(details, current) or current.st_nlink != 1
-                or current.st_uid != os.geteuid() or current.st_mode & 0o022):
-            raise RuntimeError("请确认配置文件独立、归当前用户所有，且仅本人有权写入。")
-        data = f.read(_MAX_CONFIG + 1)
-        if len(data) > _MAX_CONFIG:
-            raise ValueError
-        return data
+    # Writers publish by rename. A reader straddling that rename must retry
+    # the current inode, not revoke every unrelated live credential.
+    for _ in range(8):
+        try:
+            details = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISREG(details.st_mode) or details.st_size > limit:
+            raise RuntimeError("配置文件类型或大小不正确。")
+        try:
+            with os.fdopen(os.open(name, flags, dir_fd=parent), "rb") as f:
+                current = os.fstat(f.fileno())
+                if not os.path.samestat(details, current) or not current.st_nlink:
+                    continue
+                if current.st_nlink != 1 or current.st_uid != os.geteuid() or current.st_mode & 0o022:
+                    raise RuntimeError("请确认配置文件独立、归当前用户所有，且仅本人有权写入。")
+                if private and (stat.S_IMODE(current.st_mode) != 0o600 or not current.st_size):
+                    raise ValueError
+                data = f.read(limit + 1)
+                after = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                if not os.path.samestat(current, after) or current.st_ctime_ns != after.st_ctime_ns:
+                    continue
+                if len(data) > limit or len(data) != current.st_size:
+                    raise ValueError
+                return data
+        except FileNotFoundError:
+            continue
+    raise RuntimeError("配置已被其他操作修改，请重新运行。")
 
 
 def read_config(path):
@@ -108,6 +122,33 @@ def _writer(path):
     with enrollment.directory(path.parent, create=True) as parent:
         fcntl.flock(parent, fcntl.LOCK_EX)
         yield parent
+
+
+class PendingGrant:
+    """Cancellation and publication of a sponsored identity are mutually exclusive."""
+
+    def __init__(self, sponsor, tag, deadline):
+        self.sponsor, self.tag, self.deadline = sponsor, tag, deadline
+        self._lock = threading.Lock()
+        self._cancelled = self._published = False
+
+    def cancel(self, owner, tag):
+        with self._lock:
+            if self._published or self.sponsor != owner or self.tag != tag:
+                return False
+            self._cancelled = True
+            return True
+
+    def pending(self):
+        with self._lock:
+            return not self._cancelled and not self._published and time.monotonic() < self.deadline
+
+    def publish(self, parent, pending, name):
+        with self._lock:
+            if self._cancelled or self._published or time.monotonic() >= self.deadline:
+                raise PermissionError
+            os.replace(pending, name, src_dir_fd=parent, dst_dir_fd=parent)
+            self._published = True
 
 
 def _save(parent, name, original, config, *, quiet):
@@ -130,6 +171,10 @@ def _save(parent, name, original, config, *, quiet):
         os.unlink(pending, dir_fd=parent)
         raise
     os.fsync(parent)
+    if original is not None:
+        from . import host_registry
+
+        host_registry.retire(parent, name, body, config)
 
 
 def save(path, original, config, *, quiet=False):
@@ -142,6 +187,16 @@ class _EnrollmentError(RuntimeError):
     def __init__(self, code, message):
         super().__init__(message)
         self.code = code
+
+
+def _available(parent, path, config, install, pin=None):
+    """Never publish a primary enrollment over a sponsored identity."""
+    from . import host_registry, viewer_registry
+
+    viewer = viewer_registry.active_device(parent, path, config) if config else None
+    if ((viewer and (viewer["install"] == install or viewer["fingerprint"] == pin))
+            or host_registry.reserved(parent, path, config, install, pin)):
+        raise _EnrollmentError("conflict", "设备身份与现有登记重复。")
 
 
 def _claim(parent, path, data, *, bootstrap=False, approver=None):
@@ -169,11 +224,7 @@ def _claim(parent, path, data, *, bootstrap=False, approver=None):
                 raise _EnrollmentError("conflict", "已有设备登记，请先核实原授权。")
         elif d["install"] == install:
             raise _EnrollmentError("conflict", "设备身份与现有登记重复。")
-    if devices:
-        from . import viewer_registry
-
-        if viewer_registry.active_install(parent, path, previous) == install:
-            raise _EnrollmentError("conflict", "设备身份与现有登记重复。")
+    _available(parent, path, previous, install)
     return original, previous
 
 
@@ -190,6 +241,7 @@ def _register(path, data, *, bootstrap=False, approver=None, before_commit=None)
         if bootstrap or original is None:
             check_tools()
         fingerprint, credentials = enrollment.issue(parent, previous.get("server"), role, install)
+        _available(parent, path, previous, install, fingerprint)
         config = previous or dict(version=2, ip="0.0.0.0", port=8787, server=credentials["server"])
         config = _registered(config, role, install, fingerprint)
         if before_commit is not None:
@@ -278,6 +330,7 @@ def _confirm_bootstrap(path, data, ticket, confirm=_confirm_ssh):
         fingerprint, bundle = enrollment.issue(parent, config["server"], role, install)
         if fingerprint == previous:
             raise ValueError
+        _available(parent, path, config, install, fingerprint)
         updated = checked(_registered(config, role, install, fingerprint))
 
     # Pairing, revocation and viewer issuance remain available while SSH waits.
@@ -286,7 +339,8 @@ def _confirm_bootstrap(path, data, ticket, confirm=_confirm_ssh):
     if confirm(proposal) is not True:
         raise _EnrollmentError("interrupted", "部署确认中断，未更改设备登记。")
     with _writer(path) as parent:
-        original, _ = current(parent)
+        original, config = current(parent)
+        _available(parent, path, config, install, fingerprint)
         _save(parent, path.name, original, updated, quiet=True)
     return dict(ok=True, receipt=nonce)
 

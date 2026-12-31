@@ -5,11 +5,10 @@ import hashlib
 import json
 import os
 import secrets
-import stat
-import threading
 import time
 
 from . import enrollment, setup
+from .setup import PendingGrant as _Issuance
 from .values import require, validate_request_id
 
 
@@ -39,18 +38,9 @@ def _name(path):
 
 
 def _read(parent, name):
-    # Keep setup's no-follow, owner, single-link and inode checks. Only a
-    # private sidecar, including after a manual restore, can confer access.
-    try:
-        info = os.stat(name, dir_fd=parent, follow_symlinks=False)
-    except FileNotFoundError:
+    raw = setup._read(parent, name, limit=4096, private=True)
+    if raw is None:
         return None
-    if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or not 0 < info.st_size <= 4096:
-        raise ValueError
-    raw = setup._read(parent, name)
-    after = os.stat(name, dir_fd=parent, follow_symlinks=False)
-    if not os.path.samestat(info, after) or info.st_ctime_ns != after.st_ctime_ns or len(raw) != info.st_size:
-        raise ValueError
     return _checked(json.loads(raw.decode("utf-8"), object_pairs_hook=setup._unique))
 
 
@@ -62,47 +52,23 @@ def _active(record, server, peers):
             and all(viewer["install"] != peer["install"] for peer in peers.values()))
 
 
-def active_install(parent, path, config):
-    """Reserve only a live viewer's installation ID under setup's writer lock."""
+def active_device(parent, path, config, *, strict=False):
+    """Reserve a live viewer's installation and certificate under the writer lock."""
     try:
         record = _read(parent, _name(path))
     except (KeyError, TypeError, ValueError, OSError, RuntimeError, RecursionError):
-        # As in Registry._refresh, an invalid sidecar disables only the viewer.
+        if strict:
+            raise
         return None
     peers = {d["fingerprint"]: d for d in config["devices"]}
     if _active(record, config["server"], peers):
-        return record["viewer"]["install"]
+        return record["viewer"]
     return None
 
 
 def _binding(record):
     encoded = json.dumps(["Jarvis Linux Viewer 1", record], sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode()).hexdigest()
-
-
-class _Issuance:
-    """A cancel can still win while OpenSSL is working or setup holds its lock."""
-
-    def __init__(self, sponsor, tag, deadline):
-        self.sponsor = sponsor
-        self.tag = tag
-        self.deadline = deadline
-        self._lock = threading.Lock()
-        self._cancelled = self._published = False
-
-    def cancel(self, owner, tag):
-        with self._lock:
-            if self._published or self.sponsor != owner or self.tag != tag:
-                return False
-            self._cancelled = True
-            return True
-
-    def publish(self, parent, pending, name):
-        with self._lock:
-            if self._cancelled or time.monotonic() >= self.deadline:
-                raise PermissionError
-            os.replace(pending, name, src_dir_fd=parent, dst_dir_fd=parent)
-            self._published = True
 
 
 class Registry:
@@ -215,6 +181,8 @@ class Registry:
     def issue(self, snapshot, claim, install):
         # Recheck the server and the exact sponsor under setup's directory
         # lock. A stale grant may be replaced, never a live registration.
+        from . import host_registry
+
         with setup._writer(self._path) as parent:
             if setup._read(parent, self._path.name) != snapshot:
                 raise PermissionError
@@ -222,12 +190,14 @@ class Registry:
             peers = {d["fingerprint"]: d for d in config["devices"]}
             previous = _read(parent, self._name)
             if (config["server"] != self._server or claim.sponsor not in peers.values()
-                    or _active(previous, self._server, peers)):
+                    or _active(previous, self._server, peers)
+                    or host_registry.reserved(parent, self._path, config, install)):
                 raise PermissionError
             pin, credentials = enrollment.issue_viewer(parent, self._server, install)
             viewer = dict(id="linux", install=install, fingerprint=pin)
             record = _checked(dict(version=1, server=self._server, sponsor=claim.sponsor, viewer=viewer))
-            if not _active(record, self._server, peers):
+            if (not _active(record, self._server, peers)
+                    or host_registry.reserved(parent, self._path, config, install, pin)):
                 raise PermissionError
             pending = ".viewer-" + secrets.token_hex(16)
             enrollment.write_new(parent, pending, (json.dumps(record, indent=2) + "\n").encode())

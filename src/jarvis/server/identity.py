@@ -12,7 +12,8 @@ import struct
 import threading
 import time
 
-from . import enrollment, setup, viewer_registry
+from . import enrollment, host_registry, setup, viewer_registry
+from ..link import hosts
 from ..resources import protocol
 
 
@@ -84,6 +85,7 @@ class Gate:
         self._issuing = None
         self._peers = {}
         self._connections = {}
+        self._self_replies = set()
         self._tokens = {}
         self._last = {}
         if dev:
@@ -96,6 +98,7 @@ class Gate:
             raise ValueError("A protected device inventory is required")
         self.context = enrollment.server_context(path, setup.checked(config))
         self._linux = viewer_registry.Registry(path, self._server, self._disconnect)
+        self._hosts = host_registry.Registry(path, self._server, self._disconnect)
         self._refresh()
 
     def _refresh(self):
@@ -116,6 +119,8 @@ class Gate:
 
     def _disconnect(self, pin):
         for sock in self._connections.get(pin, ()):
+            if sock in self._self_replies:
+                continue
             # Wake blocked reads/writes without taking TLS ownership
             # away from the HTTP handler or signaling pump.
             with suppress(OSError):
@@ -125,6 +130,7 @@ class Gate:
         if self._peers == peers:
             return
         self._linux.inventory_changed(peers)
+        self._hosts.inventory_changed(peers)
         for pin, device in self._peers.items():
             if peers.get(pin) != device:
                 self._last.pop(pin, None)
@@ -146,7 +152,7 @@ class Gate:
             return
         pin = peer[2]
         with self._lock:
-            if pin == self._linux.pin:
+            if pin == self._linux.pin or pin in self._hosts.rows:
                 # Reconcile an external revocation before tracking this socket.
                 # Close older streams, but leave the new request able to receive
                 # the explicit 403 from authorize() on a revoked certificate.
@@ -183,10 +189,16 @@ class Gate:
                 raise PermissionError
             return "dev"
         with self._lock:
-            self._refresh()
+            inventory = self._refresh()
             if len(peer) < 3:
                 raise PermissionError
             if peer[2] not in self._peers:
+                if len(peer) != 3:
+                    raise PermissionError
+                if self._refresh_hosts(inventory):
+                    device = self._hosts.identify(peer[2], seen=seen)
+                    if device:
+                        return device
                 return self._linux.identify(peer, self._peers, seen=seen)
             if seen:
                 self._last[peer[2]] = time.monotonic()
@@ -204,6 +216,8 @@ class Gate:
                 raise PermissionError
             if device == "linux":
                 return self._linux.token
+            if hosts.is_host(device):
+                return self._hosts.tokens[peer[2]]
             return self._tokens["dev" if self._dev else peer[2]]
 
     def desktop_scope(self, device, peer):
@@ -213,9 +227,93 @@ class Gate:
         with self._lock:
             if self.identify(peer) != device:
                 raise PermissionError
-            if device == "linux":
+            if device == "linux" or hosts.is_host(device):
                 return None
             return self._scope(device, self._peers[peer[2]])
+
+    def _refresh_hosts(self, inventory=None):
+        # A concurrent SSH enrollment can change the primary inventory while
+        # the sidecar is read. Retry a coherent pair without dropping other hosts.
+        for _ in range(8):
+            inventory = inventory or self._refresh()
+            try:
+                return inventory if self._hosts.refresh(*inventory) else None
+            except host_registry.InventoryChanged:
+                inventory = None
+
+    def _host_inventory(self, peer, *, host=False):
+        if self._dev or len(peer) != 3:
+            raise PermissionError
+        inventory = self._refresh_hosts()
+        pin = peer[2]
+        if not inventory:
+            raise RuntimeError("Invalid desktop host registry")
+        if pin not in (self._hosts.rows if host else self._peers):
+            raise PermissionError
+        return inventory
+
+    def host_directory(self, peer, statuses):
+        with self._lock:
+            self._host_inventory(peer)
+            return self._hosts.directory(self._peers[peer[2]], statuses)
+
+    def host_view(self, peer):
+        with self._lock:
+            self._host_inventory(peer, host=True)
+            return self._hosts.view(peer[2])
+
+    def host_invite(self, peer, req):
+        with self._lock:
+            self._host_inventory(peer)
+            return self._hosts.invite(self._peers[peer[2]], req)
+
+    def host_target(self, owner_pin, owner_id, ref):
+        """Resolve only the exact, currently authorized owner/host pair."""
+        if (self._dev or not setup._matches(setup._PIN, owner_pin)
+                or owner_id not in hosts.PLATFORMS or not isinstance(ref, hosts.DeviceRef)):
+            return None
+        with self._lock:
+            if not self._refresh_hosts():
+                return None
+            owner = self._peers.get(owner_pin)
+            if owner and owner["id"] == owner_id:
+                return self._hosts.target(owner, ref)
+
+    def host_revoke(self, peer, req, *, self_socket=None):
+        ref = hosts.DeviceRef.read(req)
+        if set(req) != {"deviceId", "registrationBinding", "confirm"} or req["confirm"] is not True:
+            raise ValueError("设备解绑请求无效")
+        with self._lock:
+            snapshot, config = self._host_inventory(peer, host=self_socket is not None)
+            if self_socket is None:
+                pin = self._hosts.target(self._peers[peer[2]], ref)
+                if pin is None:
+                    return None
+            else:
+                pin = peer[2]
+                if self_socket not in self._connections.get(pin, ()):
+                    raise PermissionError
+                if self._hosts.refs[pin] != ref:
+                    return None
+                # Keep only the current one-shot HTTP reply alive. The stream
+                # and every other connection are invalidated immediately.
+                self._self_replies.add(self_socket)
+            row = self._hosts.rows[pin]
+        removed = False
+        try:
+            removed = self._hosts.revoke(snapshot, config, row)
+            if removed:
+                return ref.device_id, pin
+        finally:
+            with self._lock:
+                if removed:
+                    self._hosts.removed(row)
+                else:
+                    # A concurrent revoke or failed directory fsync can
+                    # leave the row gone even without a successful receipt.
+                    with suppress(PermissionError):
+                        self._refresh_hosts()
+                self._self_replies.discard(self_socket)
 
     def linux_status(self, peer):
         return self.linux_manage(peer, {"action": "status"})
@@ -419,12 +517,31 @@ class Gate:
             return dict(id=tag, ttl=_LIFETIME, secret=code, server=self._server, role=role)
 
     def _redeem(self, data):
-        if self._dev or not isinstance(data, dict) or set(data) != {"id", "install", "secret"}:
+        if self._dev or not isinstance(data, dict):
             raise ValueError
-        secret = data.pop("secret")
+        secret = data.get("secret")
         if not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", secret):
             raise ValueError
         digest = hashlib.sha256(secret.encode()).digest()
+        if data.get("id") == "host":
+            if (set(data) != {"v", "id", "platform", "install", "secret"}
+                    or type(data["v"]) is not int or data["v"] != 1
+                    or data["platform"] not in hosts.PLATFORMS
+                    or not setup._matches(setup._INSTALL, data["install"])):
+                raise ValueError
+            with self._lock:
+                inventory = self._refresh_hosts()
+                if not inventory:
+                    raise PermissionError
+                claim = self._hosts.consume(data["platform"], digest)
+            try:
+                return self._hosts.issue(*inventory, claim, data["install"])
+            finally:
+                with self._lock:
+                    self._hosts.done(claim)
+        if set(data) != {"id", "install", "secret"}:
+            raise ValueError
+        data = dict(id=data["id"], install=data["install"])
         if data["id"] == "linux":
             with self._lock:
                 snapshot, _ = self._refresh()

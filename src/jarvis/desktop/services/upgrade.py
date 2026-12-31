@@ -1,6 +1,7 @@
-"""Strict 101 negotiation for the two authenticated native transports."""
+"""Strict 101 negotiation for the authenticated native transports."""
 import re
 import socket
+import ssl
 from time import monotonic
 
 from ... import remote
@@ -13,9 +14,15 @@ def _require(condition):
         raise ValueError
 
 
-def upgrade(sock, origin, token, body, stopped, *, link=False):
-    kind = "link" if link else "desktop"
-    protocol = UPGRADE if link else "Jarvis-Desktop/1"
+def upgrade(sock, origin, token, body, stopped, *, link=False, companion=False):
+    _require(type(companion) is bool and not (link and companion))
+    if companion:
+        _require(isinstance(sock, ssl.SSLSocket) and sock.version() and sock.selected_alpn_protocol() == "http/1.1")
+        kind, protocol = "desktop/v2", "Jarvis-Desktop/2"
+    elif link:
+        kind, protocol = "link", UPGRADE
+    else:
+        kind, protocol = "desktop", "Jarvis-Desktop/1"
     _require(origin.scheme == "https" and re.fullmatch(r"[a-zA-Z0-9_-]{1,256}", token))
     # The pinned TLS peer is already authenticated. Keep the original HTTPS
     # authority even when a hostname resolves to a numeric socket address.
@@ -59,6 +66,9 @@ def upgrade(sock, origin, token, body, stopped, *, link=False):
     _require(status)
     code = int(status[2])
     if code != 101:
+        if companion:
+            return {401: "denied", 403: "denied", 404: "updated", 409: "busy",
+                    426: "updated"}.get(code, "protocol")
         return {400: "unavailable", 404: "unavailable", 403: "denied", 409: "busy",
                 426: "updated"}.get(code, "protocol")
     _require(status[1] == b"1")

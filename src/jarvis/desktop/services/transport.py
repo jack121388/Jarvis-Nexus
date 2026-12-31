@@ -18,7 +18,8 @@ from ..i18n import tr
 _RESOURCE = re.compile(r"[\w-]+(?:/[\w-]+)*", re.ASCII)
 _TOKEN = re.compile(r"[a-zA-Z0-9_-]{1,256}")
 _TIMEOUTS = {"watch": 30, "fork": 300, "profile": 120, "limits": 90, "export": 180,
-             "change-receipt": 4, "models": 100}
+             "change-receipt": 4, "models": 100, "devices": 8}
+_DIRECTORY = ("devices", "devices/invite", "devices/revoke")
 _DEVICE_ALERTS = {
     "SSLV3_ALERT_BAD_CERTIFICATE", "SSLV3_ALERT_CERTIFICATE_EXPIRED",
     "SSLV3_ALERT_CERTIFICATE_REVOKED", "SSLV3_ALERT_CERTIFICATE_UNKNOWN",
@@ -45,7 +46,7 @@ def normalize_base(value: str) -> str:
         raise ValueError(tr("请填写 Jarvis 服务器的 IPv4 地址或域名，可在末尾加端口号")) from None
 
 
-def _read(response, raw):
+def _read(response, raw, *, directory=False):
     status = response.status
     if status == 403:
         return status, tr("设备未获授权或连接已更新，请重新连接")
@@ -53,7 +54,7 @@ def _read(response, raw):
         return status, tr("服务器返回重定向，请核对连接地址")
     # The API always frames responses by size. Never return a partial download.
     size = response.getheader("Content-Length", "")
-    if (not re.fullmatch(r"[0-9]{1,9}", size) or int(size) > (160 << 20)
+    if (not re.fullmatch(r"[0-9]{1,9}", size) or int(size) > (256 << 10 if directory else 160 << 20)
             or response.getheader("Transfer-Encoding")
             or response.getheader("Content-Encoding", "identity") != "identity"):
         return 0, tr("服务器响应过大或格式异常")
@@ -67,7 +68,7 @@ def _read(response, raw):
         return status, data
     if response.headers.get_content_type() != "application/json":
         return 0, tr("无法识别服务器响应，请核对连接地址")
-    result = json.loads(data.decode("utf-8"))
+    result = credentials._decode(data) if directory else json.loads(data.decode("utf-8"))
     if status != 200:
         message = result.get("error") if isinstance(result, dict) else None
         return status, tr(message[:300]) if isinstance(message, str) else tr("服务器请求失败（{}）", status)
@@ -125,6 +126,11 @@ class _Request:
         host = endpoint.netloc
         target = "/api/" + path
         headers = {"Host": host, "Accept-Encoding": "identity", "Connection": "close"}
+        directory = path in _DIRECTORY
+        if directory:
+            if endpoint.scheme != "https" or not _TOKEN.fullmatch(token) or write != (path != "devices"):
+                return 0, tr("正在等待连接，请稍后再试")
+            headers.update({"Origin": base, "X-Jarvis-Token": token})
         if not write and path == "state":
             headers["X-Jarvis-Changes"] = "1"
         body = None
@@ -143,7 +149,7 @@ class _Request:
         conn.auto_open = False
         try:
             if endpoint.scheme == "https":
-                if link is not None and path != "connect":
+                if link is not None and path != "connect" and not directory:
                     conn.sock = link.open_api()
                 if conn.sock is None:
                     if self.cancelled.is_set():
@@ -164,7 +170,7 @@ class _Request:
             self.sent = True  # A later error may occur after the server accepts the body.
             conn.request("POST" if write else "GET", target, body, headers)
             with conn.getresponse() as response:
-                return _read(response, raw)
+                return _read(response, raw, directory=directory)
         except ssl.SSLCertVerificationError:
             return 0, tr("服务器身份已改变，请核对服务器后重新配对")
         except ssl.SSLError as exc:
@@ -249,7 +255,8 @@ class Api(QObject):
         if not isinstance(params, dict):
             return reject(tr("无效的请求参数"))
         # Preserve the submitted draft while it may still be edited in the UI.
-        args = (self.base, path, write, self.token if write else "", copy.deepcopy(params), raw, self.link)
+        token = self.token if write or path == "devices" else ""
+        args = (self.base, path, write, token, copy.deepcopy(params), raw, self.link)
 
         def work():
             try:
@@ -283,7 +290,7 @@ class Api(QObject):
             self._waiting_state[request] = start
         else:
             start()
-        if not write and (type(raw) is int or path in ("state", "watch", "profile", "turns")):
+        if not write and (type(raw) is int or path in ("state", "watch", "profile", "turns", "devices")):
             def cancel():
                 if self._pending.pop(request, None) is not None:
                     self._waiting_state.pop(request, None)

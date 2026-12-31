@@ -15,6 +15,7 @@ from .bubbles import Bubbles, Speech
 from .camera import Camera
 from .engine import Engine
 from .hardware import PHONES, draw_devices, draw_phones
+from .host_shelf import HostShelf
 from .interactions import REMOTE, Objects, active_worker, context, draw_objects, draw_recipient, objects, shelf
 from .load import LoadMonitor, draw_warnings
 from .model import snapshot
@@ -199,6 +200,7 @@ class OfficeView(QWidget):
     channelRequested = Signal(str)
     phoneRequested = Signal(str)
     remoteRequested = Signal(str)
+    hostRequested = Signal(object)
     taskRequested = Signal(str)
     deliveryRequested = Signal(str)
     dropRequested = Signal(str, object)
@@ -220,6 +222,7 @@ class OfficeView(QWidget):
         self.visible_reply = None
         self._label_scale = None
         self.device_rects = {}
+        self.host_shelf = HostShelf(self)
         self.device_popup = DevicePopup(self, session)
         self._device_targets = {key: desktop_target(session, key) for key in REMOTE}
         self._device_double_after = {}
@@ -261,6 +264,8 @@ class OfficeView(QWidget):
         on_motion_disabled(self._finish_zoom)
         on_motion_disabled(self.refresh)
         feed.changed.connect(self.refresh)
+        if hasattr(session, "hosts_changed"):
+            session.hosts_changed.connect(self._sync_hosts)
 
     def set_scene(self, index, ambience=Ambience()):
         # Changing the room does not restart an arrival, report or camera move.
@@ -286,6 +291,7 @@ class OfficeView(QWidget):
     def _clear(self):
         self._show_reply()
         self._cancel_input()
+        self.host_shelf.sync(())
         self._load.clear()
         self._objects = Objects()
         self._context = None
@@ -348,12 +354,14 @@ class OfficeView(QWidget):
         scope = context(self.s)
         if scope != self._context:
             self._cancel_single()
+            self.host_shelf.cancel()
             self._end_drop()
             self._pressed = None
             self.object_rects.clear()
             self.device_popup.dismiss()
             self._context = scope
             self.update()
+        self._sync_hosts()
         current = objects(self.s, state) if scope else Objects()
         if current != self._objects:
             if current.delivery != self._objects.delivery:
@@ -423,12 +431,30 @@ class OfficeView(QWidget):
 
     def refresh_theme(self):
         self._refresh_names()
+        self._sync_hosts(force=True)
         self.update()
+
+    def _sync_hosts(self, *, force=False):
+        hosts = ()
+        status = getattr(self.s, "hosts_status", None)
+        if (status in ("ready", "loading") and self._context
+                and self.isVisible() and not getattr(self.window(), "_locked", False)
+                and self._context == context(self.s)):
+            origin = self.s.host_origin
+            if origin:
+                hosts = tuple(host for host in self.s.hosts if host.origin == origin)
+        if self.host_shelf.sync(hosts, updating=status == "loading", force=force):
+            # Opening or closing the row moves all the floor's hit targets.
+            self._ignore_double_until = monotonic() + QApplication.doubleClickInterval() / 1000
+            self._cancel_input()
+            self._moved()
 
     def showEvent(self, event):
         super().showEvent(event)
         self._suspended = False
         self.refresh()
+        if hasattr(self.s, "refresh_hosts"):
+            self.s.refresh_hosts()
 
     def hideEvent(self, event):
         # A window-manager minimize hides the widget spontaneously without
@@ -472,14 +498,18 @@ class OfficeView(QWidget):
         self.phone_rects.clear()
         self.object_rects.clear()
         self._highlight("")
+        self._sync_hosts()
         self._scene()
         if event.oldSize().isEmpty() != event.size().isEmpty():
             self.refresh()
 
+    def _floor(self):
+        return QRectF(self.contentsRect()).adjusted(0, self.host_shelf.depth, 0, 0)
+
     def _scene(self):
         # The room extends behind the floating switch. Reserve only the
         # overlap for occupants, leaving the rest of the floor full bleed.
-        viewport = QRectF(self.contentsRect())
+        viewport = self._floor()
         rail = getattr(self.window(), "view_rail", None)
         inset = 0.
         on_right = False
@@ -516,6 +546,8 @@ class OfficeView(QWidget):
         area, projection, width, height, floor = self._scene()
         t = self._time if self.timer.isActive() else 0.
         with QPainter(self) as painter:
+            canvas = QRectF(self.rect()).adjusted(0, self.host_shelf.depth, 0, 0)
+            painter.setClipRect(canvas)
             painter.save()
             painter.setTransform(projection)
             self._room.draw(painter, self.engine.zones, t, width, height, floor)
@@ -524,14 +556,14 @@ class OfficeView(QWidget):
             # status popover share the same projection as the moving camera.
             selected = self.device_popup.current or self._device_hover or self._device_focus
             zones = shelf(self.engine.zones)
-            top = draw_devices(painter, QRectF(self.rect()), projection, zones, self.device_rects, selected, t)
+            top = draw_devices(painter, canvas, projection, zones, self.device_rects, selected, t)
             draw_warnings(painter, self.engine.zones, self.device_rects, t)
             if self._context is not None:
                 draw_objects(painter, area, projection, zones, self._objects, self.object_rects,
                              self._object_hover or self._object_focus)
                 top = max(top, max((box.bottom() for box in self.object_rects.values()), default=0.))
             right = self.engine.zones[-1].x + self.engine.zones[-1].w if self.engine.zones else width
-            draw_phones(painter, QRectF(self.rect()), projection, self.engine.desks[0], self._phones,
+            draw_phones(painter, canvas, projection, self.engine.desks[0], self._phones,
                         self.phone_rects, self._phone_hover or self._phone_focus, right)
             painter.save()
             painter.setTransform(projection)
@@ -573,7 +605,7 @@ class OfficeView(QWidget):
     def _draw_staff(self, painter):
         t = self._time
         projection = painter.transform()
-        viewport = QRectF(self.rect())
+        viewport = QRectF(self.rect()).adjusted(0, self.host_shelf.depth, 0, 0)
         world = projection.inverted()[0].mapRect(viewport.adjusted(-1, -1, 1, 1))
         left_edge, top_edge, right_edge, bottom_edge = world.getCoords()
         # Sort by feet so a visitor walking down an aisle passes in front
@@ -659,7 +691,7 @@ class OfficeView(QWidget):
         return next((key for key, box in self.object_rects.items() if box.contains(point)), "")
 
     def _hit(self, point):
-        if (self.state is None or not self._label_scale or not QRectF(self.contentsRect()).contains(point)
+        if (self.state is None or not self._label_scale or not self._floor().contains(point)
                 or self._device_at(point) or self._phone_at(point) or self._object_at(point)):
             return ""
         return self.bubbles.hit(point / self._label_scale) or next(
@@ -746,6 +778,7 @@ class OfficeView(QWidget):
 
     def _cancel_input(self):
         self._cancel_single()
+        self.host_shelf.cancel()
         self._end_drop()
         self._pressed = None
         if self.camera.dragging:
@@ -945,7 +978,7 @@ class OfficeView(QWidget):
     def _target(self, event):
         point = event.position()
         if (not self._current() or not self._drag or self._drag[0] != self._context
-                or not event.possibleActions() & Qt.CopyAction or not QRectF(self.contentsRect()).contains(point)):
+                or not event.possibleActions() & Qt.CopyAction or not self._floor().contains(point)):
             return ""
         key = self._hit(point)
         if key == _BOSS:
@@ -1007,7 +1040,7 @@ class OfficeView(QWidget):
     def _select(self, delta):
         # After zooming, skip offscreen targets and the floor under the
         # editor. Preserve staff order, followed by the visible devices.
-        area = QRectF(self.contentsRect())
+        area = self._floor()
         visible = {key for rect, key in self._hits if area.contains(rect.center())}
         choices = [(p.key, "", "", "") for p in self.engine.people if p.key in visible]
         choices.extend(("", key, "", "") for key, rect in self.device_rects.items() if area.intersects(rect))

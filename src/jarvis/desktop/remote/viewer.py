@@ -133,12 +133,13 @@ class Viewer(QMainWindow):
     resourceRequested = Signal(str)
     stopped = Signal()
 
-    def __init__(self, target: str, control: bool, parent=None):
+    def __init__(self, target: str, control: bool, parent=None, *, companion=""):
         super().__init__(parent, Qt.Window)
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setObjectName("desktopViewer")
         self._target = target
-        self._requested = control is True
+        self._companion = companion
+        self._requested = control is True and not companion
         self._ready = self._granted = self._maximized = False
         self._end = ""
         self._ack = self._credit = 0
@@ -275,7 +276,7 @@ class Viewer(QMainWindow):
         self.resize(QSize(1248, 826).boundedTo(available - QSize(64, 90)))
 
     def _refresh(self):
-        name = {"windows": tr("Windows"), "mac": tr("Mac"), "server": tr("服务器")}[self._target]
+        name = self._companion or {"windows": tr("Windows"), "mac": tr("Mac"), "server": tr("服务器")}[self._target]
         self.setWindowTitle(tr("{} · 远程桌面", name))
         self._title.setText(name)
         self._device.setAccessibleName(name)
@@ -337,7 +338,14 @@ class Viewer(QMainWindow):
             self._symbol.tone = "muted" if normal else "error"
             headline = tr("会话已结束") if self._ack else tr("未连接到 {}", name)
             detail = reason(self._end)
-            if self._target == "server" and self._end in ("disabled", "missing"):
+            if self._companion:
+                if self._end == "declined":
+                    detail = tr("对方拒绝了本次查看请求。")
+                elif self._end in ("offline", "unready"):
+                    detail = tr("请确认对方已打开“受邀共享屏幕”，并允许接收查看请求。")
+                elif self._end == "permission":
+                    detail = reason("screen")
+            elif self._target == "server" and self._end in ("disabled", "missing"):
                 detail += " " + tr("请按部署说明在服务器上启用 Linux 桌面。")
             elif self._target != "server" and self._end == "unready":
                 detail += " " + tr("请先关闭对方电脑上的弹窗，再重新连接。")
@@ -361,7 +369,7 @@ class Viewer(QMainWindow):
         else:
             self._symbol.name = self._target
             headline = tr("正在连接 {}", name)
-            detail = tr("正在建立远程桌面连接…")
+            detail = tr("正在申请查看屏幕，等待对方同意。") if self._companion else tr("正在建立远程桌面连接…")
         stalled = live and self._stack.currentWidget() is self._canvas and not self._fresh
         notice = tr("画面已暂停，正在等待新画面。") if stalled else ""
         self._status.describe(notice or (tr("会话已结束") if self._end and self._ack else
@@ -460,7 +468,7 @@ class Viewer(QMainWindow):
         self._quality.setAccessibleDescription(hint)
 
     def set_resources(self, kinds):
-        if not self._end and kinds != self._resources:
+        if not self._companion and not self._end and kinds != self._resources:
             self._resources = kinds
             self._refresh()
 

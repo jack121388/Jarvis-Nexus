@@ -139,16 +139,11 @@ def _working(turn):
 
 
 def _devices(online, connected, order=(), loads=None):
-    # Match the device bar, including its offline slots. Keep additional
-    # registered desks in a stable order across heartbeat updates.
+    # Only workspace roles get employee seats. A heartbeat key is not a
+    # registration. View-only screens have a separate authenticated shelf.
     peers = online if isinstance(online, dict) else {}
-    names = _SLOTS.copy()
-    extras = (key for key in peers if isinstance(key, str) and 0 < len(key) <= 64
-              and key.isprintable() and _caption(key) and key not in names and key not in ("auto", "boss"))
-    for key in sorted(extras):
-        names[key] = key
     devices = []
-    for theme, (key, name) in enumerate(names.items()):
+    for theme, (key, name) in enumerate(_SLOTS.items()):
         present = connected and (key == "server" or peers.get(key) is True)
         devices.append(Device(key, name, theme, present, loads.get(key, ()) if present and loads else ()))
     # The room order is cosmetic. Keep each original theme, key and route.

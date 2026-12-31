@@ -465,13 +465,16 @@ def _redeem(base, pin, secret, local, device, cancel):
         with _open(base, pin, _context(pairing=True), monotonic() + 10) as sock:
             if sock.selected_alpn_protocol() != _PAIR:
                 raise PairError("protocol")
-            body = json.dumps(dict(id=device, install=local, secret=secret), separators=(",", ":")).encode()
+            request = dict(id=device, install=local, secret=secret)
+            if device == "host":
+                request.update(v=1, platform=role())
+            body = json.dumps(request, separators=(",", ":")).encode()
             if cancel.is_set():
                 raise PairError("cancelled")
             deadline = monotonic() + 20
             sock.settimeout(_remaining(deadline))
             sock.sendall(struct.pack("!I", len(body)) + body)
-            interrupt = cancel if device == "linux" else None
+            interrupt = cancel if device in ("linux", "host") else None
             size, = struct.unpack("!I", _read_exact(sock, 4, deadline, cancel=interrupt))
             if not 0 < size <= _LIMIT:
                 raise PairError("protocol")
@@ -481,7 +484,7 @@ def _redeem(base, pin, secret, local, device, cancel):
         _check(type(reply) is dict and type(reply.get("ok")) is bool)
         if not reply["ok"]:
             raise PairError("rejected")
-        if device == "linux":
+        if device in ("linux", "host"):
             _check(set(reply) == {"ok", "port", "changed", "credentials"} and reply["changed"] is True)
         _check(type(reply.get("port")) is int and reply["port"] == urlsplit(base).port)
         bundle = _validate(reply.get("credentials"), local, expected=device)

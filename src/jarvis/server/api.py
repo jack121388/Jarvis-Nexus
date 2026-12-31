@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from . import setup, updates
 from .ice import Ice
 from .links import DeviceLinks
+from ..link import hosts
 from ..resources.host import Host, supported
 from .channels.enrollment import Enrollment
 from .desktop_relay import DesktopHub
@@ -66,6 +67,8 @@ def _build_id():
 API_VERSION = 1
 BUILD = _build_id()
 LIMIT = 24 * 1024 * 1024
+_HOST_ACTIONS = ("/api/desktop/v2", "/api/desktop/v2/stream", "/api/desktop-host/revoke")
+_SPONSOR_ACTIONS = ("/api/devices/invite", "/api/devices/revoke", "/api/desktop/v2/stream")
 
 
 class _AccountUnavailable(RuntimeError):
@@ -493,6 +496,28 @@ class Handler(BaseHTTPRequestHandler):
         require(self.headers.get_content_type() == "application/json")
         return int(lengths[0])
 
+    def _host_action(self, device, request):
+        gate, hub, peer = self.server.gate, self.server.desktops, self.client_address
+        require(isinstance(request, dict))
+        if self.path == "/api/desktop/v2/stream":
+            require(request.get("role") == ("host" if hosts.is_host(device) else "viewer"))
+            return hub.host_stream(self, device, request)
+        if self.path == "/api/desktop/v2":
+            result = hub.host_request(device, request, peer)
+            if not gate.valid(peer, device):
+                return self.respond({"error": "设备未授权或连接已更新，请重新连接"}, code=403)
+        elif self.path == "/api/devices/invite":
+            result = gate.host_invite(peer, request)
+        else:
+            require(self.path in ("/api/devices/revoke", "/api/desktop-host/revoke"))
+            removed = gate.host_revoke(peer, request, self_socket=self.connection if hosts.is_host(device) else None)
+            if removed:
+                hub.disconnect(*removed)
+            result = {"ok": True} if removed else None
+        if result is None:
+            return self.respond({"error": "设备登记已变化，请刷新后重试"}, code=409)
+        return self.respond(result)
+
     def route(self, write):
         unread = write
         self._responding = False
@@ -500,7 +525,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             gate = self.server.gate
             self.close_connection = True
-            device = gate.authorize(self.client_address, self.headers, write=write)
+            # The directory read also proves the current sponsor session. A
+            # changed client certificate must not switch an open device picker.
+            device = gate.authorize(self.client_address, self.headers, write=write or self.path == "/api/devices")
             if device == "linux":
                 # A viewer has no workspace or device link. Dispatch its complete
                 # allowlist here, before parsing any general API route or query.
@@ -521,6 +548,33 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond({"error": "设备未授权或连接已更新，请重新连接"}, code=403)
                 req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
                 return self.server.desktops.stream(self, device, req)
+
+            if (device not in (*hosts.PLATFORMS, "dev")
+                    or self.path in (*_SPONSOR_ACTIONS, "/api/devices")):
+                # A sponsored certificate cannot reach a workspace route, a
+                # device link or a management API, even over a promoted stream.
+                host = hosts.is_host(device)
+                allowed = _HOST_ACTIONS if host else _SPONSOR_ACTIONS
+                if not write:
+                    allowed = ("/api/desktop-host" if host else "/api/devices",)
+                if ((not host and device not in hosts.PLATFORMS) or self.path not in allowed
+                        or len(self.client_address) != 3 or not isinstance(self.connection, ssl.SSLSocket)
+                        or self.requestline.split() != [self.command, self.path, "HTTP/1.1"]):
+                    return self.respond({"error": "设备未授权或连接已更新，请重新连接"}, code=403)
+                require("Transfer-Encoding" not in self.headers)
+                if not write:
+                    require(self.headers.get_all("Content-Length", []) in ([], ["0"]))
+                    if host:
+                        return self.respond(gate.host_view(self.client_address))
+                    statuses = self.server.desktops.host_status()
+                    return self.respond(gate.host_directory(self.client_address, statuses))
+                length = self._post_length(1024)
+                body = self.rfile.read(length)
+                unread = False
+                require(len(body) == length, "请求体不完整，请重试")
+                if not gate.valid(self.client_address, device):
+                    return self.respond({"error": "设备未授权或连接已更新，请重新连接"}, code=403)
+                return self._host_action(device, json.loads(body.decode(), object_pairs_hook=_unique_fields))
 
             store = self.server.store
             dest = urlsplit(self.path)
@@ -725,7 +779,7 @@ class Handler(BaseHTTPRequestHandler):
                     options["focus"] = q.get("focus", [None])[0]
                 data = store.snapshot(q.get("chat", [None])[0], after=q.get("after", [None])[0], **options)
                 if device in ("mac", "windows"):
-                    data = dict(data, linuxViewer=1, desktopTargetBinding=1)
+                    data = dict(data, linuxViewer=1, desktopTargetBinding=1, desktopHosts=1)
                 return self.respond(dict(**data, token=gate.token(device, self.client_address), device=device,
                                          **gate.presence(self.client_address),
                                          serverVersion=updates.VERSION, api=API_VERSION,

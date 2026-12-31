@@ -72,6 +72,7 @@ class _Actions(QObject):
         view.installEventFilter(self)
         self._links = [
             view.remoteRequested.connect(self.remote),
+            view.hostRequested.connect(self.host),
             view.taskRequested.connect(self.task),
             view.deliveryRequested.connect(self.delivery),
             view.conversationRequested.connect(self.conversation),
@@ -118,6 +119,13 @@ class _Actions(QObject):
         # DesktopSharing owns consent, transport identity and stream lifecycle.
         w.office.device_popup.dismiss()
         w.remote.open(key)
+
+    def host(self, host):
+        w = self.w
+        if (self._ready() and w.s.hosts_status == "ready" and host in w.s.hosts
+                and host.origin == w.s.host_origin and host.available and w.office.isVisible()):
+            w.office.device_popup.dismiss()
+            w.remote.open_host(host)
 
     def task(self, turn):
         if not self._ready():

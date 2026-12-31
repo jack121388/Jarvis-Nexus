@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 
 from ... import crossdesk, remote
 from ..i18n import tr
+from ..services.host_directory import DesktopHost
 from ..services.session import desktop_target
 from ..shell.devices import device_status
 from . import access
@@ -56,6 +57,8 @@ class DesktopSharing(QObject):
         self._poll.setSingleShot(True)
         self._poll.timeout.connect(self._listen)
         self.s.changed.connect(self._refresh)
+        if hasattr(self.s, "hosts_changed"):
+            self.s.hosts_changed.connect(self._refresh)
         self.s.api.unauthorized.connect(self._refresh)
         QApplication.instance().aboutToQuit.connect(self.close)
         self._refresh()
@@ -262,15 +265,31 @@ class DesktopSharing(QObject):
     def open(self, key):
         if self._closed or key not in (*_PEERS, "server") or key == self.s.data.get("device"):
             return
-        selected = desktop_target(self.s, key)
+        self._open(key, desktop_target(self.s, key))
+
+    def open_host(self, host):
+        if not self._closed and isinstance(host, DesktopHost):
+            self._open(host.ref.device_id, host)
+
+    def _open(self, key, selected):
+        companion = isinstance(selected, DesktopHost)
         for widget in (self._viewer, self._bar):
             if widget:
+                if ((companion or isinstance(self._view_target, DesktopHost))
+                        and (not self._viewer or self._peer != key)):
+                    self.window.notify(reason("busy"))
+                    return
                 _activated(widget)
                 return
         if self._stream or self._opening_offer:
             self.window.notify(reason("busy"))
             return
-        if not device_status(self.s, key)[0]:
+        if companion:
+            if (self.s.hosts_status != "ready" or selected.origin != self.s.host_origin
+                    or not selected.available or selected not in self.s.hosts):
+                self.window.notify(tr("设备登记已变化，请刷新后重试"))
+                return
+        elif not device_status(self.s, key)[0]:
             self.window.notify(reason("offline"))
             return
         if not self._valid() or not self.s.online:
@@ -286,27 +305,42 @@ class DesktopSharing(QObject):
             previous, self._previous = self._previous, None
             previous.destroyed.disconnect(self._forget)
             previous.close()
-        viewer = self._viewer = Viewer(key, True, self.window)
+        if companion:
+            viewer = Viewer(selected.platform, False, self.window, companion=selected.label)
+        else:
+            viewer = Viewer(key, True, self.window)
+        self._viewer = viewer
         self._peer, self._view_target = key, selected
         viewer.stopped.connect(self._local_end)
         viewer.outgoing.connect(self._outgoing)
-        viewer.resourceRequested.connect(self._open_resource)
-        viewer.set_resources(self._resource_kinds(key))
+        if not companion:
+            viewer.resourceRequested.connect(self._open_resource)
+            viewer.set_resources(self._resource_kinds(key))
         viewer.show()
         _activated(viewer)
         # Closing a previous viewer or activating this window can dispatch
         # nested Qt events. Never recapture a replacement target here.
         if self._viewer is not viewer:
             return
-        if not self._valid() or not self._same_target():
+        if (not self._valid() or not self._same_target()
+                or companion and (self.s.hosts_status != "ready" or selected not in self.s.hosts)):
             self._end("updated")
             return
-        request = {"role": "viewer", "target": key, "control": True}
-        if selected.pinned:
-            request["targetBinding"] = selected.binding
+        if companion:
+            request = dict(selected.ref.fields(), role="viewer", control=False)
+        else:
+            request = {"role": "viewer", "target": key, "control": True}
+            if selected.pinned:
+                request["targetBinding"] = selected.binding
         self._start(key, request)
 
     def _same_target(self):
+        if isinstance(self._view_target, DesktopHost):
+            # Accept the transition from listening to pending and connected,
+            # but never a re-enrollment, even under the same display name.
+            target = self._view_target
+            return (self.s.host_origin == target.origin and
+                    any(h.ref == target.ref and h.origin == target.origin for h in self.s.hosts))
         # A managed Linux desktop remains governed by its signaling channel
         # through a transient chat disconnect. It has no opposite desktop pin.
         return (not self._viewer or self._peer == "server" or
@@ -314,7 +348,8 @@ class DesktopSharing(QObject):
 
     def _resource_kinds(self, key):
         # Clipboard and file grants are independent of remote input.
-        if not self.s.online or not callable(getattr(self.window, "open_resources", None)):
+        if (key not in (*_PEERS, "server") or not self.s.online
+                or not callable(getattr(self.window, "open_resources", None))):
             return ()
         resources = self.s.data.get("resources")
         kinds = resources.get(key) if isinstance(resources, dict) else None
@@ -328,7 +363,11 @@ class DesktopSharing(QObject):
             self.window.open_resources(kind, self._peer)
 
     def _start(self, key, request):
-        stream = self._stream = Stream(self.s.api.base, self.s.api.token, request, self)
+        if isinstance(self._view_target, DesktopHost):
+            stream = Stream(self.s.api.base, self.s.api.token, request, self, companion=True)
+        else:
+            stream = Stream(self.s.api.base, self.s.api.token, request, self)
+        self._stream = stream
         self._approved = request["control"]
         self._peer = key
         stream.incoming.connect(self._incoming)

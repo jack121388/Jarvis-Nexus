@@ -35,9 +35,13 @@ def _require(ok):
         raise ValueError
 
 
-def _body(request):
-    _require(type(request.get("control")) is bool)
-    if request.get("role") == "viewer":
+def _body(request, *, companion=False):
+    _require(type(companion) is bool and isinstance(request, dict) and type(request.get("control")) is bool)
+    if companion:
+        # The standalone Linux viewer ships only the original transport.
+        from jarvis.link import hosts
+        hosts.validate_stream(request)
+    elif request.get("role") == "viewer":
         if "targetBinding" in request:
             _require(len(request) == 4 and request.get("target") in ("mac", "windows")
                      and isinstance(request["targetBinding"], str)
@@ -60,14 +64,15 @@ def _shutdown(sock):
 class _Session:
     """One reader and one serialized writer, sharing bounded queues and the negotiated grant."""
 
-    def __init__(self, base, token, request, notify, *, connector=None):
+    def __init__(self, base, token, request, notify, *, connector=None, companion=False):
         request = dict(request) if isinstance(request, dict) else {}
         self.credentials = base, token, request
         self.viewer = request.get("role") == "viewer"
-        self.connector = connector if self.viewer else None
+        self.companion = companion
+        self.connector = connector if self.viewer or companion else None
         self.linux = self.viewer and request.get("target") == "server"
         self.linux_caller = request.get("role") == "host" and request.get("viewer") == "linux"
-        self.requested = request.get("control") is True
+        self.requested = not companion and request.get("control") is True
         self.notify = notify
         self.cv = threading.Condition()
         self.inbox, self.outbox = deque(), deque()
@@ -127,7 +132,11 @@ class _Session:
             # The host accepted this specific viewer role and offer. A regular
             # desktop offer must never be mistaken for the managed server.
             via_server_address = direct["remote_address"] == self.server_ip
-            if self.linux_caller and via_server_address:
+            if self.companion:
+                # Both endpoints are desktops even behind the broker's NAT.
+                # localize() already requires equal public IPs for LAN ICE.
+                _require(not direct["relay_only"] or not direct["ice"]["allow_lan"])
+            elif self.linux_caller and via_server_address:
                 _require(not direct["ice"]["allow_lan"])
             else:
                 _require(via_server_address == self.linux)
@@ -273,7 +282,17 @@ class _Session:
         origin = urlsplit(base)
         if origin.scheme != "https":
             return "denied"
-        body = _body(request)
+        try:
+            body = _body(request, companion=self.companion)
+        except ImportError:
+            return "updated"
+        # Only a primary client may view. Never fall back to its credential
+        # store if a companion host has lost its dedicated connector.
+        if self.companion:
+            if self.viewer and self.connector is not None:
+                return "denied"
+            if not self.viewer and (not callable(self.connector) or self.connector is credentials.connect):
+                return "denied"
         if not available():
             return "unsupported"
         if not _DIALS.acquire(blocking=False):
@@ -294,7 +313,7 @@ class _Session:
             return code
         try:
             self.local_ip, self.server_ip = sock.getsockname()[0], sock.getpeername()[0]
-            code = _upgrade(sock, origin, token, body, lambda: self.reason)
+            code = _upgrade(sock, origin, token, body, lambda: self.reason, companion=self.companion)
             with self.cv:
                 if self.reason or code:
                     return self.reason or code
@@ -348,14 +367,15 @@ class Stream(QObject):
     _queued = Signal()
     _done = Signal(str)
 
-    def __init__(self, base: str, token: str, request: dict, parent=None, *, connector=None):
+    def __init__(self, base: str, token: str, request: dict, parent=None, *, connector=None, companion=False):
         super().__init__(parent)
         try:
             base = credentials.normalize_base(base)
         except ValueError:
             base = ""
         self._used = False
-        self._session = _Session(base, token, request, self._queued.emit, connector=connector)
+        self._session = _Session(base, token, request, self._queued.emit,
+                                 connector=connector, companion=companion)
         self._queued.connect(self._deliver, Qt.ConnectionType.QueuedConnection)
         self._done.connect(self._finish, Qt.ConnectionType.QueuedConnection)
         self.destroyed.connect(self._session.detached)
