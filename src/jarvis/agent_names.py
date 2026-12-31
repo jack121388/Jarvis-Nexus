@@ -1,10 +1,31 @@
-"""Shared rules for the optional, ordered list of employee display names."""
+"""Shared limits for the ordered employee roster and its optional profiles."""
 
 from unicodedata import category, normalize
 
 
 MAX_NAMES = 256
 MAX_NAME_LENGTH = 32
+MAX_SPECIALTIES = 256
+MAX_INSTRUCTIONS = 2000
+MAX_AVATAR = 12
+OCCUPATIONS = ("auto", "engineer", "designer", "qa", "operations", "product", "reviewer")
+EMPLOYEE_TOOLS = ("files", "shell", "git", "web", "testing", "design")
+
+
+def clean_employee_text(value: str, *, instructions=False) -> str:
+    if not isinstance(value, str):
+        raise ValueError("invalid employee text")
+    maximum = MAX_INSTRUCTIONS if instructions else MAX_SPECIALTIES
+    if instructions:
+        value = value.replace("\r\n", "\n")
+    if len(value) > maximum:
+        raise ValueError("invalid employee text")
+    for char in value:
+        if instructions and char in "\n\t":
+            continue
+        if category(char) in ("Cc", "Cs", "Zl", "Zp") or "\u202a" <= char <= "\u202e":
+            raise ValueError("invalid employee text")
+    return value.strip()
 
 
 def name_key(value: str) -> str:

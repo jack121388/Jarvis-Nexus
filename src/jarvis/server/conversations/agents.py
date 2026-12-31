@@ -8,13 +8,16 @@ import time
 from ...agent_names import MAX_NAME_LENGTH, MAX_NAMES, clean_names, name_key
 from ..codex.engine import MAX_PARALLEL_AGENTS, _HIDDEN, _tool_text
 from ..values import require
+from . import employees
 
 
 _LIVE = "status IN ('pending','running','waiting')"
 _ACTIVE = ("pending", "running", "waiting")
 _STATES = _ACTIVE + ("done", "error", "stopped", "unknown")
 _EVENTS = ("task", "message", "tool", "status", "result")
-_SUMMARY = "chat,turn,id,parentId,name,alias,role,model,task,status,activity,updated,started"
+_EMPLOYEE = dict(employeeId="", occupation="auto", avatar=0, preferredDevice="auto")
+_SUMMARY = ("chat,turn,id,parentId,name,alias,role,model,task,status,activity,updated,started,"
+            + ",".join(_EMPLOYEE))
 _ID = re.compile("[0-9a-f]{32}")
 _KEEP = ("parentId", "name", "role", "model", "task")
 _RECENT = 100
@@ -40,6 +43,7 @@ def recover(db):
           id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, names TEXT NOT NULL)
     """)
     db.execute("INSERT OR IGNORE INTO agent_names(id,revision,names) VALUES(1,0,'[]')")
+    employees.recover(db)
     # A worker can change names on resumption, overwriting its last snapshot.
     # Keep each assignment on the turn's write connection until the turn ends.
     # TEMP data rolls back with the parent write and disappears on restart.
@@ -64,6 +68,10 @@ def recover(db):
         db.execute("ALTER TABLE subagents ADD COLUMN started REAL")
     if "alias" not in columns:
         db.execute("ALTER TABLE subagents ADD COLUMN alias TEXT NOT NULL DEFAULT ''")
+    for field, default in _EMPLOYEE.items():
+        if field not in columns:
+            kind = "INTEGER" if isinstance(default, int) else "TEXT"
+            db.execute(f"ALTER TABLE subagents ADD COLUMN {field} {kind} NOT NULL DEFAULT {default!r}")
     db.execute(f"CREATE INDEX IF NOT EXISTS subagents_live ON subagents(updated) WHERE {_LIVE}")
     db.execute(f"CREATE INDEX IF NOT EXISTS subagents_recent ON subagents(updated) WHERE NOT ({_LIVE})")
     db.execute(f"UPDATE subagents SET status='stopped',activity=?,updated=? WHERE {_LIVE}",
@@ -95,10 +103,7 @@ def save_names(db, req):
     require(isinstance(req, dict) and set(req) == {"revision", "names"})
     require(type(req["revision"]) is int and 0 <= req["revision"] < 2**53)
     roster = clean_names(req["names"])
-    value = json.dumps(roster, ensure_ascii=False, separators=(",", ":"))
-    changed = db.execute("""UPDATE agent_names SET names=:names,revision=revision+1
-                            WHERE id=1 AND revision=:revision AND names<>:names""",
-                         {"names": value, "revision": req["revision"]}).rowcount
+    changed = employees.save_names(db, req["revision"], roster)
     current = names(db)
     if current["revision"] != req["revision"] + changed or current["names"] != roster:
         return None
@@ -107,6 +112,12 @@ def save_names(db, req):
 
 def _text(value, limit):
     return _tool_text(value, limit) if isinstance(value, str) and "\0" not in value else ""
+
+
+def _visible(value):
+    # Visibility flags must be checked before projecting away the envelope.
+    return (isinstance(value, dict) and value.get("isSecret", False) is False
+            and not any(value.get(k) for k in ("moderation", "hidden", "private", "isPrivate")))
 
 
 def _name_state(row):
@@ -118,7 +129,7 @@ def _name_state(row):
 
 def record(data, seen, pending):
     """Accept only bounded, public fields. Event histories are full snapshots."""
-    if not isinstance(data, dict) or data.get("isSecret", False) is not False:
+    if not _visible(data):
         return False
     key = data.get("id")
     parent = data.get("parentId", "")
@@ -128,8 +139,7 @@ def record(data, seen, pending):
     events = data.get("events")
     history = []
     for event in events[-40:] if isinstance(events, list) else ():
-        if (isinstance(event, dict) and event.get("isSecret", False) is False
-                and event.get("kind") in _EVENTS and event.get("status") in _STATES):
+        if _visible(event) and event.get("kind") in _EVENTS and event.get("status") in _STATES:
             text = _text(event.get("text"), 2048)
             if text:
                 history.append(dict(kind=event["kind"], status=event["status"], text=text))
@@ -155,7 +165,9 @@ def record(data, seen, pending):
             and type(at) in (int, float) and 0 < at <= now and now - at < _SIGNAL_TTL):
         signal.update(peer=peer, peerAt=at)
         report = _text(data.get("report"), 512)
-        if report and row["status"] == "done" and row["result"].startswith(report.rstrip("…")):
+        prefix = report.rstrip("…").strip()
+        if (prefix and report != _HIDDEN and row["status"] == "done"
+                and row["result"] != _HIDDEN and row["result"].startswith(prefix)):
             signal["report"] = report
     elif row["status"] == "done" and not parent and not peer and row["result"] != _HIDDEN:
         # A preview can only quote the public final answer of this worker.
@@ -204,21 +216,20 @@ def _joining(old, row):
             and not old["alias"] and row["status"] != "unknown")
 
 
-def _allocate(db, turn, prior, changes):
+def _allocate(db, turn, prior, changes, pending, store):
     """Replay the batch against the live names in the parent write transaction."""
     roster = None
-    occupied = Counter()
+    occupied, assigned = Counter(), Counter()
     uses = Counter()
     changes.sort()
     for _, key, (status, name, observed, started) in changes:
         old = prior[key]
         row = dict(id=key, status=status, name=name or (old["name"] if old else ""),
                    alias=old["alias"] if old else "", turn=turn, started=started)
+        row.update({k: old[k] for k in _EMPLOYEE} if old else _EMPLOYEE)
         if not observed and _joining(old, row):
             if roster is None:
-                roster = {}
-                for value in names(db)["names"]:
-                    roster.setdefault(name_key(value), value)
+                roster, context = employees.schedule(db, store, turn)
                 if roster:
                     uses.update(dict(db.execute("""
                         SELECT slot,count(*) FROM temp.subagent_name_uses
@@ -226,13 +237,23 @@ def _allocate(db, turn, prior, changes):
                     """, (turn,))))
                 # Changes before the first arrival (including departures)
                 # already contributed their deltas to the counter.
-                occupied.update(name_key(_display_name(active)) for active in db.execute(
-                    f"SELECT id,alias,name FROM subagents WHERE {_LIVE}"))
-            if not row["alias"] or occupied[name_key(row["alias"])]:
-                # A missing count is zero. min keeps roster order for ties.
-                free = (slot for slot in roster if not occupied[slot])
-                choice = min(free, key=uses.__getitem__, default=None)
-                row["alias"] = roster.get(choice, "")
+                for active in db.execute(f"SELECT id,alias,name,employeeId FROM subagents WHERE {_LIVE}"):
+                    occupied[name_key(_display_name(active))] += 1
+                    assigned[active["employeeId"]] += 1
+            if (not row["alias"] or occupied[name_key(row["alias"])]
+                    or row["employeeId"] and assigned[row["employeeId"]]):
+                # A profile may have been renamed while another worker was
+                # running. Reserve both the displayed name and the local ID.
+                free = (slot for slot, profile in roster.items()
+                        if not occupied[slot] and not assigned[profile["id"]])
+                choice = employees.choose(roster, context, pending[key], free, uses)
+                if choice is None:
+                    row.update(_EMPLOYEE, alias="")
+                else:
+                    profile = roster[choice]
+                    row.update(alias=profile["name"], employeeId=profile["id"],
+                               occupation=profile["occupation"], avatar=profile["avatar"],
+                               preferredDevice=profile["device"])
             # A resumed worker keeps its display name even while the list
             # is empty. The owner can restore that name later in this turn.
             if row["alias"]:
@@ -243,8 +264,10 @@ def _allocate(db, turn, prior, changes):
                 """, (turn, slot, key)).rowcount
         if old and old["status"] in _ACTIVE:
             occupied[name_key(_display_name(old))] -= 1
+            assigned[old["employeeId"]] -= 1
         if status in _ACTIVE:
             occupied[name_key(_display_name(row))] += 1
+            assigned[row["employeeId"]] += 1
         prior[key] = row
 
 
@@ -254,12 +277,12 @@ def clear_name_uses(db, turn):
         db.execute("DELETE FROM temp.subagent_name_uses WHERE turn=?", (turn,))
 
 
-def write(db, chat, turn, pending, final):
+def write(db, chat, turn, pending, final, *, store=None):
     """Commit agent snapshots with the parent turn and retain them for retry on failure."""
     prior, changes, rows = {}, [], []
     for key, record in pending.items():
         # A follow-up can reference an existing worker with only its local ID.
-        fields = "*" if record["observed"] else "id,parentId,name,alias,role,model,task,status,turn,started"
+        fields = "*" if record["observed"] else _SUMMARY
         old = db.execute(f"SELECT {fields} FROM subagents WHERE chat=? AND id=?",
                          (chat, key)).fetchone()
         row = dict(record, chat=chat, turn=turn, alias=old["alias"] if old else "")
@@ -278,23 +301,24 @@ def write(db, chat, turn, pending, final):
                 if all(old[k] == v for k, v in row.items()):
                     continue
         # Do not hold all previous results and event histories while allocating.
-        prior[key] = {k: old[k] for k in ("id", "name", "alias", "status", "turn", "started")} if old else None
+        prior[key] = {k: old[k] for k in ("id", "name", "alias", "status", "turn", "started",
+                                          *_EMPLOYEE)} if old else None
         if history:
             changes.extend((order, key, state) for order, state in history)
         else:
             # Older callers may pass a single snapshot without a change list.
             changes.append((next(_ARRIVAL), key, _name_state(record)))
         rows.append(row)
-    _allocate(db, turn, prior, changes)
+    _allocate(db, turn, prior, changes, pending, store)
     # Only changes to public snapshots should wake agent feeds.
     before = db.total_changes
     for row in rows:
-        row["alias"] = prior[row["id"]]["alias"]
+        row.update({k: prior[row["id"]][k] for k in ("alias", *_EMPLOYEE)})
         row["updated"] = time.time()
         db.execute(f"""
             INSERT OR REPLACE INTO subagents({_SUMMARY},result,events)
             VALUES(:chat,:turn,:id,:parentId,:name,:alias,:role,:model,:task,:status,:activity,:updated,
-                   :started,:result,:events)
+                   :started,:employeeId,:occupation,:avatar,:preferredDevice,:result,:events)
         """, row)
     if final:
         # A successful parent is not proof that a worker finished successfully.
@@ -325,6 +349,9 @@ def active_count(db):
 
 def _public(row, signals, now):
     item = dict(row)
+    if not item.get("employeeId"):
+        for key in _EMPLOYEE:
+            item.pop(key, None)
     if type(item["started"]) not in (int, float) or not 0 < item["started"] <= item["updated"]:
         item["started"] = None
     item["name"] = _display_name(item)
@@ -338,6 +365,8 @@ def _public(row, signals, now):
             elif (not at and item["status"] == "done" and not item["parentId"]
                   and "completionPreview" in signal and 0 <= now - item["updated"] < _SIGNAL_TTL):
                 item["completionPreview"] = signal["completionPreview"]
+                if "device" in signal:
+                    item["device"] = signal["device"]
             elif "device" in signal and item["status"] in _ACTIVE:
                 item["device"] = signal["device"]
     return item

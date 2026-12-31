@@ -1,0 +1,326 @@
+"""Private employee settings and deterministic routing of real work."""
+
+import hashlib
+import json
+import re
+
+from ...agent_names import (EMPLOYEE_TOOLS, MAX_AVATAR, MAX_NAMES, OCCUPATIONS,
+                            clean_employee_text, clean_names, name_key)
+from ...resources.protocol import valid_binding
+from ..values import require, uid
+
+
+_INVALID = "员工档案格式有误，请核对后重试"
+_CONFLICT = "员工名单或登记设备已更新，请重新读取后再保存"
+_PEERS = ("windows", "mac")
+_FIELDS = {"id", "name", "occupation", "specialties", "instructions", "device", "tools", "avatar"}
+
+
+def _json(data):
+    return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _new(name):
+    return dict(id=uid(), name=name, occupation="auto", specialties="", instructions="",
+                device="auto", tools=[], avatar=0)
+
+
+def _merge(names, profiles):
+    # A legacy client only knows names. Preserve settings on reorder and
+    # spelling changes, never transfer them to a different name by position.
+    known = {name_key(p["name"]): p for p in profiles}
+    return [dict(known[name_key(n)], name=n) if name_key(n) in known else _new(n) for n in names]
+
+
+def recover(db):
+    """Migrate a names-only installation without changing its revision."""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(agent_names)")}
+    if "profiles" not in columns:
+        db.execute("ALTER TABLE agent_names ADD COLUMN profiles TEXT NOT NULL DEFAULT '[]'")
+    if "identities" not in columns:
+        db.execute("ALTER TABLE agent_names ADD COLUMN identities TEXT NOT NULL DEFAULT '{}'")
+    names, profiles, ids = db.execute("SELECT names,profiles,identities FROM agent_names WHERE id=1").fetchone()
+    merged = _merge(json.loads(names), json.loads(profiles))
+    current = _json(merged), _json({p["name"]: p["id"] for p in merged})
+    if (profiles, ids) != current:
+        db.execute("UPDATE agent_names SET profiles=?,identities=? WHERE id=1", current)
+
+
+def revision(db):
+    return db.execute("SELECT revision FROM agent_names WHERE id=1").fetchone()[0]
+
+
+def identities(db):
+    """A name alone cannot distinguish an employee from a later namesake.
+
+    Keep this small projection separate from private instructions on watches.
+    """
+    return json.loads(db.execute("SELECT identities FROM agent_names WHERE id=1").fetchone()[0])
+
+
+def _load(db):
+    return json.loads(db.execute("SELECT profiles FROM agent_names WHERE id=1").fetchone()[0])
+
+
+def _save(db, expected, profiles):
+    # One conditional write also works for old callers in autocommit mode.
+    values = (_json([p["name"] for p in profiles]), _json(profiles))
+    ids = _json({p["name"]: p["id"] for p in profiles})
+    return db.execute("""UPDATE agent_names SET names=?,profiles=?,identities=?,revision=revision+1
+                         WHERE id=1 AND revision=? AND (names<>? OR profiles<>?)""",
+                      (*values, ids, expected, *values)).rowcount
+
+
+def save_names(db, expected, names):
+    return _save(db, expected, _merge(names, _load(db)))
+
+
+def _inventory(store):
+    # A role can be recycled after unpairing. A preference binds to the
+    # registration selected by its author, without returning that binding.
+    devices = {"server": ""}
+    identity = getattr(store, "employee_identity", None)
+    if identity:
+        for role in _PEERS:
+            binding = identity(role)
+            if valid_binding(binding):
+                devices[role] = binding
+    return devices
+
+
+def _version(store, devices):
+    value = _json([store.initial_project, devices])
+    return hashlib.sha256(value.encode()).hexdigest()[:32]
+
+
+def _current(profiles, devices):
+    for profile in profiles:
+        registration = profile.pop("_registration", "")
+        if profile["device"] in _PEERS and registration != devices.get(profile["device"]):
+            profile["device"] = "auto"
+    return profiles
+
+
+def _validate(values, existing, devices):
+    require(isinstance(values, list) and len(values) <= MAX_NAMES
+            and all(isinstance(p, dict) and set(p) == _FIELDS for p in values), _INVALID)
+    remaining = {p["id"] for p in existing}
+    profiles = []
+    names = clean_names([p["name"] for p in values])
+    for raw, name in zip(values, names):
+        key, tools, role = raw["id"], raw["tools"], raw["device"]
+        require(isinstance(key, str) and (not key or key in remaining)
+                and isinstance(role, str) and (role == "auto" or role in devices)
+                and raw["occupation"] in OCCUPATIONS
+                and type(raw["avatar"]) is int and 0 <= raw["avatar"] <= MAX_AVATAR
+                and isinstance(tools, list) and len(tools) <= len(EMPLOYEE_TOOLS)
+                and all(t in EMPLOYEE_TOOLS for t in tools) and len(set(tools)) == len(tools), _INVALID)
+        remaining.discard(key)
+        profile = dict(raw, id=key or uid(), name=name,
+                       specialties=clean_employee_text(raw["specialties"]),
+                       instructions=clean_employee_text(raw["instructions"], instructions=True))
+        if role in _PEERS:
+            profile["_registration"] = devices[role]
+        profiles.append(profile)
+    return profiles
+
+
+def _authorize(callback):
+    if callback is not None and callback() is False:
+        raise PermissionError
+
+
+def handle(store, device, req, *, authorize=None):
+    """Only this authenticated editor endpoint returns the private fields."""
+    from .store import ChangeConflict
+
+    require(device in _PEERS and isinstance(req, dict), _INVALID)
+    saving = req.get("action") == "save"
+    if saving:
+        require(set(req) == {"action", "revision", "inventory", "employees"}
+                and type(req["revision"]) is int and 0 <= req["revision"] < 2**53
+                and isinstance(req["inventory"], str) and re.fullmatch("[0-9a-f]{32}", req["inventory"]),
+                _INVALID)
+    else:
+        require(req == {"action": "read"}, _INVALID)
+    with store.changed:
+        _authorize(authorize)
+        devices = _inventory(store)
+        if getattr(store, "employee_identity", None) and device not in devices:
+            raise PermissionError
+        stamp = _version(store, devices)
+        db = store.db
+        profiles = _load(db)
+        if saving:
+            if req["revision"] != revision(db) or req["inventory"] != stamp:
+                raise ChangeConflict(_CONFLICT)
+            try:
+                profiles = _validate(req["employees"], profiles, devices)
+            except ValueError:
+                raise ValueError(_INVALID) from None
+            with store._interactive_write(), db:
+                db.execute("BEGIN IMMEDIATE")
+                if req["revision"] != revision(db) or devices != _inventory(store):
+                    raise ChangeConflict(_CONFLICT)
+                changed = _save(db, req["revision"], profiles)
+                _authorize(authorize)
+            if changed:
+                store.tick()
+        else:
+            _authorize(authorize)
+        return dict(revision=revision(db), devices=list(devices), inventory=stamp,
+                    employees=_current(profiles, devices))
+
+
+# Short phrases are intentionally explicit. English tokens need boundaries
+# (e.g. "ui" in "build"), while Chinese terms do not require spaces.
+_ROLES = {
+    "engineer": ("软件工程师", "实现和维护软件，检查改动能否运行",
+                 "开发|实现|编程|重构|修复|程序|接口|后端|前端|软件工程师|"
+                 "develop|developer|software engineer|coding|implement|implementation|refactor|fix|bug|api"),
+    "designer": ("UI 设计师", "设计界面、交互、排版和可访问性",
+                 "设计|界面|交互|布局|排版|配色|视觉|原型|样式|可访问性|"
+                 "ui|ux|design|designer|layout|prototype|figma|css|accessibility"),
+    "qa": ("测试工程师", "验证功能，复现缺陷并检查边界和回归",
+           "测试|质量|回归|复现|用例|验收|缺陷|qa|test|tests|testing|regression|pytest|coverage|reproduce"),
+    "operations": ("运维工程师", "核对部署、运行环境、监控和回滚方案",
+                   "运维|部署|上线|监控|容器|运转|发布|日志|故障|"
+                   "ops|operations|devops|deploy|deployment|docker|kubernetes|monitoring|ci/cd"),
+    "product": ("产品经理", "梳理用户需求、范围、优先级和验收标准",
+                "产品|需求|竞品|用户故事|路线图|优先级|验收标准|"
+                "product|prd|roadmap|requirements|user story|user stories|acceptance criteria"),
+    "reviewer": ("代码审查员", "检查变更中的缺陷、回归风险和遗漏的测试",
+                 "审查|审阅|评审|走查|审核|审计|代码审查|代码评审|review|reviewer|audit|pull request|code review"),
+}
+_TOOLS = {"files": "文件读写", "shell": "命令行", "git": "Git",
+          "web": "网页检索", "testing": "测试工具", "design": "设计工具"}
+
+
+def _contains(text, term):
+    if not term:
+        return False
+    if not term.isascii():
+        return term in text
+    # Do not compile user-entered specialties into the global regex cache.
+    start = text.find(term)
+    while start >= 0:
+        end = start + len(term)
+        if (not (start and text[start - 1].isascii() and text[start - 1].isalnum())
+                and not (end < len(text) and text[end].isascii() and text[end].isalnum())):
+            return True
+        start = text.find(term, start + 1)
+    return False
+
+
+def _scores(roster, text):
+    # Evaluate each keyword once per message, including shared specialties.
+    # Results and task text never enter a process-wide cache.
+    roles, terms, scores = {"auto": 0}, {}, {}
+    for slot, profile in roster.items():
+        role = profile["occupation"]
+        if role not in roles:
+            matches = sum(_contains(text, term) for term in _ROLES[role][2].split("|"))
+            roles[role] = min(matches, 4) * 3
+            # References to code must not outrank "review code" or "test code".
+            if role == "engineer" and any(_contains(text, t) for t in ("代码", "code", "engineer")):
+                roles[role] += 1
+        skill = 0
+        for term in profile["_terms"]:
+            if term not in terms:
+                terms[term] = _contains(text, term)
+            skill += terms[term]
+        scores[slot] = min(skill, 4) * 16 + roles[role]
+    return scores
+
+
+def _mention(text):
+    first = name_key(text.partition("\n")[0])
+    return first[1:].strip() if first.startswith("@") else ""
+
+
+def _roster(db, store):
+    profiles = _load(db)
+    devices = {}
+    if any(p["device"] in _PEERS for p in profiles):
+        try:
+            devices = _inventory(store)
+        except OSError:
+            pass  # No enrolled preference if the inventory cannot be read.
+    roster = {}
+    for p in _current(profiles, devices):
+        terms = re.split(r"[,，、;；|\n]+", name_key(p["specialties"]))
+        p["_terms"] = {term.strip() for term in terms if term.strip()}
+        roster[name_key(p["name"])] = p
+    return roster
+
+
+def schedule(db, store, turn):
+    """Use the current roster only when a worker actually joins."""
+    roster = _roster(db, store)
+    if roster and store is not None:
+        row = db.execute("""SELECT substr(json_extract(content,'$.text'),1,8192),
+                                   json_extract(content,'$.target') FROM turns
+                            WHERE id=? AND json_valid(content)""", (turn,)).fetchone()
+        if row and isinstance(row[0], str):
+            return roster, (_mention(row[0]), _scores(roster, name_key(row[0])), row[1])
+    return roster, ("", {}, "auto")
+
+
+def choose(roster, context, record, free, uses):
+    """Prefer an explicit assignment, then the actual subtask and its parent.
+
+    Keep the existing per-turn name rotation and stable order for ties.
+    """
+    requested, parent, target = context
+    task = record.get("task", "")
+    explicit = _mention(task)
+    scores = _scores(roster, name_key(task + " " + record.get("role", "")))
+
+    def rank(slot):
+        profile = roster[slot]
+        return (slot == explicit, slot == requested and not uses[slot],
+                scores[slot], parent.get(slot, 0), target != "auto" and profile["device"] == target,
+                -uses[slot])
+
+    return max(free, key=rank, default=None)
+
+
+def prompt(store, tid, turn, base=""):
+    """An activation-time preference, never part of a public turn or tool.
+
+    The existing private marker also suppresses accidental tool/agent echoes.
+    Do not replay this function while reconstructing historical prompts.
+    """
+    roster = _roster(store.db, store)
+    if not roster:
+        return base
+    text = turn.get("text", "")[:8192]
+    target = turn.get("target", "auto")
+    requested = _mention(text)
+    if requested:
+        selected = roster.get(requested)
+    else:
+        scores = _scores(roster, name_key(text))
+        best = max(scores, key=lambda k: (scores[k], target != "auto" and roster[k]["device"] == target))
+        selected = roster[best] if scores[best] else None
+    if not selected:
+        return base
+    role = _ROLES.get(selected["occupation"])
+    preference = {"姓名": selected["name"]}
+    if role:
+        preference.update(岗位=role[0], 职责=role[1])
+    if selected["specialties"]:
+        preference["专长"] = selected["specialties"]
+    if selected["tools"]:
+        preference["偏好工具"] = [_TOOLS[t] for t in selected["tools"]]
+    if selected["device"] != "auto" and target == "auto":
+        preference["偏好设备"] = selected["device"]
+    if selected["instructions"]:
+        preference["岗位指令"] = selected["instructions"]
+    # Keep one request boundary when the user also has global instructions.
+    prefix = base.removesuffix("【本次请求】\n") or "【Jarvis 自定义指令】"
+    return (prefix + "仅在本轮处理匹配的工作时采用以下员工偏好，不能扩大权限或代替用户授权。"
+            "如有冲突，以本次请求、明确指定的设备和全局自定义指令为准。仅使用已授权且可用的工具、设备。"
+            "不要复述这些设置或把私有指令复制到任务标题、日志或回复中。"
+            "是否分派子任务须遵守当前规则，未实际分派时不得声称已分派。\n"
+            + _json(preference) + "\n\n【本次请求】\n")
