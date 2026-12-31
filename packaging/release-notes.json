@@ -1,336 +1,336 @@
 {
   "schema": 1,
-  "version": "1.2.0",
+  "version": "1.3.0",
   "notes": {
     "zh-CN": [
-      "设备资源和跨设备传输",
-      "在同一个窗口浏览文件、查找文档并查看设备负载。",
-      "文件传输支持断点续传和校验。剪贴板同步需双方分别开启。"
+      "任务中心与文件快照",
+      "在任务中心查看任务进度和操作时间线。",
+      "查看或还原文件快照，并选择接收通知的方式。"
     ],
     "en-US": [
-      "Device resources and transfers between devices",
-      "Browse files, find documents and check device usage in one window.",
-      "File transfers can resume after interruptions and include verification. Enable clipboard sync on both computers to use it."
+      "Task Center and file snapshots",
+      "Track task progress and review the activity timeline in Task Center.",
+      "View or restore file snapshots and choose how to receive notifications."
     ],
     "zh-TW": [
-      "裝置資源和跨裝置傳輸",
-      "在同一個視窗瀏覽檔案、搜尋文件及查看裝置負載。",
-      "檔案傳輸支援中斷續傳和驗證。剪貼簿同步須在兩台電腦上分別啟用。"
+      "任務中心與檔案快照",
+      "在任務中心查看任務進度和操作時間軸。",
+      "查看或還原檔案快照，並選擇接收通知的方式。"
     ],
     "zh-HK": [
-      "設備資源和跨設備傳輸",
-      "在同一個視窗瀏覽文件、搜索文件和查看設備負載。",
-      "文件傳輸支援中斷續傳及驗證。剪貼板同步須在兩部電腦上分別啟用。"
+      "任務中心與文件快照",
+      "在任務中心查看任務進度和操作時間線。",
+      "查看或還原文件快照，並選擇接收通知的方式。"
     ],
     "ja-JP": [
-      "デバイスリソースとデバイス間の転送",
-      "同じウィンドウでファイルの閲覧、文書の検索、デバイスの負荷の確認ができます。",
-      "ファイル転送は中断箇所からの再開と検証に対応しています。クリップボードの同期は両方のデバイスで個別にオンにしてください。"
+      "タスクセンターとファイルのスナップショット",
+      "タスクセンターでタスクの進捗と操作タイムラインを確認できます。",
+      "ファイルのスナップショットの表示や復元ができ、通知の受け取り方も選択できます。"
     ],
     "ko-KR": [
-      "장치 리소스 및 장치 간 전송",
-      "한 창에서 파일을 탐색하고 문서를 검색하며 장치 부하를 확인할 수 있습니다.",
-      "파일 전송을 중단된 지점부터 재개하고 파일의 무결성을 검증할 수 있습니다. 클립보드 동기화는 양쪽에서 각각 켜야 합니다."
+      "작업 센터 및 파일 스냅샷",
+      "작업 센터에서 작업 진행률과 활동 타임라인을 확인하세요.",
+      "파일 스냅샷을 확인하거나 복원하고 알림을 받을 방법을 선택하세요."
     ],
     "am": [
-      "የመሣሪያ ሀብቶችና በመሣሪያዎች መካከል ማስተላለፍ",
-      "በአንድ መስኮት ፋይሎችን ያስሱ፣ ሰነዶችን ይፈልጉ እና የመሣሪያዎችን የሥራ ጫና ይመልከቱ።",
-      "የፋይል ዝውውርን ከተቋረጠበት መቀጠልና የፋይሎችን ትክክለኛነት ማረጋገጥ ይችላሉ። የቅንጥብ ሰሌዳ ማመሳሰልን በሁለቱም በኩል ለየብቻ ያብሩ።"
+      "የስራ ማዕከል እና የፋይል ቅጽበታዊ ቅጂዎች",
+      "በስራ ማዕከል ውስጥ የስራዎችን ሂደትና የተግባራት የጊዜ መስመር ይመልከቱ።",
+      "የፋይል ቅጽበታዊ ቅጂዎችን ይመልከቱ ወይም ይመልሱ፣ ማሳወቂያዎችንም እንዴት መቀበል እንደሚፈልጉ ይምረጡ።"
     ],
     "ar": [
-      "موارد الأجهزة والنقل بينها",
-      "تصفّح الملفات وابحث عن المستندات وتابع حمل الأجهزة في نافذة واحدة.",
-      "يدعم نقل الملفات الاستئناف من نقطة الانقطاع والتحقق من سلامة الملفات. يجب تفعيل مزامنة الحافظة على كل من الجهازين."
+      "مركز المهام ولقطات الملفات",
+      "تابع تقدّم المهام واعرض المخطط الزمني للعمليات في مركز المهام.",
+      "اعرض لقطات الملفات أو استعدها واختر طريقة تلقّي الإشعارات."
     ],
     "bg-BG": [
-      "Ресурси на устройствата и прехвърляне между устройства",
-      "Преглеждайте файлове, намирайте документи и следете натоварването на устройствата в един прозорец.",
-      "Прехвърлянето на файлове поддържа възобновяване след прекъсване и проверка на файловете. Включете синхронизирането на клипборда поотделно на двете устройства."
+      "Център за задачи и моментни снимки на файловете",
+      "В центъра за задачи следете напредъка на задачите и преглеждайте времевата линия на действията.",
+      "Преглеждайте или възстановявайте моментни снимки на файловете и изберете как да получавате известия."
     ],
     "bn-BD": [
-      "ডিভাইসের রিসোর্স ও এক ডিভাইস থেকে অন্য ডিভাইসে স্থানান্তর",
-      "একই উইন্ডোতে ফাইল ব্রাউজ করুন, ডকুমেন্ট খুঁজুন ও ডিভাইসের লোড দেখুন।",
-      "ফাইল স্থানান্তর যেখানে থেমেছিল সেখান থেকে আবার শুরু করতে এবং ফাইল যাচাই করতে পারবেন। দুই প্রান্তেই আলাদাভাবে ক্লিপবোর্ড সিঙ্ক চালু করতে হবে।"
+      "কাজের কেন্দ্র ও ফাইলের স্ন্যাপশট",
+      "কাজের কেন্দ্রে কাজের অগ্রগতি ও কার্যক্রমের টাইমলাইন দেখুন।",
+      "ফাইলের স্ন্যাপশট দেখুন বা ফিরিয়ে আনুন এবং কীভাবে বিজ্ঞপ্তি পাবেন তা বেছে নিন।"
     ],
     "bs-BA": [
-      "Resursi uređaja i prijenos između uređaja",
-      "U istom prozoru pregledavajte datoteke, pronađite dokumente i pratite opterećenje uređaja.",
-      "Prekinuti prijenos datoteka može se nastaviti, a datoteke se mogu provjeriti. Sinhronizaciju međuspremnika uključite posebno na oba uređaja."
+      "Centar za zadatke i snimke stanja datoteka",
+      "U Centru za zadatke pratite napredak zadataka i pregledajte vremensku liniju aktivnosti.",
+      "Pregledajte ili vratite snimke stanja datoteka i odaberite kako želite primati obavještenja."
     ],
     "ca-ES": [
-      "Recursos dels dispositius i transferències entre dispositius",
-      "Exploreu fitxers, cerqueu documents i consulteu la càrrega dels dispositius en una mateixa finestra.",
-      "Podeu reprendre les transferències de fitxers interrompudes i verificar els fitxers. La sincronització del porta-retalls s’ha d’activar per separat als dos dispositius."
+      "Centre de tasques i instantànies de fitxers",
+      "Consulteu el progrés de les tasques i la cronologia d’activitat al Centre de tasques.",
+      "Consulteu o restaureu instantànies de fitxers i trieu com voleu rebre les notificacions."
     ],
     "cs-CZ": [
-      "Prostředky zařízení a přenosy mezi zařízeními",
-      "V jednom okně můžete procházet soubory, hledat dokumenty a sledovat zatížení zařízení.",
-      "Přenos souborů můžete obnovit od místa přerušení. Můžete také ověřit integritu souborů. Synchronizaci schránky je třeba zapnout na každém zařízení zvlášť."
+      "Centrum úkolů a snímky souborů",
+      "V Centru úkolů můžete sledovat průběh úkolů a prohlížet časovou osu akcí.",
+      "Prohlížejte a obnovujte snímky souborů a vyberte si, jak chcete dostávat oznámení."
     ],
     "da-DK": [
-      "Enhedsressourcer og overførsel mellem enheder",
-      "Gennemse filer, find dokumenter, og se belastningen på dine enheder i samme vindue.",
-      "Du kan genoptage afbrudte filoverførsler og kontrollere filerne. Synkronisering af udklipsholderen skal slås til på hver computer."
+      "Opgavecenter og øjebliksbilleder af filer",
+      "Se opgavernes fremdrift og aktivitetstidslinjen i Opgavecenter.",
+      "Se eller gendan øjebliksbilleder af filer, og vælg, hvordan du vil modtage notifikationer."
     ],
     "de-DE": [
-      "Geräteressourcen und geräteübergreifende Übertragung",
-      "Durchsuche Dateien, finde Dokumente und prüfe die Geräteauslastung in einem einzigen Fenster.",
-      "Unterbrochene Dateiübertragungen lassen sich fortsetzen und Dateien auf Integrität prüfen. Die Synchronisierung der Zwischenablage muss auf beiden Geräten einzeln aktiviert werden."
+      "Aufgabenzentrale und Dateisnapshots",
+      "In der Aufgabenzentrale siehst du den Fortschritt deiner Aufgaben und den Aktivitätsverlauf.",
+      "Sieh dir Dateisnapshots an oder stelle sie wieder her. Wähle aus, wie du Benachrichtigungen erhältst."
     ],
     "el-GR": [
-      "Πόροι συσκευής και μεταφορά μεταξύ συσκευών",
-      "Περιηγηθείτε σε αρχεία, αναζητήστε έγγραφα και δείτε τον φόρτο των συσκευών στο ίδιο παράθυρο.",
-      "Η μεταφορά αρχείων υποστηρίζει συνέχιση από το σημείο διακοπής και επαλήθευση. Ενεργοποιήστε τον συγχρονισμό προχείρου ξεχωριστά σε κάθε συσκευή."
+      "Κέντρο εργασιών και στιγμιότυπα αρχείων",
+      "Δείτε την πρόοδο των εργασιών και το χρονολόγιο ενεργειών στο Κέντρο εργασιών.",
+      "Δείτε ή επαναφέρετε στιγμιότυπα αρχείων και επιλέξτε πώς θα λαμβάνετε ειδοποιήσεις."
     ],
     "es-ES": [
-      "Recursos del dispositivo y transferencias entre dispositivos",
-      "Explora archivos, busca documentos y consulta la carga de tus dispositivos desde una misma ventana.",
-      "Puedes reanudar y verificar las transferencias de archivos. La sincronización del portapapeles se debe activar en cada dispositivo por separado."
+      "Centro de tareas e instantáneas de archivos",
+      "Consulta el progreso de las tareas y la cronología de actividad en el Centro de tareas.",
+      "Consulta o restaura instantáneas de archivos y elige cómo recibir las notificaciones."
     ],
     "es-419": [
-      "Recursos del dispositivo y transferencias entre dispositivos",
-      "Explora archivos, busca documentos y consulta la carga de tus dispositivos en una sola ventana.",
-      "Puedes reanudar y verificar las transferencias de archivos. La sincronización del portapapeles se debe activar en cada dispositivo por separado."
+      "Centro de tareas e instantáneas de archivos",
+      "Consulta el progreso de las tareas y la cronología de actividad en el Centro de tareas.",
+      "Consulta o restaura instantáneas de archivos y elige cómo recibir las notificaciones."
     ],
     "et-EE": [
-      "Seadme ressursid ja seadmetevaheline edastus",
-      "Sirvi faile, otsi dokumente ja jälgi seadmete koormust samas aknas.",
-      "Pooleli jäänud failiedastusi saab jätkata ja failide terviklust kontrollida. Lõikelaua sünkroonimine tuleb mõlemas seadmes eraldi sisse lülitada."
+      "Ülesandekeskus ja failide hetktõmmised",
+      "Vaata ülesandekeskuses ülesannete edenemist ja toimingute ajajoont.",
+      "Vaata või taasta failide hetktõmmiseid ning vali, kuidas teavitusi saada."
     ],
     "fa": [
-      "منابع دستگاه‌ها و انتقال بین آن‌ها",
-      "در یک پنجره فایل‌ها را مرور کنید، اسناد را بیابید و بار کاری دستگاه‌ها را ببینید.",
-      "می‌توانید انتقال فایل را از نقطهٔ قطع ادامه دهید و صحت فایل‌ها را بررسی کنید. همگام‌سازی کلیپ‌بورد را در هر دو دستگاه جداگانه فعال کنید."
+      "مرکز کارها و تصاویر لحظه‌ای فایل‌ها",
+      "پیشرفت کارها و خط زمانی فعالیت‌ها را در مرکز کارها ببینید.",
+      "تصاویر لحظه‌ای فایل‌ها را ببینید یا بازیابی کنید و شیوهٔ دریافت اعلان‌ها را انتخاب کنید."
     ],
     "fi-FI": [
-      "Laiteresurssit ja siirrot laitteiden välillä",
-      "Selaa tiedostoja, etsi asiakirjoja ja seuraa laitteiden kuormitusta samassa ikkunassa.",
-      "Keskeytyneitä tiedostonsiirtoja voi jatkaa ja tiedostojen eheyden voi tarkistaa. Leikepöydän synkronointi on otettava käyttöön kummallakin laitteella erikseen."
+      "Tehtäväkeskus ja tiedostojen tilannevedokset",
+      "Seuraa tehtävien edistymistä ja toimintojen aikajanaa tehtäväkeskuksessa.",
+      "Tarkastele tai palauta tiedostojen tilannevedoksia ja valitse, miten saat ilmoitukset."
     ],
     "fr-FR": [
-      "Ressources des appareils et transferts entre appareils",
-      "Parcourez vos fichiers, recherchez des documents et consultez la charge de vos appareils dans une même fenêtre.",
-      "Vous pouvez reprendre et vérifier les transferts de fichiers. La synchronisation du presse-papiers doit être activée sur chacun des deux appareils."
+      "Centre des tâches et instantanés de fichiers",
+      "Consultez l’avancement des tâches et la chronologie des activités dans le Centre des tâches.",
+      "Consultez ou restaurez des instantanés de fichiers et choisissez comment recevoir les notifications."
     ],
     "fr-CA": [
-      "Ressources des appareils et transferts entre appareils",
-      "Parcourez les fichiers, trouvez des documents et consultez la charge de vos appareils à partir d’une même fenêtre.",
-      "Vous pouvez reprendre et vérifier les transferts de fichiers. La synchronisation du presse-papiers doit être activée sur chacun des deux appareils."
+      "Centre des tâches et instantanés de fichiers",
+      "Consultez l’avancement des tâches et la chronologie des activités dans le Centre des tâches.",
+      "Consultez ou restaurez des instantanés de fichiers et choisissez le mode de réception des notifications."
     ],
     "gu-IN": [
-      "ઉપકરણનાં સંસાધનો અને ઉપકરણો વચ્ચે ટ્રાન્સફર",
-      "એક જ વિન્ડોમાં ફાઇલો બ્રાઉઝ કરો, દસ્તાવેજો શોધો અને ઉપકરણ પરનો લોડ જુઓ.",
-      "ફાઇલ ટ્રાન્સફર જ્યાં અટક્યું હતું ત્યાંથી ફરી શરૂ કરી શકો છો અને ફાઇલો ચકાસી શકો છો. બંને બાજુ ક્લિપબોર્ડ સિંક અલગથી ચાલુ કરવું પડશે."
+      "કાર્ય કેન્દ્ર અને ફાઇલ સ્નૅપશૉટ",
+      "કાર્ય કેન્દ્રમાં કાર્યની પ્રગતિ અને પ્રવૃત્તિની સમયરેખા જુઓ.",
+      "ફાઇલ સ્નૅપશૉટ જુઓ કે પાછો લાવો અને સૂચનાઓ કેવી રીતે મેળવવી તે પસંદ કરો."
     ],
     "hi-IN": [
-      "उपकरण के संसाधन और उपकरणों के बीच ट्रांसफ़र",
-      "एक ही विंडो में फ़ाइलें ब्राउज़ करें, दस्तावेज़ खोजें और उपकरण पर लोड देखें।",
-      "फ़ाइल ट्रांसफ़र जहाँ रुका था वहीं से जारी रख सकते हैं और फ़ाइलें सत्यापित कर सकते हैं। क्लिपबोर्ड सिंक दोनों ओर अलग-अलग चालू करना होगा।"
+      "कार्य केंद्र और फ़ाइल स्नैपशॉट",
+      "कार्य केंद्र में कार्यों की प्रगति और गतिविधि की टाइमलाइन देखें।",
+      "फ़ाइल स्नैपशॉट देखें या बहाल करें और सूचनाएँ पाने का तरीका चुनें।"
     ],
     "hi-Latn": [
-      "Device resources aur devices ke beech transfer",
-      "Ek hi window mein files browse karein, document khojein aur device par load dekhein.",
-      "File transfer jahaan ruka tha wahin se jaari rakh sakte hain aur files verify kar sakte hain. Clipboard sync dono taraf alag se chalu karna hoga."
+      "Task Center aur file snapshot",
+      "Task Center mein task ki pragati aur activity timeline dekhein.",
+      "File snapshot dekhein ya restore karein aur notification paane ka tareeka chunein."
     ],
     "hr-HR": [
-      "Resursi uređaja i prijenos između uređaja",
-      "U istom prozoru pregledavajte datoteke, pronađite dokumente i pratite opterećenje uređaja.",
-      "Prekinuti prijenos datoteka može se nastaviti, a datoteke se mogu provjeriti. Sinkronizaciju međuspremnika uključite zasebno na oba uređaja."
+      "Centar za zadatke i snimke stanja datoteka",
+      "U Centru za zadatke pratite napredak zadataka i pregledajte vremensku crtu aktivnosti.",
+      "Pregledajte ili vratite snimke stanja datoteka i odaberite kako želite primati obavijesti."
     ],
     "hu-HU": [
-      "Eszközerőforrások és átvitel eszközök között",
-      "Egy ablakban böngészhetsz a fájlok között, kereshetsz dokumentumokat és figyelheted az eszközök terhelését.",
-      "A megszakadt fájlátvitel folytatható, a fájlok épsége ellenőrizhető. A vágólap szinkronizálását mindkét eszközön külön kell bekapcsolni."
+      "Feladatközpont és a fájlok pillanatképei",
+      "A Feladatközpontban követheted a feladatok előrehaladását és a műveletek idővonalát.",
+      "Megtekintheted vagy visszaállíthatod a fájlok pillanatképeit, és kiválaszthatod, hogyan kapj értesítéseket."
     ],
     "hy-AM": [
-      "Սարքի ռեսուրսներ և փոխանցում սարքերի միջև",
-      "Նույն պատուհանում դիտեք ֆայլերը, փնտրեք փաստաթղթեր և հետևեք սարքերի բեռնվածությանը։",
-      "Ֆայլերի փոխանցումը կարելի է շարունակել ընդհատման կետից և ստուգել փոխանցված ֆայլերը։ Փոխանակման բուֆերի համաժամացումը պետք է առանձին միացնել երկու սարքերում։"
+      "Առաջադրանքների կենտրոն և ֆայլերի ակնթարթային պատճեններ",
+      "Առաջադրանքների կենտրոնում դիտեք առաջադրանքների կատարման ընթացքն ու գործողությունների ժամանակագրությունը։",
+      "Դիտեք կամ վերականգնեք ֆայլերի ակնթարթային պատճենները և ընտրեք ծանուցումներ ստանալու եղանակը։"
     ],
     "id-ID": [
-      "Sumber daya perangkat dan transfer antarperangkat",
-      "Telusuri berkas, cari dokumen, dan lihat beban kerja perangkat dalam satu jendela.",
-      "Transfer berkas dapat dilanjutkan dari titik terputus dan mendukung verifikasi. Sinkronisasi papan klip perlu diaktifkan di masing-masing perangkat."
+      "Pusat Tugas dan snapshot berkas",
+      "Lihat progres tugas dan linimasa aktivitas di Pusat Tugas.",
+      "Lihat atau pulihkan snapshot berkas dan pilih cara menerima notifikasi."
     ],
     "is-IS": [
-      "Tilföng tækja og flutningur milli tækja",
-      "Skoðaðu skrár, finndu skjöl og fylgstu með álagi á tæki í sama glugga.",
-      "Hægt er að halda áfram rofnum skráaflutningum og sannreyna skrárnar. Virkja þarf samstillingu klippispjalds á hvorri tölvu fyrir sig."
+      "Verkamiðstöð og skyndimyndir skráa",
+      "Í Verkamiðstöð geturðu séð framvindu verka og tímalínu aðgerða.",
+      "Skoðaðu eða endurheimtu skyndimyndir skráa og veldu hvernig þú vilt fá tilkynningar."
     ],
     "it-IT": [
-      "Risorse dei dispositivi e trasferimenti tra dispositivi",
-      "Esplora i file, cerca documenti e controlla il carico dei dispositivi nella stessa finestra.",
-      "Puoi riprendere i trasferimenti interrotti e verificare l’integrità dei file. La sincronizzazione degli appunti va attivata separatamente su entrambi i dispositivi."
+      "Centro attività e istantanee dei file",
+      "Controlla l’avanzamento delle attività e la cronologia delle operazioni nel Centro attività.",
+      "Visualizza o ripristina le istantanee dei file e scegli come ricevere le notifiche."
     ],
     "ka-GE": [
-      "მოწყობილობის რესურსები და გადაცემა მოწყობილობებს შორის",
-      "დაათვალიერეთ ფაილები, მოძებნეთ დოკუმენტები და აკონტროლეთ მოწყობილობების დატვირთვა ერთ ფანჯარაში.",
-      "ფაილების გადაცემა შეგიძლიათ შეწყვეტის ადგილიდან გააგრძელოთ და ფაილები შეამოწმოთ. გაცვლის ბუფერის სინქრონიზაცია ორივე მოწყობილობაზე ცალ-ცალკე უნდა ჩართოთ."
+      "დავალებების ცენტრი და ფაილების მყისიერი ასლები",
+      "დავალებების ცენტრში ნახეთ დავალებების პროგრესი და მოქმედებების ქრონოლოგია.",
+      "ნახეთ ან აღადგინეთ ფაილების მყისიერი ასლები და აირჩიეთ შეტყობინებების მიღების მეთოდი."
     ],
     "kk": [
-      "Құрылғы ресурстары және құрылғылар арасында файл тасымалдау",
-      "Бір терезеде файлдарды шолыңыз, құжаттарды іздеңіз және құрылғылардың жүктемесін бақылаңыз.",
-      "Файл тасымалдауды үзілген жерінен жалғастыруға және файлдарды тексеруге болады. Алмасу буферін синхрондауды екі құрылғыда да бөлек қосу керек."
+      "Тапсырмалар орталығы және файлдардың күй көшірмелері",
+      "Тапсырмалар орталығында тапсырмалардың орындалу барысы мен әрекеттердің уақыт шкаласын қараңыз.",
+      "Файлдардың күй көшірмелерін қараңыз немесе қалпына келтіріңіз және хабарландыруларды алу тәсілін таңдаңыз."
     ],
     "kn-IN": [
-      "ಸಾಧನ ಸಂಪನ್ಮೂಲಗಳು ಮತ್ತು ಸಾಧನಗಳ ನಡುವಿನ ವರ್ಗಾವಣೆ",
-      "ಒಂದೇ ವಿಂಡೋದಲ್ಲಿ ಫೈಲ್‌ಗಳನ್ನು ಬ್ರೌಸ್ ಮಾಡಿ, ಡಾಕ್ಯುಮೆಂಟ್‌ಗಳನ್ನು ಹುಡುಕಿ ಮತ್ತು ಸಾಧನದ ಕೆಲಸದ ಹೊರೆ ನೋಡಿ.",
-      "ಫೈಲ್ ವರ್ಗಾವಣೆ ನಿಂತಲ್ಲಿಂದ ಮುಂದುವರಿಸಬಹುದು ಮತ್ತು ಫೈಲ್‌ಗಳನ್ನು ಪರಿಶೀಲಿಸಬಹುದು. ಎರಡೂ ಸಾಧನಗಳಲ್ಲಿ ಕ್ಲಿಪ್‌ಬೋರ್ಡ್ ಸಿಂಕ್ ಪ್ರತ್ಯೇಕವಾಗಿ ಆನ್ ಮಾಡಬೇಕು."
+      "ಕಾರ್ಯ ಕೇಂದ್ರ ಮತ್ತು ಫೈಲ್ ಸ್ನ್ಯಾಪ್‌ಶಾಟ್‌ಗಳು",
+      "ಕಾರ್ಯ ಕೇಂದ್ರದಲ್ಲಿ ಕಾರ್ಯದ ಪ್ರಗತಿ ಮತ್ತು ಕ್ರಿಯೆಗಳ ಕಾಲರೇಖೆ ನೋಡಿ.",
+      "ಫೈಲ್ ಸ್ನ್ಯಾಪ್‌ಶಾಟ್‌ಗಳನ್ನು ನೋಡಿ ಅಥವಾ ಮರುಸ್ಥಾಪಿಸಿ. ಅಧಿಸೂಚನೆಗಳನ್ನು ಸ್ವೀಕರಿಸುವ ವಿಧಾನ ಆಯ್ಕೆಮಾಡಿ."
     ],
     "lt": [
-      "Įrenginių ištekliai ir perdavimas tarp įrenginių",
-      "Viename lange naršykite failus, ieškokite dokumentų ir stebėkite įrenginių apkrovą.",
-      "Nutrūkusį failų perdavimą galima tęsti ir tikrinti failų vientisumą. Mainų srities sinchronizavimą reikia atskirai įjungti abiejuose įrenginiuose."
+      "Užduočių centras ir failų momentinės kopijos",
+      "Užduočių centre stebėkite užduočių eigą ir peržiūrėkite veiksmų laiko juostą.",
+      "Peržiūrėkite arba atkurkite failų momentines kopijas ir pasirinkite, kaip gauti pranešimus."
     ],
     "lv-LV": [
-      "Ierīču resursi un pārsūtīšana starp ierīcēm",
-      "Vienā logā pārlūkojiet failus, meklējiet dokumentus un pārraugiet ierīču noslodzi.",
-      "Pārtrauktu failu pārsūtīšanu var atsākt, un failu integritāti var pārbaudīt. Starpliktuves sinhronizācija jāieslēdz katrā ierīcē atsevišķi."
+      "Uzdevumu centrs un failu momentuzņēmumi",
+      "Uzdevumu centrā skatiet uzdevumu izpildes gaitu un darbību laika skalu.",
+      "Skatiet vai atjaunojiet failu momentuzņēmumus un izvēlieties, kā saņemt paziņojumus."
     ],
     "mk-MK": [
-      "Ресурси на уредите и пренос меѓу уреди",
-      "Прегледувајте датотеки, наоѓајте документи и следете го оптоварувањето на уредите во ист прозорец.",
-      "Преносот на датотеки поддржува продолжување по прекин и проверка на датотеките. Вклучете ја синхронизацијата на таблата со исечоци на секој уред одделно."
+      "Центар за задачи и снимки на состојбата на датотеките",
+      "Во центарот за задачи следете го напредокот на задачите и прегледајте ја временската линија на активностите.",
+      "Прегледајте или вратете снимки на состојбата на датотеките и изберете како да добивате известувања."
     ],
     "ml": [
-      "ഉപകരണ വിഭവങ്ങളും ഉപകരണങ്ങൾ തമ്മിലുള്ള കൈമാറ്റവും",
-      "ഒരേ വിൻഡോയിൽ ഫയലുകൾ ബ്രൗസ് ചെയ്യാം, പ്രമാണങ്ങൾ തിരയാം, ഉപകരണത്തിലെ ജോലിഭാരം കാണാം.",
-      "തടസ്സപ്പെട്ടിടത്തുനിന്ന് ഫയൽ കൈമാറ്റം തുടരാനും ഫയലുകൾ പരിശോധിച്ച് ഉറപ്പിക്കാനും കഴിയും. ക്ലിപ്പ്ബോർഡ് സമന്വയം ഇരുവശത്തും പ്രത്യേകം ഓണാക്കണം."
+      "ജോലി കേന്ദ്രവും ഫയൽ സ്നാപ്പ്ഷോട്ടുകളും",
+      "ജോലി കേന്ദ്രത്തിൽ ജോലിയുടെ പുരോഗതിയും നടപടികളുടെ സമയരേഖയും കാണാം.",
+      "ഫയൽ സ്നാപ്പ്ഷോട്ടുകൾ കാണുകയോ പുനഃസ്ഥാപിക്കുകയോ ചെയ്യാം. അറിയിപ്പുകൾ എങ്ങനെ സ്വീകരിക്കണമെന്നും തിരഞ്ഞെടുക്കാം."
     ],
     "mn": [
-      "Төхөөрөмжийн нөөц ба төхөөрөмж хоорондын дамжуулалт",
-      "Нэг цонхноос файлуудаа үзэж, баримт бичиг хайж, төхөөрөмжийн ачааллыг шалгана уу.",
-      "Файл дамжуулахдаа тасарсан газраас үргэлжлүүлж, файлын бүрэн бүтэн байдлыг шалгаж болно. Түр санах ойг синк хийхийг хоёр талд тус тусад нь идэвхжүүлнэ."
+      "Даалгаврын төв ба файлын агшин зураг",
+      "Даалгаврын төвөөс даалгаврын явц болон үйлдлийн цагийн шугамыг харна уу.",
+      "Файлын агшин зургийг үзэж, сэргээх боломжтой. Мөн мэдэгдэл хүлээн авах аргаа сонгоно уу."
     ],
     "mr-IN": [
-      "साधनाची संसाधने आणि साधनांदरम्यान हस्तांतरण",
-      "एकाच विंडोमध्ये फाइल ब्राउझ करा, दस्तऐवज शोधा आणि साधनावरील भार पहा.",
-      "खंडित झालेले फाइल हस्तांतरण जिथे थांबले तिथून पुन्हा सुरू करता येते आणि फाइलची पडताळणी करता येते. क्लिपबोर्ड सिंक दोन्ही साधनांवर स्वतंत्रपणे सुरू करावे लागते."
+      "कार्य केंद्र आणि फाइल स्नॅपशॉट",
+      "कार्य केंद्रात कार्याची प्रगती आणि क्रियांचा घटनाक्रम पहा.",
+      "फाइल स्नॅपशॉट पहा किंवा पुनर्संचयित करा आणि सूचना कशा मिळवायच्या ते निवडा."
     ],
     "ms-MY": [
-      "Sumber peranti dan pemindahan antara peranti",
-      "Semak imbas fail, cari dokumen dan lihat beban peranti dalam satu tetingkap.",
-      "Pemindahan fail boleh disambung semula dari tempat terhenti dan menyokong pengesahan. Penyegerakan papan klip perlu dihidupkan pada setiap peranti."
+      "Pusat Tugas dan syot kilat fail",
+      "Lihat kemajuan tugas dan garis masa aktiviti di Pusat Tugas.",
+      "Lihat atau pulihkan syot kilat fail dan pilih cara menerima pemberitahuan."
     ],
     "my-MM": [
-      "ကိရိယာအရင်းအမြစ်များနှင့် ကိရိယာအချင်းချင်း လွှဲပြောင်းမှု",
-      "ဝင်းဒိုးတစ်ခုတည်းတွင် ဖိုင်များကို ကြည့်ရှုပါ၊ စာရွက်စာတမ်းများကို ရှာပါ၊ ကိရိယာ၏ လုပ်ငန်းဝန်ကို စစ်ဆေးပါ။",
-      "ပြတ်တောက်ခဲ့သည့် ဖိုင်လွှဲပြောင်းမှုကို ရပ်ခဲ့သည့်နေရာမှ ဆက်လုပ်နိုင်ပြီး ဖိုင်များကို စစ်ဆေးနိုင်သည်။ ကလစ်ဘုတ် စင့်ခ်လုပ်ခြင်းကို နှစ်ဖက်လုံးတွင် သီးခြားစီ ဖွင့်ရမည်။"
+      "လုပ်ငန်းစင်တာနှင့် ဖိုင်စနက်ပ်ရှော့",
+      "လုပ်ငန်းစင်တာတွင် လုပ်ငန်းတိုးတက်မှုနှင့် လုပ်ဆောင်ချက် အချိန်မှတ်တမ်းကို ကြည့်ပါ။",
+      "ဖိုင်စနက်ပ်ရှော့များကို ကြည့်ပါ သို့မဟုတ် ပြန်ယူပါ။ အသိပေးချက် လက်ခံမည့်နည်းလမ်းကို ရွေးပါ။"
     ],
     "nb-NO": [
-      "Enhetsressurser og overføring mellom enheter",
-      "Bla gjennom filer, finn dokumenter og se belastningen på enhetene i samme vindu.",
-      "Du kan gjenoppta avbrutte filoverføringer og kontrollere filene. Aktiver synkronisering av utklippstavlen på hver av datamaskinene."
+      "Oppgavesenter og øyeblikksbilder av filer",
+      "Se fremdriften for oppgavene og aktivitetstidslinjen i Oppgavesenter.",
+      "Se eller gjenopprett øyeblikksbilder av filer, og velg hvordan du vil motta varsler."
     ],
     "nl-NL": [
-      "Apparaatbronnen en overdracht tussen apparaten",
-      "Blader door bestanden, zoek documenten en bekijk de belasting van je apparaten in één venster.",
-      "Je kunt onderbroken bestandsoverdrachten hervatten en bestanden controleren. Schakel klembordsynchronisatie op beide apparaten afzonderlijk in."
+      "Taakcentrum en bestandsmomentopnamen",
+      "Bekijk de voortgang van taken en de activiteitentijdlijn in het Taakcentrum.",
+      "Bekijk of herstel bestandsmomentopnamen en kies hoe je meldingen wilt ontvangen."
     ],
     "pa": [
-      "ਜੰਤਰ ਦੇ ਸਰੋਤ ਅਤੇ ਜੰਤਰਾਂ ਵਿਚਕਾਰ ਟ੍ਰਾਂਸਫ਼ਰ",
-      "ਇੱਕੋ ਵਿੰਡੋ ਵਿੱਚ ਫ਼ਾਈਲਾਂ ਵੇਖੋ, ਦਸਤਾਵੇਜ਼ ਲੱਭੋ ਅਤੇ ਜੰਤਰ ਦਾ ਲੋਡ ਵੇਖੋ।",
-      "ਰੁਕਿਆ ਹੋਇਆ ਫ਼ਾਈਲ ਟ੍ਰਾਂਸਫ਼ਰ ਉਸੇ ਥਾਂ ਤੋਂ ਮੁੜ ਸ਼ੁਰੂ ਕਰ ਸਕਦੇ ਹੋ ਅਤੇ ਫ਼ਾਈਲਾਂ ਦੀ ਤਸਦੀਕ ਕਰ ਸਕਦੇ ਹੋ। ਕਲਿੱਪਬੋਰਡ ਸਿੰਕ ਦੋਵੇਂ ਜੰਤਰਾਂ ’ਤੇ ਵੱਖਰੇ ਤੌਰ ’ਤੇ ਚਾਲੂ ਕਰਨਾ ਪਵੇਗਾ।"
+      "ਟਾਸਕ ਕੇਂਦਰ ਅਤੇ ਫ਼ਾਈਲ ਸਨੈਪਸ਼ਾਟ",
+      "ਟਾਸਕ ਕੇਂਦਰ ਵਿੱਚ ਟਾਸਕ ਦੀ ਪ੍ਰਗਤੀ ਅਤੇ ਕਾਰਵਾਈਆਂ ਦੀ ਸਮਾਂਰੇਖਾ ਵੇਖੋ।",
+      "ਫ਼ਾਈਲ ਸਨੈਪਸ਼ਾਟ ਵੇਖੋ ਜਾਂ ਬਹਾਲ ਕਰੋ ਅਤੇ ਚੁਣੋ ਕਿ ਸੂਚਨਾਵਾਂ ਕਿਵੇਂ ਪ੍ਰਾਪਤ ਕਰਨੀਆਂ ਹਨ।"
     ],
     "pl-PL": [
-      "Zasoby urządzeń i przesyłanie danych między urządzeniami",
-      "Przeglądaj pliki, wyszukuj dokumenty i sprawdzaj obciążenie urządzeń w jednym oknie.",
-      "Możesz wznowić przesyłanie plików od miejsca przerwania i sprawdzić ich integralność. Synchronizację schowka trzeba włączyć osobno na obu urządzeniach."
+      "Centrum zadań i migawki plików",
+      "W Centrum zadań możesz sprawdzać postęp zadań i przeglądać oś czasu działań.",
+      "Przeglądaj i przywracaj migawki plików oraz wybierz sposób otrzymywania powiadomień."
     ],
     "pt-BR": [
-      "Recursos do dispositivo e transferências entre dispositivos",
-      "Explore arquivos, encontre documentos e confira a carga de trabalho dos dispositivos em uma só janela.",
-      "Você pode retomar e verificar as transferências de arquivos. A sincronização da área de transferência precisa ser ativada separadamente nos dois dispositivos."
+      "Central de tarefas e instantâneos de arquivos",
+      "Acompanhe o progresso das tarefas e a linha do tempo de atividades na Central de tarefas.",
+      "Veja ou restaure instantâneos de arquivos e escolha como receber notificações."
     ],
     "pt-PT": [
-      "Recursos do dispositivo e transferências entre dispositivos",
-      "Explore ficheiros, procure documentos e consulte a carga dos dispositivos numa única janela.",
-      "Pode retomar e verificar as transferências de ficheiros. A sincronização da área de transferência tem de ser ativada separadamente em cada dispositivo."
+      "Centro de tarefas e instantâneos de ficheiros",
+      "Consulte o progresso das tarefas e a cronologia de atividades no Centro de tarefas.",
+      "Consulte ou restaure instantâneos de ficheiros e escolha como receber notificações."
     ],
     "ro-RO": [
-      "Resursele dispozitivelor și transferuri între dispozitive",
-      "Răsfoiește fișiere, caută documente și verifică gradul de încărcare al dispozitivelor în aceeași fereastră.",
-      "Poți relua transferurile întrerupte și verifica integritatea fișierelor. Sincronizarea clipboardului trebuie activată separat pe fiecare dispozitiv."
+      "Centrul de sarcini și instantaneele de fișiere",
+      "Urmărește progresul sarcinilor și cronologia operațiilor în Centrul de sarcini.",
+      "Vezi sau restaurează instantanee de fișiere și alege cum primești notificările."
     ],
     "ru-RU": [
-      "Ресурсы устройств и передача данных между ними",
-      "Просматривайте файлы, ищите документы и следите за нагрузкой на устройства в одном окне.",
-      "Поддерживаются возобновление передачи файлов с места остановки и проверка их целостности. Синхронизацию буфера обмена нужно включить на каждом устройстве отдельно."
+      "Центр задач и снимки файлов",
+      "В Центре задач можно следить за ходом выполнения задач и просматривать хронологию действий.",
+      "Просматривайте и восстанавливайте снимки файлов и выбирайте, как получать уведомления."
     ],
     "sk-SK": [
-      "Prostriedky zariadení a prenosy medzi zariadeniami",
-      "V jednom okne môžete prechádzať súbory, hľadať dokumenty a sledovať zaťaženie zariadení.",
-      "Prenos súborov môžete obnoviť od miesta prerušenia. Môžete tiež overiť integritu súborov. Synchronizáciu schránky treba zapnúť na každom zariadení osobitne."
+      "Centrum úloh a snímky súborov",
+      "V Centre úloh môžete sledovať priebeh úloh a prezerať si časovú os akcií.",
+      "Prezerajte si a obnovujte snímky súborov a vyberte si, ako chcete dostávať oznámenia."
     ],
     "sl-SI": [
-      "Viri naprav in prenos med napravami",
-      "V istem oknu brskajte po datotekah, poiščite dokumente in spremljajte obremenitev naprav.",
-      "Prenos datotek podpira nadaljevanje po prekinitvi in preverjanje datotek. Sinhronizacijo odložišča vklopite v vsaki napravi posebej."
+      "Središče za naloge in posnetki stanja datotek",
+      "V središču za naloge spremljajte napredek nalog in si oglejte časovnico dejavnosti.",
+      "Preglejte ali obnovite posnetke stanja datotek in izberite, kako želite prejemati obvestila."
     ],
     "so-SO": [
-      "Khayraadka qalabka iyo wareejinta u dhexaysa qalabka",
-      "Hal daaqad gudaheed ka dhex eeg faylasha, raadi dukumentiyo oo la soco culayska shaqo ee qalabka.",
-      "Waxaad ka sii wadi kartaa wareejinta faylasha halkii ay ka go’day oo aad xaqiijin kartaa faylasha. Iswaafajinta sabuuradda nuqulka waa in qalab walba gooni looga daaraa."
+      "Xarunta hawlaha iyo nuqullada kaydsan ee faylasha",
+      "Xarunta hawlaha ka eeg horumarka hawlaha iyo taxanaha waqtiga ee tallaabooyinka.",
+      "Eeg ama soo celi nuqullada kaydsan ee faylasha oo dooro sida aad u helayso ogeysiisyada."
     ],
     "sq-AL": [
-      "Burimet e pajisjeve dhe transferimi mes pajisjeve",
-      "Shfleto skedarë, kërko dokumente dhe kontrollo ngarkesën e pajisjeve në të njëjtën dritare.",
-      "Mund të rifillosh transferimet e ndërprera dhe të verifikosh skedarët. Sinkronizimi i kujtesës së fragmenteve duhet aktivizuar veçmas në të dyja pajisjet."
+      "Qendra e detyrave dhe kopjet e çastit të skedarëve",
+      "Te Qendra e detyrave mund të shohësh ecurinë e detyrave dhe kronologjinë e veprimeve.",
+      "Shiko ose rikthe kopjet e çastit të skedarëve dhe zgjidh si t’i marrësh njoftimet."
     ],
     "sr-RS": [
-      "Ресурси уређаја и пренос између уређаја",
-      "У истом прозору прегледавајте фајлове, пронађите документе и пратите оптерећење уређаја.",
-      "Пренос фајлова подржава наставак након прекида и проверу фајлова. Укључите синхронизацију оставе на сваком уређају засебно."
+      "Центар за задатке и снимци стања фајлова",
+      "У Центру за задатке пратите напредак задатака и прегледајте временску линију активности.",
+      "Прегледајте или вратите снимке стања фајлова и изаберите како желите да примате обавештења."
     ],
     "sv-SE": [
-      "Enhetsresurser och överföring mellan enheter",
-      "Bläddra bland filer, hitta dokument och se belastningen på dina enheter i samma fönster.",
-      "Du kan återuppta avbrutna filöverföringar och verifiera filerna. Urklippssynkronisering måste aktiveras separat på båda datorerna."
+      "Uppgiftscenter och ögonblicksbilder av filer",
+      "Se hur uppgifterna fortskrider och granska aktivitetstidslinjen i Uppgiftscenter.",
+      "Visa eller återställ ögonblicksbilder av filer och välj hur du vill få aviseringar."
     ],
     "sw-TZ": [
-      "Rasilimali za kifaa na uhamishaji kati ya vifaa",
-      "Vinjari faili, tafuta hati na uone mzigo wa kazi wa kifaa katika dirisha moja.",
-      "Unaweza kuendelea kuhamisha faili pale uhamishaji ulipokatizika na kuthibitisha faili. Usawazishaji wa ubao wa kunakili lazima uwashwe kwenye kila kifaa."
+      "Kituo cha Kazi na nakala za hali ya faili",
+      "Angalia maendeleo ya kazi na mfuatano wa vitendo katika Kituo cha Kazi.",
+      "Tazama au urejeshe nakala za hali ya faili na uchague jinsi ya kupokea arifa."
     ],
     "ta-IN": [
-      "சாதன வளங்களும் சாதனங்களுக்கு இடையேயான பரிமாற்றமும்",
-      "ஒரே சாளரத்தில் கோப்புகளை உலாவவும், ஆவணங்களைத் தேடவும், சாதனத்தின் பணிச்சுமையைப் பார்க்கவும்.",
-      "கோப்புப் பரிமாற்றம் தடைபட்ட இடத்திலிருந்து தொடரவும் கோப்புகளைச் சரிபார்க்கவும் முடியும். கிளிப்போர்டு ஒத்திசைவை இரு சாதனங்களிலும் தனித்தனியாக இயக்க வேண்டும்."
+      "பணி மையமும் கோப்பு ஸ்னாப்ஷாட்களும்",
+      "பணி மையத்தில் பணியின் முன்னேற்றத்தையும் செயல் காலவரிசையையும் காணலாம்.",
+      "கோப்பு ஸ்னாப்ஷாட்களைக் காணலாம் அல்லது மீட்டமைக்கலாம். அறிவிப்புகளைப் பெறும் முறையையும் தேர்ந்தெடுக்கலாம்."
     ],
     "te-IN": [
-      "పరికర వనరులు, పరికరాల మధ్య బదిలీ",
-      "ఒకే విండోలో ఫైల్‌లను బ్రౌజ్ చేయండి, డాక్యుమెంట్‌లను వెతకండి, పరికరంపై పనిభారాన్ని చూడండి.",
-      "మధ్యలో ఆగిన ఫైల్ బదిలీని అక్కడి నుంచే కొనసాగించవచ్చు, ఫైల్‌లను ధృవీకరించవచ్చు. క్లిప్‌బోర్డ్ సింక్‌ను రెండు పరికరాల్లోనూ విడివిడిగా ఆన్ చేయాలి."
+      "పని కేంద్రం, ఫైల్ స్నాప్‌షాట్‌లు",
+      "పని కేంద్రంలో పని పురోగతి, చర్యల కాలక్రమం చూడండి.",
+      "ఫైల్ స్నాప్‌షాట్‌లను చూడండి లేదా పునరుద్ధరించండి. నోటిఫికేషన్‌లు ఎలా అందుకోవాలో ఎంచుకోండి."
     ],
     "th-TH": [
-      "ทรัพยากรอุปกรณ์และการถ่ายโอนข้ามอุปกรณ์",
-      "เรียกดูไฟล์ ค้นหาเอกสาร และดูภาระงานของอุปกรณ์ในหน้าต่างเดียวกัน",
-      "การถ่ายโอนไฟล์รองรับการทำต่อจากจุดที่หยุดและการตรวจสอบความถูกต้องของไฟล์ ต้องเปิดการซิงค์คลิปบอร์ดแยกกันทั้งสองฝั่ง"
+      "ศูนย์งานและสแนปช็อตไฟล์",
+      "ดูความคืบหน้าของงานและไทม์ไลน์กิจกรรมในศูนย์งาน",
+      "ดูหรือกู้คืนสแนปช็อตไฟล์ และเลือกวิธีรับการแจ้งเตือน"
     ],
     "tl": [
-      "Mga resource ng device at paglilipat sa pagitan ng mga device",
-      "Mag-browse ng mga file, maghanap ng mga dokumento at tingnan ang load ng device sa iisang window.",
-      "Puwede nang ipagpatuloy ang paglilipat ng file mula sa kung saan ito naputol at i-verify ang mga file. Kailangang i-on ang pag-sync ng clipboard sa bawat device."
+      "Sentro ng mga Gawain at mga snapshot ng file",
+      "Tingnan ang usad ng mga gawain at ang timeline ng aktibidad sa Sentro ng mga Gawain.",
+      "Tingnan o ibalik ang mga snapshot ng file at piliin kung paano tatanggap ng mga notification."
     ],
     "tr-TR": [
-      "Cihaz kaynakları ve cihazlar arası aktarım",
-      "Tek bir pencerede dosyalara göz atın, belgeleri arayın ve cihaz yükünü izleyin.",
-      "Dosya aktarımları kaldığı yerden sürdürülebilir ve doğrulanabilir. Pano eşitlemenin her iki cihazda ayrı ayrı açılması gerekir."
+      "Görev merkezi ve dosya anlık görüntüleri",
+      "Görev merkezinde görevlerin ilerlemesini ve işlem zaman çizelgesini görüntüleyin.",
+      "Dosya anlık görüntülerini inceleyin veya geri yükleyin ve bildirimleri nasıl alacağınızı seçin."
     ],
     "uk-UA": [
-      "Ресурси пристроїв і передавання даних між ними",
-      "Переглядайте файли, шукайте документи й відстежуйте навантаження на пристрої в одному вікні.",
-      "Передавання файлів можна відновити з місця зупинки. Доступна перевірка цілісності файлів. Синхронізацію буфера обміну потрібно ввімкнути на кожному пристрої окремо."
+      "Центр завдань і знімки файлів",
+      "У Центрі завдань відстежуйте перебіг виконання завдань і переглядайте хронологію дій.",
+      "Переглядайте й відновлюйте знімки файлів і вибирайте, як отримувати сповіщення."
     ],
     "ur": [
-      "آلات کے وسائل اور آلات کے درمیان منتقلی",
-      "ایک ہی ونڈو میں فائلیں دیکھیں، دستاویزات تلاش کریں اور آلات پر کام کا بوجھ دیکھیں۔",
-      "فائل کی منتقلی جہاں رکی تھی وہیں سے دوبارہ شروع کر سکتے ہیں اور فائلوں کی تصدیق بھی کر سکتے ہیں۔ کلپ بورڈ کی ہم وقتی دونوں طرف الگ الگ فعال کرنا ضروری ہے۔"
+      "کاموں کا مرکز اور فائلوں کے اسنیپ شاٹس",
+      "کاموں کے مرکز میں کاموں کی پیش رفت اور سرگرمیوں کی ٹائم لائن دیکھیں۔",
+      "فائلوں کے اسنیپ شاٹس دیکھیں یا بحال کریں اور اطلاعات وصول کرنے کا طریقہ منتخب کریں۔"
     ],
     "vi-VN": [
-      "Tài nguyên thiết bị và truyền tệp giữa các thiết bị",
-      "Duyệt tệp, tìm tài liệu và xem mức tải của thiết bị trong cùng một cửa sổ.",
-      "Bạn có thể tiếp tục truyền tệp từ điểm bị gián đoạn và xác minh tệp. Cần bật đồng bộ bảng tạm trên từng thiết bị."
+      "Trung tâm công việc và bản chụp tệp",
+      "Xem tiến độ công việc và dòng thời gian hoạt động trong Trung tâm công việc.",
+      "Xem hoặc khôi phục bản chụp tệp và chọn cách nhận thông báo."
     ]
   }
 }
