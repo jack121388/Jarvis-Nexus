@@ -263,24 +263,41 @@ class Directory:
         if os.name == "nt":
             mode = "move_dir" if kind(self.stat(name)) == "dir" else "move"
             with native.win_fd(self.path / name, mode) as fd:
-                verify(native.snapshot(fd), expected)
+                before = verify(native.snapshot(fd), expected)
                 native.win_move(fd, dest.path / target)
         else:
             before = verify(self.stat(name), expected)
             native.exclusive_move(self.fd, name, dest.fd, target)
+        try:
             after = dest.stat(target)
-            # A non-participating Unix process could have exchanged the
-            # source between stat and renameat. Undo without clobbering.
-            if (identity(before) != identity(after) or before.st_mode != after.st_mode
-                    or before.st_size != after.st_size or before.st_mtime_ns != after.st_mtime_ns
-                    or before.st_nlink != after.st_nlink):
-                with suppress(OSError, ResourceError):
-                    native.exclusive_move(dest.fd, target, self.fd, name)
-                raise ResourceError("changed")
-        self.sync()
-        if dest is not self:
-            dest.sync()
-        return dest.stat(target)
+        except (OSError, ResourceError):
+            raise ResourceError("uncertain") from None
+        if (identity(before) != identity(after) or before.st_mode != after.st_mode
+                or before.st_size != after.st_size or before.st_mtime_ns != after.st_mtime_ns
+                or before.st_nlink != after.st_nlink):
+            # The Windows handle pins the source. A different object at
+            # the destination after closing it belongs to somebody else.
+            if os.name == "nt":
+                raise ResourceError("uncertain")
+            # On Unix the source could have changed just before renameat.
+            # Only undo while the observed destination is still there.
+            try:
+                verify(dest.stat(target), version(after))
+                native.exclusive_move(dest.fd, target, self.fd, name)
+            except (OSError, ResourceError):
+                raise ResourceError("uncertain") from None
+            raise ResourceError("changed")
+        try:
+            self.sync()
+            if dest is not self:
+                dest.sync()
+                dest.check()
+            self.check()
+            return verify(dest.stat(target), version(after))
+        except (OSError, ResourceError):
+            # The rename already happened. A failed directory flush cannot
+            # be treated like a known pre-rename failure on a retry.
+            raise ResourceError("uncertain") from None
 
     def discard(self, name, expected):
         """Only service-owned temporary files, never user-selected entries."""

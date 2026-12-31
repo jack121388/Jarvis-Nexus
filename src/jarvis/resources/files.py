@@ -31,6 +31,10 @@ _ACTIONS = {
 
 def _error(exc):
     win = getattr(exc, "winerror", None)
+    # ERROR_HANDLE_DISK_FULL and ERROR_DISK_QUOTA_EXCEEDED can arrive
+    # as EINVAL on Windows. Check their native codes before errno.
+    if win in (39, 112, 1295) or exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+        return "no_space"
     if win == 17 or exc.errno == errno.EXDEV:
         return "cross_device"
     if isinstance(exc, FileExistsError) or exc.errno == errno.ENOTEMPTY:
@@ -188,9 +192,16 @@ class Service:
             folder.check(params.get("parentIdentity"))
             authorize()
             folder.mkdir(path.name)
-            folder.sync()
-            info = folder.stat(path.name)
-            require(kind(info) == "dir", "changed")
+            try:
+                created = folder.stat(path.name)
+                require(kind(created) == "dir", "uncertain")
+                folder.sync()
+                folder.check()
+                info = verify(folder.stat(path.name), version(created))
+            except (OSError, ResourceError):
+                # mkdir succeeded. Replaying it as a failed copy can merge
+                # into a directory that now belongs to somebody else.
+                raise ResourceError("uncertain") from None
             return entry(path, info)
 
     def _rename(self, src, path, params):

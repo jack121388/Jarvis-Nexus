@@ -71,10 +71,14 @@ def _target(folder, record):
     return info
 
 
-def _checked_digest(folder, name, info, expected):
+def _checked_digest(folder, name, info, expected, *, flush=False):
     stamp = version(info)
-    with folder.file(name) as fd:
+    with folder.file(name, "append" if flush else "read") as fd:
         verify(snapshot(fd), stamp)
+        if flush:
+            # A failed final write can leave the full length visible even
+            # though fsync failed. A resumed begin would skip that write.
+            os.fsync(fd)
         actual = digest(fd)
         verify(snapshot(fd), stamp)
     verify(folder.stat(name), stamp)
@@ -86,21 +90,33 @@ def _old_signature(info):
     return [identity(info), info.st_mode, info.st_nlink, info.st_size, info.st_mtime_ns]
 
 
-def _restore(db, key, record, folder):
+def _restore(db, key, record, folder, *, edited=False):
     """Roll back a displaced original without replacing a competing file."""
     _, backup = _names(record)
     old = folder.maybe(backup)
     if old is None:
         return
+    regular(old)
     require(_old_signature(old) == record.get("original"), "changed")
+    if record.get("backup"):
+        verify(old, record["backup"])
     name = record["name"]
-    if folder.maybe(name) is not None:
+    current = folder.maybe(name)
+    if current is not None:
+        if not edited and identity(current) == record["object"]:
+            # Publication succeeded. Only a verified receipt may retire
+            # this backup, even if the original stage name was later reused.
+            return
         # Leave both versions accessible if a third party took the name.
-        recovered = "Recovered-" + record["nonce"] + "-" + name[:40]
+        suffix = "-" + name[:40].rstrip(" .")
+        recovered = "Recovered-" + record["nonce"] + suffix
+        if folder.maybe(recovered) is not None:
+            recovered = "Recovered-" + secrets.token_hex(16) + suffix
         folder.move(backup, folder, recovered, version(old))
         raise ResourceError("changed")
     restored = folder.move(backup, folder, name, version(old))
     record["restored"] = version(restored)
+    record.pop("backup", None)
     _save(db, key, record)
 
 
@@ -117,6 +133,8 @@ def _cleanup_backup(folder, record):
 def _finish(db, key, record, folder, info):
     _same(info, record["object"])
     require(info.st_size == record["size"], "changed")
+    folder.check(record["directory"])
+    verify(_same(folder.maybe(record["name"]), record["object"]), version(info))
     record["installed"] = version(info)
     _save(db, key, record)
     # Once the receipt is durable, cleanup failures must not turn a successful
@@ -133,19 +151,28 @@ def _recover(db, key, record, folder):
         return verify(current, record["installed"])
     if not record.get("sha256"):
         return None
-    stage, backup = _names(record)
-    if folder.maybe(stage) is not None:
-        with MUTATION:
+    stage, _ = _names(record)
+    with MUTATION:
+        current = folder.maybe(record["name"])
+        if current is None or identity(current) != record["object"]:
             _restore(db, key, record, folder)
-        return None
-    if folder.maybe(record["name"]) is None and folder.maybe(backup) is not None:
+            require(folder.maybe(stage) is not None, "changed")
+            return None
+        _same(current, record["object"])
+    try:
+        _checked_digest(folder, record["name"], current, record["sha256"])
+    except ResourceError as exc:
+        if exc.code != "checksum":
+            raise
+        # The stage was verified before publication. Its content changed
+        # in place afterwards. Never reset this transfer over a user's edit.
         with MUTATION:
-            _restore(db, key, record, folder)
-        raise ResourceError("changed")
-    current = _same(folder.maybe(record["name"]), record["object"])
-    _checked_digest(folder, record["name"], current, record["sha256"])
-    authorize()
-    return _finish(db, key, record, folder, current)
+            authorize()
+            _restore(db, key, record, folder, edited=True)
+        raise ResourceError("changed") from None
+    with MUTATION:
+        authorize()
+        return _finish(db, key, record, folder, current)
 
 
 class Incoming:
@@ -188,11 +215,9 @@ class Incoming:
                                     continue
                                 parent = self.access.path(rec["parent"])
                                 self.access.child(parent, rec["name"])
-                                stage, backup = _names(rec)
                                 with MUTATION, directory(parent) as folder:
                                     folder.check(rec["directory"])
-                                    if (self.epoch == epoch and folder.maybe(backup) is not None and
-                                            (folder.maybe(stage) is not None or not folder.maybe(rec["name"]))):
+                                    if self.epoch == epoch:
                                         _restore(db, cursor, rec, folder)
                             except (ResourceError, OSError, KeyError, ValueError):
                                 # An unplugged disk can be recovered on resume.
@@ -257,7 +282,10 @@ class Incoming:
                     sha = _hex(params.get("sha256"), 64)
                     info = self._commit(db, key, record, folder, sha)
                     return entry(path, info)
-        except (sqlite3.Error, KeyError, json.JSONDecodeError):
+        except sqlite3.Error as exc:
+            primary = getattr(exc, "sqlite_errorcode", 0) & 0xff
+            raise ResourceError("no_space" if primary == sqlite3.SQLITE_FULL else "io") from None
+        except (KeyError, json.JSONDecodeError):
             raise ResourceError("io") from None
 
     def _begin(self, db, key, previous, params):
@@ -284,17 +312,18 @@ class Incoming:
                 spec["nonce"] = secrets.token_hex(16)
                 stage, _ = _names(spec)
                 authorize()
-                with folder.file(stage, "create") as fd:
-                    spec["object"] = identity(snapshot(fd))
-                    os.fsync(fd)
                 try:
+                    with folder.file(stage, "create") as fd:
+                        spec["object"] = identity(snapshot(fd))
+                        os.fsync(fd)
                     folder.sync()
                     db.execute("INSERT INTO receipts VALUES (?, ?, ?, 0)",
                                (key, json.dumps(spec), int(time.time())))
                 except BaseException:
-                    with suppress(OSError, ResourceError):
-                        info = _same(folder.maybe(stage), spec["object"])
-                        folder.discard(stage, version(info))
+                    if "object" in spec:
+                        with suppress(OSError, ResourceError):
+                            info = _same(folder.maybe(stage), spec["object"])
+                            folder.discard(stage, version(info))
                     raise
                 return {"offset": 0}
 
@@ -331,7 +360,7 @@ class Incoming:
         stage, backup = _names(record)
         part = _same(folder.maybe(stage), record["object"])
         require(part.st_size == record["size"], "changed")
-        _checked_digest(folder, stage, part, sha)
+        _checked_digest(folder, stage, part, sha, flush=True)
         with MUTATION:
             require(self.enabled, "offline")
             authorize()
@@ -339,6 +368,8 @@ class Incoming:
             old = _target(folder, record)
             record["sha256"] = sha
             if old is not None:
+                # Older receipts may still reference a previous rollback.
+                record.pop("backup", None)
                 record["original"] = _old_signature(old)
             # Persist the intended digest and identity before changing names.
             _save(db, key, record)
@@ -351,11 +382,11 @@ class Incoming:
                     _save(db, key, record)
                 authorize()
                 installed = folder.move(stage, folder, record["name"], version(part))
+                return _finish(db, key, record, folder, installed)
             except BaseException:
-                if old is not None and folder.maybe(stage) is not None:
+                if old is not None:
                     _restore(db, key, record, folder)
                 raise
-            return _finish(db, key, record, folder, installed)
 
     @staticmethod
     def _abort(db, key, record, folder):
