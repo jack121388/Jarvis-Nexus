@@ -50,6 +50,7 @@ PREVIOUS = {
     "2.5.0": "6148e559f082ca78871344f9105bfdb55c9d3071eac060176f6f63cd996aa131",
     "2.6.0": "d23b06f44a412bc64558330a5b3b5a57a8620ad26b1ad91c6e87d4803911e8d5",
     "2.7.0": "93166d1b6df291bb4576c7d1323b634529081d3fa0fab14725666e5c0430305e",
+    "2.8.0": "d3fb369f7f6ea5a3023b12e9fcdee2a80d6cb5b5a61b0fa8731a6da9344214da",
 }
 Release = namedtuple("Release", "version tree build")
 HEX = re.compile("[a-f0-9]{64}")
@@ -404,16 +405,49 @@ def earlier_receipts(db, path, entry, proc):
         return False
     try:
         ticks = int((proc / "stat").read_bytes().rsplit(b") ", 1)[1].split()[19])
-        boot = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
-        start = boot + ticks * 1_000_000_000 // os.sysconf("SC_CLK_TCK")
-        # Both endpoints are created before any channel workers are started.
-        endpoints = [(LINK / (key + ".sock")).lstat().st_mtime_ns for key in ("mac", "windows")]
-        return max(entry.st_ctime_ns, entry.st_mtime_ns) + 2_000_000_000 < min(start, *endpoints)
+        hz = os.sysconf("SC_CLK_TCK")
+        elapsed = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+        if hz <= 0 or ticks <= 0 or ticks * 1_000_000_000 > elapsed * hz:
+            return False
+        now = time.time_ns()
+        start = now - elapsed + ticks * 1_000_000_000 // hz
+        # Both listeners precede all gateway workers. Disregard this evidence
+        # if the wall clock and monotonic process start do not agree.
+        endpoints = [(LINK / (key + ".sock")).lstat() for key in ("mac", "windows")]
+        margin = 2_000_000_000
+        if not all(stat.S_ISSOCK(s.st_mode) and s.st_uid == os.getuid()
+                   and start - margin <= s.st_mtime_ns <= s.st_ctime_ns <= min(start + 60 * 10**9, now)
+                   for s in endpoints):
+            return False
+        return max(entry.st_ctime_ns, entry.st_mtime_ns) + margin < min(
+            start, *(s.st_mtime_ns for s in endpoints))
     except (OSError, IndexError, ValueError, AttributeError):
         return False
 
 
-def notice_guard(db, path):
+def notice_ledger(db, serving):
+    # Only the running release can vouch for this table. A rollback can
+    # leave an empty ledger on a system whose sender never writes to it.
+    if serving is None or number(serving.version) < (2, 9, 0):
+        return False
+    kind = db.execute("SELECT type FROM sqlite_master WHERE name='notice_claims' COLLATE NOCASE").fetchone()
+    if kind is None:  # A channel that has never started may still have the old schema.
+        return False
+    module = LIVE / "jarvis/server/channels/notices.py"
+    require(kind == ("table",) and re.findall(
+        rb"(?m)^CLAIM_LEDGER_VERSION = (.+)$", read(module, 8_000_000)) == [b"1"], "notice")
+    require(db.execute("PRAGMA table_xinfo(notice_claims)").fetchall() == [
+        (0, "id", "TEXT", 1, None, 1, 0), (1, "claimed", "INTEGER", 1, None, 0, 0)]
+        and not db.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' LIMIT 1").fetchone(), "notice")
+    # The sender records a claim atomically and retires it only after the
+    # provider call has returned. Elapsed time cannot prove completion.
+    require(not db.execute("SELECT 1 FROM notice_claims LIMIT 1").fetchone(), "notice")
+    return True
+
+
+def notice_guard(db, path, serving=None):
+    if notice_ledger(db, serving):
+        return
     # A claim clears the body and sets uncertain before delivery. Enqueue
     # time says nothing about when that happened. The legacy gateway sends
     # serially, in rowid order within each priority. Only a later terminal
@@ -500,7 +534,7 @@ def compatible(db, version, *, loaded=False):
 
 
 @contextmanager
-def databases(version, *, locked=False, idle=True, loaded=False):
+def databases(version, *, locked=False, idle=True, loaded=False, serving=None):
     # A write lease spans the final inspection and stop. Never replay work,
     # restore a stale SQLite copy or roll a device revocation back.
     before = stores(work=idle)
@@ -521,9 +555,13 @@ def databases(version, *, locked=False, idle=True, loaded=False):
                     require(db.execute("SELECT 1 FROM " + clause + " LIMIT 1").fetchone() is None, "busy")
             if name == MAIN:
                 compatible(db, version, loaded=loaded)
+            elif (name == "resources/recipes/recipes.sqlite3" and not loaded
+                  and number(version) < (2, 8, 0) and has(db, "recipe_sources")):
+                # Older executors prune retained source artifacts as orphans.
+                require(not db.execute("SELECT 1 FROM recipe_sources LIMIT 1").fetchone(), "version")
         if idle:
             for name in MOBILE_STORES.intersection(opened):
-                notice_guard(opened[name], DATA / name)
+                notice_guard(opened[name], DATA / name, serving)
         require(stores(work=idle) == before, "busy")
         yield opened
 
@@ -553,8 +591,12 @@ def evidence(opened, previous=None):
             clauses = ("generation,peer FROM binding",)
         if name == MAIN and has(db, "subagent_withdrawals"):
             clauses += ("chat,turn,agent,marker,active FROM subagent_withdrawals ORDER BY 1,2,3",)
-        if name == "resources/recipes/recipes.sqlite3" and has(db, "artifact_sets"):
-            clauses += ("receipt,ticket,grant_id FROM artifact_sets", "grant_id FROM artifact_opt_in")
+        if name == "resources/recipes/recipes.sqlite3":
+            if has(db, "artifact_sets"):
+                clauses += ("receipt,ticket,grant_id FROM artifact_sets", "grant_id FROM artifact_opt_in")
+            if has(db, "recipe_sources"):
+                clauses += ("id,owner,server,recipe,origin,revision,digest,stamp,files,approved,"
+                            "size,frame_sha FROM recipe_sources",)
         for clause in clauses:
             key = (name, clause)
             sql = "SELECT " + clause
@@ -820,8 +862,9 @@ class Upgrade:
 
     def stop(self, pid, destination):
         sample_before = wait_idle(pid, self.endpoint)
-        with databases(destination.version, locked=True):
-            require(self.position() != destination, "package")
+        serving = self.new if destination == self.old else self.old
+        with databases(destination.version, locked=True, serving=serving):
+            require(self.position() == serving, "package")
             require(unit() == (pid, "active", "running"), "busy")
             require(quiet(sample_before, sample(pid, self.endpoint)), "busy")
             if self.intent is None:
@@ -999,7 +1042,7 @@ def run(digest, version, data):
         require(old.version in PREVIOUS and (2, 4, 0) <= number(old.version) < number(version), "version")
         require(old.tree == PREVIOUS[old.version], "existing")
         health(pid, endpoint)
-        with databases(old.version, loaded=True):
+        with databases(old.version, loaded=True, serving=old):
             pass
         queue_support()
         emit(stage="stage")
