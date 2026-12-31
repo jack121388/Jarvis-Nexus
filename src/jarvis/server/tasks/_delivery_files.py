@@ -25,6 +25,7 @@ LIMIT = 24 << 20
 MAX_FILES = 16
 UNAVAILABLE = "交付文件已更改或无法访问"
 _BAD_ENCODING = re.compile(r"%(?![a-f0-9]{2})|%(?:2f|5c|2e|25)", re.I)
+_DRIVE = re.compile(r"[A-Za-z]:[/\\]")
 _LINK = re.compile(r"(?<![\\\x60])\[[^\[\]\r\n]{0,512}\]\("
                    r"(<[^<>]{1,2048}>|(?:[^()\r\n]|\([^()\r\n]{0,255}\)){1,2048})\)"
                    r"|(?<![\\\x60])\x60([^\x60]{1,2048})\x60(?!\x60)")
@@ -50,26 +51,47 @@ def eligible(path, *, installer=False):
             or not safety.eligible(path)):
         return False
     parts = path.split("/")
-    return all(p == p.strip() and len(p.encode()) <= 255
+    return all(p == p.strip() and len(p.encode()) <= 255 and not fs.is_private_name(p)
                and not fs._DEVICES.fullmatch(p.split(".")[0].rstrip())
                and "/" not in unicodedata.normalize("NFKC", p) for p in parts)
 
 
 def _relative(cwd, raw, *, download=False):
-    path = raw if download else raw.removeprefix("sandbox:")
+    """Strip only an explicit project root. Never resolve paths from a message."""
+    path = raw.removeprefix("sandbox:")
     if _BAD_ENCODING.search(path):
         return ""
     try:
         path = unquote(path, errors="strict")
     except UnicodeError:
         return ""
-    if not download:
-        if os.name == "nt":
-            path = path.replace("\\", "/")
-        prefix = Path(cwd).as_posix().rstrip("/") + "/"
-        if path.startswith(prefix) and prefix != "/":
-            path = path[len(prefix):]
-    path = path.removeprefix("./")
+    root = os.fspath(cwd)
+    windows = bool(_DRIVE.match(root))
+    if windows:
+        root = root.replace("\\", "/")
+        path = path.replace("\\", "/")
+        if raw.startswith("sandbox:/") and _DRIVE.match(path[1:]):
+            path = path[1:]
+    if path.startswith("/") or _DRIVE.match(path):
+        # Keep the directory spelling exact even on case-sensitive Windows
+        # volumes. Do not collapse dot segments, UNC prefixes or repeated '/'.
+        if windows:
+            if not _DRIVE.match(path):
+                return ""
+            root = root[0].upper() + root[1:]
+            path = path[0].upper() + path[1:]
+        elif not root.startswith("/"):
+            return ""
+        prefix = root.removesuffix("/") + "/"
+        directory = prefix[3:-1] if windows else prefix[1:-1]
+        if (not path.startswith(prefix) or any(p in ("", ".", "..") for p in directory.split("/"))
+                or not path.isprintable()):
+            return ""
+        path = path[len(prefix):]
+    elif download and raw.startswith("sandbox:"):
+        return ""
+    else:
+        path = path.removeprefix("./")
     return path if eligible(path, installer=download) else ""
 
 
