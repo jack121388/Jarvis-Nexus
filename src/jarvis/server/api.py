@@ -35,6 +35,8 @@ from .tasks.snapshots import Snapshots
 from .tasks import deliveries
 from .conversations import employees
 from .workflows import Workflows
+from .workflows import exchange
+from . import providers
 from .resource_bridge import ResourceBridge
 from .conversations.history_search import prepare_search, search_history, search_messages
 from .projects.workspace import review, suggest, read_artifact
@@ -234,6 +236,7 @@ class Server(ThreadingHTTPServer):
             self.login = DeviceLogin(self.invalidate_profile, enabled=engine is None and not dev)
             self._cleanup.callback(self.login.close)
             store = self.store
+            self._cleanup.callback(providers.close, store)
             store.tasks = Tasks(store)
             store.timeline = Timeline(store)
             store.snapshots = Snapshots(store)
@@ -504,9 +507,11 @@ class Handler(BaseHTTPRequestHandler):
                 require(self.headers.get_content_type() == "application/json")
                 length = int(lengths[0])
                 feature = path in ("/api/tasks", "/api/timeline", "/api/snapshots", "/api/notifications",
-                                   "/api/workflows", "/api/employees", "/api/deliveries")
+                                   "/api/workflows", "/api/employees", "/api/deliveries",
+                                   "/api/exchange", "/api/models")
                 if feature:
-                    limit = {"/api/workflows": 262144, "/api/employees": 8 << 20}.get(path, 65536)
+                    limit = {"/api/workflows": 262144, "/api/employees": 8 << 20,
+                             "/api/exchange": 81920, "/api/models": 5 << 20}.get(path, 65536)
                     require(self.path == path and length <= limit and device in ("windows", "mac"))
                 if path in ("/api/channels", "/api/desktop", "/api/desktop/stream",
                             "/api/link/invite", "/api/link/revoke", "/api/link/stream"):
@@ -557,6 +562,10 @@ class Handler(BaseHTTPRequestHandler):
                         result = store.timeline.handle(device, req)
                     elif path == "/api/employees":
                         result = employees.handle(store, device, req, authorize=authorize)
+                    elif path == "/api/exchange":
+                        result = exchange.handle(store, device, req, authorize=authorize)
+                    elif path == "/api/models":
+                        result = providers.handle(store, device, req, authorize=authorize)
                     elif path == "/api/deliveries":
                         with self.server.workspace_slots:
                             result = deliveries.handle(store, device, req, authorize=authorize)
@@ -676,6 +685,7 @@ class Handler(BaseHTTPRequestHandler):
                                          remoteDesktop=1 if device in ("mac", "windows") else 0,
                                          taskCenter=1 if device in ("mac", "windows") else 0,
                                          workflows=1 if device in ("mac", "windows") else 0,
+                                         extensions=1 if device in ("mac", "windows") else 0,
                                          employees=1 if device in ("mac", "windows") else 0,
                                          resources={role: supported(role) for role in ("server", "windows", "mac")}
                                          if self.server.store.resources.enabled else {},
