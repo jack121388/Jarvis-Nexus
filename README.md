@@ -33,7 +33,7 @@ I primarily use Codex as my main tool. Therefore, currently, I have only impleme
 - In the cloud security group and host firewall, allow SSH from the first computer and open **TCP 8787**, **TCP/UDP 3478** and **UDP 49160–49259**.
 - Enable an Ed25519 SSH host key. Sign in by key as a non-root user and verify passwordless sudo with `sudo -n true`.
 
-### 2. Install Jarvis 1.1.2
+### 2. Install Jarvis 1.2.0
 
 Install Chrome and check `ssh -V` on your first computer. The installer defaults to Simplified Chinese.
 
@@ -58,23 +58,9 @@ Install Jarvis on your second computer. Each server accepts one Windows PC and o
 
 ### Optional setup
 
-- **Remote desktop** — On the host, allow remote control under **Settings → Devices and permissions**. On Mac, use **Open system permissions** to grant Screen Recording and Accessibility. Run Jarvis without administrator privileges on Windows.
+- **Device resources and remote desktop** — On each trusted computer, allow sharing under **Settings → Devices and permissions**. On Mac, use **Open system permissions** to grant Screen Recording and Accessibility. Run Jarvis without administrator privileges on Windows.
 - **DingTalk** — Open **Settings → Mobile chats** and click **Add** beside **DingTalk**. Scan the QR code in Chrome with DingTalk, choose your organization and click **Create Jarvis**. Approve the prompts and send the full `绑定 <code>` line only in the bot’s private chat.
 - **WeChat ClawBot** — Click **Add** beside **WeChat ClawBot**. Scan and confirm with your own WeChat account. Enter any PIN only in Jarvis. Your previous assistant may disconnect.
-
-**SSH file access** — Keep Jarvis running with remote control enabled. On the target, enable OpenSSH on `127.0.0.1:22` and authorize Ubuntu’s dedicated public key from `127.0.0.1`. On Ubuntu, install `netcat-openbsd` and add the relevant block to `~/.ssh/config`. Replace the username and key path. Check the host fingerprint on first use of `sftp jarvis-w` or `sftp jarvis-m`.
-
-```sshconfig
-Host jarvis-w
-    User WINDOWS_LOGIN
-    IdentityFile ~/.ssh/jarvis-w
-    ProxyCommand /usr/bin/nc -U ~/.config/jarvis/link/windows.sock
-
-Host jarvis-m
-    User MAC_LOGIN
-    IdentityFile ~/.ssh/jarvis-m
-    ProxyCommand /usr/bin/nc -U ~/.config/jarvis/link/mac.sock
-```
 
 **Linux desktop** — Run these commands on Ubuntu as the deployment user, then choose **Server → Remote desktop**.
 
@@ -92,7 +78,7 @@ install -m 600 /dev/null "$HOME/.config/jarvis/linux-desktop.enabled"
 - 在云安全组和服务器防火墙放行 **TCP 8787**、**TCP 和 UDP 3478**、**UDP 49160–49259**，并允许第一台电脑访问 SSH 端口。
 - 使用支持 SSH 密钥登录和免密 sudo 的普通账户，在 Ubuntu 上确认 `sudo -n true` 执行成功。SSH 服务端需启用 Ed25519 主机密钥。
 
-### 2. 安装 Jarvis 1.1.2
+### 2. 安装 Jarvis 1.2.0
 
 安装 Google Chrome。在第一台电脑的终端运行 `ssh -V`，确认系统自带的 OpenSSH 可用。安装时可选语言，默认简体中文。
 
@@ -117,23 +103,9 @@ install -m 600 /dev/null "$HOME/.config/jarvis/linux-desktop.enabled"
 
 ### 可选配置
 
-- **远程桌面**　在被控电脑的「设置 → 设备与权限」中允许远程控制。Mac 点「打开系统权限设置」，按提示授予录屏和辅助功能权限。Windows 用普通权限运行 Jarvis。
+- **设备资源与远程桌面**　在每台可信电脑的「设置 → 设备与权限」中允许共享。Mac 点「打开系统权限设置」，按提示授予录屏和辅助功能权限。Windows 用普通权限运行 Jarvis。
 - **钉钉**　在「设置 → 手机对话」点「钉钉」旁的「添加」。用钉钉扫描 Chrome 中的二维码，选择组织，点「确认创建 Jarvis」。按提示完成授权，仅在 Jarvis 机器人单聊发送完整的 `绑定 <口令>`。
 - **微信 ClawBot**　在同一页面点「微信 ClawBot」旁的「添加」。用本人微信扫码并确认，如有验证码只在 Jarvis 内输入。原助手可能会断开。
-
-**通过 SSH 管理文件**　在目标电脑上保持 Jarvis 运行并允许远程控制，启用监听 `127.0.0.1:22` 的 OpenSSH，授权 Ubuntu 账户的专用公钥从 `127.0.0.1` 登录。在 Ubuntu 上安装 `netcat-openbsd`，将对应配置加入 `~/.ssh/config`。替换登录名和私钥路径后，运行 `sftp jarvis-w` 或 `sftp jarvis-m` 并核对主机指纹。
-
-```sshconfig
-Host jarvis-w
-    User WINDOWS_LOGIN
-    IdentityFile ~/.ssh/jarvis-w
-    ProxyCommand /usr/bin/nc -U ~/.config/jarvis/link/windows.sock
-
-Host jarvis-m
-    User MAC_LOGIN
-    IdentityFile ~/.ssh/jarvis-m
-    ProxyCommand /usr/bin/nc -U ~/.config/jarvis/link/mac.sock
-```
 
 **Linux 桌面**　用部署账户登录 Ubuntu，执行下列命令，再选「服务器 → 远程桌面」。
 
