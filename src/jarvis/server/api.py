@@ -154,7 +154,7 @@ def _scan_encoding(accept):
 
 @contextmanager
 def _power_guard():
-    """Exclude the wizard's upgrade helper until the last power plan ends."""
+    """Exclude the wizard's upgrade helper during power plans or model work."""
     import fcntl
 
     # The SSH helper takes an exclusive lock on this same directory before
@@ -256,6 +256,7 @@ class Server(ThreadingHTTPServer):
             if (sys.platform == "linux" and Path(__file__).resolve().parents[2]
                     == Path.home() / ".local/lib/jarvis-server/runtime"):
                 self.store.resources.services["power"].set_upgrade_guard(_power_guard)
+                self.store._provider_upgrade_guard = _power_guard
             if self.links.resources.binding("server"):
                 self.links.resources.set_host(self.store.resources)
                 self._cleanup.callback(self.links.resources.set_host, None)

@@ -1,4 +1,5 @@
 """Private, explicitly selected models. Independent of the Codex composer."""
+from contextlib import ExitStack
 import threading
 import time
 
@@ -20,13 +21,20 @@ class _State:
         self.grants = {}
         self.revisions = {}
         self.answers = {}
+        self.answer_lease = None
         self.media = {}
         self.closed = False
+
+    def release_if_empty(self):
+        if self.answer_lease is not None and not any(self.answers.values()):
+            self.answer_lease.close()
+            self.answer_lease = None
 
     def revoke(self, device):
         self.grants.pop(device, None)
         self.revisions.pop(device, None)
         self.answers.pop(device, None)
+        self.release_if_empty()
         self.media.pop(device, None)
         live = self.active.pop(device, None)
         if live:
@@ -44,14 +52,19 @@ class _State:
             for key, (until, _, _) in tuple(answers.items()):
                 if now >= until:
                     del answers[key]
+        self.release_if_empty()
 
-    def remember(self, device, call, answer):
+    def remember(self, device, call, answer, lease=None):
         # Immutable, validated text only. Never retain a Call, profile, original
         # request, image, transport exception, or reference to the HTTP handler.
         answers = self.answers.setdefault(device, {})
         if len(answers) >= _PER_DEVICE:
             del answers[next(iter(answers))]
         answers[call.request_id] = (time.monotonic() + _LIFETIME, call.model_id, answer)
+        # Transfer one live directory lock to the entire recovery cache under
+        # state.lock. Other calls keep their own locks until they finish.
+        if lease is not None and self.answer_lease is None:
+            self.answer_lease = lease.pop_all()
 
     def status(self, device, request):
         live = self.active.get(device)
@@ -78,6 +91,7 @@ def close(store):
     with state.lock:
         state.closed = True
         state.answers.clear()
+        state.release_if_empty()
         state.grants.clear()
         state.revisions.clear()
         state.media.clear()
@@ -124,13 +138,22 @@ def handle(store, device, req, *, authorize=None, epoch=None):
     owner = None
     try:
         owner = _identity(store, device, authorize)
+        if action == "ask" and (guard := getattr(store, "_provider_upgrade_guard", None)):
+            # Acquire before opening the model DB. A wizard already holding the
+            # exclusive lock wins without consuming the request ID.
+            with ExitStack() as lease:
+                try:
+                    lease.enter_context(guard())
+                except OSError:
+                    raise ValueError("服务暂不可用，请稍后重试") from None
+                return _dispatch(store, device, req, authorize, owner, epoch, lease)
         return _dispatch(store, device, req, authorize, owner, epoch)
     except PermissionError:
         revoke(store, device, grant=(owner, epoch))
         raise
 
 
-def _dispatch(store, device, req, authorize, owner, epoch):
+def _dispatch(store, device, req, authorize, owner, epoch, lease=None):
     action = req["action"]
 
     def check():
@@ -195,6 +218,7 @@ def _dispatch(store, device, req, authorize, owner, epoch):
                 for request, (_, model, text) in tuple(answers.items()):
                     if model == key or _profile.contains_key(secret, text):
                         del answers[request]
+                state.release_if_empty()
                 state.revisions[device] = result["revision"]
                 if live and key == live.model_id:
                     live.cancel()
@@ -226,7 +250,7 @@ def _dispatch(store, device, req, authorize, owner, epoch):
                     call.check()
             # Completing a request and clearing its cancellation target are
             # one transition. A late cancel cannot claim success afterward.
-            state.remember(device, call, answer)
+            state.remember(device, call, answer, lease)
             del state.active[device]
             return dict(id=selected["id"], requestId=call.request_id, answer=answer)
     finally:
