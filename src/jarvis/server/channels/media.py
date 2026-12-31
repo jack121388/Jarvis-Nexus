@@ -126,7 +126,7 @@ def request(host, path, check, *, body=None, headers=None, limit=65536, delivery
         if not delivery:
             require(check(), "cancelled")
         return bytes(output), response.getheader("x-encrypted-param")
-    except (ConnectionError, TimeoutError, IncompleteRead):
+    except (ConnectionError, TimeoutError, socket.timeout, IncompleteRead):
         if download:
             raise _DownloadInterrupted from None
         raise ResourceError("uncertain" if delivery else "provider") from None

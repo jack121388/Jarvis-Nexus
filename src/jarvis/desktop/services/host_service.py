@@ -120,7 +120,7 @@ class _Request:
                 "UNKNOWN_CA", "ACCESS_DENIED", "CERTIFICATE_REQUIRED", "BAD_CERTIFICATE",
                 "UNSUPPORTED_CERTIFICATE", "CERTIFICATE_REVOKED", "CERTIFICATE_EXPIRED", "CERTIFICATE_UNKNOWN"))
             raise HostError("denied" if denied else "network") from None
-        except TimeoutError:
+        except (TimeoutError, socket.timeout):
             raise HostError("timeout") from None
         except (http.client.IncompleteRead, http.client.RemoteDisconnected, OSError):
             raise HostError("network") from None

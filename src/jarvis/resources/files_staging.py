@@ -283,8 +283,11 @@ class Incoming:
                     info = self._commit(db, key, record, folder, sha)
                     return entry(path, info)
         except sqlite3.Error as exc:
-            primary = getattr(exc, "sqlite_errorcode", 0) & 0xff
-            raise ResourceError("no_space" if primary == sqlite3.SQLITE_FULL else "io") from None
+            code = getattr(exc, "sqlite_errorcode", None)
+            # Python 3.9 and 3.10 expose neither the result code nor SQLITE_FULL.
+            full = (str(exc) == "database or disk is full" if code is None
+                    else (code & 0xff) == sqlite3.SQLITE_FULL)
+            raise ResourceError("no_space" if full else "io") from None
         except (KeyError, json.JSONDecodeError):
             raise ResourceError("io") from None
 
