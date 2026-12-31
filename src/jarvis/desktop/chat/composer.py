@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from .._selection import bind_selection, selected_item, selected_row
 from ..i18n import bind, project_name, labels, tr
 from ..resources.browser_data import MIME as _RESOURCE_MIME
 from .attachments import AttachmentBar
@@ -35,6 +36,7 @@ _COMMANDS = labels({
     "new": ("新对话", "new"), "files": ("项目文件", "files"), "review": ("审阅改动", "review"),
     "status": ("任务详情", "tasks"), "queue": ("待发消息", "queue"), "recall": ("提问历史", "recall"),
     "compact": ("压缩上下文", "compact"), "fork": ("另起分支", "fork"), "usage": ("使用额度", "limits"),
+    "workflow": ("用一句话创建工作流", "workflow"),
     "search": ("搜索对话", "search"),
     "export": ("导出项目", "export"),
     "commit": ("提交", "commit"), "history": ("提交历史", "history"), "settings": ("设置", "settings"),
@@ -46,6 +48,9 @@ _NAVIGATION = _CTRL | Qt.KeyboardModifier.MetaModifier | Qt.KeyboardModifier.Alt
 _KEEP = QTextCursor.MoveMode.KeepAnchor
 _MAX = 150_000
 _PROMPT = "和 Jarvis 一起工作"
+# Only a complete, leading command changes the meaning of Send. Match the
+# document itself even after Escape, a cursor move or restoring a local draft.
+_WORKFLOW = re.compile(r"\A\s*/(?:工作流|(?ai:workflow))(?:[:：]|\s+|\Z)")
 _CONTEXT_HEIGHT = 39
 _FILE_WORD = r"""[^\s@"'“”‘’「」《》【】（）()\[\]，。！？、：；,;:!?]*"""
 _MENTION = re.compile(r"""(?:^|[\s"'“‘「《【（(\[，。！？、：；,;:!?])@("[^"]*|""" + _FILE_WORD + r")$")
@@ -750,6 +755,7 @@ class Composer(QWidget):
         self._presses = {}
         self._cancel_notice = None
         self._send_ready = False
+        self._workflow_mode = False
         self._follow_modes = {}
         self._suggestion = None
         self._file_marker = None
@@ -773,6 +779,7 @@ class Composer(QWidget):
         self.suggestions.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         bind(self.suggestions, 'accessibleName', "命令和建议")
         self.suggestions.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        bind_selection(self.suggestions)
         self.suggestions.itemClicked.connect(self._accept)
         self.suggestions.hide()
         col.addWidget(self.suggestions)
@@ -1652,7 +1659,7 @@ class Composer(QWidget):
         action = self._mode()
         selection = None
         if self._picking():
-            selection = (self._request, self.suggestions.isHidden(), self.suggestions.currentRow())
+            selection = (self._request, self.suggestions.isHidden(), selected_row(self.suggestions))
         return (self.s.api, getattr(self.s, "connection_epoch", 0), getattr(self.s, "navigation", 0),
                 self.s.pid, self.s.cid, chat.get("latestTurn"), chat.get("status"), action,
                 self.input.document(), button.isEnabled(), self.payload(), selection)
@@ -1741,6 +1748,7 @@ class Composer(QWidget):
         blocked = c.get("saving") or c.get("stopping") or compact.get("state") == "running"
         locked = bool(archived or self.s.loading or not self.s.online or not p)
         text = self.text()
+        self._workflow_mode = bool(_WORKFLOW.match(text))
         self._input_issue = _text_issue(text)
         filled = not self._input_issue and not self.input.composing and bool(text.strip() or self.attachments.files())
         uncertain = self.delivery.uncertain
@@ -1854,13 +1862,16 @@ class Composer(QWidget):
         c = self.s.chat()
         uncertain = self.delivery.uncertain
         picking = self._picking()
-        account_issue = "" if picking else self.delivery.account_issue
+        workflow = self._workflow_mode and not picking
+        account_issue = "" if picking or workflow else self.delivery.account_issue
         # A local suggestion can be accepted even on an empty draft. While
         # loading, neither a click nor Return may send the underlying draft.
         ready = self._send_ready and not account_issue and not self._resource_read
         if picking:
             ready = (not self.input.composing and not self.input.isReadOnly() and not self.s.loading
                      and not self._archived() and (not self.suggestions.isHidden() or bool(self._lookup_issue)))
+        elif workflow:
+            ready = self._workflow_ready()
         self.send_button.setEnabled(ready and not self._paste_issue)
         self._check_press()
         lookup = ""
@@ -1869,11 +1880,14 @@ class Composer(QWidget):
             label = lookup
         elif picking:
             label = tr("选中当前建议")
+        elif workflow:
+            label = tr("在工作流编辑器中打开")
         elif account_issue:
             label = account_issue
         else:
             label = {"queue": tr("加入队列"), "steer": tr("立即引导")}.get(self._mode(), tr("发送"))
-        glyph = "refresh" if self._lookup_issue else "check" if picking and not lookup else "send"
+        glyph = ("refresh" if self._lookup_issue else "check" if picking and not lookup else
+                 "branch" if workflow else "send")
         if glyph != self._send_glyph:
             self._send_glyph = glyph
             self.send_button.setIcon(icon(glyph, 18, "bg"))
@@ -1910,6 +1924,8 @@ class Composer(QWidget):
                 note = lookup + tr(" · Esc 取消")
             elif lookup:
                 note = lookup + tr("，按 Esc 取消后可发送原文")
+            elif workflow:
+                note = tr("按 Enter 打开工作流编辑器，聊天输入和附件会保留。")
             elif c.get("saving"):
                 note = tr("正在保存结果")
                 passive = True
@@ -1994,10 +2010,15 @@ class Composer(QWidget):
     def send(self, alternate=False):
         if self.input.composing or self.input.isReadOnly() or self._archived() or self._paste_issue:
             return False
-        if (not self._picking() and (self.delivery.busy or self.delivery.uncertain)
-                and (self.text().strip() or self.attachments.files())):
-            self.delivery.explain_wait()
-            return False
+        if not self._picking():
+            text = self.text()
+            command = _WORKFLOW.match(text)
+            if command:
+                self._open_workflow(text[command.end():])
+                return False
+            if (self.delivery.busy or self.delivery.uncertain) and (text.strip() or self.attachments.files()):
+                self.delivery.explain_wait()
+                return False
         if self.s.loading:
             return False
         if self._picking():
@@ -2151,11 +2172,48 @@ class Composer(QWidget):
 
     def _more(self):
         standalone = self.s.project().get("unscoped") is True
+        cursor = self.input.textCursor()
+        revision = self.input.document().revision()
+        selection = cursor.anchor(), cursor.position()
+        caption = ("用所选文字创建工作流" if cursor.hasSelection() else
+                   "用当前输入创建工作流" if self.text().strip() else "新建工作流")
+
+        def workflow():
+            current = self.input.textCursor()
+            if (revision != self.input.document().revision()
+                    or selection != (current.anchor(), current.position())):
+                self.w.notify(tr("输入或选区已变化，请重新选择工作流。"))
+                return
+            text = (current.selectedText().replace("\u2029", "\n").replace("\u2028", "\n")
+                    if current.hasSelection() else self.text())
+            command = _WORKFLOW.match(text)
+            self._open_workflow(text[command.end():] if command else text)
+
         self._menu(self.plus, [
             (tr("添加附件"), "attach", self.pick_files),
             (tr("引用文件") if standalone else tr("引用项目文件"), "files", self._mention_file),
             (tr("提问历史"), "history", self.recall),
+            (tr(caption), "branch", workflow),
         ])
+
+    def _workflow_ready(self):
+        return (self.isEnabled() and self.w.s is self.s and self._key == (self.s.pid, self.s.cid)
+                and not self.input.isReadOnly() and not self.input.composing and not self._archived()
+                and not self._restoring and not self.s.loading and not self.s.switching_editor
+                and not self._resource_read and not self._paste_issue)
+
+    def _open_workflow(self, text):
+        # Copy text only. The chat still owns the document, undo stack, quotes,
+        # attachments and delivery state, including after a successful save.
+        if not self._workflow_ready():
+            return
+        self.dismiss()
+        text = text.strip()
+        if len(text) > 512:
+            self.w.notify(tr("描述不能超过 512 个字符。"))
+            return
+        from ..workflows.shell import open_workflows
+        open_workflows(self.w, prompt=text)
 
     def _mention_file(self):
         # A menu action inserts a reference beside the selection, like a quote.
@@ -2177,6 +2235,8 @@ class Composer(QWidget):
         cursor.endEditBlock()
         self.input.split_typing()
         self.focus_input()
+        if self._workflow_mode:
+            self.suggest(explicit=True)
         if self._suggestion == ("@", ""):
             self._file_marker = self.input.document().revision(), selection
 
@@ -2266,8 +2326,9 @@ class Composer(QWidget):
         if active and not self._restoring:
             self._status()
 
-    def suggest(self, *, retry=False):
+    def suggest(self, *, retry=False, explicit=False):
         marker = self._file_marker if retry else None
+        looking_up = self._suggestion and self._suggestion[0] == "@"
         self.dismiss()
         if self._restoring or self.input.composing or self.input.isReadOnly():
             return
@@ -2278,6 +2339,14 @@ class Composer(QWidget):
         start.movePosition(QTextCursor.MoveOperation.StartOfBlock, _KEEP)
         before = start.selectedText()
         # Moving into a path or a longer draft must not arm a slash command.
+        if cursor.atEnd() and cursor.blockNumber() == 0 and before in ("/工", "/工作"):
+            self._suggestion = ("/", len(before))
+            self._rows([("/工作流    " + _COMMANDS["workflow"][0], "工作流")])
+            return
+        # A description can contain a literal @. Only the file menu opts in
+        # to project lookups while the composer is preparing a workflow.
+        if self._workflow_mode and not (explicit or looking_up):
+            return
         if cursor.atEnd() and cursor.blockNumber() == 0 and re.fullmatch(r"/[A-Za-z]*", before):
             self._suggestion = ("/", len(before))
             standalone = self.s.project().get("unscoped") is True
@@ -2427,10 +2496,10 @@ class Composer(QWidget):
     def _accept(self, item=None):
         if self.input.isReadOnly() or self.suggestions.isHidden():
             return
-        item = item or self.suggestions.currentItem()
-        if item is None:
+        selected = selected_item(self.suggestions)
+        if selected is None or item is not None and item is not selected:
             return
-        value = item.data(Qt.ItemDataRole.UserRole)
+        value = selected.data(Qt.ItemDataRole.UserRole)
         if self._recalling:
             if isinstance(value, int):
                 self._recall_page(value)
@@ -2441,6 +2510,13 @@ class Composer(QWidget):
             cursor = self.input.textCursor()
             if kind == "/":
                 cursor.setPosition(cursor.position() - part, _KEEP)
+                if value in ("workflow", "工作流"):
+                    # Let the user finish the description in the composer.
+                    cursor.insertText("/" + value + " ")
+                    self.input.setTextCursor(cursor)
+                    self.dismiss()
+                    self.focus_input()
+                    return
                 cursor.insertText("")
             else:
                 _insert_file(cursor, part, value, menu=self._file_marker is not None)

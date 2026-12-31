@@ -24,8 +24,11 @@ def _page(kind):
     return Page
 
 
-def open_workflows(window, kind="dashboard", workflow=""):
+def open_workflows(window, kind="dashboard", workflow="", *, prompt=None):
     if window._closed or window._locked or kind not in _TABS:
+        return
+    if prompt is not None and (not window.s.online or window.s.authorization_lost or not window.s.api.token):
+        window.notify(tr("请等待设备授权和连接恢复"))
         return
     if not binding(window.s) or window.s.data.get("workflows") != 1:
         window.notify(tr("请先升级 Jarvis 服务器，再使用工作流。"))
@@ -35,6 +38,12 @@ def open_workflows(window, kind="dashboard", workflow=""):
     if not panel:
         panel = ToolWindow(window, "workflows", "工作流", _TABS, _page)
         window.tool_windows["workflows"] = panel
+    if prompt is not None:
+        current = panel.pages.get("dashboard")
+        if current and current.chat_draft_blocked():
+            return
     page = panel.present(kind)
-    if workflow and kind == "dashboard":
+    if prompt is not None and kind == "dashboard" and page:
+        page.create_from_chat(prompt)
+    elif workflow and kind == "dashboard" and page:
         page.focus_workflow(workflow)

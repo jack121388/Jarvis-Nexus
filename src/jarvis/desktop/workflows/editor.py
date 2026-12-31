@@ -66,7 +66,7 @@ def _messages(reply):
 
 
 class Editor(QDialog):
-    def __init__(self, window, value, parent):
+    def __init__(self, window, value, parent, *, prompt=None):
         super().__init__(parent)
         self.w, self.s = window, window.s
         self._scope = _scope(self.s)
@@ -77,6 +77,7 @@ class Editor(QDialog):
         self._editing = bool(value)
         self._messages = []
         self._applied = ""
+        self._copied = ""
         self._feedback_key = ""
         self.setModal(True)
         self.setSizeGripEnabled(True)
@@ -136,6 +137,10 @@ class Editor(QDialog):
             self.tabs.setEnabled(False)
         else:
             self._load(deepcopy(value) if self._editing else initial)
+        if not self._editing and prompt:
+            self.prompt.setPlainText(prompt)
+            self._copied = self.prompt.toPlainText()
+            self.feedback("已复制聊天中的文字。请核对描述后点击“生成草稿”。")
         self._controls()
         (self.name if self._editing else self.prompt).setFocus()
 
@@ -149,6 +154,19 @@ class Editor(QDialog):
         box.setSpacing(8)
         self.setup.setWidget(panel)
         self.pages.addWidget(self.setup)
+        # Put the response above the prompt so it is visible at the smallest
+        # dialog size even when the translated instructions wrap over many lines.
+        self.preview = QPlainTextEdit()
+        self.preview.setReadOnly(True)
+        self.preview.setTabChangesFocus(True)
+        self.preview.setFixedHeight(5 * self.fontMetrics().lineSpacing() + 20)
+        bind(self.preview, "accessibleName", "工作流解析结果")
+        self.preview.hide()
+        box.addWidget(self.preview)
+        self.notice = label(wrap_long=True)
+        self.notice.setObjectName("notice")
+        self.notice.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
+        box.addWidget(self.notice)
         top = QHBoxLayout()
         title = label(heading=True, wrap_long=True)
         bind(title, "text", "用自然语言生成草稿（可选）")
@@ -168,10 +186,6 @@ class Editor(QDialog):
         box.addWidget(self.generate, 0, Qt.AlignTrailing)
         self.prompt_note = label(muted=True, wrap_long=True)
         box.addWidget(self.prompt_note)
-        self.notice = label()
-        self.notice.setObjectName("notice")
-        self.notice.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
-        box.addWidget(self.notice)
         self.name = QLineEdit()
         self.name.textChanged.connect(self.edited)
         bind(self.name, "placeholderText", "为工作流命名")
@@ -263,6 +277,7 @@ class Editor(QDialog):
 
     def _prompt_changed(self):
         length = len(self._prompt())
+        self.preview.hide()
         self.counter.setText(f"{length} / 512")
         self.feedback("描述不能超过 512 个字符。" if length > 512 else "")
         self._controls()
@@ -270,6 +285,7 @@ class Editor(QDialog):
     def edited(self):
         self._dirty = True
         self._reviewed = None
+        self.preview.hide()
         self.feedback("")
 
     def feedback(self, source):
@@ -409,9 +425,20 @@ class Editor(QDialog):
         self._applied = text
         self._dirty = True
         self._load(plan)
+        self._render_preview(plan)
         self._show(0)
         self.setup.verticalScrollBar().setValue(0)
         self.feedback("草稿已生成。请核对触发条件和每个步骤。")
+
+    def _render_preview(self, plan):
+        # Show only the actual draft response. Missing values remain visible,
+        # and any subsequent edit removes this snapshot until regenerated.
+        trigger = plan["trigger"]
+        lines = [tr("工作流解析结果") + " · " + trigger_summary(trigger)]
+        for i, step in enumerate(plan["steps"], 1):
+            lines.append(f"{i}. " + step_summary(step, github=trigger["kind"] == "github"))
+        self.preview.setPlainText("\n".join(lines))
+        self.preview.show()
 
     def _render_review(self):
         plan = self._reviewed
@@ -467,7 +494,7 @@ class Editor(QDialog):
     def reject(self):
         if self.closed or self._closing:
             return
-        if self._dirty or self._prompt():
+        if self._dirty or self.prompt.toPlainText() != self._copied:
             self._closing = True
             discard = confirm_action(self, tr("取消编辑"), tr("放弃当前未保存的工作流草稿？"), tr("放弃"))
             self._closing = False
@@ -510,6 +537,8 @@ class Editor(QDialog):
         data = dict(name=self.name.text(), trigger=self._trigger_form.data, steps=self.steps.rows)
         self._load(data, self.steps.index)
         self.steps.refresh_language()
+        if not self.preview.isHidden():
+            self._render_preview(data)
         if self._reviewed:
             self._render_review()
         self.feedback(self._feedback_key)

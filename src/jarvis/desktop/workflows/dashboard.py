@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from .._selection import bind_selection, selected_item
 from ..chat.attachments import _Click
 from ..design import confirm_action, icon, protect_ime
 from ..i18n import bind, tr
@@ -130,7 +131,7 @@ class Page(QWidget):
         self.rows.setSelectionMode(QAbstractItemView.SingleSelection)
         self.rows.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.rows.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.rows.currentItemChanged.connect(self._choose)
+        bind_selection(self.rows, lambda: self._choose(selected_item(self.rows)))
         self.rows.itemActivated.connect(self._activate)
         bind(self.rows, "accessibleName", "工作流列表")
         self.results = QStackedWidget()
@@ -508,7 +509,7 @@ class Page(QWidget):
                 bar.setValue(bar.value() - edge)
             elif index >= 0:
                 self.rows.scrollToItem(self.rows.item(index))
-        self._choose(self.rows.currentItem())
+        self._choose(selected_item(self.rows))
         if items and self._focus_results and self.search.hasFocus():
             self.rows.setFocus(Qt.ShortcutFocusReason)
         self._focus_results = False
@@ -677,7 +678,22 @@ class Page(QWidget):
             wid = None
         self._edit(bool(wid), draft["definition"])
 
-    def _edit(self, existing=False, draft=None):
+    def chat_draft_blocked(self):
+        # Do not replace an editor, a recoverable save or an unconfirmed write.
+        if self._modal or self._draft or self._writing or self._uncertain:
+            self.w.notify(tr("请先处理工作流窗口中的编辑或待确认操作。聊天输入已保留。"))
+            return True
+        return False
+
+    def create_from_chat(self, prompt):
+        if self.chat_draft_blocked():
+            return
+        if not self._can_create():
+            self.w.notify(tr("请等待设备授权和连接恢复"))
+            return
+        self._edit(prompt=prompt)
+
+    def _edit(self, existing=False, draft=None, *, prompt=None):
         from .editor import Editor
 
         if self._modal or not self._ready() or self._uncertain or self._draft and not draft:
@@ -690,7 +706,7 @@ class Page(QWidget):
         context, owner = self._context, self._owner
         self._modal = True
         try:
-            dialog = Editor(self.w, deepcopy(value), self)
+            dialog = Editor(self.w, deepcopy(value), self, prompt=prompt)
             accepted = dialog.exec() == QDialog.Accepted
             if not isValid(dialog):
                 return

@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QItemSelectionModel, QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
 
+from .._selection import bind_selection, selected_row
 from ..design import confirm_action, icon, tool
 from ..i18n import tr
 from ._editor_fields import Choice, Fields, label
@@ -63,7 +64,7 @@ class Steps(QWidget):
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.setTextElideMode(Qt.ElideRight)
         self.list.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
-        self.list.currentRowChanged.connect(self.select)
+        bind_selection(self.list, self._selection_changed)
         columns.addWidget(self.list, 2)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -120,6 +121,16 @@ class Steps(QWidget):
         item.setData(Qt.AccessibleTextRole, text + " · " + details)
         item.setIcon(icon("branch" if row["needs"] else "play", 17, "sideText"))
         self.compact.setItemText(i, text)
+
+    def _selection_changed(self):
+        index = selected_row(self.list)
+        if index >= 0:
+            self.select(index)
+        elif 0 <= self.index < len(self.rows):
+            # This form always edits a step. Keep its row highlighted on a
+            # Ctrl-click or an accessibility request to clear the selection.
+            with QSignalBlocker(self.list):
+                self.list.setCurrentRow(self.index, QItemSelectionModel.ClearAndSelect)
 
     def select(self, index):
         if index == self.index or not 0 <= index < len(self.rows):

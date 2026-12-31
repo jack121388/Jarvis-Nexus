@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from .._selection import bind_selection, selected_item
 from ..design import color, confirm_action, icon, tool
 from ..i18n import tr
 from ..resources.labels import error_text
@@ -165,7 +166,7 @@ class Page(QWidget):
         self.list.header().setSectionResizeMode(1, QHeaderView.Interactive)
         self.list.setColumnWidth(1, 172)
         self.list.header().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.list.itemSelectionChanged.connect(self._render)
+        bind_selection(self.list, self._render)
         layout.addWidget(self.list, 1)
         self.path = _line("本机项目目录")
         layout.addWidget(self.path)
@@ -238,7 +239,7 @@ class Page(QWidget):
         self._submit(lambda service: service.local_state(), loaded, "正在读取本机权限…")
 
     def _selected(self):
-        item = self.list.currentItem()
+        item = selected_item(self.list)
         return item.data(0, Qt.UserRole) if item else None
 
     def _server_help(self):

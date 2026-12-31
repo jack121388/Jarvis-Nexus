@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from .._selection import bind_selection, selected_item
 from ..design import icon, tool
 from ..i18n import tr
 from ..resources import browser_data as files
@@ -58,7 +59,7 @@ class Picker(QDialog):
         self.items = QListWidget()
         self.items.setTextElideMode(Qt.ElideMiddle)
         self.items.setAccessibleName(self.windowTitle())
-        self.items.currentItemChanged.connect(self._selection)
+        bind_selection(self.items, self._selection)
         self.items.itemActivated.connect(self._open)
         layout.addWidget(self.items, 1)
         bottom = QHBoxLayout()
@@ -192,18 +193,18 @@ class Picker(QDialog):
         return item
 
     def _choice(self):
-        item = self.items.currentItem()
+        item = selected_item(self.items)
         if item:
             kind, value = item.data(Qt.UserRole)
             return value if kind == self.kind or self.kind == "any" else ""
-        return self.folder if self.kind in ("dir", "any") else ""
+        return self.folder if not self.items.selectedItems() and self.kind in ("dir", "any") else ""
 
     def _selection(self):
         value = self._choice()
         self.choose.setEnabled(bool(value))
         if self.kind == "task":
             self.status.setText(value)
-        elif not self.items.currentItem() and value:
+        elif not selected_item(self.items) and value:
             self.status.setText(tr("选择当前目录，或双击进入子目录。"))
         elif not value and self.kind == "file":
             self.status.setText(tr("双击打开目录，选中所需文件。"))
@@ -211,6 +212,8 @@ class Picker(QDialog):
             self.status.clear()
 
     def _open(self, item):
+        if item is not selected_item(self.items):
+            return
         kind, value = item.data(Qt.UserRole)
         if kind == "dir":
             self._go(value)
