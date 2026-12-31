@@ -60,6 +60,7 @@ PREVIOUS = {
     "2.15.0": "6c1c0cc382d404acc814d0e08f3e9285f3cc8e44f12d9358fe7e005ee9d31765",
     "2.16.0": "4b40b4d17286a470e3a64c4dced8103752b489a2879dd727263b0628926120c7",
     "2.17.0": "a91dc58875359e0598723b31e69318b60ae82537ac397f3f45e977dfbd09c2a1",
+    "2.18.0": "45620aa10b3cd02b42a6b9386dff2be5e60dc2f5d5d1f502b0d0358c606bac0d",
 }
 Release = namedtuple("Release", "version tree build")
 HEX = re.compile("[a-f0-9]{64}")
@@ -538,6 +539,21 @@ def has(db, table):
 
 
 def compatible(db, version, *, loaded=False):
+    # Before 2.19 a server cannot release a workflow outcome still awaiting
+    # its saved phone pairing. Do not strand a live item on rollback.
+    if not loaded and number(version) < (2, 19, 0) and has(db, "notification_startup"):
+        require(not db.execute("""
+            SELECT 1 FROM notification_startup s
+            JOIN notification_routes r ON r.route=s.route AND r.owner=s.owner
+            JOIN notification_settings o ON o.id=1 AND o.revision=s.revision
+            WHERE s.route IN ('weixin','dingtalk') AND s.owner<>''
+              AND s.kind IN ('workflow_completed','workflow_failed')
+              AND s.at>=r.since AND s.at>=?
+              AND (o.settings='' OR EXISTS(
+                  SELECT 1 FROM json_each(o.settings,'$.events') WHERE value='workflow'))
+              AND NOT EXISTS(SELECT 1 FROM notification_feed f WHERE f.key=s.key)
+            LIMIT 1
+        """, (time.time() - 86400,)).fetchone(), "version")
     # Even an inactive withdrawal marker must survive older observer echoes.
     modern = number(version) >= (2, 5, 0)
     if not has(db, "subagent_withdrawals"):
