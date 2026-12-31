@@ -1,336 +1,336 @@
 {
   "schema": 1,
-  "version": "1.3.0",
+  "version": "1.4.0",
   "notes": {
     "zh-CN": [
-      "任务中心与文件快照",
-      "在任务中心查看任务进度和操作时间线。",
-      "查看或还原文件快照，并选择接收通知的方式。"
+      "工作流与算力调度",
+      "用自然语言创建工作流，确认后按时间或事件执行。",
+      "查看设备能力、构建授权、运行记录和服务状态。"
     ],
     "en-US": [
-      "Task Center and file snapshots",
-      "Track task progress and review the activity timeline in Task Center.",
-      "View or restore file snapshots and choose how to receive notifications."
+      "Workflows and compute scheduling",
+      "Describe a workflow in plain language, then confirm it to run on a schedule or in response to events.",
+      "View device capabilities, build approvals, run history and service status."
     ],
     "zh-TW": [
-      "任務中心與檔案快照",
-      "在任務中心查看任務進度和操作時間軸。",
-      "查看或還原檔案快照，並選擇接收通知的方式。"
+      "工作流程與運算資源排程",
+      "用自然語言建立工作流程，確認後按時間或事件執行。",
+      "檢視裝置能力、建置授權、執行記錄和服務狀態。"
     ],
     "zh-HK": [
-      "任務中心與文件快照",
-      "在任務中心查看任務進度和操作時間線。",
-      "查看或還原文件快照，並選擇接收通知的方式。"
+      "工作流程與算力調度",
+      "用自然語言建立工作流程，確認後按時間或事件執行。",
+      "查看設備能力、構建授權、運行記錄和服務狀態。"
     ],
     "ja-JP": [
-      "タスクセンターとファイルのスナップショット",
-      "タスクセンターでタスクの進捗と操作タイムラインを確認できます。",
-      "ファイルのスナップショットの表示や復元ができ、通知の受け取り方も選択できます。"
+      "ワークフローと計算処理の割り当て",
+      "自然言語でワークフローを作成し、確認後に時刻やイベントに応じて実行できます。",
+      "デバイスの機能、ビルドの許可、実行記録、サービスの状態を確認できます。"
     ],
     "ko-KR": [
-      "작업 센터 및 파일 스냅샷",
-      "작업 센터에서 작업 진행률과 활동 타임라인을 확인하세요.",
-      "파일 스냅샷을 확인하거나 복원하고 알림을 받을 방법을 선택하세요."
+      "워크플로 및 연산 작업 할당",
+      "자연어로 워크플로를 만들고 확인을 마치면 시간이나 이벤트에 따라 실행할 수 있습니다.",
+      "장치 기능, 빌드 권한, 실행 기록 및 서비스 상태를 확인하세요."
     ],
     "am": [
-      "የስራ ማዕከል እና የፋይል ቅጽበታዊ ቅጂዎች",
-      "በስራ ማዕከል ውስጥ የስራዎችን ሂደትና የተግባራት የጊዜ መስመር ይመልከቱ።",
-      "የፋይል ቅጽበታዊ ቅጂዎችን ይመልከቱ ወይም ይመልሱ፣ ማሳወቂያዎችንም እንዴት መቀበል እንደሚፈልጉ ይምረጡ።"
+      "የስራ ፍሰቶች እና የስሌት ስራ ስርጭት",
+      "በተፈጥሯዊ ቋንቋ የስራ ፍሰቶችን ይፍጠሩ። ካረጋገጡ በኋላ በሰዓት ወይም በክስተት መሠረት ይከናወናሉ።",
+      "የመሣሪያዎችን አቅም፣ የግንባታ ፈቃዶችን፣ የአፈጻጸም መዝገቦችንና የአገልግሎቶችን ሁኔታ ይመልከቱ።"
     ],
     "ar": [
-      "مركز المهام ولقطات الملفات",
-      "تابع تقدّم المهام واعرض المخطط الزمني للعمليات في مركز المهام.",
-      "اعرض لقطات الملفات أو استعدها واختر طريقة تلقّي الإشعارات."
+      "مسارات العمل وتوزيع مهام الحوسبة",
+      "أنشئ مسارات العمل بلغة طبيعية. بعد التأكيد، تُنفّذ في وقت محدد أو عند وقوع حدث.",
+      "اطّلع على قدرات الأجهزة وأذونات البناء وسجل التشغيل وحالة الخدمات."
     ],
     "bg-BG": [
-      "Център за задачи и моментни снимки на файловете",
-      "В центъра за задачи следете напредъка на задачите и преглеждайте времевата линия на действията.",
-      "Преглеждайте или възстановявайте моментни снимки на файловете и изберете как да получавате известия."
+      "Работни процеси и разпределение на работа между устройства",
+      "Опишете работен процес на естествен език. След потвърждение той се изпълнява в зададен час или при настъпване на събитие.",
+      "Преглеждайте възможностите на устройствата, разрешенията за компилиране, записите за изпълненията и състоянието на услугите."
     ],
     "bn-BD": [
-      "কাজের কেন্দ্র ও ফাইলের স্ন্যাপশট",
-      "কাজের কেন্দ্রে কাজের অগ্রগতি ও কার্যক্রমের টাইমলাইন দেখুন।",
-      "ফাইলের স্ন্যাপশট দেখুন বা ফিরিয়ে আনুন এবং কীভাবে বিজ্ঞপ্তি পাবেন তা বেছে নিন।"
+      "ওয়ার্কফ্লো ও কম্পিউটিং কাজের বরাদ্দ",
+      "স্বাভাবিক ভাষায় লিখে ওয়ার্কফ্লো তৈরি করুন। নিশ্চিত করলে নির্দিষ্ট সময় বা ঘটনা অনুযায়ী চলবে।",
+      "ডিভাইসের সক্ষমতা, বিল্ডের অনুমতি, চালানোর রেকর্ড ও সেবার অবস্থা দেখুন।"
     ],
     "bs-BA": [
-      "Centar za zadatke i snimke stanja datoteka",
-      "U Centru za zadatke pratite napredak zadataka i pregledajte vremensku liniju aktivnosti.",
-      "Pregledajte ili vratite snimke stanja datoteka i odaberite kako želite primati obavještenja."
+      "Radni tokovi i raspodjela rada na uređaje",
+      "Opišite radni tok prirodnim jezikom. Nakon potvrde izvršava se u određeno vrijeme ili na određeni događaj.",
+      "Pregledajte mogućnosti uređaja, odobrenja za izgradnju, zapise o izvršavanju i stanje usluga."
     ],
     "ca-ES": [
-      "Centre de tasques i instantànies de fitxers",
-      "Consulteu el progrés de les tasques i la cronologia d’activitat al Centre de tasques.",
-      "Consulteu o restaureu instantànies de fitxers i trieu com voleu rebre les notificacions."
+      "Fluxos de treball i assignació de recursos de càlcul",
+      "Creeu fluxos de treball en llenguatge natural i, un cop confirmats, executeu-los segons un horari o un esdeveniment.",
+      "Consulteu les capacitats dels dispositius, els permisos de compilació, l’historial d’execucions i l’estat dels serveis."
     ],
     "cs-CZ": [
-      "Centrum úkolů a snímky souborů",
-      "V Centru úkolů můžete sledovat průběh úkolů a prohlížet časovou osu akcí.",
-      "Prohlížejte a obnovujte snímky souborů a vyberte si, jak chcete dostávat oznámení."
+      "Pracovní postupy a přidělování výpočtů",
+      "Vytvářejte pracovní postupy pomocí popisu v přirozeném jazyce. Po potvrzení se spustí v určený čas nebo při zadané události.",
+      "Prohlížejte si možnosti zařízení, oprávnění k sestavení, historii spuštění a stav služeb."
     ],
     "da-DK": [
-      "Opgavecenter og øjebliksbilleder af filer",
-      "Se opgavernes fremdrift og aktivitetstidslinjen i Opgavecenter.",
-      "Se eller gendan øjebliksbilleder af filer, og vælg, hvordan du vil modtage notifikationer."
+      "Arbejdsgange og enhedstildeling",
+      "Opret arbejdsgange i naturligt sprog. Efter bekræftelse kører de på bestemte tidspunkter eller ved hændelser.",
+      "Se enhedernes funktioner, buildtilladelser, kørselshistorik og tjenestestatus."
     ],
     "de-DE": [
-      "Aufgabenzentrale und Dateisnapshots",
-      "In der Aufgabenzentrale siehst du den Fortschritt deiner Aufgaben und den Aktivitätsverlauf.",
-      "Sieh dir Dateisnapshots an oder stelle sie wieder her. Wähle aus, wie du Benachrichtigungen erhältst."
+      "Workflows und Gerätezuweisung",
+      "Erstelle Workflows in natürlicher Sprache. Nach deiner Bestätigung laufen sie zeit- oder ereignisgesteuert.",
+      "Prüfe Gerätefunktionen, Build-Genehmigungen, Ausführungsverlauf und Dienststatus."
     ],
     "el-GR": [
-      "Κέντρο εργασιών και στιγμιότυπα αρχείων",
-      "Δείτε την πρόοδο των εργασιών και το χρονολόγιο ενεργειών στο Κέντρο εργασιών.",
-      "Δείτε ή επαναφέρετε στιγμιότυπα αρχείων και επιλέξτε πώς θα λαμβάνετε ειδοποιήσεις."
+      "Ροές εργασίας και ανάθεση υπολογιστικού φόρτου",
+      "Δημιουργήστε ροές εργασίας με φυσική γλώσσα. Μετά την επιβεβαίωση εκτελούνται σε καθορισμένη ώρα ή όταν συμβεί ένα γεγονός.",
+      "Δείτε τις δυνατότητες των συσκευών, τις άδειες μεταγλώττισης, το ιστορικό εκτελέσεων και την κατάσταση των υπηρεσιών."
     ],
     "es-ES": [
-      "Centro de tareas e instantáneas de archivos",
-      "Consulta el progreso de las tareas y la cronología de actividad en el Centro de tareas.",
-      "Consulta o restaura instantáneas de archivos y elige cómo recibir las notificaciones."
+      "Flujos de trabajo y asignación de recursos de cálculo",
+      "Crea flujos de trabajo en lenguaje natural. Una vez confirmados, se ejecutan según un horario o al ocurrir un evento.",
+      "Consulta las capacidades de los dispositivos, los permisos de compilación, el historial de ejecuciones y el estado de los servicios."
     ],
     "es-419": [
-      "Centro de tareas e instantáneas de archivos",
-      "Consulta el progreso de las tareas y la cronología de actividad en el Centro de tareas.",
-      "Consulta o restaura instantáneas de archivos y elige cómo recibir las notificaciones."
+      "Flujos de trabajo y asignación de recursos de cómputo",
+      "Crea flujos de trabajo en lenguaje natural. Una vez confirmados, se ejecutan según un horario o al ocurrir un evento.",
+      "Consulta las capacidades de los dispositivos, los permisos de compilación, el historial de ejecuciones y el estado de los servicios."
     ],
     "et-EE": [
-      "Ülesandekeskus ja failide hetktõmmised",
-      "Vaata ülesandekeskuses ülesannete edenemist ja toimingute ajajoont.",
-      "Vaata või taasta failide hetktõmmiseid ning vali, kuidas teavitusi saada."
+      "Töövood ja arvutustöö jaotus",
+      "Loo töövooge loomulikus keeles. Pärast kinnitamist käivituvad need määratud ajal või sündmuse korral.",
+      "Vaata seadmete võimekust, koostamisõigusi, käitusajalugu ja teenuste olekut."
     ],
     "fa": [
-      "مرکز کارها و تصاویر لحظه‌ای فایل‌ها",
-      "پیشرفت کارها و خط زمانی فعالیت‌ها را در مرکز کارها ببینید.",
-      "تصاویر لحظه‌ای فایل‌ها را ببینید یا بازیابی کنید و شیوهٔ دریافت اعلان‌ها را انتخاب کنید."
+      "گردش‌های کار و توزیع کارهای محاسباتی",
+      "گردش‌های کار را با زبان طبیعی بسازید تا پس از تأیید، طبق زمان یا رویداد اجرا شوند.",
+      "قابلیت‌های دستگاه‌ها، مجوزهای ساخت، سوابق اجرا و وضعیت سرویس‌ها را ببینید."
     ],
     "fi-FI": [
-      "Tehtäväkeskus ja tiedostojen tilannevedokset",
-      "Seuraa tehtävien edistymistä ja toimintojen aikajanaa tehtäväkeskuksessa.",
-      "Tarkastele tai palauta tiedostojen tilannevedoksia ja valitse, miten saat ilmoitukset."
+      "Työnkulut ja laskennan ohjaus",
+      "Luo työnkulkuja luonnollisella kielellä. Vahvistuksen jälkeen ne käynnistyvät ajastetusti tai tapahtuman perusteella.",
+      "Tarkastele laitteiden ominaisuuksia, koontilupia, suoritushistoriaa ja palvelujen tilaa."
     ],
     "fr-FR": [
-      "Centre des tâches et instantanés de fichiers",
-      "Consultez l’avancement des tâches et la chronologie des activités dans le Centre des tâches.",
-      "Consultez ou restaurez des instantanés de fichiers et choisissez comment recevoir les notifications."
+      "Flux de travail et répartition des calculs",
+      "Créez un flux de travail en langage naturel. Après confirmation, il s’exécute selon un horaire ou à la suite d’un événement.",
+      "Consultez les capacités des appareils, les autorisations de compilation, l’historique d’exécution et l’état des services."
     ],
     "fr-CA": [
-      "Centre des tâches et instantanés de fichiers",
-      "Consultez l’avancement des tâches et la chronologie des activités dans le Centre des tâches.",
-      "Consultez ou restaurez des instantanés de fichiers et choisissez le mode de réception des notifications."
+      "Flux de travail et répartition des calculs",
+      "Créez un flux de travail en langage naturel. Une fois confirmé, il s’exécutera selon un horaire ou à la suite d’un événement.",
+      "Consultez les capacités des appareils, les autorisations de compilation, l’historique d’exécution et l’état des services."
     ],
     "gu-IN": [
-      "કાર્ય કેન્દ્ર અને ફાઇલ સ્નૅપશૉટ",
-      "કાર્ય કેન્દ્રમાં કાર્યની પ્રગતિ અને પ્રવૃત્તિની સમયરેખા જુઓ.",
-      "ફાઇલ સ્નૅપશૉટ જુઓ કે પાછો લાવો અને સૂચનાઓ કેવી રીતે મેળવવી તે પસંદ કરો."
+      "વર્કફ્લો અને કમ્પ્યુટિંગ કાર્યની ફાળવણી",
+      "સ્વાભાવિક ભાષામાં લખીને વર્કફ્લો બનાવો. પુષ્ટિ કર્યા પછી તે નક્કી કરેલા સમય અથવા ઘટના પ્રમાણે ચાલશે.",
+      "ઉપકરણની ક્ષમતા, બિલ્ડની પરવાનગી, રન રેકૉર્ડ અને સેવાઓની સ્થિતિ જુઓ."
     ],
     "hi-IN": [
-      "कार्य केंद्र और फ़ाइल स्नैपशॉट",
-      "कार्य केंद्र में कार्यों की प्रगति और गतिविधि की टाइमलाइन देखें।",
-      "फ़ाइल स्नैपशॉट देखें या बहाल करें और सूचनाएँ पाने का तरीका चुनें।"
+      "वर्कफ़्लो और कंप्यूटिंग कार्यों का आवंटन",
+      "सामान्य भाषा में लिखकर वर्कफ़्लो बनाएँ। पुष्टि के बाद वह तय समय या घटना के अनुसार चलेगा।",
+      "उपकरणों की क्षमताएँ, बिल्ड की अनुमति, रन रिकॉर्ड और सेवाओं की स्थिति देखें।"
     ],
     "hi-Latn": [
-      "Task Center aur file snapshot",
-      "Task Center mein task ki pragati aur activity timeline dekhein.",
-      "File snapshot dekhein ya restore karein aur notification paane ka tareeka chunein."
+      "Workflow aur compute task allocation",
+      "Aam bhaasha mein likhkar workflow banaayein. Pushti ke baad woh tay samay ya event ke hisaab se chalega.",
+      "Device ki capabilities, build permission, run record aur service status dekhein."
     ],
     "hr-HR": [
-      "Centar za zadatke i snimke stanja datoteka",
-      "U Centru za zadatke pratite napredak zadataka i pregledajte vremensku crtu aktivnosti.",
-      "Pregledajte ili vratite snimke stanja datoteka i odaberite kako želite primati obavijesti."
+      "Radni tijekovi i raspodjela rada na uređaje",
+      "Opišite radni tijek prirodnim jezikom. Nakon potvrde izvršava se u određeno vrijeme ili na određeni događaj.",
+      "Pregledajte mogućnosti uređaja, odobrenja za izgradnju, zapise o izvršavanju i stanje usluga."
     ],
     "hu-HU": [
-      "Feladatközpont és a fájlok pillanatképei",
-      "A Feladatközpontban követheted a feladatok előrehaladását és a műveletek idővonalát.",
-      "Megtekintheted vagy visszaállíthatod a fájlok pillanatképeit, és kiválaszthatod, hogyan kapj értesítéseket."
+      "Munkafolyamatok és számítási feladatok kiosztása",
+      "Hozz létre munkafolyamatokat természetes nyelvű leírással. Jóváhagyás után időpontra vagy eseményre indulnak.",
+      "Tekintsd meg az eszközök képességeit, az összeállítási engedélyeket, a futtatási előzményeket és a szolgáltatások állapotát."
     ],
     "hy-AM": [
-      "Առաջադրանքների կենտրոն և ֆայլերի ակնթարթային պատճեններ",
-      "Առաջադրանքների կենտրոնում դիտեք առաջադրանքների կատարման ընթացքն ու գործողությունների ժամանակագրությունը։",
-      "Դիտեք կամ վերականգնեք ֆայլերի ակնթարթային պատճենները և ընտրեք ծանուցումներ ստանալու եղանակը։"
+      "Աշխատանքային հոսքեր և առաջադրանքների բաշխում ըստ սարքերի",
+      "Ստեղծեք աշխատանքային հոսքեր բնական լեզվով։ Հաստատելուց հետո դրանք կկատարվեն նշված ժամին կամ իրադարձության դեպքում։",
+      "Դիտեք սարքերի հնարավորությունները, կառուցման թույլտվությունները, գործարկման գրառումներն ու ծառայությունների վիճակը։"
     ],
     "id-ID": [
-      "Pusat Tugas dan snapshot berkas",
-      "Lihat progres tugas dan linimasa aktivitas di Pusat Tugas.",
-      "Lihat atau pulihkan snapshot berkas dan pilih cara menerima notifikasi."
+      "Alur kerja dan alokasi komputasi",
+      "Buat alur kerja dengan bahasa alami. Setelah dikonfirmasi, alur kerja berjalan sesuai waktu atau peristiwa.",
+      "Lihat kemampuan perangkat, izin build, riwayat eksekusi, dan status layanan."
     ],
     "is-IS": [
-      "Verkamiðstöð og skyndimyndir skráa",
-      "Í Verkamiðstöð geturðu séð framvindu verka og tímalínu aðgerða.",
-      "Skoðaðu eða endurheimtu skyndimyndir skráa og veldu hvernig þú vilt fá tilkynningar."
+      "Verkflæði og úthlutun á tæki",
+      "Búðu til verkflæði með venjulegu máli. Eftir staðfestingu fer það í gang á tilteknum tíma eða við tiltekinn atburð.",
+      "Skoðaðu getu tækja, heimildir til að byggja hugbúnað, keyrsluferil og stöðu þjónustu."
     ],
     "it-IT": [
-      "Centro attività e istantanee dei file",
-      "Controlla l’avanzamento delle attività e la cronologia delle operazioni nel Centro attività.",
-      "Visualizza o ripristina le istantanee dei file e scegli come ricevere le notifiche."
+      "Flussi di lavoro e assegnazione dei carichi di calcolo",
+      "Crea flussi di lavoro in linguaggio naturale. Dopo la conferma verranno eseguiti in base a un orario o a un evento.",
+      "Consulta le capacità dei dispositivi, le autorizzazioni di compilazione, la cronologia delle esecuzioni e lo stato dei servizi."
     ],
     "ka-GE": [
-      "დავალებების ცენტრი და ფაილების მყისიერი ასლები",
-      "დავალებების ცენტრში ნახეთ დავალებების პროგრესი და მოქმედებების ქრონოლოგია.",
-      "ნახეთ ან აღადგინეთ ფაილების მყისიერი ასლები და აირჩიეთ შეტყობინებების მიღების მეთოდი."
+      "სამუშაო პროცესები და დავალებების განაწილება მოწყობილობებზე",
+      "შექმენით სამუშაო პროცესები ბუნებრივი ენით. დადასტურების შემდეგ ისინი მითითებულ დროს ან მოვლენისას გაეშვება.",
+      "ნახეთ მოწყობილობების შესაძლებლობები, აგების უფლებები, გაშვების ჩანაწერები და სერვისების მდგომარეობა."
     ],
     "kk": [
-      "Тапсырмалар орталығы және файлдардың күй көшірмелері",
-      "Тапсырмалар орталығында тапсырмалардың орындалу барысы мен әрекеттердің уақыт шкаласын қараңыз.",
-      "Файлдардың күй көшірмелерін қараңыз немесе қалпына келтіріңіз және хабарландыруларды алу тәсілін таңдаңыз."
+      "Жұмыс процестері және тапсырмаларды құрылғыларға бөлу",
+      "Жұмыс процестерін табиғи тілде жасаңыз. Растағаннан кейін олар белгіленген уақытта немесе оқиғаға байланысты орындалады.",
+      "Құрылғы мүмкіндіктерін, құрастыру рұқсаттарын, орындалу жазбаларын және қызметтер күйін қараңыз."
     ],
     "kn-IN": [
-      "ಕಾರ್ಯ ಕೇಂದ್ರ ಮತ್ತು ಫೈಲ್ ಸ್ನ್ಯಾಪ್‌ಶಾಟ್‌ಗಳು",
-      "ಕಾರ್ಯ ಕೇಂದ್ರದಲ್ಲಿ ಕಾರ್ಯದ ಪ್ರಗತಿ ಮತ್ತು ಕ್ರಿಯೆಗಳ ಕಾಲರೇಖೆ ನೋಡಿ.",
-      "ಫೈಲ್ ಸ್ನ್ಯಾಪ್‌ಶಾಟ್‌ಗಳನ್ನು ನೋಡಿ ಅಥವಾ ಮರುಸ್ಥಾಪಿಸಿ. ಅಧಿಸೂಚನೆಗಳನ್ನು ಸ್ವೀಕರಿಸುವ ವಿಧಾನ ಆಯ್ಕೆಮಾಡಿ."
+      "ವರ್ಕ್‌ಫ್ಲೋಗಳು ಮತ್ತು ಕಂಪ್ಯೂಟಿಂಗ್ ಕೆಲಸ ಹಂಚಿಕೆ",
+      "ಸಹಜ ಭಾಷೆಯಲ್ಲಿ ವರ್ಕ್‌ಫ್ಲೋಗಳನ್ನು ರಚಿಸಿ. ಖಚಿತಪಡಿಸಿದ ನಂತರ ನಿಗದಿತ ಸಮಯ ಅಥವಾ ಘಟನೆಯ ಆಧಾರದಲ್ಲಿ ಚಾಲನೆ ಆರಂಭವಾಗುತ್ತದೆ.",
+      "ಸಾಧನದ ಸಾಮರ್ಥ್ಯಗಳು, ಬಿಲ್ಡ್ ಅನುಮತಿಗಳು, ಚಾಲನಾ ದಾಖಲೆಗಳು ಮತ್ತು ಸೇವೆಯ ಸ್ಥಿತಿ ನೋಡಿ."
     ],
     "lt": [
-      "Užduočių centras ir failų momentinės kopijos",
-      "Užduočių centre stebėkite užduočių eigą ir peržiūrėkite veiksmų laiko juostą.",
-      "Peržiūrėkite arba atkurkite failų momentines kopijas ir pasirinkite, kaip gauti pranešimus."
+      "Darbo eigos ir skaičiavimų paskirstymas",
+      "Aprašykite darbo eigas natūraliąja kalba. Patvirtintos jos bus vykdomos nustatytu laiku arba įvykus įvykiui.",
+      "Peržiūrėkite įrenginių galimybes, kūrimo leidimus, vykdymo istoriją ir paslaugų būseną."
     ],
     "lv-LV": [
-      "Uzdevumu centrs un failu momentuzņēmumi",
-      "Uzdevumu centrā skatiet uzdevumu izpildes gaitu un darbību laika skalu.",
-      "Skatiet vai atjaunojiet failu momentuzņēmumus un izvēlieties, kā saņemt paziņojumus."
+      "Darbplūsmas un aprēķinu sadale",
+      "Izveidojiet darbplūsmas, aprakstot tās dabiskā valodā. Pēc apstiprināšanas tās tiks izpildītas noteiktā laikā vai pēc notikuma.",
+      "Skatiet ierīču iespējas, būvēšanas atļaujas, izpildes vēsturi un pakalpojumu statusu."
     ],
     "mk-MK": [
-      "Центар за задачи и снимки на состојбата на датотеките",
-      "Во центарот за задачи следете го напредокот на задачите и прегледајте ја временската линија на активностите.",
-      "Прегледајте или вратете снимки на состојбата на датотеките и изберете како да добивате известувања."
+      "Работни текови и распределба на работата меѓу уреди",
+      "Опишете го работниот тек на природен јазик. По потврдата ќе се извршува во одредено време или при одреден настан.",
+      "Прегледајте ги можностите на уредите, одобренијата за градење, записите за извршување и состојбата на услугите."
     ],
     "ml": [
-      "ജോലി കേന്ദ്രവും ഫയൽ സ്നാപ്പ്ഷോട്ടുകളും",
-      "ജോലി കേന്ദ്രത്തിൽ ജോലിയുടെ പുരോഗതിയും നടപടികളുടെ സമയരേഖയും കാണാം.",
-      "ഫയൽ സ്നാപ്പ്ഷോട്ടുകൾ കാണുകയോ പുനഃസ്ഥാപിക്കുകയോ ചെയ്യാം. അറിയിപ്പുകൾ എങ്ങനെ സ്വീകരിക്കണമെന്നും തിരഞ്ഞെടുക്കാം."
+      "വർക്ക്ഫ്ലോകളും കംപ്യൂട്ടിങ് ജോലി വിഭജനവും",
+      "സ്വാഭാവിക ഭാഷയിൽ വർക്ക്ഫ്ലോകൾ സൃഷ്ടിക്കാം. സ്ഥിരീകരിച്ചാൽ സമയത്തിനോ സംഭവത്തിനോ അനുസരിച്ച് അവ പ്രവർത്തിക്കും.",
+      "ഉപകരണങ്ങളുടെ കഴിവുകൾ, ബിൽഡ് അനുമതികൾ, പ്രവർത്തനരേഖകൾ, സേവനനില എന്നിവ കാണാം."
     ],
     "mn": [
-      "Даалгаврын төв ба файлын агшин зураг",
-      "Даалгаврын төвөөс даалгаврын явц болон үйлдлийн цагийн шугамыг харна уу.",
-      "Файлын агшин зургийг үзэж, сэргээх боломжтой. Мөн мэдэгдэл хүлээн авах аргаа сонгоно уу."
+      "Ажлын урсгал ба тооцооллын ажлын хуваарилалт",
+      "Энгийн хэлээр ажлын урсгал үүсгэж, баталгаажуулсны дараа цаг эсвэл үйл явдлаар эхлүүлнэ.",
+      "Төхөөрөмжийн боломж, бүтээх зөвшөөрөл, гүйцэтгэлийн бүртгэл болон үйлчилгээний төлөвийг харна уу."
     ],
     "mr-IN": [
-      "कार्य केंद्र आणि फाइल स्नॅपशॉट",
-      "कार्य केंद्रात कार्याची प्रगती आणि क्रियांचा घटनाक्रम पहा.",
-      "फाइल स्नॅपशॉट पहा किंवा पुनर्संचयित करा आणि सूचना कशा मिळवायच्या ते निवडा."
+      "कार्यप्रवाह आणि साधनांना कामाचे वाटप",
+      "नैसर्गिक भाषेत कार्यप्रवाह तयार करा. पुष्टी केल्यावर तो ठरावीक वेळी किंवा घटना घडल्यावर चालेल.",
+      "साधनांच्या क्षमता, बिल्डची परवानगी, अंमलबजावणीच्या नोंदी आणि सेवांची स्थिती पहा."
     ],
     "ms-MY": [
-      "Pusat Tugas dan syot kilat fail",
-      "Lihat kemajuan tugas dan garis masa aktiviti di Pusat Tugas.",
-      "Lihat atau pulihkan syot kilat fail dan pilih cara menerima pemberitahuan."
+      "Aliran kerja dan pengagihan beban",
+      "Cipta aliran kerja menggunakan bahasa semula jadi. Setelah disahkan, aliran kerja dijalankan mengikut masa atau peristiwa.",
+      "Lihat keupayaan peranti, keizinan binaan, rekod pelaksanaan dan status perkhidmatan."
     ],
     "my-MM": [
-      "လုပ်ငန်းစင်တာနှင့် ဖိုင်စနက်ပ်ရှော့",
-      "လုပ်ငန်းစင်တာတွင် လုပ်ငန်းတိုးတက်မှုနှင့် လုပ်ဆောင်ချက် အချိန်မှတ်တမ်းကို ကြည့်ပါ။",
-      "ဖိုင်စနက်ပ်ရှော့များကို ကြည့်ပါ သို့မဟုတ် ပြန်ယူပါ။ အသိပေးချက် လက်ခံမည့်နည်းလမ်းကို ရွေးပါ။"
+      "အလုပ်စဉ်နှင့် ကိရိယာများသို့ အလုပ်ခွဲဝေမှု",
+      "သာမန်စကားဖြင့် အလုပ်စဉ် ဖန်တီးပါ။ အတည်ပြုပြီးလျှင် သတ်မှတ်ချိန် သို့မဟုတ် ဖြစ်ရပ်အလိုက် လုပ်ဆောင်ပါမည်။",
+      "ကိရိယာစွမ်းဆောင်ရည်၊ တည်ဆောက်ခွင့်၊ လုပ်ဆောင်မှုမှတ်တမ်းနှင့် ဝန်ဆောင်မှုအခြေအနေကို ကြည့်ပါ။"
     ],
     "nb-NO": [
-      "Oppgavesenter og øyeblikksbilder av filer",
-      "Se fremdriften for oppgavene og aktivitetstidslinjen i Oppgavesenter.",
-      "Se eller gjenopprett øyeblikksbilder av filer, og velg hvordan du vil motta varsler."
+      "Arbeidsflyter og enhetstildeling",
+      "Opprett arbeidsflyter med naturlig språk. Etter bekreftelse kjører de til bestemte tider eller ved hendelser.",
+      "Se enhetenes funksjoner, tillatelser for bygging, kjøringshistorikk og tjenestestatus."
     ],
     "nl-NL": [
-      "Taakcentrum en bestandsmomentopnamen",
-      "Bekijk de voortgang van taken en de activiteitentijdlijn in het Taakcentrum.",
-      "Bekijk of herstel bestandsmomentopnamen en kies hoe je meldingen wilt ontvangen."
+      "Workflows en apparaattoewijzing",
+      "Maak workflows in natuurlijke taal. Na bevestiging worden ze op een ingesteld tijdstip of bij een gebeurtenis uitgevoerd.",
+      "Bekijk apparaatmogelijkheden, buildmachtigingen, uitvoeringsgeschiedenis en dienststatus."
     ],
     "pa": [
-      "ਟਾਸਕ ਕੇਂਦਰ ਅਤੇ ਫ਼ਾਈਲ ਸਨੈਪਸ਼ਾਟ",
-      "ਟਾਸਕ ਕੇਂਦਰ ਵਿੱਚ ਟਾਸਕ ਦੀ ਪ੍ਰਗਤੀ ਅਤੇ ਕਾਰਵਾਈਆਂ ਦੀ ਸਮਾਂਰੇਖਾ ਵੇਖੋ।",
-      "ਫ਼ਾਈਲ ਸਨੈਪਸ਼ਾਟ ਵੇਖੋ ਜਾਂ ਬਹਾਲ ਕਰੋ ਅਤੇ ਚੁਣੋ ਕਿ ਸੂਚਨਾਵਾਂ ਕਿਵੇਂ ਪ੍ਰਾਪਤ ਕਰਨੀਆਂ ਹਨ।"
+      "ਵਰਕਫਲੋ ਅਤੇ ਜੰਤਰਾਂ ਨੂੰ ਕੰਮ ਦੀ ਵੰਡ",
+      "ਆਮ ਬੋਲੀ ਵਿੱਚ ਵਰਕਫਲੋ ਬਣਾਓ। ਪੁਸ਼ਟੀ ਤੋਂ ਬਾਅਦ ਇਹ ਤੈਅ ਸਮੇਂ ਜਾਂ ਘਟਨਾ ਵਾਪਰਨ ’ਤੇ ਚੱਲੇਗਾ।",
+      "ਜੰਤਰ ਦੀਆਂ ਸਮਰੱਥਾਵਾਂ, ਬਿਲਡ ਦੀ ਮਨਜ਼ੂਰੀ, ਚੱਲਣ ਦਾ ਰਿਕਾਰਡ ਅਤੇ ਸੇਵਾ ਦੀ ਸਥਿਤੀ ਵੇਖੋ।"
     ],
     "pl-PL": [
-      "Centrum zadań i migawki plików",
-      "W Centrum zadań możesz sprawdzać postęp zadań i przeglądać oś czasu działań.",
-      "Przeglądaj i przywracaj migawki plików oraz wybierz sposób otrzymywania powiadomień."
+      "Przepływy pracy i przydział obliczeń",
+      "Twórz przepływy pracy, opisując je w języku naturalnym. Po potwierdzeniu uruchomią się o wybranym czasie lub po wystąpieniu zdarzenia.",
+      "Sprawdzaj możliwości urządzeń, uprawnienia do kompilacji, historię uruchomień i stan usług."
     ],
     "pt-BR": [
-      "Central de tarefas e instantâneos de arquivos",
-      "Acompanhe o progresso das tarefas e a linha do tempo de atividades na Central de tarefas.",
-      "Veja ou restaure instantâneos de arquivos e escolha como receber notificações."
+      "Fluxos de trabalho e distribuição de processamento",
+      "Crie fluxos de trabalho em linguagem natural. Após a confirmação, eles são executados em horários definidos ou quando ocorre um evento.",
+      "Consulte as capacidades dos dispositivos, as permissões de compilação, o histórico de execuções e o status dos serviços."
     ],
     "pt-PT": [
-      "Centro de tarefas e instantâneos de ficheiros",
-      "Consulte o progresso das tarefas e a cronologia de atividades no Centro de tarefas.",
-      "Consulte ou restaure instantâneos de ficheiros e escolha como receber notificações."
+      "Fluxos de trabalho e distribuição de processamento",
+      "Crie fluxos de trabalho em linguagem natural. Após a confirmação, são executados de acordo com um horário ou em resposta a um evento.",
+      "Consulte as capacidades dos dispositivos, as permissões de compilação, o histórico de execuções e o estado dos serviços."
     ],
     "ro-RO": [
-      "Centrul de sarcini și instantaneele de fișiere",
-      "Urmărește progresul sarcinilor și cronologia operațiilor în Centrul de sarcini.",
-      "Vezi sau restaurează instantanee de fișiere și alege cum primești notificările."
+      "Fluxuri de lucru și repartizarea sarcinilor de calcul",
+      "Creează fluxuri de lucru în limbaj natural. După confirmare, se vor executa la ora stabilită sau la apariția unui eveniment.",
+      "Vezi capacitățile dispozitivelor, autorizarea compilării, istoricul execuțiilor și starea serviciilor."
     ],
     "ru-RU": [
-      "Центр задач и снимки файлов",
-      "В Центре задач можно следить за ходом выполнения задач и просматривать хронологию действий.",
-      "Просматривайте и восстанавливайте снимки файлов и выбирайте, как получать уведомления."
+      "Рабочие процессы и распределение вычислений",
+      "Создавайте рабочие процессы на естественном языке. После подтверждения они запускаются по расписанию или по событию.",
+      "Проверяйте возможности устройств, разрешения на сборку, историю запусков и состояние служб."
     ],
     "sk-SK": [
-      "Centrum úloh a snímky súborov",
-      "V Centre úloh môžete sledovať priebeh úloh a prezerať si časovú os akcií.",
-      "Prezerajte si a obnovujte snímky súborov a vyberte si, ako chcete dostávať oznámenia."
+      "Pracovné postupy a prideľovanie výpočtov",
+      "Vytvárajte pracovné postupy pomocou opisu v prirodzenom jazyku. Po potvrdení sa spustia v určenom čase alebo pri zadanej udalosti.",
+      "Pozrite si možnosti zariadení, povolenia na zostavenie, históriu spustení a stav služieb."
     ],
     "sl-SI": [
-      "Središče za naloge in posnetki stanja datotek",
-      "V središču za naloge spremljajte napredek nalog in si oglejte časovnico dejavnosti.",
-      "Preglejte ali obnovite posnetke stanja datotek in izberite, kako želite prejemati obvestila."
+      "Poteki dela in razporejanje dela med naprave",
+      "Opišite potek dela v naravnem jeziku. Po potrditvi se bo izvedel ob določenem času ali dogodku.",
+      "Preglejte zmogljivosti naprav, odobritve za gradnjo, zapise o izvedbah in stanje storitev."
     ],
     "so-SO": [
-      "Xarunta hawlaha iyo nuqullada kaydsan ee faylasha",
-      "Xarunta hawlaha ka eeg horumarka hawlaha iyo taxanaha waqtiga ee tallaabooyinka.",
-      "Eeg ama soo celi nuqullada kaydsan ee faylasha oo dooro sida aad u helayso ogeysiisyada."
+      "Habraacyada shaqada iyo qaybinta hawlaha xisaabinta",
+      "Luqad caadi ah ku abuur habraacyada shaqada. Marka la xaqiijiyo waxaa loo fulin karaa waqtiga la cayimay ama marka dhacdo timaaddo.",
+      "Eeg awoodda qalabka, oggolaanshaha dhisidda, diiwaanka fulinta iyo xaaladda adeegyada."
     ],
     "sq-AL": [
-      "Qendra e detyrave dhe kopjet e çastit të skedarëve",
-      "Te Qendra e detyrave mund të shohësh ecurinë e detyrave dhe kronologjinë e veprimeve.",
-      "Shiko ose rikthe kopjet e çastit të skedarëve dhe zgjidh si t’i marrësh njoftimet."
+      "Rrjedhat e punës dhe shpërndarja e detyrave llogaritëse",
+      "Krijo rrjedha pune me gjuhë të natyrshme. Pas konfirmimit ato ekzekutohen sipas orarit ose kur ndodh një ngjarje.",
+      "Shiko aftësitë e pajisjeve, autorizimin e kompilimit, historikun e ekzekutimeve dhe gjendjen e shërbimeve."
     ],
     "sr-RS": [
-      "Центар за задатке и снимци стања фајлова",
-      "У Центру за задатке пратите напредак задатака и прегледајте временску линију активности.",
-      "Прегледајте или вратите снимке стања фајлова и изаберите како желите да примате обавештења."
+      "Радни токови и расподела рада на уређаје",
+      "Опишите радни ток природним језиком. Након потврде извршава се у одређено време или на одређени догађај.",
+      "Прегледајте могућности уређаја, одобрења за изградњу, записе о извршавању и стање услуга."
     ],
     "sv-SE": [
-      "Uppgiftscenter och ögonblicksbilder av filer",
-      "Se hur uppgifterna fortskrider och granska aktivitetstidslinjen i Uppgiftscenter.",
-      "Visa eller återställ ögonblicksbilder av filer och välj hur du vill få aviseringar."
+      "Arbetsflöden och enhetstilldelning",
+      "Skapa arbetsflöden med naturligt språk. Efter bekräftelse körs de vid angivna tidpunkter eller händelser.",
+      "Se enheternas funktioner, byggbehörigheter, körningshistorik och tjänstestatus."
     ],
     "sw-TZ": [
-      "Kituo cha Kazi na nakala za hali ya faili",
-      "Angalia maendeleo ya kazi na mfuatano wa vitendo katika Kituo cha Kazi.",
-      "Tazama au urejeshe nakala za hali ya faili na uchague jinsi ya kupokea arifa."
+      "Mtiririko wa kazi na ugawaji wa kazi kwa vifaa",
+      "Unda mtiririko wa kazi kwa lugha ya kawaida. Baada ya kuthibitisha, utaendeshwa kulingana na muda au tukio.",
+      "Tazama uwezo wa vifaa, ruhusa za kujenga programu, rekodi za utekelezaji na hali ya huduma."
     ],
     "ta-IN": [
-      "பணி மையமும் கோப்பு ஸ்னாப்ஷாட்களும்",
-      "பணி மையத்தில் பணியின் முன்னேற்றத்தையும் செயல் காலவரிசையையும் காணலாம்.",
-      "கோப்பு ஸ்னாப்ஷாட்களைக் காணலாம் அல்லது மீட்டமைக்கலாம். அறிவிப்புகளைப் பெறும் முறையையும் தேர்ந்தெடுக்கலாம்."
+      "பணிப்பாய்வுகளும் கணிப்புப் பணி ஒதுக்கீடும்",
+      "இயல்பான மொழியில் பணிப்பாய்வுகளை உருவாக்கவும். உறுதிப்படுத்தியதும் குறிப்பிட்ட நேரத்தில் அல்லது நிகழ்வின்போது அவை இயங்கும்.",
+      "சாதனத் திறன்கள், கட்டமைப்பு அனுமதிகள், இயக்கப் பதிவுகள் மற்றும் சேவை நிலையைக் காணலாம்."
     ],
     "te-IN": [
-      "పని కేంద్రం, ఫైల్ స్నాప్‌షాట్‌లు",
-      "పని కేంద్రంలో పని పురోగతి, చర్యల కాలక్రమం చూడండి.",
-      "ఫైల్ స్నాప్‌షాట్‌లను చూడండి లేదా పునరుద్ధరించండి. నోటిఫికేషన్‌లు ఎలా అందుకోవాలో ఎంచుకోండి."
+      "వర్క్‌ఫ్లోలు, కంప్యూటింగ్ పని కేటాయింపు",
+      "సహజ భాషలో వర్క్‌ఫ్లోలను సృష్టించండి. నిర్ధారించిన తర్వాత సమయం లేదా ఈవెంట్ ఆధారంగా అమలవుతాయి.",
+      "పరికర సామర్థ్యాలు, బిల్డ్ అనుమతులు, అమలు రికార్డులు, సేవా స్థితిని చూడండి."
     ],
     "th-TH": [
-      "ศูนย์งานและสแนปช็อตไฟล์",
-      "ดูความคืบหน้าของงานและไทม์ไลน์กิจกรรมในศูนย์งาน",
-      "ดูหรือกู้คืนสแนปช็อตไฟล์ และเลือกวิธีรับการแจ้งเตือน"
+      "เวิร์กโฟลว์และการจัดสรรงานให้อุปกรณ์",
+      "สร้างเวิร์กโฟลว์ด้วยภาษาธรรมชาติ เมื่อยืนยันแล้ว ระบบจะทำงานตามเวลาหรือเหตุการณ์ที่กำหนด",
+      "ดูความสามารถของอุปกรณ์ สิทธิ์บิลด์ บันทึกการทำงาน และสถานะบริการ"
     ],
     "tl": [
-      "Sentro ng mga Gawain at mga snapshot ng file",
-      "Tingnan ang usad ng mga gawain at ang timeline ng aktibidad sa Sentro ng mga Gawain.",
-      "Tingnan o ibalik ang mga snapshot ng file at piliin kung paano tatanggap ng mga notification."
+      "Workflow at pamamahagi ng trabaho",
+      "Gumawa ng workflow gamit ang natural na wika. Pagkatapos kumpirmahin, tatakbo ito ayon sa oras o kaganapan.",
+      "Tingnan ang mga kakayahan ng device, pahintulot sa build, tala ng pagpapatakbo at status ng serbisyo."
     ],
     "tr-TR": [
-      "Görev merkezi ve dosya anlık görüntüleri",
-      "Görev merkezinde görevlerin ilerlemesini ve işlem zaman çizelgesini görüntüleyin.",
-      "Dosya anlık görüntülerini inceleyin veya geri yükleyin ve bildirimleri nasıl alacağınızı seçin."
+      "İş akışları ve cihazlara görev dağıtımı",
+      "İş akışlarını doğal dille oluşturun. Onayınızdan sonra belirli zamanlarda veya olaylar üzerine çalışırlar.",
+      "Cihaz yeteneklerini, derleme izinlerini, çalıştırma kayıtlarını ve hizmet durumunu görüntüleyin."
     ],
     "uk-UA": [
-      "Центр завдань і знімки файлів",
-      "У Центрі завдань відстежуйте перебіг виконання завдань і переглядайте хронологію дій.",
-      "Переглядайте й відновлюйте знімки файлів і вибирайте, як отримувати сповіщення."
+      "Робочі процеси й розподіл обчислень",
+      "Створюйте робочі процеси природною мовою. Після підтвердження вони запускаються за розкладом або за подією.",
+      "Перевіряйте можливості пристроїв, дозволи на збирання, історію запусків і стан служб."
     ],
     "ur": [
-      "کاموں کا مرکز اور فائلوں کے اسنیپ شاٹس",
-      "کاموں کے مرکز میں کاموں کی پیش رفت اور سرگرمیوں کی ٹائم لائن دیکھیں۔",
-      "فائلوں کے اسنیپ شاٹس دیکھیں یا بحال کریں اور اطلاعات وصول کرنے کا طریقہ منتخب کریں۔"
+      "ورک فلو اور کمپیوٹنگ کے کاموں کی تقسیم",
+      "عام زبان میں ورک فلو بنائیں۔ تصدیق کے بعد یہ مقررہ وقت یا واقعے کے مطابق چلیں گے۔",
+      "آلات کی صلاحیتیں، بلڈ کی اجازتیں، اجرا کا ریکارڈ اور سروس کی حالت دیکھیں۔"
     ],
     "vi-VN": [
-      "Trung tâm công việc và bản chụp tệp",
-      "Xem tiến độ công việc và dòng thời gian hoạt động trong Trung tâm công việc.",
-      "Xem hoặc khôi phục bản chụp tệp và chọn cách nhận thông báo."
+      "Quy trình làm việc và điều phối tính toán",
+      "Tạo quy trình làm việc bằng ngôn ngữ tự nhiên. Sau khi xác nhận, quy trình sẽ chạy theo thời gian hoặc sự kiện.",
+      "Xem khả năng của thiết bị, quyền dựng dự án, lịch sử chạy và trạng thái dịch vụ."
     ]
   }
 }
