@@ -64,7 +64,8 @@ def _fit_tag(box, person, foot, scale, area, right, occupied, walkers):
                 hi = min(hi, middle)
 
     def clear(rect):
-        return lo <= rect.center().x() <= hi and not any(rect.intersects(other) for other in occupied)
+        return (area.contains(rect) and lo <= rect.center().x() <= hi
+                and not any(rect.intersects(other) for other in occupied))
 
     if clear(box):
         return box
@@ -82,7 +83,7 @@ def _fit_tag(box, person, foot, scale, area, right, occupied, walkers):
         for side in ((-1, 1) if person.direction == 1 else (1, -1)):
             edge = foot.x() + side * (19 * scale + 3)
             box.moveTopLeft(QPointF(edge - (box.width() if side < 0 else 0), foot.y() - 21 * scale))
-            if area.contains(box) and clear(box):
+            if clear(box):
                 return box
     return None
 
@@ -164,8 +165,8 @@ def _tags(painter, area, projection, people, selected, hits, obstacles=(), items
             box = _fit_tag(QRectF(round(x), round(y), width, height), person, foot,
                            person.scale * scale, area, right, occupied, walkers)
         if box is None:
-            box = QRectF(cx - 5, y + 1, 10, 10)
-            if any(rect.intersects(box) for rect in occupied):
+            box = QRectF(max(area.left(), min(cx - 5, area.right() - 10)), y + 1, 10, 10)
+            if not area.contains(box) or any(rect.intersects(box) for rect in occupied):
                 continue
             label = ""
         occupied.append(box.adjusted(-2, -1, 2, 1))
