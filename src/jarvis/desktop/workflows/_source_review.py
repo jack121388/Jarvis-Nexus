@@ -22,7 +22,7 @@ from ..resources.labels import error_text
 from ..tasks._center_view import Button, Reader
 from ._editor_summary import RECIPES, role_name
 from ._flow_model import ID
-from ._flow_view import _block, join, source_link
+from ._flow_view import _block, join, reason, source_link
 from ._source_files import Files, compare
 
 
@@ -223,7 +223,10 @@ class Review(QDialog):
             tone = "sideText"
             if self._phase == "error":
                 tone = "error"
-                note = tr(_MESSAGES[self._failure]) if self._failure in _MESSAGES else error_text(self._failure)
+                if self._failure.startswith("github_archive_"):
+                    note = reason(self._failure)
+                else:
+                    note = tr(_MESSAGES[self._failure]) if self._failure in _MESSAGES else error_text(self._failure)
             elif self._phase == "done":
                 tone = "ok"
                 note = tr("已在本机批准此提交。请在创建工作流的 {} 上点击“复核结果”继续。",

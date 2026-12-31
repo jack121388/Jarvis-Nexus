@@ -11,8 +11,10 @@ from shiboken6 import isValid
 from ..design import color, icon
 from ..i18n import tr
 from ..tasks._center_view import Reader, STATES, stamp, state
-from ._editor_rules import requires_fetch
-from ._editor_summary import FETCH_NOTE, FETCH_ONLY, NOTES, role_name, step_summary, trigger_name, trigger_summary
+from ._editor_rules import requires_fetch, requires_large
+from ._editor_summary import (
+    FETCH_NOTE, FETCH_ONLY, LARGE_NOTE, NOTES, role_name, step_summary, trigger_name, trigger_summary,
+)
 from ._flow_model import FLOW, RUN, github_revision
 
 
@@ -39,6 +41,10 @@ _REASON = {
     "github_event_required": "缺少触发本次运行的 GitHub 提交，无法执行此步骤。",
     "github_fetch_unavailable": "暂时无法获取本次 GitHub 提交的源码。",
     "github_fetch_limited": "GitHub 限制了源码下载请求，请稍后重试。",
+    "github_archive_optin": "仓库超过常规下载限制。请编辑工作流，按需允许大仓库下载，再等待新的分支更新。",
+    "github_archive_limit": "仓库超过大仓库限制。压缩包最多 256 MiB，解压总量最多 320 MiB。",
+    "github_archive_budget": "大仓库下载已达到每小时 8 次的限制，请稍后重试。",
+    "github_archive_busy": "已有两个大仓库正在下载，请稍后重试。",
     "github_source_invalid": "本次提交的源码无效、超出限制或不受支持。",
     "github_source_mismatch": "本地源码与本次提交不一致。请在运行设备上核对并批准相同版本，再复核此步骤。",
     "github_recipe_unsupported": "运行设备不支持核对 GitHub 提交，请更新该设备上的 Jarvis。",
@@ -215,6 +221,8 @@ def _steps(plan, run=None, approval=False, builds=(), source_device=""):
         if not run:
             html.append(_block(tr(FETCH_ONLY), "permission"))
         html.append(_block(tr(FETCH_NOTE), "sideText"))
+        if requires_large(plan):
+            html.append(_block(tr(LARGE_NOTE), "permission"))
     outcomes = {s["id"]: s for s in run["steps"]} if run else {}
     links = {build.step: build.link for build in builds}
     for step in plan["steps"]:

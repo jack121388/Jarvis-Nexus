@@ -1,9 +1,11 @@
 """Bound and check desktop workflow replies before exposing any controls."""
+from copy import deepcopy
 import math
 import re
 import unicodedata
 
-from ._editor_rules import complete as definition, requires_fetch
+from ._editor_rules import complete as definition, requires_fetch, requires_large, supports_fetch, supports_large
+from ._editor_summary import FETCH_UPGRADE, LARGE_UPGRADE
 
 
 ID = re.compile(r"[a-f0-9]{32}")
@@ -52,15 +54,25 @@ def source_binding(row):
     """Bind a confirmation to the reviewed plan and the exact event, when present."""
     plan = row["definition"]
     if requires_fetch(plan):
-        return plan, github_revision(row) if "workflow" in row else ""
+        return deepcopy(plan), github_revision(row) if "workflow" in row else ""
 
 
-def actions(row, fetch_supported):
+def source_upgrade(plan, snapshot):
+    """Return the capability warning for the exact definition displayed or retried."""
+    if requires_large(plan) and not supports_large(snapshot):
+        return LARGE_UPGRADE
+    if requires_fetch(plan) and not supports_fetch(snapshot):
+        return FETCH_UPGRADE
+    return ""
+
+
+def actions(row, fetch_supported, large_supported=False):
     """Restrict server actions further if this client cannot verify a required event."""
     keys = tuple(row["actions"])
     if not requires_fetch(row["definition"]):
         return keys
-    if not fetch_supported or ("workflow" in row and not github_revision(row)):
+    if (not fetch_supported or requires_large(row["definition"]) and not large_supported
+            or "workflow" in row and not github_revision(row)):
         return tuple(k for k in keys if k in ("disable", "delete", "pause", "cancel"))
     return tuple(k for k in keys if k != "run")
 

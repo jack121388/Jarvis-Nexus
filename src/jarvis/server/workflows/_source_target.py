@@ -22,12 +22,13 @@ class Target:
     generation: str
     key: str
     sequence: int
+    large: bool = False
 
     def read(self, allowed):
         require(allowed(), "denied")
         data = self.fields
         files = github.review_files(data["repo"], data["commit"], data["recipe"],
-                                    self.snapshot, allowed)
+                                    self.snapshot, allowed, large=self.large)
         require(allowed(), "denied")
         return wire.validate_review(wire.SourceReview(files=files, **data))
 
@@ -67,7 +68,8 @@ def _resolve(flow, run, row, role, current, version):
                   owner=pins[role], server=pins["server"], root=opts["root"], recipe=opts["recipe"],
                   workflow=identifier(flow["id"]), run=identifier(run["id"]), step=row["id"],
                   version=identifier(run["version"]))
-    return Target(fields, pins, snapshot, identifier(run["generation"]), identifier(row["key"]), sequence)
+    return Target(fields, pins, snapshot, identifier(run["generation"]), identifier(row["key"]),
+                  sequence, event.get("large_archive") is True)
 
 
 def lookup(db, current, role, run, step, version=None):

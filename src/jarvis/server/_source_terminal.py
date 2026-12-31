@@ -102,8 +102,26 @@ def _files(proposal):
 
 def review_source(service, args, explain):
     target = _lookup(args)
+    if target.large:
+        print("GitHub", target.fields["repo"], target.fields["commit"])
+        if input("本次审核会重新下载整个压缩包，最多 256 MiB。输入 YES 下载，回车取消。").strip() != "YES":
+            print("已取消。")
+            return 1
+        require(_lookup(args) == target, "changed")
     print("正在重新获取登记的公开仓库提交，并校验工作流已记录的摘要。")
-    review = target.read(lambda: True)
+    try:
+        review = target.read(lambda: True)
+    except protocol.ResourceError as exc:
+        messages = {
+            "github_archive_optin": "仓库超过常规下载限制。请编辑工作流，按需允许大仓库下载，再等待新的分支更新。",
+            "github_archive_limit": "仓库超过大仓库限制。压缩包最多 256 MiB，解压总量最多 320 MiB。",
+            "github_archive_budget": "大仓库下载已达到每小时 8 次的限制，请稍后重试。",
+            "github_archive_busy": "已有两个大仓库正在下载，请稍后重试。",
+        }
+        if exc.code not in messages:
+            raise
+        print(messages[exc.code])
+        return 1
     require(_lookup(args) == target, "changed")
     proposal = service.inspect_source(review)
     if not _files(proposal):

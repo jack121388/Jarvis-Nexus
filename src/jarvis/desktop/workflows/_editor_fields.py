@@ -15,10 +15,11 @@ from shiboken6 import isValid
 from ..design import tool
 from ..i18n import bind, tr
 from ._editor_picker import Picker
-from ._editor_rules import allowed_roles, supports_fetch
+from ._editor_rules import allowed_roles, requires_fetch, supports_fetch, supports_large
 from ._editor_summary import (
-    DEVICES, FETCH_LABEL, FETCH_NOTE, FETCH_TRIGGER, FETCH_UPGRADE, METRICS, NOTES, OPS,
-    RECIPES, SERVICES, STATES, UNITS, WEEK, interval, zone,
+    DEVICES, FETCH_LABEL, FETCH_NOTE, FETCH_TRIGGER, FETCH_UPGRADE, LARGE_HINT, LARGE_INFO,
+    LARGE_LABEL, LARGE_SETUP, LARGE_UPGRADE, METRICS, NOTES, OPS, RECIPES, SERVICES, STATES,
+    UNITS, WEEK, interval, zone,
 )
 
 
@@ -157,6 +158,8 @@ class Fields(QWidget):
             self._action(data)
 
     def _set(self, obj, key, value):
+        if key in ("repo", "branch") and obj.get(key) != value:
+            obj.pop("large_archive", None)
         obj[key] = value
         self.editor.edited()
 
@@ -230,6 +233,9 @@ class Fields(QWidget):
         self.box.addWidget(self.fetch_line)
         self.fetch_note = label(muted=True, wrap_long=True)
         self.box.addWidget(self.fetch_note)
+        self.large_hint = label(muted=True, wrap_long=True)
+        bind(self.large_hint, "text", LARGE_HINT)
+        self.box.addWidget(self.large_hint)
 
         def changed(checked):
             if checked:
@@ -249,10 +255,54 @@ class Fields(QWidget):
     def _can_fetch(self):
         return self.editor.trigger.currentData() == "github" and supports_fetch(self.editor.s.data)
 
+    def _large(self):
+        self.large_line, check = check_line(LARGE_LABEL)
+        self.widgets["large_archive"] = check
+        check.setObjectName("flow_large_archive")
+        self.box.addWidget(self.large_line)
+        self.large_note = label(muted=True, wrap_long=True)
+        self.box.addWidget(self.large_note)
+
+        def changed(checked):
+            if checked:
+                if not supports_large(self.editor.s.data) or not self._large_ready():
+                    self.refresh_large()
+                    return
+                self.data["large_archive"] = True
+            else:
+                self.data.pop("large_archive", None)
+            self.editor.edited()
+
+        check.toggled.connect(changed)
+
+    def _large_ready(self):
+        return (self.editor.trigger.currentData() == "github" and bool(self.data.get("repo", "").strip())
+                and requires_fetch({"steps": self.editor.steps.rows}))
+
+    def refresh_large(self):
+        check = self.widgets.get("large_archive")
+        if check is None:
+            return
+        ready = self._large_ready()
+        if not ready:
+            self.data.pop("large_archive", None)
+        selected = self.data.get("large_archive") is True
+        supported = supports_large(self.editor.s.data)
+        with QSignalBlocker(check):
+            check.setChecked(selected)
+        # Preserve a saved grant on capability loss, but never submit it to an older server.
+        self.large_line.setVisible(supported or selected)
+        self.large_line.setEnabled(supported and ready)
+        self.large_note.setVisible(supported or selected)
+        note = LARGE_UPGRADE if not supported else LARGE_INFO if ready else LARGE_SETUP
+        bind(self.large_note, "text", note)
+        bind(check, "accessibleDescription", note)
+
     def refresh_source(self):
         if self.data.get("kind") == "github":
             bind(self.fetch_note, "text", NOTES["github"] if supports_fetch(self.editor.s.data) else
                  "通过 GitHub 查询公开仓库。首次记录提交版本，后续更新才触发。不会拉取代码。")
+            self.refresh_large()
             return
         check = self.widgets.get("fetch")
         if check is None:
@@ -265,6 +315,7 @@ class Fields(QWidget):
         self.fetch_note.setVisible(visible)
         available = self._can_fetch()
         self.fetch_line.setEnabled(available or check.isChecked())
+        self.large_hint.setVisible(github and check.isChecked() and supports_large(self.editor.s.data))
         note = FETCH_NOTE if available else FETCH_UPGRADE if github else FETCH_TRIGGER
         bind(self.fetch_note, "text", note)
         bind(check, "accessibleDescription", note)
@@ -323,6 +374,7 @@ class Fields(QWidget):
             self._text(t, "branch", "分支（可选）", "默认分支")
             self.fetch_note = label(muted=True, wrap_long=True)
             self.box.addWidget(self.fetch_note)
+            self._large()
             self.refresh_source()
             return
         self._note(NOTES[kind])

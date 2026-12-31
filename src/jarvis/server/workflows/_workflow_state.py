@@ -18,6 +18,7 @@ _STEP_CODES = frozenset("""
     service_approval service_busy service_backoff service_unverified service_pending service_uncertain
     service_restarted service_healthy service_revoked
     github_event_required github_fetch_unavailable github_fetch_limited github_source_invalid
+    github_archive_optin github_archive_limit github_archive_budget github_archive_busy
     github_source_mismatch github_recipe_unsupported
 """.split())
 _REPORT = {"files", "bytes", "unchanged", "directories", "cpu", "memory", "disk", "checks",

@@ -14,7 +14,7 @@ _TRIGGERS = {
     "manual": (), "once": ("at",), "interval": ("seconds",), "daily": ("time", "offset", "zone"),
     "weekly": ("time", "offset", "zone", "days"), "file": ("role", "path", "mode"),
     "device": ("role", "state"), "task": ("task",), "metric": ("role", "metric", "op", "percent"),
-    "github": ("repo", "branch"),
+    "github": ("repo", "branch", "large_archive"),
 }
 _PARAMS = {
     "health": (), "backup": ("source", "destination", "target"), "sync": ("source", "destination", "target"),
@@ -33,8 +33,18 @@ def supports_fetch(snapshot):
     return type(version) is int and version == 1
 
 
+def supports_large(snapshot):
+    version = snapshot.get("workflowGithubLarge")
+    return type(version) is int and version == 1 and supports_fetch(snapshot)
+
+
 def requires_fetch(plan):
-    return any("fetch" in step["params"] for step in plan["steps"])
+    return any(step["action"] in ("build", "test") and step["params"].get("fetch") == "github"
+               for step in plan["steps"])
+
+
+def requires_large(plan):
+    return plan["trigger"].get("large_archive") is True
 
 
 def _text(s, limit=80):
@@ -48,7 +58,10 @@ def _fields(params, keys):
     if not isinstance(params, dict) or not params.keys() <= set(keys):
         return False
     for key, value in params.items():
-        if key == "days":
+        if key == "large_archive":
+            if value is not True:
+                return False
+        elif key == "days":
             if (not isinstance(value, list) or len(value) > 7
                     or not all(type(day) is int and 0 <= day <= 6 for day in value)
                     or len(set(value)) != len(value)):
@@ -91,7 +104,7 @@ def editable(plan):
     if not isinstance(t, dict) or not isinstance(t.get("kind"), str) or t["kind"] not in _TRIGGERS:
         return False
     keys = _TRIGGERS[t["kind"]]
-    if (not _fields(t, ("kind", *keys)) or set(keys) - {"zone", "op", "mode", "branch"} - t.keys()
+    if (not _fields(t, ("kind", *keys)) or set(keys) - {"zone", "op", "mode", "branch", "large_archive"} - t.keys()
             or not isinstance(rows, list) or not 1 <= len(rows) <= 24):
         return False
     for s in rows:
@@ -110,6 +123,8 @@ def editable(plan):
         if (not isinstance(needs, list) or len(needs) >= len(rows)
                 or not all(_text(i, 32) for i in needs) or len(set(needs)) != len(needs)):
             return False
+    if requires_large(plan) and not requires_fetch(plan):
+        return False
     if len({r["id"] for r in rows}) != len(rows) or sum(len(r["needs"]) for r in rows) > 96:
         return False
     try:
@@ -218,4 +233,4 @@ def matches(requested, checked):
                     p[field] = str(native(p[field]))
         return data
 
-    return complete(checked) and canonical(requested) == canonical(checked)
+    return complete(requested) and complete(checked) and canonical(requested) == canonical(checked)

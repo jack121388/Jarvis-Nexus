@@ -37,6 +37,14 @@ FETCH_NOTE = "下载该提交的副本，仅在源码与运行设备批准的版
 FETCH_TRIGGER = "仅 GitHub 仓库更新触发时可获取提交源码"
 FETCH_UPGRADE = "当前服务器不支持核对 GitHub 提交，请更新服务器。"
 FETCH_ONLY = "此工作流需要 GitHub 更新事件，不能手动运行。"
+LARGE_LABEL = "允许此工作流下载大型 GitHub ZIP（单次上限从 40 MiB 提高到 256 MiB）"
+LARGE_INFO = ("每次下载公开仓库中触发本次运行的提交所对应的完整 ZIP，二进制文件会在内存中跳过。审核源码时会再次下载。"
+              "纳入构建或测试的源码仍限 32 MiB，授权要求不变。服务器最多同时下载 2 份大型 ZIP，每小时最多发起 8 次。")
+LARGE_NOTE = ("已允许大仓库下载。每次最多下载 256 MiB，包含不会执行的资源文件。审核源码时会再次下载。"
+              "纳入构建或测试的源码仍限 32 MiB，授权要求不变。")
+LARGE_SETUP = "请先填写公开仓库，并在至少一个构建或测试步骤中勾选获取并核对 GitHub 提交。"
+LARGE_HINT = "可在“触发条件”中调整此工作流的 GitHub ZIP 下载上限。"
+LARGE_UPGRADE = "当前服务器不支持下载大型 GitHub 压缩包，请更新服务器。"
 NOTES = {
     "manual": "保存后可以在工作流列表中手动运行。",
     "file": "首次记录基准。观察单个文件或目录本身的变化，不递归检查目录内容。",
@@ -129,6 +137,8 @@ def trigger_summary(trigger):
         detail.append(clean(t["task"]) if t.get("task") else tr("任意主任务"))
     elif kind == "github":
         detail.extend((clean(t.get("repo")), clean(t["branch"]) if t.get("branch") else tr("默认分支")))
+        if t.get("large_archive") is True:
+            detail.append(tr("GitHub ZIP 每次最多 256 MiB"))
     return " · ".join([title, *detail])
 
 

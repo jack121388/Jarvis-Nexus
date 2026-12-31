@@ -26,6 +26,11 @@ def portable(definition):
     options can never silently pass through into an older export.
     """
     trigger = definition["trigger"].copy()
+    if "large_archive" in trigger:
+        # Exports and archived versions share this projection. Only discard
+        # valid local consent, never accept malformed or unknown options.
+        trigger = validate(definition)["trigger"]
+        del trigger["large_archive"]
     for field in _TRIGGER_INPUTS:
         if field in trigger and not (field == "task" and trigger[field] == ""):
             trigger[field] = None

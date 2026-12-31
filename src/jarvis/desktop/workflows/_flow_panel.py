@@ -191,7 +191,8 @@ class Panel(QWidget):
             self.runs.setCurrentIndex(self.runs.findData(rid))
             self.runs.setToolTip(self.runs.currentText())
 
-    def render(self, ready, has_target, error, fetch_supported=False, builds=(), source_device=""):
+    def render(self, ready, has_target, error, fetch_supported=False, builds=(), source_device="",
+               *, large_supported=False):
         history = self.tabs.currentIndex() == 1
         self.outputs.setVisible(bool(builds))
         if builds != self._builds or self._source_device != source_device:
@@ -202,7 +203,7 @@ class Panel(QWidget):
         current = self.flow.get("latest") if self.flow else None
         self.manage.setVisible(bool(not history and current and current["actions"]))
         self.manage.setEnabled(has_target)
-        allowed = actions(subject, fetch_supported) if subject else ()
+        allowed = actions(subject, fetch_supported, large_supported) if subject else ()
         for key, button in self.buttons.items():
             button.setVisible(key in allowed)
             button.setEnabled(has_target)

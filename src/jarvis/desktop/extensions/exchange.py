@@ -21,6 +21,7 @@ from ..remote.access import scope_of
 from ..resources.browser_data import display
 from ..tasks._center_view import Button, Caption, Reader, stamp
 from ..workflows._editor_fields import Choice
+from ..workflows._editor_rules import requires_fetch
 from ..workflows._editor_summary import trigger_name
 from ..workflows._flow_panel import control
 from ..workflows._flow_view import join
@@ -33,8 +34,13 @@ _INVALID = "无法读取工作流数据，请刷新后重试。"
 _FILE = "工作流分享文件无效或版本不受支持"
 _EXPIRED = "预览已过期或内容已变化，请重新检查"
 _UNCERTAIN = "导入结果未确认，请先核对工作流列表。"
-_IMPORTED = "工作流已保存。当前处于停用状态，可手动运行。"
 _MODES = {"templates": "内置模板", "workflows": "工作流版本", "file": "本机文件"}
+
+
+def _import_message(package):
+    if requires_fetch(package):
+        return "工作流已保存并停用。启用后，由 GitHub 仓库更新触发运行。"
+    return "工作流已保存。当前处于停用状态，可手动运行。"
 
 
 def _combo(name, changed):
@@ -310,7 +316,7 @@ class Page(QWidget):
         if self._package:
             self.raw.show_text("file", transfer.encoded(self._package))
             if self._imported:
-                self.reader.show_text("imported", tr(_IMPORTED))
+                self.reader.show_text("imported", tr(_import_message(self._package)))
             else:
                 devices = self.form.devices() if self.form else {}
                 html = transfer.overview(self._package, self._review, self._bindings.get("name", ""), devices)
@@ -505,7 +511,7 @@ class Page(QWidget):
             if (not isinstance(data, dict) or not transfer.identifier(data.get("id"))
                     or data.get("name") != expected or data.get("enabled") is not False):
                 return False
-            self._dirty, self._imported, self._message = False, data["id"], _IMPORTED
+            self._dirty, self._imported, self._message = False, data["id"], _import_message(self._package)
             self._remove_inputs()
             if self.ready():
                 self._open_workflow()

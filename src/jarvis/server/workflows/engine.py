@@ -137,6 +137,8 @@ class Workflows:
             require(self._viewer(device, authorize, True)[1] == viewer[1], _DENIED)
         if not previous:
             # Revocation must follow a successful commit, never a rejected request.
+            if action in _RUN:
+                self.reviews.invalidate(run["id"], run["version"])
             if action in _FLOW and not creation:
                 self.scheduler.invalidate(req["id"])
             if action == "cancel":

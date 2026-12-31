@@ -15,10 +15,14 @@ from shiboken6 import isValid
 from ..design import color, confirm_action, icon
 from ..i18n import bind, tr
 from ._editor_fields import Choice, Fields, button, check_line, label, local_offset, local_zone
-from ._editor_rules import complete, editable, layers, matches, requires_fetch, setup_error, step_error, supports_fetch
+from ._editor_rules import (
+    complete, editable, layers, matches, requires_fetch, requires_large, setup_error, step_error,
+    supports_fetch, supports_large,
+)
 from ._editor_steps import Steps, _drop, new_step
 from ._editor_summary import (
-    FETCH_NOTE, FETCH_ONLY, FETCH_TRIGGER, FETCH_UPGRADE, NOTES, RECIPES, TRIGGERS, step_summary, trigger_summary,
+    FETCH_NOTE, FETCH_ONLY, FETCH_TRIGGER, FETCH_UPGRADE, LARGE_NOTE, LARGE_UPGRADE,
+    NOTES, RECIPES, TRIGGERS, step_summary, trigger_summary,
 )
 
 
@@ -75,6 +79,7 @@ class Editor(QDialog):
         self._scope = _scope(self.s)
         self._epoch = self.s.connection_epoch
         self._fetch_supported = supports_fetch(self.s.data)
+        self._large_supported = supports_large(self.s.data)
         self._pending = self._reviewed = self._accepted = self._trigger_form = None
         self.closed = self._dirty = self._closing = False
         self._editing = bool(value)
@@ -208,8 +213,9 @@ class Editor(QDialog):
             self.name.setText(data["name"])
             self.trigger.setCurrentIndex(self.trigger.findData(data["trigger"]["kind"]))
         self._triggers = {data["trigger"]["kind"]: data["trigger"]}
-        self._trigger_changed(loading=True)
+        # Eligibility for large archives depends on the incoming steps, not the previous draft.
         self.steps.load(data["steps"], index)
+        self._trigger_changed(loading=True)
         self.notice.setText("\n".join("•  " + tr(s) for s in self._messages))
         self.notice.setVisible(bool(self._messages))
 
@@ -219,6 +225,8 @@ class Editor(QDialog):
         if kind == "task":
             t.setdefault("task", "")
         old = self._trigger_form
+        if not loading and old is not None:
+            old.data.pop("large_archive", None)
         self._trigger_form = Fields(self, t, trigger=True)
         self.form.insertWidget(self.form.count() - 1, self._trigger_form)
         _drop(old)
@@ -239,9 +247,11 @@ class Editor(QDialog):
             self.shutdown()
             return
         supported = supports_fetch(self.s.data)
-        changed = supported != self._fetch_supported
+        large = supports_large(self.s.data)
+        changed = supported != self._fetch_supported or large != self._large_supported
         if changed:
             self._fetch_supported = supported
+            self._large_supported = large
             self._captions()
             self._trigger_form.refresh_source()
             self.steps.fields.refresh_source()
@@ -251,8 +261,12 @@ class Editor(QDialog):
             self.timer.stop()
             if self.pages.currentIndex() == 2:
                 self._show(1)
-            self.feedback(FETCH_UPGRADE if changed and not supported and
-                          any("fetch" in s["params"] for s in self.steps.rows) else "连接已变化，请重新校验。")
+            if not large and self._trigger_form.data.get("large_archive") is True:
+                self.feedback(LARGE_UPGRADE)
+            elif not supported and requires_fetch({"steps": self.steps.rows}):
+                self.feedback(FETCH_UPGRADE)
+            else:
+                self.feedback("连接已变化，请重新校验。")
         self._controls()
 
     def _controls(self):
@@ -288,6 +302,7 @@ class Editor(QDialog):
     def edited(self):
         self._dirty = True
         self._reviewed = None
+        self._trigger_form.refresh_large()
         self.preview.hide()
         self.feedback("")
 
@@ -342,6 +357,8 @@ class Editor(QDialog):
             return
         plan = dict(name=self.name.text().strip(), trigger=deepcopy(self._trigger_form.data), steps=self.steps.value())
         issue = setup_error(plan["name"], plan["trigger"])
+        if requires_large(plan) and not supports_large(self.s.data):
+            issue = "large_archive", LARGE_UPGRADE
         if issue:
             self._show(0)
             key, message = issue
@@ -388,13 +405,16 @@ class Editor(QDialog):
             if not isValid(self) or self.closed or self._pending is not ticket:
                 return
             self.timer.stop()
-            if not self.ready() or self._fetch_supported != supports_fetch(self.s.data):
+            if (not self.ready() or self._fetch_supported != supports_fetch(self.s.data)
+                    or self._large_supported != supports_large(self.s.data)):
                 self._sync()
                 return
             data = reply.get("definition") if isinstance(reply, dict) else None
             valid = editable(data) if draft else matches(request["definition"], data)
             messages = _messages(reply) if valid else None
-            if valid and requires_fetch(data) and not self._fetch_supported:
+            if valid and draft and requires_large(data):
+                self.feedback("草稿不能授权下载大型 GitHub ZIP。请在表单中手动设置。")
+            elif valid and requires_fetch(data) and not self._fetch_supported:
                 self.feedback(FETCH_UPGRADE)
             elif messages is None:
                 fallback = ("无法生成草稿，请检查描述和连接。" if draft else
@@ -458,6 +478,8 @@ class Editor(QDialog):
         if requires_fetch(plan):
             text(tr(FETCH_ONLY))
             text(tr(FETCH_NOTE))
+        if requires_large(plan):
+            text(tr(LARGE_NOTE), True)
         if self._messages:
             text("\n" + tr("生成草稿时的提示"), True)
             for message in self._messages:
@@ -488,7 +510,8 @@ class Editor(QDialog):
 
     def accept(self):
         if self.pages.currentIndex() == 2 and self.ready() and self.next.isEnabled() and self._reviewed:
-            if requires_fetch(self._reviewed) and not supports_fetch(self.s.data):
+            if (requires_fetch(self._reviewed) and not supports_fetch(self.s.data)
+                    or requires_large(self._reviewed) and not supports_large(self.s.data)):
                 self._sync()
                 return
             self._accepted = deepcopy(self._reviewed)

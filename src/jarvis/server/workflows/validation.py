@@ -82,8 +82,11 @@ def validate(definition):
     except CycleError:
         raise ValueError("步骤之间不能循环依赖") from None
     result = dict(name=name, trigger=triggers.validate(definition["trigger"]), steps=steps)
-    if any("fetch" in step["params"] for step in steps):
+    if any(step["action"] in ("build", "test") and step["params"].get("fetch") == "github"
+           for step in steps):
         require(result["trigger"]["kind"] == "github", "仅 GitHub 仓库更新触发时可获取提交源码")
+    else:
+        require("large_archive" not in result["trigger"], "允许下载大压缩包需要至少一个构建或测试步骤获取 GitHub 提交源码")
     document(result)
     return result
 

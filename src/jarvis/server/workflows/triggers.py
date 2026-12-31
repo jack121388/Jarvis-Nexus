@@ -18,7 +18,7 @@ _FIELDS = {
     "manual": (), "once": ("at",), "interval": ("seconds",),
     "daily": ("time", "offset", "zone"), "weekly": ("time", "offset", "zone", "days"),
     "file": ("role", "path", "mode"), "device": ("role", "state"), "task": ("task",),
-    "metric": ("role", "metric", "op", "percent"), "github": ("repo", "branch"),
+    "metric": ("role", "metric", "op", "percent"), "github": ("repo", "branch", "large_archive"),
 }
 _TIMED = ("once", "interval", "daily", "weekly")
 _DELAY = {"file": 30, "device": 10, "metric": 60, "github": 600}
@@ -45,7 +45,11 @@ def validate(trigger):
     if kind in _TIMED:
         return schedule.validate(trigger)
     if kind == "github":
-        return github.validate(trigger)
+        item = github.validate(trigger)
+        if "large_archive" in trigger:
+            require(trigger["large_archive"] is True, _INVALID)
+            item["large_archive"] = True
+        return item
     item = trigger.copy()
     if kind in ("device", "metric", "file"):
         require(item.get("role") in protocol.ROLES, _INVALID)

@@ -699,6 +699,8 @@ class Page(QWidget):
         # retry the exact original envelope, including its idempotency key.
         selected = "run:" + task["id"] if workflow else task["id"]
         identity = selected, task["version"], key
+        if workflow:
+            identity += (_runs.source_proof(task),)
         body = self._uncertain.get(identity)
         if not body:
             body = dict(action=key, version=task["version"], requestId=uuid4().hex, confirm=True)

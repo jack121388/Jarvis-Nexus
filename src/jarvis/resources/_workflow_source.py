@@ -29,6 +29,8 @@ _FIELDS = ("repo", "branch", "commit", "origin", "digest", "role", "owner", "ser
 _HEADER = struct.Struct(">4sIH")
 _ITEM = struct.Struct(">HI")
 _ERRORS = frozenset(("unsupported", "invalid", "changed", "checksum", "busy", "offline",
+                     "github_archive_optin", "github_archive_limit", "github_archive_budget",
+                     "github_archive_busy",
                      "denied", "io", "limit", "rate_limit", "unavailable", "not_found"))
 
 

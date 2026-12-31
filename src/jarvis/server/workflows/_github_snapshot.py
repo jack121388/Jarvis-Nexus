@@ -1,7 +1,8 @@
 """Compare a public commit to local recipe inputs without extracting or running it."""
 from __future__ import annotations
 
-from contextlib import closing
+from collections import deque
+from contextlib import closing, contextmanager
 import hashlib
 import http.client
 import json
@@ -10,19 +11,23 @@ import ssl
 import stat
 import struct
 import tempfile
+import threading
 import time
 import unicodedata
 import zipfile
 import zlib
 
 from ...resources import _recipe_sources as sources, protocol
-from . import _trigger_github as github
+from . import _github_archive as sparse, _trigger_github as github
 
 
 _REVISION = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
-_DOWNLOAD = 40 << 20
+_DOWNLOAD = sparse.SPOOL
 _EXPANDED = 64 << 20
-_ENTRIES = 8192
+_ENTRIES = sparse.ENTRIES
+_LARGE_SLOTS = threading.BoundedSemaphore(2)
+_LARGE_STARTS = deque()
+_LARGE_LOCK = threading.Lock()
 _LIMIT = "github_fetch_limited"
 _INVALID = "github_source_invalid"
 _UNAVAILABLE = "github_fetch_unavailable"
@@ -37,6 +42,37 @@ class Failure(Exception):
 def _valid(condition):
     if not condition:
         raise Failure(_INVALID)
+
+
+@contextmanager
+def _budget(large):
+    """Additional per-service admission limits never consume ordinary slots."""
+    if not large:
+        yield
+        return
+    if not _LARGE_SLOTS.acquire(blocking=False):
+        raise Failure("github_archive_busy")
+    try:
+        with _LARGE_LOCK:
+            now = time.monotonic()
+            while _LARGE_STARTS and _LARGE_STARTS[0] <= now - 3600:
+                _LARGE_STARTS.popleft()
+            if len(_LARGE_STARTS) >= 8:
+                raise Failure("github_archive_budget")
+            _LARGE_STARTS.append(now)
+        yield
+    finally:
+        _LARGE_SLOTS.release()
+
+
+def _limit(stream, size=0, *, expanded=False):
+    large = isinstance(stream, sparse.Archive)
+    normal, maximum = (_EXPANDED, sparse.EXPANDED) if expanded else (_DOWNLOAD, sparse.WIRE)
+    if size > maximum:
+        raise Failure("github_archive_limit")
+    if not large and size > normal:
+        raise Failure("github_archive_optin")
+    return maximum if large else normal
 
 
 def _download(repo, commit, stream, allowed, deadline):
@@ -65,15 +101,17 @@ def _download(repo, commit, stream, allowed, deadline):
             _valid(response.getheader("Content-Encoding", "identity").lower() == "identity")
             length = response.getheader("Content-Length")
             if length is not None:
-                _valid(re.fullmatch("[0-9]{1,9}", length) and 0 < int(length) <= _DOWNLOAD)
+                _valid(re.fullmatch("[0-9]{1,9}", length) and int(length) > 0)
+                _limit(stream, int(length))
+            limit = _limit(stream)
             written = 0
             while True:
                 github._check(allowed, deadline)
-                data = response.read1(min(65536, _DOWNLOAD + 1 - written))
+                data = response.read1(min(65536, limit + 1 - written))
                 if not data:
                     break
                 written += len(data)
-                _valid(written <= _DOWNLOAD)
+                _limit(stream, written)
                 if stream.write(data) != len(data):
                     raise Failure(_UNAVAILABLE)
             if not written or length is not None and written != int(length):
@@ -83,7 +121,8 @@ def _download(repo, commit, stream, allowed, deadline):
 def _directory(stream, commit):
     """Bound the directory before ZipFile allocates one object per entry."""
     length = stream.seek(0, 2)
-    _valid(22 <= length <= _DOWNLOAD)
+    _valid(length >= 22)
+    _limit(stream, length)
     stream.seek(max(0, length - 22 - len(commit)))
     tail = stream.read()
     start = tail.rfind(b"PK\x05\x06")
@@ -120,6 +159,12 @@ def _hash(archive, entry, check, capture=None):
     return digest.digest()
 
 
+def _included(name, native):
+    parts = name.split("/")[1:]
+    return (bool(parts) and bool(parts[-1]) and not any(map(sources.omitted_name, parts))
+            and sources.recipe_file(parts[-1], native))
+
+
 def _manifest(stream, repo, commit, recipe, check, *, files=None):
     count = _directory(stream, commit)
     prefix = repo.split("/")[1].lower() + "-" + commit
@@ -128,12 +173,15 @@ def _manifest(stream, repo, commit, recipe, check, *, files=None):
     expanded = size = 0
     with zipfile.ZipFile(stream) as archive:
         _valid(len(archive.infolist()) == count and archive.comment in (b"", commit.encode("ascii")))
+        if isinstance(stream, sparse.Archive):
+            stream.check_index(archive)
         for entry in archive.infolist():
             check()
             expanded += entry.file_size
+            _limit(stream, expanded, expanded=True)
             mode = stat.S_IFMT(entry.external_attr >> 16)
             folder = entry.is_dir()
-            _valid(expanded <= _EXPANDED and not entry.flag_bits & 1
+            _valid(not entry.flag_bits & 1
                    and entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
                    and mode in (0, stat.S_IFDIR if folder else stat.S_IFREG)
                    and (not folder or not entry.file_size))
@@ -148,7 +196,7 @@ def _manifest(stream, repo, commit, recipe, check, *, files=None):
             key = unicodedata.normalize("NFC", relative.casefold())
             _valid(key not in seen and len(relative.encode()) <= 1024)
             seen.add(key)
-            if folder or any(map(sources.omitted_name, parts)) or not sources.recipe_file(parts[-1], native):
+            if not _included(name, native):
                 continue
             size += entry.file_size
             _valid(len(hashes) < sources.MAX_FILES and entry.file_size <= 8 << 20
@@ -162,8 +210,9 @@ def _manifest(stream, repo, commit, recipe, check, *, files=None):
     return dict(digest=sources.source_digest(hashes), files=len(hashes), bytes=size, python_tests=python_tests)
 
 
-def _fetch(repo, commit, recipe, allowed, *, files=None):
-    deadline = time.monotonic() + 35
+def _fetch(repo, commit, recipe, allowed, *, files=None, large=False):
+    _valid(type(large) is bool)
+    deadline = time.monotonic() + (180 if large else 35)
 
     def check():
         github._check(allowed, deadline)
@@ -172,13 +221,21 @@ def _fetch(repo, commit, recipe, allowed, *, files=None):
         check()
         # Only the compressed, anonymous file exists on disk. All files are
         # hashed as streams and the private directory is removed on every exit.
-        with tempfile.TemporaryDirectory(prefix="jarvis-review-") as private:
-            with tempfile.TemporaryFile(dir=private) as stream:
+        with _budget(large), tempfile.TemporaryDirectory(prefix="jarvis-review-") as private:
+            with tempfile.TemporaryFile(dir=private) as spool:
+                stream = spool
+                if large:
+                    native = recipe.startswith("cmake-")
+                    stream = sparse.Archive(spool, lambda name: _included(name, native))
                 _download(repo, commit, stream, allowed, deadline)
                 check()
+                if large:
+                    stream.finish()
                 result = _manifest(stream, repo, commit, recipe, check, files=files)
                 check()
                 return result
+    except sparse.TooLarge:
+        raise Failure("github_archive_limit") from None
     except github.Unavailable as exc:
         if exc.code == "trigger_denied":
             raise protocol.ResourceError("denied") from None
@@ -190,15 +247,17 @@ def _fetch(repo, commit, recipe, allowed, *, files=None):
         raise Failure(_INVALID) from None
 
 
-def review_files(repo, commit, recipe, snapshot, allowed):
+def review_files(repo, commit, recipe, snapshot, allowed, *, large=False):
     """Re-read a pinned revision only on request. Never write extracted paths."""
     try:
         github.validate(dict(repo=repo))
         _valid(type(commit) is str and _REVISION.fullmatch(commit)
                and recipe in sources.RECIPES and commit == snapshot["commit"])
         files = []
-        actual = _fetch(repo, commit, recipe, allowed, files=files)
+        actual = _fetch(repo, commit, recipe, allowed, files=files, large=large)
     except Failure as exc:
+        if exc.code.startswith("github_archive_"):
+            raise protocol.ResourceError(exc.code) from None
         code = {_LIMIT: "rate_limit", _INVALID: "invalid"}.get(exc.code, "unavailable")
         raise protocol.ResourceError(code) from None
     except (TypeError, ValueError, KeyError):
@@ -252,7 +311,12 @@ def for_step(ctx, saved, allowed):
                 or type(saved["bytes"]) is not int or not 0 <= saved["bytes"] <= sources.MAX_BYTES):
             raise protocol.ResourceError("uncertain")
     else:
-        saved = dict(_fetch(repo, commit, recipe, allowed), origin=origin, commit=commit)
+        if "large_archive" in trigger:
+            _valid(trigger["large_archive"] is True and ctx.step["params"].get("fetch") == "github")
+            value = _fetch(repo, commit, recipe, allowed, large=True)
+        else:
+            value = _fetch(repo, commit, recipe, allowed)
+        saved = dict(value, origin=origin, commit=commit)
     # No local approval could ever make a source tree without test*.py
     # eligible for the Python test recipe.
     if recipe == "python-test" and not saved["python_tests"]:

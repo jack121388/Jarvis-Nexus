@@ -12,7 +12,7 @@ from PySide6.QtCore import QIODevice, QSaveFile
 from ...resources.exchange_format import check_package, loads_package, safe_binding
 from ..i18n import tr
 from ..workflows import _flow_model as model
-from ..workflows._editor_rules import allowed_roles, complete, matches
+from ..workflows._editor_rules import allowed_roles, complete, matches, requires_fetch
 from ..workflows._editor_summary import DEVICES, NOTES, TRIGGERS, role_name, step_summary, trigger_summary
 from ..workflows._flow_view import _block, join
 from ..workspace.transfer import _destination, _safe, _stamp
@@ -213,6 +213,9 @@ def overview(package, review, name, devices=None):
     blocks = []
     if ready:
         blocks.append(_block(name, heading=True))
+    if requires_fetch(plan):
+        blocks.append(_block(tr("分享文件和历史版本不保留大压缩包授权。导入后 GitHub ZIP 下载上限为 40 MiB，可在工作流编辑器中重新授权。"),
+                             "permission"))
     if review:
         for problem in review["issues"]:
             if problem != "请填写必填参数":

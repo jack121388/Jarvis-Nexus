@@ -19,8 +19,8 @@ from ..remote.access import scope_of
 from ..tasks._center_view import Button, Caption
 from . import _artifacts
 from . import _flow_model as model
-from ._editor_rules import matches, requires_fetch, supports_fetch
-from ._editor_summary import FETCH_UPGRADE
+from ._editor_rules import matches, requires_fetch, requires_large, supports_fetch, supports_large
+from ._editor_summary import LARGE_NOTE, trigger_summary
 from ._flow_panel import Panel, arrows, combo, control
 from ._flow_view import Delegate, approve, describe
 
@@ -260,7 +260,8 @@ class Page(QWidget):
         owner = self._identity()
         if (not self._restricted() and self.s.online and self.s.api.token
                 and all(owner[:5]) and owner[2] in ("windows", "mac")):
-            return owner, self.s.connection_epoch, supports_fetch(self.s.data), _artifacts.grant(self.s)
+            return (owner, self.s.connection_epoch, supports_fetch(self.s.data), supports_large(self.s.data),
+                    _artifacts.grant(self.s))
 
     def _invalidate(self):
         self._generation += 1
@@ -394,28 +395,35 @@ class Page(QWidget):
         row = self.detail.run if self._history() else flow
         if not row or self._history() and (row["id"] != self._run_id or row["workflow"] != self._selected):
             return None
+        data = self.s.data
         return (self._context, self._generation, self._selected, self._history(), row["id"], row["version"],
-                model.source_binding(row), model.actions(row, supports_fetch(self.s.data)))
+                model.source_binding(row), model.actions(row, supports_fetch(data), supports_large(data)))
 
     def _render(self):
         if self.closed:
             return
         ready = self._ready()
-        supported = supports_fetch(self.s.data)
-        blocked = self._uncertain and self._uncertain[3] and not supported
+        data = self.s.data
+        subject = self.detail.run if self._history() else self.detail.flow
+        pinned = self._uncertain and self._uncertain[3]
+        blocked = pinned and model.source_upgrade(pinned[0], data)
+        flow = self.detail.flow
+        locked = (self._draft and flow and self._draft.get("id") == flow["id"]
+                  and self._draft["version"] == flow["version"] and "save" in flow["actions"]
+                  and requires_large(flow["definition"]) and model.source_upgrade(flow["definition"], data))
         if not self._context:
             message = tr("等待服务器连接")
         elif self._writing:
             message = tr("正在确认操作结果…")
         elif blocked:
-            message = tr("原操作可能已经生效。请核对最新记录，避免重复操作。") + " " + tr(FETCH_UPGRADE)
+            message = tr("原操作可能已经生效。请核对最新记录，避免重复操作。") + " " + tr(blocked)
         elif self._uncertain:
             message = tr("操作结果未确认。请核对最新记录，重新提交将沿用原请求编号。")
         elif self._draft:
-            message = tr(self._error or self._status or "工作流尚未保存，可重新编辑。")
-        elif (not self._error and not self._status and self.detail.flow and not supported
-              and requires_fetch(self.detail.flow["definition"])):
-            message = tr(FETCH_UPGRADE)
+            message = tr(self._error or locked or model.source_upgrade(self._draft["definition"], data)
+                         or self._status or "工作流尚未保存，可重新编辑。")
+        elif subject and not self._error and not self._status:
+            message = tr(model.source_upgrade(subject["definition"], data))
         else:
             message = tr(self._error or self._status)
         self.notice.setText(message)
@@ -427,6 +435,8 @@ class Page(QWidget):
             button.setEnabled(ready)
         if blocked:
             self.retry.setEnabled(False)
+        if locked:
+            self.reopen.setEnabled(False)
         self.create.setEnabled(bool(self._can_create()))
         self.reload.setEnabled(ready)
         filtered = bool(self.state.currentData() or self.search.text())
@@ -456,8 +466,8 @@ class Page(QWidget):
         self.explanation.setText(hint)
         self.right.setCurrentWidget(self.detail if self.detail.flow else self.explanation)
         builds = self._builds()
-        self.detail.render(ready, bool(self._target()), bool(self._error), supported, builds,
-                           self._source_device())
+        self.detail.render(ready, bool(self._target()), bool(self._error), supports_fetch(data), builds,
+                           self._source_device(), large_supported=supports_large(data))
         if self._outputs:
             self._outputs.check()
         if self._source:
@@ -483,7 +493,7 @@ class Page(QWidget):
                     and flow.get("latest") and flow["latest"]["id"] == run["id"]
                     and flow["definition"] == run["definition"] and flow["reason"] not in ("changed", "denied")
                     and run["reason"] not in ("changed", "denied") and run["status"] == "waiting_user"
-                    and run["trigger"] == "github"):
+                    and run["trigger"] == "github" and not model.source_upgrade(run["definition"], data)):
                 # A local source grant belongs to the execution device. It
                 # never enables another device to mutate the owner's run.
                 return data["device"]
@@ -756,9 +766,18 @@ class Page(QWidget):
         ticket = self._uncertain
         if not ticket:
             return
+        pinned = ticket[3]
+        if pinned and model.source_upgrade(pinned[0], self.s.data):
+            return
         key = ticket[0]["action"]
         title = tr("保存工作流") if key == "save" else tr((model.FLOW.get(key) or model.RUN[key])[0])
-        if self._ask("重新提交", title + "\n" + ticket[2], "重新提交",
+        subject = title + "\n" + ticket[2]
+        if pinned and requires_large(pinned[0]):
+            subject += "\n" + trigger_summary(pinned[0]["trigger"])
+            if pinned[1]:
+                subject += "\n" + tr("触发提交") + " " + pinned[1]
+            subject += "\n" + tr(LARGE_NOTE)
+        if self._ask("重新提交", subject, "重新提交",
                      "沿用原请求编号。若服务器尚未收到请求，将按原确认内容执行。"):
             self._send(*ticket)
 
@@ -767,17 +786,22 @@ class Page(QWidget):
             return
         draft, flow = self._draft, self.detail.flow
         wid = draft.get("id")
+        definition = draft["definition"]
         missing = self._loaded and self._missing and self._anchor == wid
         if wid and not missing and (not flow or self._history() or wid != flow["id"]):
             self.focus_workflow(wid)
             return
         if wid and (missing or not self._target() or draft["version"] != flow["version"]
                     or "save" not in flow["actions"]):
-            if not self._ask("原工作流已变化", draft["definition"]["name"], "另存为新工作流",
-                             "保留服务器上的现有配置，将草稿作为新的工作流打开。"):
+            note = ("保留原配置。新工作流默认关闭大型 GitHub ZIP 下载，如有需要请重新勾选。"
+                    if requires_large(definition) else "保留服务器上的现有配置，将草稿作为新的工作流打开。")
+            if not self._ask("原工作流已变化", definition["name"], "另存为新工作流", note):
                 return
+            # Consent belongs to one workflow. A cancelled clone leaves the old draft intact.
+            definition = deepcopy(definition)
+            definition["trigger"].pop("large_archive", None)
             wid = None
-        self._edit(bool(wid), draft["definition"])
+        self._edit(bool(wid), definition)
 
     def chat_draft_blocked(self):
         # Do not replace an editor, a recoverable save or an unconfirmed write.
@@ -827,7 +851,7 @@ class Page(QWidget):
             wid = flow["id"]
             body.update(id=wid, version=flow["version"])
         if (not self._ready() or context != self._session() or existing and target != self._target()
-                or requires_fetch(result) and not supports_fetch(self.s.data)):
+                or model.source_upgrade(result, self.s.data)):
             self._draft, self._status = body, _STALE
             self._render()
             return
@@ -868,7 +892,7 @@ class Page(QWidget):
 
     def _send(self, body, wid, name, pinned=None):
         """On a lost reply, retain the original payload. Never replay in the background."""
-        if not self._ready() or (pinned and not supports_fetch(self.s.data)):
+        if not self._ready() or (pinned and model.source_upgrade(pinned[0], self.s.data)):
             return
         self._invalidate()
         self._status = self._error = ""
@@ -909,9 +933,10 @@ class Page(QWidget):
             self._status = "已删除工作流"
         elif key in model.RUN or key == "run":
             row = reply.get("run")
-            if (not model.run(row, wid, detail=True)
-                    or key in model.RUN and row["id"] != body["run"]
-                    or pinned and (not pinned[1] or pinned != model.source_binding(row))):
+            if not model.run(row, wid, detail=True) or key in model.RUN and row["id"] != body["run"]:
+                return False
+            if (key in ("run", "resume", "review", "retry")
+                    and (pinned and not pinned[1] or pinned != model.source_binding(row))):
                 return False
             if self._selected == wid:
                 selected = self.state.currentData()
@@ -930,7 +955,7 @@ class Page(QWidget):
         else:
             flow = reply.get("workflow")
             if (not model.workflow(flow, detail=True) or wid and flow["id"] != wid
-                    or key == "enable" and pinned and pinned != model.source_binding(flow)):
+                    or key == "enable" and pinned != model.source_binding(flow)):
                 return False
             if key == "save":
                 if not matches(body["definition"], flow["definition"]):

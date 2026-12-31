@@ -67,6 +67,17 @@ class _Ticket:
         self.stop.set()
         self.raw = b""
 
+    def poll(self):
+        # A large archive can take minutes. Continue only while an authorized
+        # reviewer is polling. A closed window must not keep consuming traffic.
+        if self.target.large:
+            now = monotonic()
+            if self.until and self.until <= now:
+                self.clear()
+                raise ResourceError("changed")
+            self.until = now + 30
+        return {"pending": self.token}
+
 
 class Reviews:
     """One in-flight fetch per target, never a command or a grant endpoint."""
@@ -84,10 +95,20 @@ class Reviews:
                 ticket.clear()
             self.slots.clear()
 
+    def invalidate(self, run, version):
+        """Discard the transfer when the owner changes this exact run."""
+        with self.lock:
+            for device, ticket in tuple(self.slots.items()):
+                fields = ticket.target.fields
+                if fields["run"] == run and fields["version"] == version:
+                    ticket.clear()
+                    del self.slots[device]
+
     def _prepare(self, device, ticket):
         def allowed():
             try:
                 return (not ticket.stop.is_set()
+                        and (not ticket.target.large or monotonic() < ticket.until)
                         and _grant(self.service, ticket.target, ticket.host) == ticket.grant)
             except (OSError, ValueError, ResourceError):
                 return False
@@ -119,19 +140,20 @@ class Reviews:
     def _start(self, device, target, host, grant):
         current = self.slots.get(device)
         if current:
-            if current.pending:
+            if current.pending and not current.stop.is_set():
                 require(current.target == target and current.host is host and current.grant == grant,
                         "busy")
-                return {"pending": current.token}
+                return current.poll()
             current.clear()
         ticket = self.slots[device] = _Ticket(target, host, grant)
+        reply = ticket.poll()
         try:
             threading.Thread(target=self._prepare, args=(device, ticket),
                              name="jarvis-source-review", daemon=True).start()
         except RuntimeError:
             self.slots.pop(device)
             raise ResourceError("busy") from None
-        return {"pending": ticket.token}
+        return reply
 
     def _serve(self, device, req, target, host, grant):
         with self.lock:
@@ -152,7 +174,7 @@ class Reviews:
             offset = req["offset"]
             if ticket.pending:
                 require(offset == 0)
-                return {"pending": ticket.token}
+                return ticket.poll()
             size = len(ticket.raw)
             require(monotonic() < ticket.until and offset <= ticket.sent and offset < size, "changed")
             data = ticket.raw[offset:offset + wire.CHUNK]
@@ -178,7 +200,17 @@ class Reviews:
             host = service.store.resources
             grant = _grant(service, target, host)
             reply = self._serve(device, req, target, host, grant)
-            require(target == current() and grant == _grant(service, target, host), "changed")
+            try:
+                require(target == current() and grant == _grant(service, target, host), "changed")
+            except (ResourceError, ValueError, PermissionError):
+                # A concurrent control can commit between lookup and _start.
+                if req["action"] == "source":
+                    with self.lock:
+                        ticket = self.slots.get(device)
+                        if ticket and reply["pending"] == ticket.token:
+                            ticket.clear()
+                            del self.slots[device]
+                raise
             return reply
         except ResourceError as exc:
             return {"unavailable": exc.code}
