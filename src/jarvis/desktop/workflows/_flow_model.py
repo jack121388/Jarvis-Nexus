@@ -3,12 +3,13 @@ import math
 import re
 import unicodedata
 
-from ._editor_rules import complete as definition
+from ._editor_rules import complete as definition, requires_fetch
 
 
 ID = re.compile(r"[a-f0-9]{32}")
 _STEP = re.compile(r"[a-zA-Z][a-zA-Z0-9_]{0,31}")
 _CODE = re.compile(r"[a-z0-9_]{1,80}")
+_REVISION = re.compile(r"[a-f0-9]{40}(?:[a-f0-9]{24})?")
 _ROLES = ("server", "windows", "mac", "auto")
 _KINDS = ("manual", "once", "interval", "daily", "weekly", "file", "device", "task", "metric", "github")
 _OPERATIONS = ("health", "verify", "backup", "sync", "build", "test", "service", "notify")
@@ -40,6 +41,28 @@ def _time(value):
 
 def _match(pattern, value):
     return isinstance(value, str) and bool(pattern.fullmatch(value))
+
+
+def github_revision(row):
+    value = row.get("github_revision")
+    return value if row["trigger"] == "github" and _match(_REVISION, value) else ""
+
+
+def source_binding(row):
+    """Bind a confirmation to the reviewed plan and the exact event, when present."""
+    plan = row["definition"]
+    if requires_fetch(plan):
+        return plan, github_revision(row) if "workflow" in row else ""
+
+
+def actions(row, fetch_supported):
+    """Restrict server actions further if this client cannot verify a required event."""
+    keys = tuple(row["actions"])
+    if not requires_fetch(row["definition"]):
+        return keys
+    if not fetch_supported or ("workflow" in row and not github_revision(row)):
+        return tuple(k for k in keys if k in ("disable", "delete", "pause", "cancel"))
+    return tuple(k for k in keys if k != "run")
 
 
 def _step(row):

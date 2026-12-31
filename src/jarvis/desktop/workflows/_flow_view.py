@@ -11,8 +11,9 @@ from shiboken6 import isValid
 from ..design import color, icon
 from ..i18n import tr
 from ..tasks._center_view import Reader, STATES, stamp, state
-from ._editor_summary import NOTES, role_name, step_summary, trigger_name, trigger_summary
-from ._flow_model import FLOW, RUN
+from ._editor_rules import requires_fetch
+from ._editor_summary import FETCH_NOTE, FETCH_ONLY, NOTES, role_name, step_summary, trigger_name, trigger_summary
+from ._flow_model import FLOW, RUN, github_revision
 
 
 _REASON = {
@@ -31,6 +32,12 @@ _REASON = {
     "file_unsupported": "包含受保护、不可读取或不支持的文件", "file_limit": "文件数量、目录深度或大小超过限制",
     "file_io": "文件读写失败", "recipe_approval": "需要在目标设备上批准当前版本",
     "recipe_running": "正在运行已批准的操作", "recipe_failed": "构建或测试未通过", "recipe_ok": "构建或测试通过",
+    "github_event_required": "缺少触发本次运行的 GitHub 提交，无法执行此步骤。",
+    "github_fetch_unavailable": "暂时无法获取本次 GitHub 提交的源码。",
+    "github_fetch_limited": "GitHub 限制了源码下载请求，请稍后重试。",
+    "github_source_invalid": "本次提交的源码无效、超出限制或不受支持。",
+    "github_source_mismatch": "本地源码与本次提交不一致。请在运行设备上核对并批准相同版本，再复核此步骤。",
+    "github_recipe_unsupported": "运行设备不支持核对 GitHub 提交，请更新该设备上的 Jarvis。",
     "notice_pending": "工作流结束时按通知设置处理", "notice_unavailable": "通知服务不可用",
     "service_disabled": "请先在维护页启用服务检查", "service_approval": "请在维护页单独授权本次重启，再复核此步骤",
     "service_busy": "仍有其他工作正在运行", "service_backoff": "服务处于冷却期",
@@ -41,6 +48,7 @@ _REASON = {
 _METRICS = {
     "files": "校验文件", "directories": "目录", "unchanged": "内容相同", "bytes": "校验字节数",
     "cpu": "CPU 使用率", "memory": "内存使用率", "disk": "磁盘使用率", "checks": "检查项",
+    "source_files": "参与核对的源码文件数", "source_bytes": "参与核对的源码字节数",
 }
 _CONFIRM = {
     "run": "立即执行下列步骤。本次手动运行不改变自动触发设置。",
@@ -177,6 +185,10 @@ def _report(step):
 
 def _steps(plan, run=None, approval=False):
     html = []
+    if requires_fetch(plan):
+        if not run:
+            html.append(_block(tr(FETCH_ONLY), "permission"))
+        html.append(_block(tr(FETCH_NOTE), "sideText"))
     outcomes = {s["id"]: s for s in run["steps"]} if run else {}
     for step in plan["steps"]:
         sid = step["id"]
@@ -191,7 +203,7 @@ def _steps(plan, run=None, approval=False):
                 html.append(_block(detail, tone))
             html.append(_block(_report(record)))
             html.append(_block(_times(record), "muted"))
-        html.append(_block(step_summary(step), "sideText"))
+        html.append(_block(step_summary(step, github=plan["trigger"]["kind"] == "github"), "sideText"))
         if step["needs"]:
             html.append(_block(tr("前置步骤") + "  " + " · ".join(step["needs"]), "muted"))
         elif not run:
@@ -247,6 +259,11 @@ def evidence(run, device=""):
     html = [_block(join(label, tr("已完成 {} 个步骤，共 {} 个", run["done"], run["total"])), tone, heading=True),
             _block(_run_reason(run), tone), _block(join(run["name"], trigger_name(run["trigger"]))),
             _block(_times(run), "muted"), _block(tr("运行编号") + "  " + run["id"], "muted")]
+    revision = github_revision(run)
+    if revision:
+        html.append(_block(join(tr("触发提交"), revision), "sideText"))
+    elif requires_fetch(plan):
+        html.append(_block(reason("github_event_required"), "permission"))
     if device:
         html.append(_links(plan, device))
     html.extend((_block(tr("本次运行的配置"), heading=True), _block(trigger_summary(plan["trigger"])),
@@ -271,7 +288,8 @@ def approve(parent, key, workflow, run):
     note.setTextFormat(Qt.PlainText)
     note.setWordWrap(True)
     note.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-    note.setText(tr(_CONFIRM[key]))
+    note.setText(tr("停用后不再监听 GitHub 更新。" if key == "disable" and
+                    requires_fetch(workflow["definition"]) else _CONFIRM[key]))
     note.setProperty("heading", True)
     box.addWidget(note)
     viewer = Reader("核对工作流")

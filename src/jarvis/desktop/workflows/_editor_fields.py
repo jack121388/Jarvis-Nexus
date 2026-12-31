@@ -4,19 +4,21 @@ from __future__ import annotations
 from functools import lru_cache
 import re
 
-from PySide6.QtCore import QDateTime, QTime, QTimeZone, Qt
+from PySide6.QtCore import QDateTime, QRect, QSignalBlocker, QTime, QTimeZone, Qt
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDateTimeEdit, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QSizePolicy, QSpinBox, QTimeEdit, QVBoxLayout, QWidget,
+    QSizePolicy, QSpinBox, QStyle, QTimeEdit, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
 
 from ..design import tool
 from ..i18n import bind, tr
 from ._editor_picker import Picker
-from ._editor_rules import allowed_roles
+from ._editor_rules import allowed_roles, supports_fetch
 from ._editor_summary import (
-    DEVICES, METRICS, NOTES, OPS, RECIPES, SERVICES, STATES, UNITS, WEEK, interval, zone,
+    DEVICES, FETCH_LABEL, FETCH_NOTE, FETCH_TRIGGER, FETCH_UPGRADE, METRICS, NOTES, OPS,
+    RECIPES, SERVICES, STATES, UNITS, WEEK, interval, zone,
 )
 
 
@@ -39,8 +41,31 @@ def _zones():
     return {"UTC", *(value for value in values if _REGION.fullmatch(value))}
 
 
-def label(text="", *, heading=False, muted=False):
-    view = QLabel()
+class _Wrapped(QLabel):
+    """Keep native wrapping except where a translation contains an oversized word."""
+
+    def _flags(self):
+        align = QStyle.visualAlignment(self.layoutDirection(), self.alignment())
+        return int(align) | int(Qt.TextWordWrap | Qt.TextWrapAnywhere)
+
+    def heightForWidth(self, width):
+        if width >= self.minimumSizeHint().width():
+            return super().heightForWidth(width)
+        margins = self.contentsMargins()
+        area = QRect(0, 0, max(1, width - margins.left() - margins.right()), 0)
+        height = self.fontMetrics().boundingRect(area, self._flags(), self.text()).height()
+        return height + margins.top() + margins.bottom()
+
+    def paintEvent(self, event):
+        if self.width() >= self.minimumSizeHint().width():
+            return super().paintEvent(event)
+        with QPainter(self) as painter:
+            painter.setPen(self.palette().windowText().color())
+            painter.drawText(self.contentsRect(), self._flags(), self.text())
+
+
+def label(text="", *, heading=False, muted=False, wrap_long=False):
+    view = _Wrapped() if wrap_long else QLabel()
     view.setProperty("heading", heading)
     view.setProperty("muted", muted)
     view.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -92,7 +117,7 @@ class _Date(_NoWheel, QDateTimeEdit):
     pass
 
 
-class _Caption(QLabel):
+class _Caption(_Wrapped):
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
             self.buddy().click()
@@ -197,6 +222,53 @@ class Fields(QWidget):
     def _note(self, text):
         self.box.addWidget(label(tr(text), muted=True))
 
+    def _source(self, params):
+        self.fetch_line, check = check_line(FETCH_LABEL)
+        self.widgets["fetch"] = check
+        check.setObjectName("flow_fetch")
+        check.setChecked(params.get("fetch") == "github")
+        self.box.addWidget(self.fetch_line)
+        self.fetch_note = label(muted=True, wrap_long=True)
+        self.box.addWidget(self.fetch_note)
+
+        def changed(checked):
+            if checked:
+                if not self._can_fetch():
+                    with QSignalBlocker(check):
+                        check.setChecked(False)
+                    return
+                params["fetch"] = "github"
+            else:
+                params.pop("fetch", None)
+            self.refresh_source()
+            self.editor.edited()
+
+        check.toggled.connect(changed)
+        self.refresh_source()
+
+    def _can_fetch(self):
+        return self.editor.trigger.currentData() == "github" and supports_fetch(self.editor.s.data)
+
+    def refresh_source(self):
+        if self.data.get("kind") == "github":
+            bind(self.fetch_note, "text", NOTES["github"] if supports_fetch(self.editor.s.data) else
+                 "通过 GitHub 查询公开仓库。首次记录提交版本，后续更新才触发。不会拉取代码。")
+            return
+        check = self.widgets.get("fetch")
+        if check is None:
+            return
+        github = self.editor.trigger.currentData() == "github"
+        # Never discard an explicit choice when the trigger or connection changes.
+        # An incompatible selection stays visible until the user resolves it.
+        visible = github or check.isChecked()
+        self.fetch_line.setVisible(visible)
+        self.fetch_note.setVisible(visible)
+        available = self._can_fetch()
+        self.fetch_line.setEnabled(available or check.isChecked())
+        note = FETCH_NOTE if available else FETCH_UPGRADE if github else FETCH_TRIGGER
+        bind(self.fetch_note, "text", note)
+        bind(check, "accessibleDescription", note)
+
     def _action(self, step):
         a, p = step["action"], step["params"]
         fixed = a in ("service", "notify")
@@ -215,6 +287,7 @@ class Fields(QWidget):
         elif a in RECIPES:
             self._choice(p, "recipe", "执行方案", RECIPES[a])
             self._text(p, "root", "项目目录", "已在目标设备批准的目录", pick="dir", on=role)
+            self._source(p)
         elif a == "service":
             self._choice(p, "service", "服务", {"jarvis-server": "Jarvis Server"}, "jarvis-server")
             self._choice(p, "operation", "服务操作", SERVICES, "health")
@@ -248,6 +321,10 @@ class Fields(QWidget):
         elif kind == "github":
             self._text(t, "repo", "公开仓库", "owner/repo")
             self._text(t, "branch", "分支（可选）", "默认分支")
+            self.fetch_note = label(muted=True, wrap_long=True)
+            self.box.addWidget(self.fetch_note)
+            self.refresh_source()
+            return
         self._note(NOTES[kind])
 
     def _schedule(self, t):

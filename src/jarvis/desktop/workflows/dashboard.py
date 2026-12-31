@@ -17,6 +17,8 @@ from ..i18n import bind, tr
 from ..remote.access import scope_of
 from ..tasks._center_view import Button, Caption
 from . import _flow_model as model
+from ._editor_rules import matches, requires_fetch, supports_fetch
+from ._editor_summary import FETCH_UPGRADE
 from ._flow_panel import Panel, arrows, combo, control
 from ._flow_view import Delegate, approve, describe
 
@@ -245,7 +247,7 @@ class Page(QWidget):
         owner = self._identity()
         if (not self._restricted() and self.s.online and self.s.api.token
                 and all(owner[:5]) and owner[2] in ("windows", "mac")):
-            return owner, self.s.connection_epoch
+            return owner, self.s.connection_epoch, supports_fetch(self.s.data)
 
     def _invalidate(self):
         self._generation += 1
@@ -364,20 +366,27 @@ class Page(QWidget):
         if not row or self._history() and (row["id"] != self._run_id or row["workflow"] != self._selected):
             return None
         return (self._context, self._generation, self._selected, self._history(), row["id"], row["version"],
-                tuple(row["actions"]))
+                model.source_binding(row), model.actions(row, supports_fetch(self.s.data)))
 
     def _render(self):
         if self.closed:
             return
         ready = self._ready()
+        supported = supports_fetch(self.s.data)
+        blocked = self._uncertain and self._uncertain[3] and not supported
         if not self._context:
             message = tr("等待服务器连接")
         elif self._writing:
             message = tr("正在确认操作结果…")
+        elif blocked:
+            message = tr("原操作可能已经生效。请核对最新记录，避免重复操作。") + " " + tr(FETCH_UPGRADE)
         elif self._uncertain:
             message = tr("操作结果未确认。请核对最新记录，重新提交将沿用原请求编号。")
         elif self._draft:
             message = tr(self._error or self._status or "工作流尚未保存，可重新编辑。")
+        elif (not self._error and not self._status and self.detail.flow and not supported
+              and requires_fetch(self.detail.flow["definition"])):
+            message = tr(FETCH_UPGRADE)
         else:
             message = tr(self._error or self._status)
         self.notice.setText(message)
@@ -387,6 +396,8 @@ class Page(QWidget):
                                 (self.dismiss, self._draft or self._uncertain or self._status)):
             button.setVisible(bool(visible and not self._writing))
             button.setEnabled(ready)
+        if blocked:
+            self.retry.setEnabled(False)
         self.create.setEnabled(bool(self._can_create()))
         self.reload.setEnabled(ready)
         filtered = bool(self.state.currentData() or self.search.text())
@@ -415,7 +426,7 @@ class Page(QWidget):
             hint = tr("选择工作流查看配置和运行历史")
         self.explanation.setText(hint)
         self.right.setCurrentWidget(self.detail if self.detail.flow else self.explanation)
-        self.detail.render(ready, bool(self._target()), bool(self._error))
+        self.detail.render(ready, bool(self._target()), bool(self._error), supported)
         if self._draft:
             self.detail.buttons["save"].setEnabled(False)
 
@@ -673,7 +684,7 @@ class Page(QWidget):
             return
         target = self._target() if existing else self._context
         flow = self.detail.flow
-        if existing and (not target or self._history() or "save" not in flow["actions"]):
+        if existing and (not target or self._history() or "save" not in target[-1]):
             return
         value = draft or (flow["definition"] if existing else {})
         context, owner = self._context, self._owner
@@ -698,7 +709,8 @@ class Page(QWidget):
         if existing:
             wid = flow["id"]
             body.update(id=wid, version=flow["version"])
-        if not self._ready() or context != self._session() or existing and target != self._target():
+        if (not self._ready() or context != self._session() or existing and target != self._target()
+                or requires_fetch(result) and not supports_fetch(self.s.data)):
             self._draft, self._status = body, _STALE
             self._render()
             return
@@ -729,18 +741,24 @@ class Page(QWidget):
         self._submit(body, flow["id"], row["name"])
 
     def _submit(self, body, wid, name):
-        self._send(dict(body, confirm=True, requestId=uuid4().hex), wid, name)
+        pinned = None
+        if body["action"] == "save":
+            pinned = model.source_binding(body)
+        elif body["action"] in ("enable", "resume", "review", "retry"):
+            row = self.detail.run if body["action"] in model.RUN else self.detail.flow
+            pinned = model.source_binding(row)
+        self._send(dict(body, confirm=True, requestId=uuid4().hex), wid, name, pinned)
 
-    def _send(self, body, wid, name):
+    def _send(self, body, wid, name, pinned=None):
         """On a lost reply, retain the original payload. Never replay in the background."""
-        if not self._ready():
+        if not self._ready() or (pinned and not supports_fetch(self.s.data)):
             return
         self._invalidate()
         self._status = self._error = ""
         context = self._context
         replay = self._uncertain is not None
         self._uncertain = None
-        ticket = self._writing = (body, wid, name)
+        ticket = self._writing = (body, wid, name, pinned)
         self._render()
 
         def finish(reply=None, error=None):
@@ -749,7 +767,7 @@ class Page(QWidget):
             if context != self._session():
                 return self._changed()
             self._writing = None
-            if error is None and self._result(body, wid, reply):
+            if error is None and self._result(body, wid, reply, pinned):
                 self._render()
                 return
             status = getattr(error, "status", 0)
@@ -761,9 +779,9 @@ class Page(QWidget):
                 self._uncertain = ticket
             self._fetch()
 
-        self.s.api.post("workflows", body, finish, lambda e: finish(error=e))
+        self.s.api.post("workflows", deepcopy(body), finish, lambda e: finish(error=e))
 
-    def _result(self, body, wid, reply):
+    def _result(self, body, wid, reply, pinned=None):
         if not isinstance(reply, dict):
             return False
         key = body["action"]
@@ -775,7 +793,8 @@ class Page(QWidget):
         elif key in model.RUN or key == "run":
             row = reply.get("run")
             if (not model.run(row, wid, detail=True)
-                    or key in model.RUN and row["id"] != body["run"]):
+                    or key in model.RUN and row["id"] != body["run"]
+                    or pinned and (not pinned[1] or pinned != model.source_binding(row))):
                 return False
             if self._selected == wid:
                 selected = self.state.currentData()
@@ -793,11 +812,19 @@ class Page(QWidget):
             self._fetch()
         else:
             flow = reply.get("workflow")
-            if not model.workflow(flow, detail=True) or wid and flow["id"] != wid:
+            if (not model.workflow(flow, detail=True) or wid and flow["id"] != wid
+                    or key == "enable" and pinned and pinned != model.source_binding(flow)):
                 return False
             if key == "save":
+                if not matches(body["definition"], flow["definition"]):
+                    return False
                 self.focus_workflow(flow["id"])
-                self._status = "工作流已保存。当前处于停用状态，可手动运行。" if not flow["enabled"] else "已保存"
+                if flow["enabled"]:
+                    self._status = "已保存"
+                elif requires_fetch(flow["definition"]):
+                    self._status = "工作流已保存。请启用工作流，等待 GitHub 更新。"
+                else:
+                    self._status = "工作流已保存。当前处于停用状态，可手动运行。"
             else:
                 if self._selected == wid:
                     self.detail.display(flow)

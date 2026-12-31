@@ -15,9 +15,11 @@ from shiboken6 import isValid
 from ..design import color, confirm_action, icon
 from ..i18n import bind, tr
 from ._editor_fields import Choice, Fields, button, check_line, label, local_offset, local_zone
-from ._editor_rules import complete, editable, layers, matches, setup_error, step_error
+from ._editor_rules import complete, editable, layers, matches, requires_fetch, setup_error, step_error, supports_fetch
 from ._editor_steps import Steps, _drop, new_step
-from ._editor_summary import NOTES, TRIGGERS, step_summary, trigger_summary
+from ._editor_summary import (
+    FETCH_NOTE, FETCH_ONLY, FETCH_TRIGGER, FETCH_UPGRADE, NOTES, RECIPES, TRIGGERS, step_summary, trigger_summary,
+)
 
 
 _ERRORS = (
@@ -35,7 +37,7 @@ _ERRORS = (
     "请在仓库名后用“分支 main”这样的格式指定分支", "请填写任务编号，或明确指定任意主任务完成后触发",
     "设备上下线触发仅支持 Windows 和 Mac", "请为构建和测试选择同一种项目类型",
     "该本地时间因夏令时调整而重复或不存在，请换一个时间", "请设置 1 分钟至 365 天之间的执行间隔",
-    "请输入 64 位十六进制的 SHA-256 校验值", "请核对工作流时区",
+    "请输入 64 位十六进制的 SHA-256 校验值", "请核对工作流时区", FETCH_TRIGGER,
 )
 
 
@@ -69,11 +71,13 @@ class Editor(QDialog):
         self.w, self.s = window, window.s
         self._scope = _scope(self.s)
         self._epoch = self.s.connection_epoch
+        self._fetch_supported = supports_fetch(self.s.data)
         self._pending = self._reviewed = self._accepted = self._trigger_form = None
         self.closed = self._dirty = self._closing = False
         self._editing = bool(value)
         self._messages = []
         self._applied = ""
+        self._feedback_key = ""
         self.setModal(True)
         self.setSizeGripEnabled(True)
         self.setMinimumSize(400, 340)
@@ -106,7 +110,7 @@ class Editor(QDialog):
         self._consent, self.ack = check_line("已核对草稿提示和实际执行内容")
         self.ack.toggled.connect(self._controls)
         root.addWidget(self._consent)
-        self.status = label(muted=True)
+        self.status = label(muted=True, wrap_long=True)
         bind(self.status, "accessibleName", "编辑状态")
         root.addWidget(self.status)
         controls = QHBoxLayout()
@@ -146,14 +150,12 @@ class Editor(QDialog):
         self.setup.setWidget(panel)
         self.pages.addWidget(self.setup)
         top = QHBoxLayout()
-        title = label(heading=True)
+        title = label(heading=True, wrap_long=True)
         bind(title, "text", "用自然语言生成草稿（可选）")
         top.addWidget(title, 1)
         self.counter = label("0 / 512", muted=True)
-        self.counter.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        self.counter.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
         top.addWidget(self.counter)
-        self.generate = button("生成草稿", self._draft)
-        top.addWidget(self.generate)
         box.addLayout(top)
         self.prompt = QPlainTextEdit()
         self.prompt.setTabChangesFocus(True)
@@ -162,9 +164,10 @@ class Editor(QDialog):
         bind(self.prompt, "placeholderText", "例如，每天早上 9 点检查所有设备的运行情况。")
         self.prompt.textChanged.connect(self._prompt_changed)
         box.addWidget(self.prompt)
-        note = label(muted=True)
-        bind(note, "text", "支持中文和英文描述。描述会发送给 Jarvis 服务器解析。请勿输入密码、令牌或命令。")
-        box.addWidget(note)
+        self.generate = button("生成草稿", self._draft)
+        box.addWidget(self.generate, 0, Qt.AlignTrailing)
+        self.prompt_note = label(muted=True, wrap_long=True)
+        box.addWidget(self.prompt_note)
         self.notice = label()
         self.notice.setObjectName("notice")
         self.notice.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
@@ -203,6 +206,7 @@ class Editor(QDialog):
         self.form.insertWidget(self.form.count() - 1, self._trigger_form)
         _drop(old)
         if not loading:
+            self.steps.fields.refresh_source()
             self.edited()
 
     def ready(self):
@@ -217,13 +221,21 @@ class Editor(QDialog):
                 or getattr(self.w, "_locked", False) or getattr(self.w, "_closed", False)):
             self.shutdown()
             return
-        if not self.s.online or self._epoch != self.s.connection_epoch:
+        supported = supports_fetch(self.s.data)
+        changed = supported != self._fetch_supported
+        if changed:
+            self._fetch_supported = supported
+            self._captions()
+            self._trigger_form.refresh_source()
+            self.steps.fields.refresh_source()
+        if not self.s.online or self._epoch != self.s.connection_epoch or changed:
             self._epoch = self.s.connection_epoch
             self._pending = self._reviewed = None
             self.timer.stop()
             if self.pages.currentIndex() == 2:
                 self._show(1)
-            self.feedback("连接已变化，请重新校验。")
+            self.feedback(FETCH_UPGRADE if changed and not supported and
+                          any("fetch" in s["params"] for s in self.steps.rows) else "连接已变化，请重新校验。")
         self._controls()
 
     def _controls(self):
@@ -235,12 +247,16 @@ class Editor(QDialog):
         self.tabs.setEnabled(free and bool(self._scope))
         self.pages.setEnabled(free and bool(self._scope))
         self.generate.setEnabled(ready and 0 < len(self._prompt()) <= 512)
-        self._consent.setVisible(index == 2 and bool(self._messages))
+        # A generated GitHub recipe needs confirmation even if the draft omitted warnings.
+        consent = bool(self._messages or (self._applied and self._reviewed
+                       and self._reviewed["trigger"]["kind"] == "github"
+                       and any(s["action"] in RECIPES for s in self._reviewed["steps"])))
+        self._consent.setVisible(index == 2 and consent)
         self.back.setVisible(index > 0)
         self.back.setEnabled(free)
         self.next.setText(tr(("下一步", "校验并核对", "保存")[index]))
         self.next.setEnabled((free and bool(self._scope)) if index == 0 else ready and (
-            index == 1 or (self._reviewed is not None and (not self._messages or self.ack.isChecked()))))
+            index == 1 or (self._reviewed is not None and (not consent or self.ack.isChecked()))))
 
     def _prompt(self):
         return self.prompt.toPlainText().strip().replace("\n", " ").replace("\t", " ")
@@ -257,6 +273,7 @@ class Editor(QDialog):
         self.feedback("")
 
     def feedback(self, source):
+        self._feedback_key = source
         self.status.setText(tr(source))
         self.status.setVisible(bool(source))
 
@@ -267,7 +284,11 @@ class Editor(QDialog):
         with QSignalBlocker(self.tabs):
             self.tabs.setCurrentIndex(index)
         self.pages.setCurrentIndex(index)
-        self.feedback("保存后工作流保持停用。请在工作流列表中手动启用或运行。" if index == 2 else "")
+        if index == 2:
+            self.feedback("保存后工作流保持停用。请在工作流列表中启用，等待 GitHub 更新。"
+                          if requires_fetch(self._reviewed) else "保存后工作流保持停用。请在工作流列表中手动启用或运行。")
+        else:
+            self.feedback("")
         self._controls()
 
     def _tab(self, index):
@@ -312,6 +333,11 @@ class Editor(QDialog):
             return
         for i, row in enumerate(plan["steps"]):
             issue = step_error(row)
+            if "fetch" in row["params"]:
+                if plan["trigger"]["kind"] != "github":
+                    issue = "fetch", FETCH_TRIGGER
+                elif not supports_fetch(self.s.data):
+                    issue = "fetch", FETCH_UPGRADE
             if issue:
                 self._show(1)
                 self.steps.focus_field(i, issue[0])
@@ -343,13 +369,15 @@ class Editor(QDialog):
             if not isValid(self) or self.closed or self._pending is not ticket:
                 return
             self.timer.stop()
-            if not self.ready():
+            if not self.ready() or self._fetch_supported != supports_fetch(self.s.data):
                 self._sync()
                 return
             data = reply.get("definition") if isinstance(reply, dict) else None
             valid = editable(data) if draft else matches(request["definition"], data)
             messages = _messages(reply) if valid else None
-            if messages is None:
+            if valid and requires_fetch(data) and not self._fetch_supported:
+                self.feedback(FETCH_UPGRADE)
+            elif messages is None:
                 fallback = ("无法生成草稿，请检查描述和连接。" if draft else
                             "工作流校验失败，请检查参数和连接。")
                 self.feedback(next((k for k in _ERRORS if error in (k, tr(k))), fallback))
@@ -370,7 +398,7 @@ class Editor(QDialog):
                 self._pending = None
                 self._controls()
 
-        self.s.api.post("workflows", request, received, lambda error: received(None, error))
+        self.s.api.post("workflows", deepcopy(request), received, lambda error: received(None, error))
 
     def _apply_draft(self, plan, text, messages):
         for item in [plan, *plan["steps"]]:
@@ -397,6 +425,9 @@ class Editor(QDialog):
 
         text(plan["name"], True)
         text(trigger_summary(plan["trigger"]))
+        if requires_fetch(plan):
+            text(tr(FETCH_ONLY))
+            text(tr(FETCH_NOTE))
         if self._messages:
             text("\n" + tr("生成草稿时的提示"), True)
             for message in self._messages:
@@ -408,7 +439,7 @@ class Editor(QDialog):
         for group in layers(plan["steps"]):
             for row in group:
                 text("\n" + str(positions[row["id"]]) + ".  " + row["name"], True)
-                text(step_summary(row))
+                text(step_summary(row, github=plan["trigger"]["kind"] == "github"))
                 if row["needs"]:
                     refs = ", ".join(str(positions[key]) for key in row["needs"])
                     text(tr("等待步骤 {}", refs))
@@ -427,6 +458,9 @@ class Editor(QDialog):
 
     def accept(self):
         if self.pages.currentIndex() == 2 and self.ready() and self.next.isEnabled() and self._reviewed:
+            if requires_fetch(self._reviewed) and not supports_fetch(self.s.data):
+                self._sync()
+                return
             self._accepted = deepcopy(self._reviewed)
             super().accept()
 
@@ -458,6 +492,9 @@ class Editor(QDialog):
             super().reject()
 
     def _captions(self):
+        bind(self.prompt_note, "text",
+             "支持中英文描述，也能识别日、韩、德、法、西语的常用日程、设备检查和事件提醒。描述由 Jarvis 服务器解析。请勿输入密码、令牌或命令。"
+             if self._fetch_supported else "支持中文和英文描述。描述会发送给 Jarvis 服务器解析。请勿输入密码、令牌或命令。")
         self.setWindowTitle(tr("编辑工作流" if self._editing else "新建工作流") + " · Jarvis")
         self.tabs.setAccessibleName(tr("编辑工作流"))
         for i, key in enumerate(("触发条件", "步骤与依赖", "核对并保存")):
@@ -475,6 +512,7 @@ class Editor(QDialog):
         self.steps.refresh_language()
         if self._reviewed:
             self._render_review()
+        self.feedback(self._feedback_key)
         self._controls()
 
     def refresh_theme(self):

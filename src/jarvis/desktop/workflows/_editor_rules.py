@@ -18,7 +18,7 @@ _TRIGGERS = {
 }
 _PARAMS = {
     "health": (), "backup": ("source", "destination", "target"), "sync": ("source", "destination", "target"),
-    "build": ("root", "recipe"), "test": ("root", "recipe"), "verify": ("path", "sha256"),
+    "build": ("root", "recipe", "fetch"), "test": ("root", "recipe", "fetch"), "verify": ("path", "sha256"),
     "service": ("service", "operation"), "notify": (),
 }
 _CHOICES = {
@@ -26,6 +26,15 @@ _CHOICES = {
     "mode": ("change", "settled"), "operation": SERVICES, "service": ("jarvis-server",),
 }
 _NUMBERS = {"at": (1, 253402300799), "seconds": (1, 31536000), "offset": (-720, 840), "percent": (1, 100)}
+
+
+def supports_fetch(snapshot):
+    version = snapshot.get("workflowGithubFetch")
+    return type(version) is int and version == 1
+
+
+def requires_fetch(plan):
+    return any("fetch" in step["params"] for step in plan["steps"])
 
 
 def _text(s, limit=80):
@@ -92,7 +101,8 @@ def editable(plan):
         if (not _text(s["name"]) or not _text(s["id"], 32)
                 or not re.fullmatch("[a-zA-Z][a-zA-Z0-9_]*", s["id"])
                 or not _text(action) or action not in ACTIONS or not _fields(p, _PARAMS[action])
-                or set(_PARAMS[action]) - {"sha256"} - p.keys()
+                or set(_PARAMS[action]) - {"sha256", "fetch"} - p.keys()
+                or ("fetch" in p and (p["fetch"] != "github" or t["kind"] != "github"))
                 or not _text(role) or (role and role not in allowed_roles(action))
                 or (action in RECIPES and p.get("recipe") and p["recipe"] not in RECIPES[action])):
             return False

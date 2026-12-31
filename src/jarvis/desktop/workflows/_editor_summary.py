@@ -32,13 +32,18 @@ RECIPES = {
     "build": {"python-build": "Python 编译", "cmake-build": "CMake 构建（Release）"},
     "test": {"python-test": "Python 单元测试", "cmake-test": "CMake 构建并运行 CTest"},
 }
+FETCH_LABEL = "获取并核对触发本次运行的 GitHub 提交"
+FETCH_NOTE = "下载该提交的临时副本，仅在源码与运行设备上已批准的本地源码完全一致时执行。不会修改本地项目。"
+FETCH_TRIGGER = "仅 GitHub 仓库更新触发时可获取提交源码"
+FETCH_UPGRADE = "当前服务器不支持核对 GitHub 提交，请更新服务器。"
+FETCH_ONLY = "此工作流需要 GitHub 更新事件，不能手动运行。"
 NOTES = {
     "manual": "保存后可以在工作流列表中手动运行。",
     "file": "首次记录基准。观察单个文件或目录本身的变化，不递归检查目录内容。",
     "device": "首次记录设备状态，后续切换到指定状态才触发。",
     "task": "不指定任务时，任意主任务完成都会触发。",
     "metric": "首次达到阈值时触发。数值恢复后，再次达到阈值可重新触发。",
-    "github": "通过 GitHub 查询公开仓库。首次记录提交版本，后续更新才触发。不会拉取代码。",
+    "github": "首次检查只记录公开分支的当前提交，后续更新才触发。每个构建或测试步骤可单独选择是否获取并核对源码。",
     "health": "读取设备资源用量。自动选择只会选取一台符合条件的设备。",
     "backup": "每次在目标目录中新建备份文件夹。保留原文件。",
     "sync": "将源文件或目录复制到目标目录。保留目标端独有的文件，不覆盖用户改动。",
@@ -127,7 +132,7 @@ def trigger_summary(trigger):
     return " · ".join([title, *detail])
 
 
-def step_summary(step):
+def step_summary(step, *, github=False):
     s = step if isinstance(step, dict) else {}
     action = s.get("action")
     p = s["params"] if isinstance(s.get("params"), dict) else {}
@@ -140,6 +145,10 @@ def step_summary(step):
         lines.append("SHA-256 · " + clean(p["sha256"]) if p.get("sha256") else tr("仅计算校验值"))
     elif action in ("build", "test"):
         lines.append(_label(RECIPES[action], p.get("recipe")) + " · " + clean(p.get("root")))
+        if p.get("fetch") == "github":
+            lines.append(tr(FETCH_LABEL))
+        elif github:
+            lines.append(tr("仅使用运行设备上已批准的本地源码，不核对触发提交。"))
     elif action == "service":
         lines.append(clean(p.get("service")) + " · " + _label(SERVICES, p.get("operation")))
     return "\n".join(lines)

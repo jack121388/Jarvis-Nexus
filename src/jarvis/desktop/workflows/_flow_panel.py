@@ -10,7 +10,7 @@ from ..chat.attachments import _Click
 from ..design import icon, tool
 from ..i18n import bind, tr
 from ..tasks._center_view import Button, Caption, Reader
-from ._flow_model import FLOW, RUN
+from ._flow_model import FLOW, RUN, actions
 from ._flow_view import evidence, run_label, summary
 
 
@@ -171,14 +171,15 @@ class Panel(QWidget):
             self.runs.setCurrentIndex(self.runs.findData(rid))
             self.runs.setToolTip(self.runs.currentText())
 
-    def render(self, ready, has_target, error):
+    def render(self, ready, has_target, error, fetch_supported=False):
         history = self.tabs.currentIndex() == 1
         subject = self.run if history else self.flow
         current = self.flow.get("latest") if self.flow else None
         self.manage.setVisible(bool(not history and current and current["actions"]))
         self.manage.setEnabled(has_target)
+        allowed = actions(subject, fetch_supported) if subject else ()
         for key, button in self.buttons.items():
-            button.setVisible(bool(subject and key in subject["actions"]))
+            button.setVisible(key in allowed)
             button.setEnabled(has_target)
         self.runs.setEnabled(ready and bool(self._items))
         self.latest.setEnabled(ready and bool(self.flow and self.flow.get("latest")))
