@@ -1,402 +1,468 @@
 {
   "schema": 1,
-  "version": "2.1.0",
+  "version": "2.2.0",
   "notes": {
     "zh-CN": [
-      "Linux 远程桌面",
-      "将一台 Ubuntu 电脑与 Windows 或 Mac 配对，即可连接服务器桌面。授权电脑开启共享后，也可连接它的桌面。",
-      "Linux 配对仅授权远程桌面，随时可以在设备设置中撤销。",
-      "开启内容索引后，可在来源设备上选择离线识别 PNG 和 JPEG 图片中的文字，用于搜索。"
+      "文件搜索和远程桌面改进",
+      "修复 Linux 查看器与服务器共用公网地址时的连接问题。",
+      "改善跨设备文件传输、任务恢复和问题接力。",
+      "GitHub 工作流可核对提交源码，仅在匹配本地已批准版本后构建和测试。",
+      "改进文件示范引导、设置导航和办公室多人动画。"
     ],
     "en-US": [
-      "Linux remote desktop",
-      "Pair one Ubuntu computer with a Windows PC or Mac to access the server desktop. You can also access the authorizing computer’s desktop when sharing is on there.",
-      "Linux pairing grants remote desktop access only. You can revoke it at any time in device settings.",
-      "With content indexing on, you can enable offline text recognition on the source device to search for text in PNG and JPEG images."
+      "File search and remote desktop improvements",
+      "Fixed a connection issue that occurred when the Linux viewer and the server shared a public IP address.",
+      "Improved file transfers, task recovery, and the ability to receive and answer pending questions across devices.",
+      "GitHub workflows can now compare a commit's source code with the approved local version and run builds and tests only if the two match.",
+      "Improved the file demonstration guide, navigation in Settings, and animations for groups of people in Office."
     ],
     "zh-TW": [
-      "Linux 遠端桌面",
-      "將一部 Ubuntu 電腦與 Windows 電腦或 Mac 配對，即可連線至伺服器桌面。授權電腦開啟共享後，也可連線至該電腦的桌面。",
-      "Linux 配對僅授予遠端桌面存取權，可隨時在裝置設定中撤銷。",
-      "開啟內容索引後，可在來源裝置上選擇離線辨識 PNG 和 JPEG 圖片中的文字，供搜尋使用。"
+      "檔案搜尋和遠端桌面功能改進",
+      "修正 Linux 檢視器與伺服器使用相同公用 IP 位址時的連線問題。",
+      "改善跨裝置檔案傳輸、任務復原，以及在不同裝置上接收和回答待處理問題的體驗。",
+      "GitHub 工作流程可比對提交的原始碼，只有在與本機已核准的版本相符時，才會進行建置和測試。",
+      "改善檔案示範引導、設定頁面導覽和辦公室中的多人動畫。"
     ],
     "zh-HK": [
-      "Linux 遙距桌面",
-      "將一部 Ubuntu 電腦與 Windows 電腦或 Mac 配對，即可連接服務器桌面。授權電腦開啟共享後，亦可連接其桌面。",
-      "Linux 配對僅授予遙距桌面存取權，可隨時在設備設定中撤銷。",
-      "啟用內容索引後，可在來源設備上選擇離線識別 PNG 和 JPEG 圖片中的文字，供搜索使用。"
+      "文件搜索及遙距桌面功能改進",
+      "修正 Linux 檢視器與服務器使用相同公用 IP 地址時的連線問題。",
+      "改善跨設備檔案傳輸、任務恢復，以及在不同設備上接收和回答待處理問題的體驗。",
+      "GitHub 工作流程可核對提交的源碼，只有在與本機已批准的版本相符時，才會進行構建和測試。",
+      "改善文件示範指引、設定頁面的導覽及辦公室內的多人動畫。"
     ],
     "ja-JP": [
-      "Linux リモートデスクトップ",
-      "Ubuntu パソコンを一台、Windows PC または Mac とペアリングすると、サーバーのデスクトップに接続できます。アクセスを許可したパソコンで共有をオンにすると、そのデスクトップにも接続できます。",
-      "Linux のペアリングで許可されるのはリモートデスクトップのみです。デバイス設定でいつでも許可を取り消せます。",
-      "コンテンツのインデックス作成を有効にすると、元のデバイスでオフライン文字認識を選択し、PNG と JPEG 画像の文字を検索できます。"
+      "ファイル検索とリモートデスクトップの改善",
+      "Linux ビューアーとサーバーが同じグローバル IP アドレスを使用している場合に発生する接続の問題を修正しました。",
+      "デバイス間のファイル転送とタスクの再開を改善し、回答待ちの質問を別のデバイスで受け取って回答しやすくしました。",
+      "GitHub ワークフローでコミットのソースコードを照合し、ローカルで承認済みのバージョンと一致した場合にのみビルドとテストを実行できるようになりました。",
+      "ファイルのデモの操作ガイド、設定画面のナビゲーション、オフィスに複数のユーザーがいるときのアニメーションを改善しました。"
     ],
     "ko-KR": [
-      "Linux 원격 데스크톱",
-      "Ubuntu 컴퓨터 한 대를 Windows PC 또는 Mac과 페어링하면 서버 데스크톱에 연결할 수 있습니다. 접근을 허용한 컴퓨터에서 공유를 켜면 해당 데스크톱에도 연결할 수 있습니다.",
-      "Linux 페어링은 원격 데스크톱 접근만 허용합니다. 기기 설정에서 언제든지 권한을 취소할 수 있습니다.",
-      "콘텐츠 색인 생성을 켠 뒤 원본 장치에서 오프라인 문자 인식을 선택하면 PNG 및 JPEG 이미지 속 글자를 검색할 수 있습니다."
+      "파일 검색 및 원격 데스크톱 개선",
+      "Linux 뷰어와 서버가 같은 공인 IP 주소를 사용할 때 발생하던 연결 문제를 해결했습니다.",
+      "기기 간 파일 전송과 작업 재개 기능을 개선하고 답변 대기 중인 질문을 다른 기기에서 받아 답하기 쉽게 했습니다.",
+      "이제 GitHub 워크플로에서 커밋의 소스 코드를 대조하고 로컬에서 승인된 버전과 일치하는 경우에만 빌드와 테스트를 실행할 수 있습니다.",
+      "파일 시연 가이드, 설정 화면 탐색, 사무실에 여러 사용자가 있을 때의 애니메이션을 개선했습니다."
     ],
     "am": [
-      "የLinux የርቀት ዴስክቶፕ",
-      "ከሰርቨሩ ዴስክቶፕ ጋር ለመገናኘት አንድ የUbuntu ኮምፒውተር ከWindows ወይም Mac ጋር ያጣምሩ። ፈቃድ ባለው ኮምፒውተር ላይ ማጋራት ሲበራ ከዴስክቶፑም ጋር መገናኘት ይችላሉ።",
-      "የLinux ጥምረት የሚፈቅደው የርቀት ዴስክቶፕ መዳረሻን ብቻ ነው። ፈቃዱን በመሣሪያ ቅንብሮች ውስጥ በማንኛውም ጊዜ ማንሳት ይችላሉ።",
-      "የይዘት ጠቋሚ ማዘጋጀትን ካበሩ በኋላ ለፍለጋ እንዲያገለግል በPNG እና JPEG ምስሎች ውስጥ ያለ ጽሑፍ በምንጭ መሣሪያው ላይ ያለ በይነመረብ ግንኙነት እንዲለይ መምረጥ ይችላሉ።"
+      "በፋይል ፍለጋና በርቀት ዴስክቶፕ ላይ የተደረጉ ማሻሻያዎች",
+      "የLinux መመልከቻውና ሰርቨሩ አንድ ይፋዊ የአውታረ መረብ አድራሻ ሲጋሩ የሚከሰተው የግንኙነት ችግር ተፈትቷል።",
+      "በተለያዩ መሣሪያዎች መካከል ፋይሎችን ማስተላለፍ፣ የተቋረጡ ስራዎችን መቀጠልና መልስ የሚጠብቁ ጥያቄዎችን መቀበልና መመለስ ተሻሽሏል።",
+      "የGitHub የስራ ፍሰቶች የኮሚቱን ምንጭ ኮድ ማነጻጸርና ኮዱ በአካባቢው መሣሪያ ላይ ከጸደቀው ስሪት ጋር ሲዛመድ ብቻ ግንባታና ሙከራ ማካሄድ ይችላሉ።",
+      "የፋይል ማሳያ መመሪያ፣ በቅንብሮች ውስጥ መዘዋወርና በቢሮ ውስጥ የበርካታ ተጠቃሚዎች አኒሜሽን ተሻሽለዋል።"
     ],
     "ar": [
-      "سطح المكتب البعيد لنظام Linux",
-      "أقرن كمبيوتر واحدًا يعمل بنظام Ubuntu بجهاز Windows أو Mac للاتصال بسطح مكتب الخادم. يمكنك أيضًا الاتصال بسطح مكتب الكمبيوتر المصرّح له عند تفعيل المشاركة عليه.",
-      "يمنح اقتران Linux إذن الوصول إلى سطح المكتب البعيد فقط. يمكنك سحب الإذن في أي وقت من إعدادات الجهاز.",
-      "بعد تفعيل فهرسة المحتوى، يمكنك أن تختار على الجهاز المصدر التعرّف على النصوص في صور PNG وJPEG دون اتصال بالإنترنت لتتمكّن من البحث فيها."
+      "تحسينات على البحث عن الملفات وسطح المكتب البعيد",
+      "أُصلحت مشكلة الاتصال التي كانت تحدث عندما يشترك عارض Linux والخادم في عنوان عام واحد.",
+      "تحسّن نقل الملفات واستئناف المهام وتلقّي الأسئلة المعلّقة والإجابة عنها عبر أجهزة مختلفة.",
+      "يمكن لمسارات عمل GitHub مقارنة الشفرة المصدرية للإيداع وإجراء البناء والاختبار فقط عند تطابق الشفرة مع الإصدار المعتمد محليًا.",
+      "حُسّنت إرشادات العرض العملي للملفات والتنقّل في الإعدادات والرسوم المتحركة لعدة مستخدمين في المكتب."
     ],
     "bg-BG": [
-      "Отдалечен работен плот за Linux",
-      "За да се свържете с работния плот на сървъра, сдвоете един компютър с Ubuntu с друг компютър (Windows или Mac). Когато споделянето на упълномощения компютър е включено, можете да се свържете и с неговия работен плот.",
-      "Сдвояването с Linux разрешава само достъп до отдалечен работен плот. Можете да отнемете достъпа по всяко време в настройките на устройството.",
-      "След като включите индексирането на съдържание, на изходното устройство можете да изберете офлайн разпознаване на текст в изображения PNG и JPEG, за да търсите в него."
+      "Подобрения в търсенето на файлове и отдалечения работен плот",
+      "Отстранен е проблем с връзката, когато клиентът за преглед под Linux и сървърът използват един и същ публичен IP адрес.",
+      "Подобрени са прехвърлянето на файлове между устройства, възобновяването на задачи и възможността да получавате въпроси без отговор на различни устройства и да отговаряте на тях.",
+      "Работните процеси в GitHub могат да сравняват изходния код на комита и да компилират и тестват само ако той съвпада с одобрената локална версия.",
+      "Подобрени са указанията за демонстрации с файлове, навигацията в настройките и анимациите с няколко души в офиса."
     ],
     "bn-BD": [
-      "Linux রিমোট ডেস্কটপ",
-      "একটি Ubuntu কম্পিউটার Windows বা Mac-এর সঙ্গে পেয়ার করে সার্ভারের ডেস্কটপে সংযোগ করুন। অনুমোদিত কম্পিউটারে শেয়ারিং চালু থাকলে সেটির ডেস্কটপেও সংযোগ করতে পারবেন।",
-      "Linux পেয়ারিং শুধু রিমোট ডেস্কটপের অনুমতি দেয়। ডিভাইসের সেটিংস থেকে যেকোনো সময় এই অনুমতি প্রত্যাহার করতে পারেন।",
-      "বিষয়বস্তু ইনডেক্স করা চালু করার পর চাইলে অনুসন্ধানের জন্য উৎস ডিভাইসে অফলাইনে PNG ও JPEG ছবির লেখা শনাক্ত করতে পারেন।"
+      "ফাইল অনুসন্ধান ও রিমোট ডেস্কটপের উন্নতি",
+      "Linux ভিউয়ার ও সার্ভার একই পাবলিক IP ঠিকানা ব্যবহার করলে যে সংযোগ সমস্যা হতো তা ঠিক করা হয়েছে।",
+      "ডিভাইসগুলোর মধ্যে ফাইল স্থানান্তর, কাজ আবার শুরু করা এবং অন্য ডিভাইসে অনুত্তরিত প্রশ্ন গ্রহণ করে উত্তর দেওয়ার সুবিধা উন্নত করা হয়েছে।",
+      "GitHub ওয়ার্কফ্লো এখন কমিটের সোর্স কোড মিলিয়ে দেখতে পারে এবং স্থানীয়ভাবে অনুমোদিত সংস্করণের সঙ্গে মিললেই কেবল বিল্ড ও পরীক্ষা চালাতে পারে।",
+      "ফাইলের ডেমোর নির্দেশনা, সেটিংসে নেভিগেশন এবং অফিসে একাধিক ব্যবহারকারী থাকাকালীন অ্যানিমেশন উন্নত করা হয়েছে।"
     ],
     "bs-BA": [
-      "Udaljena radna površina za Linux",
-      "Za povezivanje s radnom površinom servera uparite jedan računar sa sistemom Ubuntu s drugim računarom (Windows ili Mac). Kad je na ovlaštenom računaru uključeno dijeljenje, možete se povezati i s njegovom radnom površinom.",
-      "Uparivanje sa sistemom Linux omogućava samo pristup udaljenoj radnoj površini. Pristup možete opozvati u bilo kojem trenutku u postavkama uređaja.",
-      "Nakon što uključite indeksiranje sadržaja, na izvornom uređaju možete po želji uključiti prepoznavanje teksta na slikama u formatima PNG i JPEG bez internetske veze radi pretraživanja."
+      "Poboljšanja pretraživanja datoteka i udaljene radne površine",
+      "Riješen je problem s vezom kada preglednik za Linux i server koriste istu javnu IP adresu.",
+      "Poboljšani su prijenos datoteka između uređaja, nastavak prekinutih zadataka te primanje neodgovorenih pitanja na različitim uređajima i odgovaranje na njih.",
+      "Radni tokovi na platformi GitHub mogu uporediti izvorni kod commita s odobrenom lokalnom verzijom i pokrenuti izgradnju i testiranje samo ako se kod podudara.",
+      "Poboljšane su upute za demonstracije s datotekama, navigacija kroz postavke i animacije s više osoba u uredu."
     ],
     "ca-ES": [
-      "Escriptori remot de Linux",
-      "Aparella un ordinador Ubuntu amb un ordinador Windows o Mac per connectar-te a l’escriptori del servidor. També et podràs connectar a l’escriptori de l’ordinador autoritzat quan s’hi activi la compartició.",
-      "L’aparellament amb Linux només permet fer servir l’escriptori remot. Pots revocar l’accés en qualsevol moment des de la configuració dels dispositius.",
-      "Un cop activada la indexació del contingut, pots habilitar el reconeixement de text sense connexió al dispositiu d’origen per cercar text en imatges PNG i JPEG."
+      "Millores a la cerca de fitxers i a l’escriptori remot",
+      "S’ha resolt un problema de connexió que es produïa quan el visor de Linux i el servidor compartien la mateixa adreça IP pública.",
+      "S’han millorat la transferència de fitxers entre dispositius, la represa de tasques i la possibilitat de rebre preguntes pendents en un dispositiu i respondre-les en un altre.",
+      "Els fluxos de treball de GitHub poden comparar el codi font del commit amb la versió local aprovada i només compilar i executar les proves si coincideixen.",
+      "S’han millorat la guia de la demostració amb fitxers, la navegació per la configuració i les animacions amb diverses persones a l’Oficina."
     ],
     "cs-CZ": [
-      "Vzdálená plocha pro Linux",
-      "Spárujte jeden počítač se systémem Ubuntu s počítačem Windows nebo Mac a připojte se k ploše serveru. Když na autorizovaném počítači zapnete sdílení, můžete se připojit i k jeho ploše.",
-      "Spárování se zařízením se systémem Linux umožňuje pouze přístup ke vzdálené ploše. Oprávnění můžete kdykoli odebrat v nastavení zařízení.",
-      "Po zapnutí indexování obsahu můžete na zdrojovém zařízení volitelně zapnout offline rozpoznávání textu v obrázcích ve formátech PNG a JPEG, abyste v něm mohli vyhledávat."
+      "Vylepšení vyhledávání souborů a vzdálené plochy",
+      "Opravili jsme problém s připojením, ke kterému docházelo, když klient vzdálené plochy pro Linux a server sdílely stejnou veřejnou IP adresu.",
+      "Vylepšili jsme přenos souborů mezi zařízeními a obnovování úloh. Nyní je snazší přijmout nevyřízenou otázku na jednom zařízení a odpovědět na ni na jiném.",
+      "Pracovní postupy pro GitHub mohou porovnat zdrojový kód commitu s místně schválenou verzí. Sestavení a testování se spustí pouze při shodě.",
+      "Vylepšili jsme průvodce ukázkou se souborem, navigaci v nastavení a animace více osob v Kanceláři."
     ],
     "da-DK": [
-      "Fjernskrivebord til Linux",
-      "Par en Ubuntu-computer med en Windows-pc eller Mac for at få adgang til serverens skrivebord. Når deling er slået til på den godkendte computer, kan du også få adgang til dens skrivebord.",
-      "Parring med Linux giver kun adgang til fjernskrivebord. Du kan til enhver tid tilbagekalde adgangen i enhedsindstillingerne.",
-      "Når du har aktiveret indholdsindeksering, kan du vælge at genkende tekst på PNG- og JPEG-billeder offline på kildeenheden, så du kan søge i teksten."
+      "Forbedringer af filsøgning og fjernskrivebord",
+      "Vi har løst et forbindelsesproblem, der opstod, når Linux-fremviseren og serveren delte en offentlig IP-adresse.",
+      "Filoverførsel mellem enheder og genoptagelse af opgaver er forbedret. Det er også blevet lettere at modtage ubesvarede spørgsmål på én enhed og besvare dem på en anden.",
+      "GitHub-arbejdsgange kan sammenligne kildekoden i et commit med den lokalt godkendte version og kun bygge og teste projektet, hvis de stemmer overens.",
+      "Vejledningen til fildemonstrationer, navigationen i indstillingerne og animationerne med flere personer på kontoret er forbedret."
     ],
     "de-DE": [
-      "Linux-Remotedesktop",
-      "Kopple einen Ubuntu-Computer mit einem Windows-PC oder Mac, um auf den Serverdesktop zuzugreifen. Wenn der autorisierte Computer die Freigabe aktiviert hat, kannst du auch auf seinen Desktop zugreifen.",
-      "Die Linux-Kopplung gewährt nur Remotedesktopzugriff. Du kannst sie jederzeit in den Geräteeinstellungen aufheben.",
-      "Nach dem Aktivieren der Inhaltsindizierung kannst du auf dem Quellgerät die Offline-Texterkennung für PNG- und JPEG-Bilder einschalten, um deren Text zu durchsuchen."
+      "Verbesserungen bei der Dateisuche und am Remotedesktop",
+      "Ein Verbindungsproblem wurde behoben, das auftrat, wenn sich der Linux-Viewer und der Server eine öffentliche IP-Adresse teilten.",
+      "Die Dateiübertragung zwischen Geräten und die Wiederaufnahme von Aufgaben wurden verbessert. Auch das Empfangen und Beantworten offener Fragen auf unterschiedlichen Geräten funktioniert jetzt besser.",
+      "GitHub-Workflows können den Quellcode eines Commits mit der lokal genehmigten Version abgleichen und Builds und Tests nur bei Übereinstimmung starten.",
+      "Die Anleitung zur Dateidemonstration, die Navigation in den Einstellungen und die Animationen bei mehreren Personen im Büro wurden verbessert."
     ],
     "el-GR": [
-      "Απομακρυσμένη επιφάνεια εργασίας Linux",
-      "Συζεύξτε έναν υπολογιστή Ubuntu με υπολογιστή Windows ή Mac για να συνδεθείτε στην επιφάνεια εργασίας του διακομιστή. Όταν η κοινή χρήση είναι ενεργή στον υπολογιστή που έδωσε την άδεια, μπορείτε να συνδεθείτε και στη δική του επιφάνεια εργασίας.",
-      "Η σύζευξη Linux δίνει πρόσβαση μόνο στην απομακρυσμένη επιφάνεια εργασίας. Μπορείτε να ανακαλέσετε την άδεια ανά πάσα στιγμή στις ρυθμίσεις συσκευών.",
-      "Αφού ενεργοποιήσετε το ευρετήριο περιεχομένου, μπορείτε να επιλέξετε αναγνώριση κειμένου εκτός σύνδεσης στη συσκευή προέλευσης για αναζήτηση σε εικόνες PNG και JPEG."
+      "Βελτιώσεις στην αναζήτηση αρχείων και την απομακρυσμένη επιφάνεια εργασίας",
+      "Διορθώθηκε το πρόβλημα σύνδεσης που παρουσιαζόταν όταν η εφαρμογή προβολής σε Linux και ο διακομιστής χρησιμοποιούσαν την ίδια δημόσια διεύθυνση IP.",
+      "Βελτιώθηκαν η μεταφορά αρχείων μεταξύ συσκευών, η συνέχιση εργασιών και η δυνατότητα λήψης και απάντησης σε εκκρεμείς ερωτήσεις από άλλη συσκευή.",
+      "Οι ροές εργασίας του GitHub μπορούν να συγκρίνουν τον πηγαίο κώδικα ενός commit και να εκτελούν μεταγλώττιση και δοκιμές μόνο αν ο κώδικας ταιριάζει με την τοπικά εγκεκριμένη έκδοση.",
+      "Βελτιώθηκαν οι οδηγίες για την επίδειξη αρχείου, η πλοήγηση στις ρυθμίσεις και οι κινούμενες εικόνες όταν υπάρχουν πολλοί χρήστες στο Γραφείο."
     ],
     "es-ES": [
-      "Escritorio remoto de Linux",
-      "Empareja un ordenador Ubuntu con un ordenador Windows o Mac para conectarte al escritorio del servidor. También podrás conectarte al escritorio del ordenador autorizado cuando se active el uso compartido en él.",
-      "El emparejamiento con Linux solo permite usar el escritorio remoto. Puedes revocar el acceso en cualquier momento desde la configuración de dispositivos.",
-      "Tras activar la indexación del contenido, puedes habilitar el reconocimiento de texto sin conexión en el dispositivo de origen para buscar texto en imágenes PNG y JPEG."
+      "Mejoras en la búsqueda de archivos y el escritorio remoto",
+      "Se ha corregido un problema de conexión que se producía cuando el visor de Linux y el servidor compartían la misma dirección IP pública.",
+      "Se han mejorado la transferencia de archivos y la reanudación de tareas entre dispositivos. También es más fácil recibir preguntas pendientes en un dispositivo y responderlas en otro.",
+      "Los flujos de trabajo de GitHub pueden comparar el código fuente de un commit con la versión local aprobada y ejecutar la compilación y las pruebas solo si las dos versiones coinciden.",
+      "Se han mejorado la guía de la demostración con archivos, la navegación por la configuración y las animaciones de la Oficina cuando hay varias personas presentes."
     ],
     "es-419": [
-      "Escritorio remoto de Linux",
-      "Vincula una computadora Ubuntu con una computadora Windows o Mac para conectarte al escritorio del servidor. También podrás conectarte al escritorio de la computadora autorizada cuando se active el uso compartido en ella.",
-      "La vinculación con Linux solo permite usar el escritorio remoto. Puedes revocar el acceso en cualquier momento desde la configuración de dispositivos.",
-      "Después de activar la indexación del contenido, puedes habilitar el reconocimiento de texto sin conexión en el dispositivo de origen para buscar texto en imágenes PNG y JPEG."
+      "Mejoras en la búsqueda de archivos y el escritorio remoto",
+      "Se corrigió un problema de conexión que ocurría cuando el visor de Linux y el servidor compartían la misma dirección IP pública.",
+      "Se mejoraron la transferencia de archivos y la reanudación de tareas entre dispositivos. También es más fácil recibir preguntas pendientes en un dispositivo y responderlas en otro.",
+      "Los flujos de trabajo de GitHub pueden comparar el código fuente de un commit con la versión local aprobada y ejecutar la compilación y las pruebas solo si las dos versiones coinciden.",
+      "Se mejoraron la guía de la demostración con archivos, la navegación por la configuración y las animaciones de la Oficina cuando hay varias personas presentes."
     ],
     "et-EE": [
-      "Linuxi kaugtöölaud",
-      "Seo üks Ubuntu arvuti teise arvutiga (Windows või Mac), et luua ühendus serveri töölauaga. Kui volitatud arvutis on jagamine sisse lülitatud, saad ühenduse luua ka selle töölauaga.",
-      "Linuxi arvuti sidumine annab õiguse kasutada ainult kaugtöölauda. Saad selle õiguse seadme seadetes igal ajal tühistada.",
-      "Kui sisu indekseerimine on sisse lülitatud, saad soovi korral lubada lähteseadmes PNG- ja JPEG-piltide teksti tuvastamise võrguühenduseta, et teha tekst otsitavaks."
+      "Failiotsingu ja kaugtöölaua täiustused",
+      "Parandatud on ühendusprobleemid, mis tekkisid siis, kui Linuxi vaaturil ja serveril oli sama avalik IP-aadress.",
+      "Täiustatud on seadmetevahelist failiedastust, ülesannete jätkamist ning ootel küsimuste vastuvõtmist ja neile vastamist eri seadmetes.",
+      "GitHubi töövood saavad võrrelda commit’i lähtekoodi kohalikult heaks kiidetud versiooniga ning projekti koostada ja testida ainult täieliku kattuvuse korral.",
+      "Täiustatud on failitöötluse näite juhiseid, seadetes navigeerimist ja animatsioone, mida näeb siis, kui kontoris on mitu kasutajat."
     ],
     "fa": [
-      "دسکتاپ راه دور Linux",
-      "یک رایانهٔ Ubuntu را با Windows یا Mac جفت کنید تا به دسکتاپ سرور متصل شوید. اگر اشتراک‌گذاری در رایانهٔ مجاز فعال باشد، می‌توانید به دسکتاپ آن هم متصل شوید.",
-      "جفت‌سازی با Linux فقط مجوز دسترسی به دسکتاپ راه دور را می‌دهد. هر زمان بخواهید می‌توانید این مجوز را در تنظیمات دستگاه لغو کنید.",
-      "پس از فعال کردن نمایه‌سازی محتوا، می‌توانید در دستگاه مبدأ تشخیص آفلاین متن در تصاویر PNG و JPEG را برای جستجو فعال کنید."
+      "بهبود جستجوی فایل و دسکتاپ راه دور",
+      "مشکل اتصال هنگام استفادهٔ نمایشگر Linux و سرور از یک نشانی IP عمومی مشترک برطرف شد.",
+      "انتقال فایل بین دستگاه‌ها، ازسرگیری کارها و دریافت پرسش‌های بی‌پاسخ و پاسخ به آن‌ها در دستگاه‌های مختلف بهبود یافت.",
+      "گردش‌های کار GitHub می‌توانند کد منبع کامیت را مقایسه کنند و ساخت و آزمون را فقط در صورت تطابق با نسخهٔ محلی تأییدشده انجام دهند.",
+      "راهنمای نمایش مراحل روی فایل، پیمایش در تنظیمات و پویانمایی‌های چندنفره در دفتر کار بهبود یافت."
     ],
     "fi-FI": [
-      "Linux-etätyöpöytä",
-      "Muodosta pariliitos yhden Ubuntu-tietokoneen ja Windows- tai Mac-tietokoneen välille, niin voit yhdistää palvelimen työpöydälle. Kun jakaminen on käytössä valtuutetulla tietokoneella, voit yhdistää myös sen työpöydälle.",
-      "Linux-pariliitos sallii vain etätyöpöydän käytön. Voit perua käyttöoikeuden milloin tahansa laiteasetuksissa.",
-      "Kun sisällön indeksointi on käytössä, voit halutessasi ottaa lähdelaitteella käyttöön ilman verkkoyhteyttä toimivan tekstintunnistuksen, jotta voit hakea PNG- ja JPEG-kuvissa olevaa tekstiä."
+      "Parannuksia tiedostohakuun ja etätyöpöytään",
+      "Korjattu yhteysongelmat, joita ilmeni Linux-katseluohjelman ja palvelimen käyttäessä samaa julkista IP-osoitetta.",
+      "Parannettu tiedostonsiirtoa laitteiden välillä, tehtävien jatkamista sekä avoimien kysymysten vastaanottamista ja niihin vastaamista eri laitteilla.",
+      "GitHub-työnkulut voivat verrata commitin lähdekoodia paikallisesti hyväksyttyyn versioon. Projekti kootaan ja testataan vain, jos versiot ovat täysin samat.",
+      "Parannettu tiedostojen käsittelyn opetusta, asetuksissa liikkumista ja animaatioita, jotka näkyvät, kun toimistossa on useita käyttäjiä."
     ],
     "fr-FR": [
-      "Bureau à distance Linux",
-      "Associez un ordinateur Ubuntu à un PC Windows ou à un Mac pour accéder au bureau du serveur. Vous pouvez aussi accéder au bureau de l’ordinateur autorisé lorsque le partage y est activé.",
-      "L’association Linux autorise uniquement le bureau à distance. Vous pouvez la révoquer à tout moment dans les paramètres des appareils.",
-      "Après avoir activé l’indexation du contenu, vous pouvez activer la reconnaissance de texte hors ligne sur l’appareil source pour rechercher du texte dans les images PNG et JPEG."
+      "Améliorations de la recherche de fichiers et du Bureau à distance",
+      "Correction d’un problème de connexion lorsque la visionneuse sous Linux et le serveur partagent la même adresse IP publique.",
+      "Amélioration des transferts de fichiers et de la reprise des tâches entre appareils. Il est aussi plus facile de recevoir les questions en attente sur un appareil et d’y répondre sur un autre.",
+      "Les flux de travail GitHub peuvent comparer le code source d’un commit à la version locale approuvée et ne lancer la compilation et les tests que si les deux versions sont identiques.",
+      "Amélioration du guide de démonstration sur des fichiers, de la navigation dans les paramètres et des animations du Bureau lorsque plusieurs personnes sont présentes."
     ],
     "fr-CA": [
-      "Bureau à distance Linux",
-      "Jumelez un ordinateur Ubuntu à un ordinateur Windows ou à un Mac pour accéder au bureau du serveur. Vous pouvez aussi accéder au bureau de l’ordinateur autorisé si le partage y est activé.",
-      "Le jumelage Linux autorise seulement le bureau à distance. Vous pouvez l’annuler en tout temps dans les paramètres des appareils.",
-      "Une fois l’indexation du contenu activée, vous pouvez activer la reconnaissance de texte hors ligne sur l’appareil source pour chercher du texte dans les images PNG et JPEG."
+      "Améliorations de la recherche de fichiers et du Bureau à distance",
+      "Correction d’un problème de connexion lorsque la visionneuse Linux et le serveur utilisent la même adresse IP publique.",
+      "Le transfert de fichiers et la reprise de tâches d’un appareil à l’autre ont été améliorés. Il est aussi plus facile de recevoir les questions en attente sur un appareil et d’y répondre sur un autre.",
+      "Les flux de travail GitHub peuvent comparer le code source d’un commit à la version locale approuvée et ne lancer la compilation et les tests que si les deux versions sont identiques.",
+      "Amélioration du guide de démonstration sur des fichiers, de la navigation dans les paramètres et des animations du Bureau lorsque plusieurs personnes sont présentes."
     ],
     "gu-IN": [
-      "Linux રિમોટ ડેસ્કટૉપ",
-      "એક Ubuntu કમ્પ્યુટરને Windows કે Mac સાથે પેર કરીને સર્વરના ડેસ્કટૉપ સાથે જોડાઓ. અધિકૃત કમ્પ્યુટર પર શેરિંગ ચાલુ હોય તો તેના ડેસ્કટૉપ સાથે પણ જોડાઈ શકો છો.",
-      "Linux પેરિંગ ફક્ત રિમોટ ડેસ્કટૉપની પરવાનગી આપે છે. ઉપકરણનાં સેટિંગ્સમાંથી ગમે ત્યારે આ પરવાનગી પાછી ખેંચી શકો છો.",
-      "સામગ્રીનું ઇન્ડેક્સિંગ ચાલુ કર્યા પછી શોધ માટે સ્રોત ઉપકરણ પર PNG અને JPEG છબીઓમાંનું લખાણ ઑફલાઇન ઓળખવાનો વિકલ્પ પસંદ કરી શકો છો."
+      "ફાઇલ શોધ અને રિમોટ ડેસ્કટૉપમાં સુધારા",
+      "Linux વ્યૂઅર અને સર્વરનું જાહેર IP સરનામું એક જ હોય ત્યારે થતી કનેક્શનની સમસ્યા ઉકેલી છે.",
+      "જુદાં જુદાં ઉપકરણો પર ફાઇલ ટ્રાન્સફર, અધૂરાં કાર્યો ફરી શરૂ કરવાની અને બાકી પ્રશ્નો મેળવીને તેમના જવાબ આપવાની સુવિધાઓમાં સુધારા કર્યા છે.",
+      "GitHub વર્કફ્લો કમિટના સોર્સ કોડની સરખામણી કરી શકે છે. સ્થાનિક રીતે મંજૂર કરેલા વર્ઝન સાથે મેળ ખાય પછી જ બિલ્ડ અને ટેસ્ટ થાય છે.",
+      "ફાઇલના ડેમોનું માર્ગદર્શન, સેટિંગ્સમાં નેવિગેશન અને ઓફિસમાં એકસાથે અનેક લોકોનાં ઍનિમેશન સુધાર્યાં છે."
     ],
     "hi-IN": [
-      "Linux रिमोट डेस्कटॉप",
-      "सर्वर के डेस्कटॉप से जुड़ने के लिए एक Ubuntu कंप्यूटर को Windows या Mac से पेयर करें। अधिकृत कंप्यूटर पर शेयरिंग चालू होने पर उसके डेस्कटॉप से भी जुड़ सकते हैं।",
-      "Linux पेयरिंग से सिर्फ़ रिमोट डेस्कटॉप की अनुमति मिलती है। उपकरण की सेटिंग्स में इसे कभी भी वापस ले सकते हैं।",
-      "सामग्री की इंडेक्सिंग चालू करने के बाद चाहें तो खोज के लिए स्रोत उपकरण पर PNG और JPEG इमेज का टेक्स्ट ऑफ़लाइन पहचानने का विकल्प चुन सकते हैं।"
+      "फ़ाइल खोज और रिमोट डेस्कटॉप में सुधार",
+      "Linux व्यूअर और सर्वर का सार्वजनिक IP पता एक ही होने पर आने वाली कनेक्शन की समस्या ठीक की गई है।",
+      "अलग-अलग उपकरणों पर फ़ाइल ट्रांसफ़र करने, अधूरे कार्य फिर से शुरू करने और लंबित सवाल पाकर उनके जवाब देने की सुविधाओं में सुधार किया गया है।",
+      "GitHub वर्कफ़्लो कमिट के सोर्स कोड का मिलान कर सकते हैं। बिल्ड और टेस्ट तभी होते हैं जब कोड स्थानीय रूप से मंज़ूर वर्शन से मेल खाता है।",
+      "फ़ाइल के डेमो के निर्देशों, सेटिंग्स में नेविगेशन और कार्यालय में एक साथ कई लोगों के ऐनिमेशन में सुधार किया गया है।"
     ],
     "hi-Latn": [
-      "Linux remote desktop",
-      "Server ke desktop se judne ke liye ek Ubuntu computer ko Windows ya Mac se pair karein. Authorized computer par sharing chalu hone par uske desktop se bhi jud sakte hain.",
-      "Linux pairing se sirf remote desktop ki permission milti hai. Device settings mein ise kabhi bhi waapas le sakte hain.",
-      "Content indexing chalu karne ke baad khoj ke liye source device par PNG aur JPEG image ka text offline pehchaanne ka option chun sakte hain."
+      "File search aur remote desktop mein sudhaar",
+      "Linux viewer aur server ka public IP address ek hi hone par aane waali connection ki dikkat theek kar di gayi hai.",
+      "Alag-alag devices par files transfer karne, adhoore kaam phir se shuru karne aur pending sawaal paakar unke jawaab dene ki suvidhaon mein sudhaar kiya gaya hai.",
+      "GitHub workflows commit ka source code compare kar sakte hain. Build aur test tabhi hote hain jab code locally approved version se match karta hai.",
+      "File ke demo ke nirdeshon, settings mein navigation aur Office mein ek saath kai logon ke animations mein sudhaar kiya gaya hai."
     ],
     "hr-HR": [
-      "Udaljena radna površina za Linux",
-      "Za povezivanje s radnom površinom poslužitelja uparite jedno računalo sa sustavom Ubuntu s drugim računalom (Windows ili Mac). Kad je na ovlaštenom računalu uključeno dijeljenje, možete se povezati i s njegovom radnom površinom.",
-      "Uparivanje sa sustavom Linux omogućuje samo pristup udaljenoj radnoj površini. Pristup možete u svakom trenutku opozvati u postavkama uređaja.",
-      "Nakon što uključite indeksiranje sadržaja, na izvornom uređaju možete po želji uključiti prepoznavanje teksta na slikama u formatima PNG i JPEG bez internetske veze radi pretraživanja."
+      "Poboljšanja pretraživanja datoteka i udaljene radne površine",
+      "Riješen je problem s vezom kada preglednik za Linux i poslužitelj upotrebljavaju istu javnu IP adresu.",
+      "Poboljšani su prijenos datoteka između uređaja, nastavak prekinutih zadataka te primanje neodgovorenih pitanja na različitim uređajima i odgovaranje na njih.",
+      "Radni tijekovi na platformi GitHub mogu usporediti izvorni kod commita s odobrenom lokalnom verzijom i pokrenuti izgradnju i testiranje samo ako se kod podudara.",
+      "Poboljšane su upute za demonstracije s datotekama, navigacija kroz postavke i animacije s više osoba u uredu."
     ],
     "hu-HU": [
-      "Linux távoli asztal",
-      "Párosíts egy Ubuntu-gépet egy Windows- vagy Mac-géppel, hogy csatlakozhass a szerver asztalához. Ha az engedélyezett gépen be van kapcsolva a megosztás, annak asztalához is csatlakozhatsz.",
-      "A Linux-gép párosítása csak a távoli asztal használatát engedélyezi. Az engedélyt bármikor visszavonhatod az eszközbeállításokban.",
-      "A tartalom indexelésének bekapcsolása után a forráseszközön igény szerint engedélyezheted az offline szövegfelismerést, így a PNG- és JPEG-képeken lévő szövegben is kereshetsz."
+      "Továbbfejlesztett fájlkeresés és távoli asztal",
+      "Kijavítottuk a csatlakozási hibát, amely akkor jelentkezett, amikor a Linux-megjelenítő és a szerver ugyanazt a nyilvános IP-címet használta.",
+      "Javítottuk az eszközök közötti fájlátvitelt, a feladatok folytatását, valamint a függőben lévő kérdések fogadását és megválaszolását különböző eszközökön.",
+      "A GitHub-munkafolyamatok összehasonlíthatják a commit forráskódját a helyben jóváhagyott verzióval, és csak teljes egyezés esetén állítják össze és tesztelik a projektet.",
+      "Javítottuk a fájlkezelés bemutatásához tartozó útmutatót, a beállítások közötti navigációt és az Iroda animációit, amikor egyszerre több felhasználó van jelen."
     ],
     "hy-AM": [
-      "Linux-ի հեռակա աշխատասեղան",
-      "Զուգակցեք մեկ Ubuntu համակարգիչ Windows համակարգչի կամ Mac-ի հետ՝ սերվերի աշխատասեղանին միանալու համար։ Եթե թույլտվություն տված համակարգչում միացված է համօգտագործումը, կարող եք միանալ նաև դրա աշխատասեղանին։",
-      "Linux-ի զուգակցումը թույլ է տալիս մուտք գործել միայն հեռակա աշխատասեղան։ Սարքի կարգավորումներում կարող եք ցանկացած պահի չեղարկել թույլտվությունը։",
-      "Բովանդակության ինդեքսավորումը միացնելուց հետո սկզբնաղբյուր սարքում կարող եք ընտրել անցանց ճանաչումը՝ PNG և JPEG պատկերների տեքստում որոնելու համար։"
+      "Ֆայլերի որոնման և հեռակա աշխատասեղանի բարելավումներ",
+      "Շտկվել է կապի խնդիրը, որն առաջանում էր, երբ Linux-ի դիտարկիչն ու սերվերն օգտագործում էին նույն հանրային IP հասցեն։",
+      "Բարելավվել են սարքերի միջև ֆայլերի փոխանցումը, առաջադրանքների վերականգնումը և տարբեր սարքերում անպատասխան հարցեր ստանալու ու դրանց պատասխանելու հնարավորությունը։",
+      "GitHub-ի աշխատանքային հոսքերը կարող են համեմատել քոմիթի ելակետային կոդը և կատարել կառուցումն ու փորձարկումը միայն այն դեպքում, երբ կոդը համընկնում է տեղում հաստատված տարբերակի հետ։",
+      "Բարելավվել են ֆայլերով ցուցադրման ուղեցույցը, նավարկումը կարգավորումներում և մի քանի անձանց մասնակցությամբ անիմացիաները «Գրասենյակում»։"
     ],
     "id-ID": [
-      "Desktop jarak jauh Linux",
-      "Sandingkan satu komputer Ubuntu dengan Windows atau Mac untuk tersambung ke desktop server. Jika komputer yang diizinkan mengaktifkan berbagi, Anda juga dapat tersambung ke desktopnya.",
-      "Penyandingan Linux hanya memberi akses ke desktop jarak jauh. Anda dapat mencabutnya kapan saja di pengaturan perangkat.",
-      "Setelah pengindeksan konten diaktifkan, Anda dapat memilih untuk mengenali teks dalam gambar PNG dan JPEG secara offline di perangkat sumber agar teks tersebut dapat dicari."
+      "Peningkatan pencarian berkas dan desktop jarak jauh",
+      "Memperbaiki masalah koneksi saat aplikasi penampil di Linux dan server menggunakan alamat jaringan publik yang sama.",
+      "Mempermudah transfer berkas antarperangkat dan pemulihan tugas. Anda juga lebih mudah menerima dan menjawab pertanyaan yang tertunda di berbagai perangkat.",
+      "Alur kerja GitHub kini dapat membandingkan kode sumber commit. Build dan pengujian hanya dijalankan jika kode cocok dengan versi yang telah disetujui secara lokal.",
+      "Menyempurnakan panduan demonstrasi berkas, navigasi pengaturan, dan animasi saat ada beberapa pengguna di Kantor."
     ],
     "is-IS": [
-      "Fjarskjáborð fyrir Linux",
-      "Paraðu eina Ubuntu-tölvu við Windows- eða Mac-tölvu til að tengjast skjáborði þjónsins. Þegar kveikt er á deilingu á tölvunni sem hefur heimild geturðu líka tengst skjáborði hennar.",
-      "Pörun við Linux veitir aðeins aðgang að fjarskjáborði. Þú getur afturkallað heimildina hvenær sem er í stillingum tækisins.",
-      "Þegar þú hefur virkjað skráningu efnis í leitarskrá geturðu valið að greina texta á PNG- og JPEG-myndum án nettengingar á upprunatækinu svo hægt sé að leita í textanum."
+      "Endurbætur á skráaleit og fjarskjáborði",
+      "Lagaður var tengingarvandi sem kom upp þegar Linux-skoðarinn og þjónninn deildu sömu opinberu IP-tölu.",
+      "Skráaflutningur milli tækja hefur verið bættur. Nú er auðveldara að halda áfram með verk, taka við ósvaraðri spurningu á einu tæki og svara henni á öðru.",
+      "GitHub-verkflæði geta borið frumkóða innsendingar saman við útgáfuna sem hefur verið samþykkt á tækinu og aðeins byggt og prófað verkefnið ef kóðinn er sá sami.",
+      "Við höfum bætt leiðbeiningar um sýnikennslu með skrám, flakk um stillingar og hreyfimyndir með mörgum notendum á skrifstofunni."
     ],
     "it-IT": [
-      "Desktop remoto Linux",
-      "Abbina un computer Ubuntu a un PC Windows o a un Mac per accedere al desktop del server. Puoi anche accedere al desktop del computer autorizzato se la condivisione è attiva su quel computer.",
-      "L’abbinamento Linux consente solo l’accesso al desktop remoto. Puoi revocarlo in qualsiasi momento nelle impostazioni dei dispositivi.",
-      "Dopo aver attivato l’indicizzazione dei contenuti, puoi abilitare il riconoscimento offline del testo sul dispositivo di origine per cercare testo nelle immagini PNG e JPEG."
+      "Miglioramenti alla ricerca di file e al desktop remoto",
+      "Risolto un problema di connessione che si verificava quando il visualizzatore Linux e il server condividevano lo stesso indirizzo IP pubblico.",
+      "Migliorati il trasferimento di file tra dispositivi, la ripresa delle attività e la possibilità di ricevere domande in sospeso su un dispositivo e rispondere su un altro.",
+      "I flussi di lavoro di GitHub possono confrontare il codice sorgente del commit con la versione locale approvata e procedere alla compilazione e ai test solo se coincidono.",
+      "Migliorate la guida alla dimostrazione su file, la navigazione nelle impostazioni e le animazioni con più persone nell’Ufficio."
     ],
     "ka-GE": [
-      "Linux-ის დისტანციური სამუშაო მაგიდა",
-      "სერვერის სამუშაო მაგიდასთან დასაკავშირებლად ერთი Ubuntu კომპიუტერი დააწყვილეთ Windows კომპიუტერთან ან Mac-თან. თუ ნებართვის გამცემ კომპიუტერზე გაზიარება ჩართულია, მის სამუშაო მაგიდასაც დაუკავშირდებით.",
-      "Linux-ის დაწყვილება მხოლოდ დისტანციურ სამუშაო მაგიდაზე წვდომას გაძლევთ. ნებართვა ნებისმიერ დროს შეგიძლიათ გააუქმოთ მოწყობილობის პარამეტრებში.",
-      "შიგთავსის ინდექსაციის ჩართვის შემდეგ შეგიძლიათ საწყის მოწყობილობაზე აირჩიოთ ტექსტის ამოცნობა ინტერნეტის გარეშე, რათა PNG და JPEG სურათებში ტექსტი მოძებნოთ."
+      "ფაილების ძიებისა და დისტანციური სამუშაო მაგიდის გაუმჯობესებები",
+      "გამოსწორდა კავშირის პრობლემა, რომელიც ჩნდებოდა, როცა Linux-ის დამთვალიერებელი და სერვერი ერთსა და იმავე საჯარო IP მისამართს იყენებდნენ.",
+      "გაუმჯობესდა მოწყობილობებს შორის ფაილების გადაცემა, დავალებების აღდგენა და სხვადასხვა მოწყობილობაზე უპასუხო შეკითხვების მიღება და მათზე პასუხის გაცემა.",
+      "GitHub-ის სამუშაო პროცესებს შეუძლიათ კომიტის საწყისი კოდის შედარება და აგებისა და ტესტირების დაწყება მხოლოდ მაშინ, როცა კოდი ლოკალურად დამტკიცებულ ვერსიას ემთხვევა.",
+      "გაუმჯობესდა ფაილებით დემონსტრაციის გზამკვლევი, პარამეტრებში ნავიგაცია და „ოფისში“ რამდენიმე ადამიანის ერთობლივი ანიმაციები."
     ],
     "kk": [
-      "Linux қашықтағы жұмыс үстелі",
-      "Сервердің жұмыс үстеліне қосылу үшін бір Ubuntu компьютерін Windows компьютерімен немесе Mac құрылғысымен жұптастырыңыз. Рұқсат берген компьютерде ортақ пайдалану қосылса, оның да жұмыс үстеліне қосыла аласыз.",
-      "Linux құрылғысын жұптастыру тек қашықтағы жұмыс үстеліне кіруге рұқсат береді. Рұқсатты құрылғы параметрлерінде кез келген уақытта қайтарып алуға болады.",
-      "Мазмұнды индекстеуді қосқан соң PNG және JPEG кескіндеріндегі мәтінді іздеу үшін бастапқы құрылғыда мәтінді желісіз тануды таңдауға болады."
+      "Файлдарды іздеу және қашықтағы жұмыс үстелі жақсартылды",
+      "Linux көру құралы мен сервер бірдей жалпыға қолжетімді IP мекенжайын пайдаланғанда туындайтын қосылым мәселесі түзетілді.",
+      "Құрылғылар арасында файл тасымалдау, тапсырмаларды қалпына келтіру және әртүрлі құрылғыда жауап күтіп тұрған сұрақтарды қабылдап, оларға жауап беру мүмкіндігі жақсартылды.",
+      "GitHub жұмыс процестері коммиттің бастапқы кодын салыстырып, ол жергілікті құрылғыда мақұлданған нұсқаға сәйкес келгенде ғана жобаны құрастырып, сынай алады.",
+      "Файлдармен жұмыс көрсетілімінің нұсқаулығы, параметрлерде шарлау және «Кеңседегі» бірнеше адам қатысатын анимациялар жақсартылды."
     ],
     "kn-IN": [
-      "Linux ರಿಮೋಟ್ ಡೆಸ್ಕ್‌ಟಾಪ್",
-      "ಸರ್ವರ್‌ನ ಡೆಸ್ಕ್‌ಟಾಪ್‌ಗೆ ಸಂಪರ್ಕಿಸಲು ಒಂದು Ubuntu ಕಂಪ್ಯೂಟರ್ ಅನ್ನು Windows ಅಥವಾ Mac ಜೊತೆ ಜೋಡಿಸಿ. ಅನುಮತಿ ಪಡೆದ ಕಂಪ್ಯೂಟರ್‌ನಲ್ಲಿ ಹಂಚಿಕೆ ಆನ್ ಆಗಿದ್ದರೆ ಅದರ ಡೆಸ್ಕ್‌ಟಾಪ್‌ಗೂ ಸಂಪರ್ಕಿಸಬಹುದು.",
-      "Linux ಜೋಡಣೆಯು ರಿಮೋಟ್ ಡೆಸ್ಕ್‌ಟಾಪ್‌ಗೆ ಮಾತ್ರ ಅನುಮತಿ ನೀಡುತ್ತದೆ. ಸಾಧನದ ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಯಾವಾಗ ಬೇಕಾದರೂ ಈ ಅನುಮತಿಯನ್ನು ಹಿಂಪಡೆಯಬಹುದು.",
-      "ವಿಷಯದ ಸೂಚ್ಯಂಕ ರಚನೆಯನ್ನು ಸಕ್ರಿಯಗೊಳಿಸಿದ ನಂತರ, ಹುಡುಕಾಟಕ್ಕಾಗಿ ಮೂಲ ಸಾಧನದಲ್ಲಿ PNG ಮತ್ತು JPEG ಚಿತ್ರಗಳಲ್ಲಿನ ಪಠ್ಯವನ್ನು ಆಫ್‌ಲೈನ್‌ನಲ್ಲಿ ಗುರುತಿಸುವ ಆಯ್ಕೆಯನ್ನು ಆರಿಸಬಹುದು."
+      "ಫೈಲ್ ಹುಡುಕಾಟ ಮತ್ತು ರಿಮೋಟ್ ಡೆಸ್ಕ್‌ಟಾಪ್‌ನಲ್ಲಿ ಸುಧಾರಣೆಗಳು",
+      "Linux ವೀಕ್ಷಕ ಮತ್ತು ಸರ್ವರ್ ಒಂದೇ ಸಾರ್ವಜನಿಕ IP ವಿಳಾಸ ಬಳಸುವಾಗ ಉಂಟಾಗುತ್ತಿದ್ದ ಸಂಪರ್ಕ ಸಮಸ್ಯೆಯನ್ನು ಸರಿಪಡಿಸಲಾಗಿದೆ.",
+      "ಸಾಧನಗಳ ನಡುವೆ ಫೈಲ್ ವರ್ಗಾವಣೆ, ಅಪೂರ್ಣ ಕಾರ್ಯಗಳನ್ನು ಪುನರಾರಂಭಿಸುವುದು ಹಾಗೂ ಬಾಕಿ ಇರುವ ಪ್ರಶ್ನೆಗಳನ್ನು ಸ್ವೀಕರಿಸಿ ಉತ್ತರಿಸುವುದನ್ನು ಸುಧಾರಿಸಲಾಗಿದೆ.",
+      "GitHub ವರ್ಕ್‌ಫ್ಲೋಗಳು ಕಮಿಟ್‌ನ ಮೂಲ ಕೋಡ್ ಹೋಲಿಸಬಹುದು. ಅದು ಸ್ಥಳೀಯವಾಗಿ ಅನುಮೋದಿಸಿದ ಆವೃತ್ತಿಗೆ ಹೊಂದಿದರೆ ಮಾತ್ರ ಬಿಲ್ಡ್ ಮತ್ತು ಪರೀಕ್ಷೆ ನಡೆಯುತ್ತವೆ.",
+      "ಫೈಲ್ ಪ್ರಾತ್ಯಕ್ಷಿಕೆಯ ಮಾರ್ಗದರ್ಶನ, ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ನ್ಯಾವಿಗೇಷನ್ ಮತ್ತು ಕಚೇರಿಯಲ್ಲಿ ಹಲವರ ಚಲನವಲನಗಳ ಅನಿಮೇಷನ್ ಸುಧಾರಿಸಲಾಗಿದೆ."
     ],
     "lt": [
-      "„Linux“ nuotolinis darbalaukis",
-      "Susiekite vieną „Ubuntu“ kompiuterį su „Windows“ arba „Mac“ kompiuteriu, kad galėtumėte prisijungti prie serverio darbalaukio. Įjungę bendrinimą įgaliotame kompiuteryje, galėsite prisijungti ir prie jo darbalaukio.",
-      "Susiejus „Linux“ kompiuterį suteikiama tik nuotolinio darbalaukio prieiga. Ją bet kada galite atšaukti įrenginio nustatymuose.",
-      "Įjungę turinio indeksavimą, šaltinio įrenginyje galite pasirinkti atpažinti tekstą PNG ir JPEG vaizduose be interneto ryšio, kad galėtumėte jo ieškoti."
+      "Failų paieškos ir nuotolinio darbalaukio patobulinimai",
+      "Išspręstos ryšio problemos, kilusios, kai „Linux“ peržiūros programa ir serveris naudojo tą patį viešąjį IP adresą.",
+      "Patobulintas failų perdavimas tarp įrenginių ir užduočių tęsimas. Dabar patogiau skirtinguose įrenginiuose gauti neatsakytus klausimus ir į juos atsakyti.",
+      "„GitHub“ darbo eigos gali palyginti pakeitimų įrašo pirminį kodą su vietoje patvirtinta versija. Projektas kuriamas ir testuojamas tik tada, kai versijos visiškai sutampa.",
+      "Patobulinti failų apdorojimo demonstracijos paaiškinimai, naršymas nustatymuose ir animacijos, rodomos, kai biure yra keli naudotojai."
     ],
     "lv-LV": [
-      "Linux attālā darbvirsma",
-      "Savienojiet vienu Ubuntu datoru pārī ar Windows vai Mac datoru, lai piekļūtu servera darbvirsmai. Kad pilnvarotajā datorā ir ieslēgta kopīgošana, varat piekļūt arī tā darbvirsmai.",
-      "Savienošana pārī ar Linux piešķir tikai piekļuvi attālajai darbvirsmai. Piekļuvi jebkurā laikā var atsaukt ierīces iestatījumos.",
-      "Pēc satura indeksēšanas ieslēgšanas avota ierīcē varat izvēlēties bezsaistē atpazīt tekstu PNG un JPEG attēlos, lai tajā varētu meklēt."
+      "Failu meklēšanas un attālās darbvirsmas uzlabojumi",
+      "Novērstas savienojuma problēmas, kas radās, kad Linux skatītājs un serveris izmantoja vienu un to pašu publisko IP adresi.",
+      "Uzlabota failu pārsūtīšana starp ierīcēm un uzdevumu atsākšana. Tagad dažādās ierīcēs ir ērtāk saņemt neatbildētos jautājumus un uz tiem atbildēt.",
+      "GitHub darbplūsmas var salīdzināt izmaiņu fiksējuma pirmkodu ar vietējā ierīcē apstiprināto versiju. Projekts tiek būvēts un testēts tikai tad, ja versijas pilnībā sakrīt.",
+      "Uzlaboti failu apstrādes demonstrējuma norādījumi, navigācija iestatījumos un animācijas, kas redzamas, kad birojā ir vairāki lietotāji."
     ],
     "mk-MK": [
-      "Оддалечена работна површина за Linux",
-      "За да се поврзете со работната површина на серверот, спарете еден компјутер со Ubuntu со друг компјутер (Windows или Mac). Кога е вклучено споделување на овластениот компјутер, може да се поврзете и со неговата работна површина.",
-      "Спарувањето со Linux дозволува само пристап до оддалечена работна површина. Може да го одземете пристапот во секое време во поставките на уредот.",
-      "Откако ќе вклучите индексирање на содржината, на изворниот уред може да изберете препознавање текст во слики PNG и JPEG без интернет-врска за да пребарувате во тој текст."
+      "Подобрувања во пребарувањето датотеки и оддалечената работна површина",
+      "Решен е проблемот со поврзувањето кога прегледувачот за Linux и серверот користат иста јавна IP-адреса.",
+      "Подобрени се преносот на датотеки меѓу уредите, продолжувањето на прекинатите задачи и можноста да примате неодговорени прашања на различни уреди и да одговарате на нив.",
+      "Работните текови на GitHub може да го споредат изворниот код на комитот и да започнат со градење и тестирање само ако кодот се совпаѓа со одобрената локална верзија.",
+      "Подобрени се упатствата за демонстрации со датотеки, навигацијата низ поставките и анимациите со повеќе лица во канцеларијата."
     ],
     "ml": [
-      "Linux റിമോട്ട് ഡെസ്‌ക്‌ടോപ്പ്",
-      "സെർവറിന്റെ ഡെസ്‌ക്‌ടോപ്പിലേക്ക് കണക്‌റ്റ് ചെയ്യാൻ ഒരു Ubuntu കമ്പ്യൂട്ടർ Windows അല്ലെങ്കിൽ Mac കമ്പ്യൂട്ടറുമായി പെയർ ചെയ്യുക. അനുമതിയുള്ള കമ്പ്യൂട്ടറിൽ പങ്കിടൽ ഓണാണെങ്കിൽ അതിന്റെ ഡെസ്‌ക്‌ടോപ്പിലേക്കും കണക്‌റ്റ് ചെയ്യാം.",
-      "Linux പെയറിങ് റിമോട്ട് ഡെസ്‌ക്‌ടോപ്പിന് മാത്രമാണ് അനുമതി നൽകുന്നത്. ഉപകരണത്തിന്റെ ക്രമീകരണങ്ങളിൽ എപ്പോൾ വേണമെങ്കിലും ഈ അനുമതി പിൻവലിക്കാം.",
-      "ഉള്ളടക്ക ഇൻഡെക്സിങ് ഓണാക്കിയ ശേഷം വേണമെങ്കിൽ തിരയാനായി ഉറവിട ഉപകരണത്തിൽ PNG, JPEG ചിത്രങ്ങളിലെ വാചകം ഓഫ്‌ലൈനായി തിരിച്ചറിയുന്ന സൗകര്യം തിരഞ്ഞെടുക്കാം."
+      "ഫയൽ തിരയലിലും റിമോട്ട് ഡെസ്‌ക്‌ടോപ്പിലും മെച്ചപ്പെടുത്തലുകൾ",
+      "Linux വ്യൂവറും സെർവറും ഒരേ പൊതു IP വിലാസം ഉപയോഗിക്കുമ്പോഴുണ്ടായിരുന്ന കണക്ഷൻ പ്രശ്നം പരിഹരിച്ചു.",
+      "ഉപകരണങ്ങൾക്കിടയിലെ ഫയൽ കൈമാറ്റം, മുടങ്ങിയ ജോലികൾ പുനരാരംഭിക്കൽ, മറുപടി കാത്തിരിക്കുന്ന ചോദ്യങ്ങൾ സ്വീകരിച്ച് ഉത്തരം നൽകൽ എന്നിവ മെച്ചപ്പെടുത്തി.",
+      "GitHub വർക്ക്ഫ്ലോകൾക്ക് കമിറ്റിന്റെ സോഴ്‌സ് കോഡ് താരതമ്യം ചെയ്യാം. പ്രാദേശികമായി അംഗീകരിച്ച പതിപ്പുമായി പൊരുത്തപ്പെടുമ്പോൾ മാത്രമേ ബിൽഡും ടെസ്റ്റും നടത്തൂ.",
+      "ഫയൽ ഡെമോയിലെ നിർദേശങ്ങൾ, ക്രമീകരണങ്ങളിലെ നാവിഗേഷൻ, ഓഫീസിൽ ഒരേസമയം ഒന്നിലധികം പേരുടെ ആനിമേഷൻ എന്നിവ മെച്ചപ്പെടുത്തി."
     ],
     "mn": [
-      "Linux алсын ажлын ширээ",
-      "Серверийн ажлын ширээнд холбогдохын тулд нэг Ubuntu компьютерийг Windows компьютер эсвэл Mac-тай хослуулна уу. Зөвшөөрөл олгосон компьютерт хуваалцах горим асаалттай бол түүний ажлын ширээнд мөн холбогдож болно.",
-      "Linux-тай хослоход зөвхөн алсын ажлын ширээнд хандах эрх олгоно. Та үүнийг төхөөрөмжийн тохиргооноос хүссэн үедээ цуцалж болно.",
-      "Агуулгын индексжүүлэлтийг асаасны дараа PNG болон JPEG зураг доторх бичвэрийг хайхын тулд эх төхөөрөмж дээр офлайн таних горимыг сонгож болно."
+      "Файл хайх болон алсын ажлын ширээний сайжруулалт",
+      "Linux дээрх үзэгч програм болон сервер нэг нийтийн IP хаяг ашиглах үед гардаг холболтын асуудлыг заслаа.",
+      "Төхөөрөмж хооронд файл дамжуулах, даалгаврыг үргэлжлүүлэх, хариулт хүлээж буй асуултыг өөр төхөөрөмж дээр хүлээн авч хариулах боломжийг сайжрууллаа.",
+      "GitHub ажлын урсгал коммитын эх кодыг тулгаж, дотоодод зөвшөөрсөн хувилбартай таарсан үед л төслийг бүтээж, турших боломжтой боллоо.",
+      "Файлын жишээний заавар, тохиргооны хэсгүүд хооронд шилжих үйлдэл болон Оффист олон хэрэглэгч байх үеийн хөдөлгөөнт дүрслэлийг сайжрууллаа."
     ],
     "mr-IN": [
-      "Linux रिमोट डेस्कटॉप",
-      "सर्व्हरच्या डेस्कटॉपशी जोडण्यासाठी एक Ubuntu संगणक Windows किंवा Mac सोबत पेअर करा. अधिकृत संगणकावर शेअरिंग सुरू असल्यास त्याच्याही डेस्कटॉपशी जोडता येते.",
-      "Linux पेअरिंगमुळे फक्त रिमोट डेस्कटॉपची परवानगी मिळते. साधनाच्या सेटिंग्जमध्ये ही परवानगी कधीही मागे घेता येते.",
-      "सामग्रीचे अनुक्रमण सुरू केल्यानंतर शोधासाठी स्रोत साधनावर PNG आणि JPEG प्रतिमांमधील मजकूर ऑफलाइन ओळखण्याचा पर्याय निवडू शकता."
+      "फाइल शोध आणि रिमोट डेस्कटॉपमधील सुधारणा",
+      "Linux व्ह्यूअर आणि सर्व्हर एकच सार्वजनिक पत्ता वापरत असताना येणारी जोडणीची समस्या सोडवली.",
+      "साधनांदरम्यान फाइल हस्तांतरण करणे, थांबलेली कार्ये पुन्हा सुरू करणे आणि वेगवेगळ्या साधनांवर प्रलंबित प्रश्न मिळवून त्यांची उत्तरे देणे आता अधिक सोपे झाले आहे.",
+      "GitHub कार्यप्रवाह आता कमिटच्या स्रोत कोडची तुलना करू शकतात. कोड स्थानिक पातळीवर मंजूर केलेल्या आवृत्तीशी जुळला तरच बिल्ड आणि चाचणी केली जाते.",
+      "फाइलच्या प्रात्यक्षिकातील मार्गदर्शन, सेटिंग्जमधील नेव्हिगेशन आणि कार्यालयात अनेक वापरकर्ते असतानाची अॅनिमेशने सुधारली."
     ],
     "ms-MY": [
-      "Desktop jauh Linux",
-      "Pasangkan satu komputer Ubuntu dengan Windows atau Mac untuk menyambung ke desktop pelayan. Apabila perkongsian dihidupkan pada komputer yang dibenarkan, anda juga boleh menyambung ke desktopnya.",
-      "Berpasangan dengan Linux hanya memberikan akses desktop jauh. Anda boleh menarik balik akses ini pada bila-bila masa dalam tetapan peranti.",
-      "Selepas menghidupkan pengindeksan kandungan, anda boleh memilih untuk mengecam teks dalam imej PNG dan JPEG secara luar talian pada peranti sumber supaya teks tersebut boleh dicari."
+      "Penambahbaikan carian fail dan desktop jauh",
+      "Masalah sambungan apabila pemapar Linux dan pelayan berkongsi alamat awam yang sama telah dibetulkan.",
+      "Kini lebih mudah untuk memindahkan fail, menyambung semula tugas serta menerima dan menjawab soalan tertunda pada peranti berlainan.",
+      "Aliran kerja GitHub boleh membandingkan kod sumber commit dan hanya menjalankan binaan serta ujian jika kod itu sepadan dengan versi yang diluluskan pada peranti setempat.",
+      "Panduan tunjuk cara fail, navigasi tetapan dan animasi berbilang pengguna dalam Pejabat telah ditambah baik."
     ],
     "my-MM": [
-      "Linux အဝေးသုံး ဒက်စ်တော့",
-      "ဆာဗာ၏ ဒက်စ်တော့ကို ချိတ်ဆက်ရန် Ubuntu ကွန်ပျူတာ တစ်လုံးကို Windows သို့မဟုတ် Mac နှင့် ချိတ်တွဲပါ။ ခွင့်ပြုထားသော ကွန်ပျူတာတွင် မျှဝေမှု ဖွင့်ထားပါက ၎င်း၏ ဒက်စ်တော့ကိုလည်း ချိတ်ဆက်နိုင်သည်။",
-      "Linux ချိတ်တွဲမှုသည် အဝေးသုံး ဒက်စ်တော့အတွက်သာ ခွင့်ပြုသည်။ ကိရိယာဆက်တင်များတွင် အချိန်မရွေး ရုပ်သိမ်းနိုင်သည်။",
-      "အကြောင်းအရာအညွှန်း ပြုစုမှုကို ဖွင့်ပြီးနောက် ရှာဖွေရာတွင် အသုံးပြုရန် PNG နှင့် JPEG ပုံများထဲရှိ စာသားကို မူလကိရိယာတွင် အော့ဖ်လိုင်းဖြင့် ဖတ်ယူရန် ရွေးချယ်နိုင်သည်။"
+      "ဖိုင်ရှာဖွေမှုနှင့် အဝေးသုံး ဒက်စ်တော့ ပိုမိုကောင်းမွန်လာမှုများ",
+      "Linux ကြည့်ရှုသည့်အက်ပ်နှင့် ဆာဗာက အများသုံးကွန်ရက်လိပ်စာ တစ်ခုတည်းကို သုံးသည့်အခါ ဖြစ်ပေါ်သော ချိတ်ဆက်မှုပြဿနာကို ဖြေရှင်းထားသည်။",
+      "ကိရိယာများအကြား ဖိုင်လွှဲပြောင်းမှု၊ ရပ်ထားသည့် လုပ်ဆောင်ချက်များကို ပြန်လည်စတင်မှုနှင့် ကိရိယာအမျိုးမျိုးတွင် ဖြေရန်ကျန်သည့် မေးခွန်းများကို လက်ခံဖြေကြားမှုတို့ကို ပိုမိုကောင်းမွန်အောင် ပြုလုပ်ထားသည်။",
+      "GitHub အလုပ်စဉ်များတွင် commit ၏ ရင်းမြစ်ကုဒ်ကို နှိုင်းယှဉ်နိုင်ပြီး စက်တွင်း၌ အတည်ပြုထားသည့် ဗားရှင်းနှင့် ကိုက်ညီမှသာ တည်ဆောက်ပြီး စမ်းသပ်သည်။",
+      "ဖိုင်သရုပ်ပြမှု လမ်းညွှန်၊ ဆက်တင်များအတွင်း သွားလာမှုနှင့် ရုံးခန်းတွင် အသုံးပြုသူအများအပြား အတူရှိချိန် ပြသသည့် လှုပ်ရှားပုံများကို ပိုမိုကောင်းမွန်အောင် ပြုလုပ်ထားသည်။"
     ],
     "nb-NO": [
-      "Eksternt skrivebord for Linux",
-      "Koble en Ubuntu-datamaskin sammen med en Windows-PC eller Mac for å få tilgang til skrivebordet på tjeneren. Når deling er aktivert på den autoriserte datamaskinen, kan du også koble til skrivebordet på den.",
-      "Sammenkobling med Linux gir bare tilgang til eksternt skrivebord. Du kan når som helst trekke tilbake tilgangen i enhetsinnstillingene.",
-      "Når du har aktivert innholdsindeksering, kan du velge å gjenkjenne tekst i PNG- og JPEG-bilder uten nettforbindelse på kildeenheten, slik at teksten blir søkbar."
+      "Forbedringer i filsøk og eksternt skrivebord",
+      "Vi har løst et tilkoblingsproblem som oppsto når Linux-visningsprogrammet og tjeneren delte en offentlig IP-adresse.",
+      "Filoverføring mellom enheter og gjenopptakelse av oppgaver er forbedret. Det er også blitt enklere å motta ubesvarte spørsmål på én enhet og svare på dem på en annen.",
+      "GitHub-arbeidsflyter kan sammenligne kildekoden i en commit med den lokalt godkjente versjonen og bare bygge og teste prosjektet hvis koden er identisk.",
+      "Veiledningen for fildemonstrasjoner, navigeringen i innstillingene og animasjonene med flere personer på kontoret er forbedret."
     ],
     "nl-NL": [
-      "Extern bureaublad voor Linux",
-      "Koppel één Ubuntu-computer aan een Windows-pc of Mac om verbinding te maken met het bureaublad van de server. Als delen op de gemachtigde computer is ingeschakeld, kun je ook verbinding maken met het bureaublad van die computer.",
-      "De Linux-koppeling geeft alleen toegang tot extern bureaublad. Je kunt de toegang op elk moment intrekken in de apparaatinstellingen.",
-      "Na het inschakelen van inhoudsindexering kun je op het bronapparaat offline tekstherkenning voor PNG- en JPEG-afbeeldingen inschakelen om de tekst te doorzoeken."
+      "Verbeteringen in het zoeken naar bestanden en Extern bureaublad",
+      "We hebben een verbindingsprobleem verholpen dat optrad wanneer de Linux-viewer en de server hetzelfde openbare IP-adres gebruikten.",
+      "De bestandsoverdracht tussen apparaten en het hervatten van taken zijn verbeterd. Ook kun je nu makkelijker openstaande vragen op het ene apparaat ontvangen en op een ander apparaat beantwoorden.",
+      "GitHub-workflows kunnen de broncode van een commit vergelijken met de lokaal goedgekeurde versie en alleen bij een overeenkomst builds en tests uitvoeren.",
+      "De uitleg bij bestandsdemonstraties, de navigatie in de instellingen en de animaties met meerdere personen op kantoor zijn verbeterd."
     ],
     "pa": [
-      "Linux ਰਿਮੋਟ ਡੈਸਕਟਾਪ",
-      "ਸਰਵਰ ਦੇ ਡੈਸਕਟਾਪ ਨਾਲ ਜੁੜਨ ਲਈ ਇੱਕ Ubuntu ਕੰਪਿਊਟਰ ਨੂੰ Windows ਜਾਂ Mac ਨਾਲ ਪੇਅਰ ਕਰੋ। ਅਧਿਕਾਰਤ ਕੰਪਿਊਟਰ ਉੱਤੇ ਸ਼ੇਅਰਿੰਗ ਚਾਲੂ ਹੋਣ ਮਗਰੋਂ ਉਸ ਦੇ ਡੈਸਕਟਾਪ ਨਾਲ ਵੀ ਜੁੜ ਸਕਦੇ ਹੋ।",
-      "Linux ਪੇਅਰਿੰਗ ਨਾਲ ਸਿਰਫ਼ ਰਿਮੋਟ ਡੈਸਕਟਾਪ ਦੀ ਇਜਾਜ਼ਤ ਮਿਲਦੀ ਹੈ। ਜੰਤਰ ਦੀਆਂ ਸੈਟਿੰਗਾਂ ਵਿੱਚੋਂ ਇਹ ਇਜਾਜ਼ਤ ਕਿਸੇ ਵੀ ਵੇਲੇ ਵਾਪਸ ਲੈ ਸਕਦੇ ਹੋ।",
-      "ਸਮੱਗਰੀ ਦੀ ਇੰਡੈਕਸਿੰਗ ਚਾਲੂ ਕਰਨ ਤੋਂ ਬਾਅਦ ਖੋਜ ਲਈ ਸਰੋਤ ਜੰਤਰ ’ਤੇ PNG ਅਤੇ JPEG ਚਿੱਤਰਾਂ ਵਿਚਲੀ ਲਿਖਤ ਔਫਲਾਈਨ ਪਛਾਣਨ ਦਾ ਵਿਕਲਪ ਚੁਣ ਸਕਦੇ ਹੋ।"
+      "ਫ਼ਾਈਲ ਖੋਜ ਅਤੇ ਰਿਮੋਟ ਡੈਸਕਟਾਪ ਵਿੱਚ ਸੁਧਾਰ",
+      "Linux ਵਿਊਅਰ ਅਤੇ ਸਰਵਰ ਵੱਲੋਂ ਇੱਕੋ ਜਨਤਕ ਪਤਾ ਵਰਤਣ ਵੇਲੇ ਕਨੈਕਸ਼ਨ ਦੀ ਸਮੱਸਿਆ ਹੱਲ ਕੀਤੀ।",
+      "ਜੰਤਰਾਂ ਵਿਚਕਾਰ ਫ਼ਾਈਲ ਟ੍ਰਾਂਸਫ਼ਰ ਕਰਨ, ਰੁਕੇ ਹੋਏ ਟਾਸਕ ਮੁੜ ਸ਼ੁਰੂ ਕਰਨ ਅਤੇ ਵੱਖ-ਵੱਖ ਜੰਤਰਾਂ ’ਤੇ ਬਕਾਇਆ ਸਵਾਲ ਪ੍ਰਾਪਤ ਕਰਨ ਤੇ ਉਨ੍ਹਾਂ ਦੇ ਜਵਾਬ ਦੇਣ ਦੀ ਸਹੂਲਤ ਵਿੱਚ ਸੁਧਾਰ ਕੀਤਾ।",
+      "GitHub ਵਰਕਫਲੋ ਹੁਣ ਕਮਿਟ ਦੇ ਸੋਰਸ ਕੋਡ ਦੀ ਤੁਲਨਾ ਕਰ ਸਕਦੇ ਹਨ। ਬਿਲਡ ਅਤੇ ਟੈਸਟ ਤਾਂ ਹੀ ਹੁੰਦੇ ਹਨ ਜੇ ਕੋਡ ਸਥਾਨਕ ਤੌਰ ’ਤੇ ਮਨਜ਼ੂਰ ਵਰਜ਼ਨ ਨਾਲ ਮੇਲ ਖਾਂਦਾ ਹੈ।",
+      "ਫ਼ਾਈਲ ਦੇ ਪ੍ਰਦਰਸ਼ਨ ਲਈ ਹਦਾਇਤਾਂ, ਸੈਟਿੰਗਾਂ ਵਿੱਚ ਨੈਵੀਗੇਸ਼ਨ ਅਤੇ ਦਫ਼ਤਰ ਵਿੱਚ ਇੱਕੋ ਵੇਲੇ ਕਈ ਵਰਤੋਂਕਾਰਾਂ ਦੇ ਐਨੀਮੇਸ਼ਨਾਂ ਵਿੱਚ ਸੁਧਾਰ ਕੀਤਾ।"
     ],
     "pl-PL": [
-      "Pulpit zdalny dla systemu Linux",
-      "Sparuj jeden komputer z systemem Ubuntu z komputerem Windows lub Mac, aby połączyć się z pulpitem serwera. Gdy na autoryzowanym komputerze włączone jest udostępnianie, możesz połączyć się również z jego pulpitem.",
-      "Parowanie z urządzeniem z systemem Linux daje dostęp wyłącznie do pulpitu zdalnego. Dostęp możesz cofnąć w dowolnej chwili w ustawieniach urządzenia.",
-      "Po włączeniu indeksowania zawartości możesz opcjonalnie włączyć na urządzeniu źródłowym rozpoznawanie tekstu na obrazach w formatach PNG i JPEG w trybie offline, aby móc przeszukiwać ten tekst."
+      "Ulepszenia wyszukiwania plików i pulpitu zdalnego",
+      "Rozwiązano problem z połączeniem, gdy klient pulpitu zdalnego dla systemu Linux i serwer korzystają z tego samego publicznego adresu IP.",
+      "Usprawniono przesyłanie plików między urządzeniami i wznawianie zadań. Teraz łatwiej odebrać oczekujące pytanie na jednym urządzeniu i odpowiedzieć na nie na innym.",
+      "Przepływy pracy powiązane z serwisem GitHub mogą porównywać kod źródłowy commitu z lokalnie zatwierdzoną wersją. Kompilacja i testowanie rozpoczynają się tylko wtedy, gdy wersje są zgodne.",
+      "Ulepszono przewodnik po demonstracji na pliku, nawigację w ustawieniach i animacje wielu osób w Biurze."
     ],
     "pt-BR": [
-      "Área de trabalho remota do Linux",
-      "Pareie um computador Ubuntu com um computador Windows ou Mac para acessar a área de trabalho do servidor. Você também poderá acessar a área de trabalho do computador autorizado quando o compartilhamento estiver ativo nele.",
-      "O pareamento do Linux só dá acesso à área de trabalho remota. Você pode revogar esse acesso a qualquer momento nas configurações dos dispositivos.",
-      "Depois de ativar a indexação de conteúdo, você pode habilitar o reconhecimento de texto offline no dispositivo de origem para pesquisar texto em imagens PNG e JPEG."
+      "Melhorias na pesquisa de arquivos e na área de trabalho remota",
+      "Corrigimos um problema de conexão que ocorria quando o visualizador do Linux e o servidor compartilhavam o mesmo endereço IP público.",
+      "Melhoramos a transferência de arquivos e a retomada de tarefas entre dispositivos. Também ficou mais fácil receber perguntas pendentes em um dispositivo e respondê-las em outro.",
+      "Os fluxos de trabalho do GitHub podem comparar o código-fonte de um commit com a versão local aprovada e só iniciar a compilação e os testes se as versões forem idênticas.",
+      "Melhoramos o guia da demonstração com arquivos, a navegação pelas configurações e as animações do Escritório quando há várias pessoas presentes."
     ],
     "pt-PT": [
-      "Ambiente de trabalho remoto do Linux",
-      "Emparelhe um computador Ubuntu com um computador Windows ou Mac para aceder ao ambiente de trabalho do servidor. Também poderá aceder ao ambiente de trabalho do computador autorizado quando a partilha estiver ativa nesse computador.",
-      "O emparelhamento do Linux só permite o acesso ao ambiente de trabalho remoto. Pode revogar o acesso a qualquer momento nas definições dos dispositivos.",
-      "Após ativar a indexação de conteúdos, pode optar pelo reconhecimento de texto offline no dispositivo de origem para pesquisar texto em imagens PNG e JPEG."
+      "Melhorias na pesquisa de ficheiros e no ambiente de trabalho remoto",
+      "Corrigimos um problema de ligação que ocorria quando o visualizador de Linux e o servidor partilhavam o mesmo endereço IP público.",
+      "Melhorámos a transferência de ficheiros e a retoma de tarefas entre dispositivos. Também é mais fácil receber perguntas pendentes num dispositivo e responder-lhes noutro.",
+      "Os fluxos de trabalho do GitHub podem comparar o código-fonte de um commit com a versão local aprovada e só iniciar a compilação e os testes se as versões forem idênticas.",
+      "Melhorámos o guia da demonstração com ficheiros, a navegação nas definições e as animações do Escritório quando estão presentes várias pessoas."
     ],
     "ro-RO": [
-      "Desktop la distanță Linux",
-      "Asociază un computer Ubuntu cu un PC cu Windows sau cu un Mac pentru a accesa desktopul serverului. Poți accesa și desktopul computerului autorizat dacă partajarea este activată pe acesta.",
-      "Asocierea Linux permite doar accesul la desktop la distanță. Îl poți revoca oricând din setările dispozitivelor.",
-      "După ce activezi indexarea conținutului, poți activa recunoașterea offline a textului pe dispozitivul sursă pentru a căuta text în imagini PNG și JPEG."
+      "Îmbunătățiri la căutarea fișierelor și la desktopul la distanță",
+      "A fost remediată o problemă de conectare care apărea când vizualizatorul pentru Linux și serverul foloseau aceeași adresă IP publică.",
+      "Am îmbunătățit transferul de fișiere între dispozitive, reluarea sarcinilor și modul în care poți primi întrebări în așteptare pe un dispozitiv și răspunde pe altul.",
+      "Fluxurile de lucru GitHub pot compara codul sursă din commit cu versiunea locală aprobată și pot trece la compilare și testare numai dacă versiunile sunt identice.",
+      "Am îmbunătățit ghidul pentru demonstrația cu fișiere, navigarea prin setări și animațiile cu mai multe persoane din Birou."
     ],
     "ru-RU": [
-      "Удалённый рабочий стол для Linux",
-      "Для подключения к рабочему столу сервера создайте пару между компьютером с Ubuntu и компьютером с Windows или Mac. Если на авторизованном компьютере включён общий доступ, можно подключиться и к его рабочему столу.",
-      "Сопряжение с Linux даёт доступ только к удалённому рабочему столу. Доступ можно в любой момент отозвать в настройках устройства.",
-      "После включения индексации содержимого можно дополнительно включить на исходном устройстве распознавание текста на изображениях PNG и JPEG без подключения к интернету. Распознанный текст будет доступен для поиска."
+      "Улучшения поиска файлов и удалённого рабочего стола",
+      "Исправлена ошибка подключения, возникавшая, когда клиент удалённого рабочего стола для Linux и сервер использовали один и тот же публичный IP-адрес.",
+      "Улучшены передача файлов между устройствами и возобновление задач. На вопрос, полученный на одном устройстве, теперь проще ответить с другого.",
+      "Рабочие процессы для GitHub могут сверять исходный код коммита с локально одобренной версией. Сборка и тестирование запускаются только при совпадении.",
+      "Улучшены подсказки для демонстрации на файле, навигация по настройкам и анимация нескольких участников в Офисе."
     ],
     "sk-SK": [
-      "Vzdialená pracovná plocha pre Linux",
-      "Spárujte jeden počítač so systémom Ubuntu s počítačom Windows alebo Mac a pripojte sa k pracovnej ploche servera. Keď je v autorizovanom počítači zapnuté zdieľanie, môžete sa pripojiť aj k jeho pracovnej ploche.",
-      "Spárovanie so zariadením so systémom Linux umožňuje len prístup k vzdialenej pracovnej ploche. Prístup môžete kedykoľvek zrušiť v nastaveniach zariadenia.",
-      "Po zapnutí indexovania obsahu môžete v zdrojovom zariadení voliteľne zapnúť offline rozpoznávanie textu v obrázkoch vo formátoch PNG a JPEG, aby ste v ňom mohli vyhľadávať."
+      "Vylepšenia vyhľadávania súborov a vzdialenej pracovnej plochy",
+      "Opravili sme problém s pripojením, ku ktorému dochádzalo, keď zobrazovač pre Linux a server používali rovnakú verejnú IP adresu.",
+      "Vylepšili sme prenos súborov medzi zariadeniami a obnovovanie úloh. Teraz je jednoduchšie prijať nevybavenú otázku na jednom zariadení a odpovedať na ňu na inom.",
+      "Pracovné postupy pre GitHub môžu porovnať zdrojový kód commitu s miestne schválenou verziou. Zostavenie a testovanie sa spustia len pri zhode.",
+      "Vylepšili sme sprievodcu ukážkou so súborom, navigáciu v nastaveniach a animácie viacerých osôb v Kancelárii."
     ],
     "sl-SI": [
-      "Oddaljeno namizje za Linux",
-      "Za povezavo z namizjem strežnika seznanite en računalnik s sistemom Ubuntu z računalnikom Windows ali Mac. Ko je v pooblaščenem računalniku vklopljena skupna raba, se lahko povežete tudi z njegovim namizjem.",
-      "Seznanitev z napravo s sistemom Linux omogoča samo dostop do oddaljenega namizja. Dostop lahko kadar koli prekličete v nastavitvah naprave.",
-      "Ko vklopite indeksiranje vsebine, lahko v izvorni napravi po želji vklopite prepoznavanje besedila na slikah v oblikah PNG in JPEG brez internetne povezave, da boste lahko iskali po tem besedilu."
+      "Izboljšave iskanja datotek in oddaljenega namizja",
+      "Odpravili smo težavo s povezavo, do katere je prišlo, ko sta pregledovalnik za Linux in strežnik uporabljala isti javni naslov IP.",
+      "Izboljšali smo prenos datotek med napravami in nadaljevanje nalog. Zdaj lažje prejmete neodgovorjeno vprašanje v eni napravi in nanj odgovorite v drugi.",
+      "Poteki dela za GitHub lahko primerjajo izvorno kodo commita z lokalno odobreno različico. Gradnja in preizkušanje se začneta le, če se kodi ujemata.",
+      "Izboljšali smo navodila za predstavitev z datotekami, krmarjenje po nastavitvah in animacije več oseb v Pisarni."
     ],
     "so-SO": [
-      "Miiska shaqada ee fog ee Linux",
-      "Kombiyuutar Ubuntu ah ku lammaanee kombiyuutar Windows ama Mac ah si aad ugu xiranto miiska shaqada ee seerfarka. Waxaad sidoo kale geli kartaa miiska shaqada ee kombiyuutarka la oggolaaday marka wadaagistu ka shidan tahay.",
-      "Lammaanaynta Linux waxay oggolaanaysaa oo keliya isticmaalka miiska shaqada ee fog. Oggolaanshaha waad kala noqon kartaa wakhti kasta adigoo adeegsanaya dejinta qalabka.",
-      "Markaad dhaqaajiso tusmaynta nuxurka, waxaad qalabka asalka ah ka dooran kartaa in qoraalka sawirrada PNG iyo JPEG lagu aqoonsado internet la’aan si aad u raadiso."
+      "Hagaajinta raadinta faylasha iyo miiska shaqada ee fog",
+      "Waxaa la xalliyay cilad xiriir oo dhacaysay markii daawadaha Linux iyo seerfarku ay wadaageen isla cinwaanka IP-ga dadweynaha.",
+      "Waxaa la hagaajiyay wareejinta faylasha ee u dhexaysa qalab kala duwan, dib u bilaabidda hawlaha iyo awoodda aad su’aalaha jawaabta sugaya ku heli karto hal qalab ugana jawaabi karto qalab kale.",
+      "Habraacyada shaqada ee GitHub waxay isbarbar dhigi karaan koodhka isha ee commit-ka iyo nooca maxalliga ah ee la ansixiyay. Dhisidda iyo tijaabintu waxay bilaabmaan oo keliya haddii labadu isku mid yihiin.",
+      "Waxaa la hagaajiyay tilmaamaha tusidda habaynta faylasha, dhex maridda dejinta iyo muuqaallada dhaqdhaqaaqa leh ee ay dhowr qof ka wada muuqdaan gudaha Xafiiska."
     ],
     "sq-AL": [
-      "Desktopi në distancë për Linux",
-      "Çifto një kompjuter Ubuntu me një kompjuter Windows ose Mac për t’u lidhur me desktopin e serverit. Mund të lidhesh edhe me desktopin e kompjuterit të autorizuar kur ndarja është aktive në të.",
-      "Çiftimi për Linux lejon vetëm përdorimin e desktopit në distancë. Mund ta revokosh këtë leje në çdo kohë te cilësimet e pajisjeve.",
-      "Pasi të aktivizosh indeksimin e përmbajtjes, mund të aktivizosh njohjen e tekstit pa lidhje interneti në pajisjen burimore për të kërkuar tekst në imazhet PNG dhe JPEG."
+      "Përmirësime në kërkimin e skedarëve dhe në desktopin në distancë",
+      "U zgjidh një problem me lidhjen kur shikuesi për Linux dhe serveri përdornin të njëjtën adresë IP publike.",
+      "U përmirësuan transferimi i skedarëve mes pajisjeve, rifillimi i detyrave dhe mundësia për të marrë pyetjet në pritje në një pajisje dhe për t’iu përgjigjur në një tjetër.",
+      "Rrjedhat e punës në GitHub mund ta krahasojnë kodin burimor të commit-it me versionin lokal të miratuar dhe të kryejnë kompilimin e testimin vetëm nëse përputhen.",
+      "U përmirësuan udhëzimet për demonstrimin me skedarë, lundrimi nëpër cilësime dhe animacionet me disa persona në Zyrë."
     ],
     "sr-RS": [
-      "Удаљена радна површина за Linux",
-      "Да бисте се повезали са радном површином сервера, упарите један рачунар са системом Ubuntu са другим рачунаром (Windows или Mac). Када је на овлашћеном рачунару укључено дељење, можете да се повежете и са његовом радном површином.",
-      "Упаривање са системом Linux омогућава само приступ удаљеној радној површини. Приступ можете у сваком тренутку да опозовете у подешавањима уређаја.",
-      "Када укључите индексирање садржаја, на изворном уређају можете по жељи да укључите препознавање текста на сликама у форматима PNG и JPEG без интернет везе ради претраживања."
+      "Побољшања претраге фајлова и удаљене радне површине",
+      "Отклонили смо проблем са повезивањем када прегледач за Linux и сервер користе исту јавну IP адресу.",
+      "Побољшали смо пренос датотека између уређаја и наставак задатака. Сада је лакше примити питање на чекању на једном уређају и одговорити на њега на другом.",
+      "Радни токови за GitHub могу да упореде изворни код комита са локално одобреном верзијом. Изградња и тестирање почињу само ако се код поклапа са том верзијом.",
+      "Побољшали смо упутства за демонстрацију са фајловима, навигацију кроз подешавања и анимације више особа у Канцеларији."
     ],
     "sv-SE": [
-      "Fjärrskrivbord för Linux",
-      "Parkoppla en Ubuntu-dator med en Windows-dator eller Mac för att ansluta till serverns skrivbord. När delning är aktiverad på den behöriga datorn kan du även ansluta till dess skrivbord.",
-      "Parkoppling med Linux ger bara åtkomst till fjärrskrivbord. Du kan när som helst återkalla åtkomsten i enhetsinställningarna.",
-      "När du har aktiverat innehållsindexering kan du på källenheten välja att känna igen text i PNG- och JPEG-bilder offline så att texten blir sökbar."
+      "Förbättrad filsökning och förbättrat fjärrskrivbord",
+      "Åtgärdade anslutningsproblem som uppstod när Linux-visaren och servern hade samma publika IP-adress.",
+      "Förbättrade filöverföringen mellan enheter och möjligheten att återuppta uppgifter samt ta emot och besvara väntande frågor på olika enheter.",
+      "GitHub-arbetsflöden kan jämföra incheckningens källkod med den lokalt godkända versionen och bara bygga och testa om de är identiska.",
+      "Förbättrade vägledningen i fildemonstrationen, navigeringen i inställningarna och animationerna när flera användare är på kontoret samtidigt."
     ],
     "sw-TZ": [
-      "Eneo-kazi la mbali la Linux",
-      "Oanisha kompyuta moja ya Ubuntu na Windows au Mac ili uunganishe kwenye eneo-kazi la seva. Kipengele cha kushiriki kikiwashwa kwenye kompyuta iliyoidhinishwa, unaweza pia kuunganisha kwenye eneo-kazi lake.",
-      "Uoanishaji wa Linux unaruhusu ufikiaji wa eneo-kazi la mbali pekee. Unaweza kuondoa ruhusa hii wakati wowote katika mipangilio ya kifaa.",
-      "Baada ya kuwasha uorodheshaji wa maudhui, unaweza kuchagua kutambua maandishi katika picha za PNG na JPEG bila mtandao kwenye kifaa chanzo ili uweze kuyatafuta."
+      "Maboresho ya utafutaji wa faili na eneo-kazi la mbali",
+      "Tatizo la muunganisho limerekebishwa wakati kitazamaji cha Linux na seva zinapotumia anwani moja ya umma.",
+      "Sasa ni rahisi zaidi kuhamisha faili, kurejesha kazi na kupokea na kujibu maswali yanayosubiri majibu kwenye vifaa tofauti.",
+      "Mitiririko ya kazi ya GitHub inaweza kulinganisha msimbo chanzo wa commit na kufanya ujenzi na majaribio tu ikiwa msimbo huo unalingana na toleo lililoidhinishwa kwenye kifaa cha ndani.",
+      "Mwongozo wa onyesho la faili, urambazaji katika Mipangilio na uhuishaji wa watumiaji wengi katika Ofisi vimeboreshwa."
     ],
     "ta-IN": [
-      "Linux தொலைநிலை டெஸ்க்டாப்",
-      "சேவையகத்தின் டெஸ்க்டாப்புடன் இணைக்க, ஒரு Ubuntu கணினியை Windows அல்லது Mac கணினியுடன் இணைசேர்க்கவும். அனுமதி பெற்ற கணினியில் பகிர்வு இயக்கப்பட்டிருந்தால் அதன் டெஸ்க்டாப்புடனும் இணைக்கலாம்.",
-      "Linux இணைசேர்ப்பு தொலைநிலை டெஸ்க்டாப்புக்கு மட்டுமே அனுமதி அளிக்கும். சாதன அமைப்புகளில் எப்போது வேண்டுமானாலும் அனுமதியைத் திரும்பப் பெறலாம்.",
-      "உள்ளடக்க அட்டவணையாக்கத்தை இயக்கிய பிறகு, தேடலுக்காக மூலச் சாதனத்தில் PNG மற்றும் JPEG படங்களிலுள்ள உரையை ஆஃப்லைனில் கண்டறியும் விருப்பத்தைத் தேர்ந்தெடுக்கலாம்."
+      "கோப்புத் தேடல் மற்றும் தொலைநிலை டெஸ்க்டாப் மேம்பாடுகள்",
+      "Linux வியூவரும் சேவையகமும் ஒரே பொது IP முகவரியைப் பயன்படுத்தும்போது ஏற்பட்ட இணைப்புச் சிக்கல் சரிசெய்யப்பட்டது.",
+      "சாதனங்களுக்கு இடையே கோப்புகளைப் பரிமாற்றுவது, இடைநிறுத்தப்பட்ட பணிகளை மீண்டும் தொடங்குவது மற்றும் பதிலுக்காகக் காத்திருக்கும் கேள்விகளைப் பெற்றுப் பதிலளிப்பது ஆகியவை மேம்படுத்தப்பட்டன.",
+      "GitHub பணிப்பாய்வுகள் கமிட்டின் மூலக் குறியீட்டை ஒப்பிடலாம். உள்ளூரில் ஒப்புதல் பெற்ற பதிப்புடன் பொருந்தினால் மட்டுமே கட்டமைப்பும் சோதனையும் நடைபெறும்.",
+      "கோப்புச் செயல்விளக்கத்திற்கான வழிகாட்டல், அமைப்புகளில் வழிசெலுத்தல் மற்றும் அலுவலகத்தில் ஒரே நேரத்தில் பலரின் அசைவுகளைக் காட்டும் அனிமேஷன் மேம்படுத்தப்பட்டன."
     ],
     "te-IN": [
-      "Linux రిమోట్ డెస్క్‌టాప్",
-      "సర్వర్ డెస్క్‌టాప్‌కు కనెక్ట్ కావడానికి ఒక Ubuntu కంప్యూటర్‌ను Windows లేదా Macతో జత చేయండి. అనుమతి ఉన్న కంప్యూటర్‌లో షేరింగ్ ఆన్‌లో ఉంటే దాని డెస్క్‌టాప్‌కు కూడా కనెక్ట్ కావచ్చు.",
-      "Linux జత చేయడం ద్వారా రిమోట్ డెస్క్‌టాప్‌కు మాత్రమే అనుమతి లభిస్తుంది. పరికర సెట్టింగ్‌లలో ఈ అనుమతిని ఎప్పుడైనా రద్దు చేయవచ్చు.",
-      "కంటెంట్ ఇండెక్సింగ్ ఆన్ చేసిన తర్వాత వెతకడానికి మూల పరికరంలో PNG, JPEG చిత్రాల్లోని టెక్స్ట్‌ను ఆఫ్‌లైన్‌లో గుర్తించే ఎంపికను ఎంచుకోవచ్చు."
+      "ఫైల్ శోధన, రిమోట్ డెస్క్‌టాప్‌లో మెరుగుదలలు",
+      "Linux వ్యూయర్, సర్వర్ ఒకే పబ్లిక్ చిరునామాను ఉపయోగించినప్పుడు తలెత్తే కనెక్షన్ సమస్యను పరిష్కరించాం.",
+      "పరికరాల మధ్య ఫైల్ బదిలీని, ఆగిన పనులను తిరిగి కొనసాగించే సదుపాయాన్ని, వేర్వేరు పరికరాల్లో పెండింగ్ ప్రశ్నలను స్వీకరించి సమాధానమిచ్చే సదుపాయాన్ని మెరుగుపరిచాం.",
+      "ఇప్పుడు GitHub వర్క్‌ఫ్లోలు కమిట్ సోర్స్ కోడ్‌ను పోల్చి చూడగలవు. కోడ్ స్థానికంగా ఆమోదించిన వెర్షన్‌తో సరిపోలితేనే బిల్డ్, పరీక్షలు జరుగుతాయి.",
+      "ఫైల్ డెమో సూచనలను, సెట్టింగ్‌లలో నావిగేషన్‌ను, కార్యాలయంలో పలువురు కలిసి ఉన్నప్పటి యానిమేషన్‌లను మెరుగుపరిచాం."
     ],
     "th-TH": [
-      "เดสก์ท็อประยะไกล Linux",
-      "จับคู่คอมพิวเตอร์ Ubuntu หนึ่งเครื่องกับ Windows หรือ Mac เพื่อเชื่อมต่อเดสก์ท็อปเซิร์ฟเวอร์ เมื่อเครื่องที่ได้รับอนุญาตเปิดการแชร์ ก็เชื่อมต่อเดสก์ท็อปเครื่องนั้นได้ด้วย",
-      "การจับคู่ Linux ให้สิทธิ์ใช้เดสก์ท็อประยะไกลเท่านั้น เพิกถอนสิทธิ์ได้ทุกเมื่อ ในการตั้งค่าอุปกรณ์",
-      "เมื่อเปิดการทำดัชนีเนื้อหาแล้ว คุณเลือกเปิดการรู้จำข้อความแบบออฟไลน์ บนอุปกรณ์ต้นทางได้ เพื่อค้นหาข้อความในรูปภาพ PNG และ JPEG"
+      "ปรับปรุงการค้นหาไฟล์และเดสก์ท็อประยะไกล",
+      "แก้ปัญหาการเชื่อมต่อเมื่อตัวแสดงผลบน Linux และเซิร์ฟเวอร์ใช้ที่อยู่เครือข่ายสาธารณะเดียวกัน",
+      "ปรับปรุงการถ่ายโอนไฟล์ระหว่างอุปกรณ์ การกลับมาทำงานต่อ และการรับและตอบคำถามที่ค้างอยู่จากอุปกรณ์ต่าง ๆ",
+      "เวิร์กโฟลว์ GitHub สามารถเปรียบเทียบซอร์สโค้ดของคอมมิตได้แล้ว โดยจะบิลด์และทดสอบเมื่อโค้ดตรงกับเวอร์ชันที่อนุมัติไว้ในเครื่องเท่านั้น",
+      "ปรับปรุงคำแนะนำในการสาธิตกับไฟล์ การไปยังส่วนต่าง ๆ ของการตั้งค่า และภาพเคลื่อนไหวเมื่อมีผู้ใช้หลายคนในสำนักงาน"
     ],
     "tl": [
-      "Remote desktop ng Linux",
-      "Ipares ang isang Ubuntu computer sa Windows o Mac para makakonekta sa desktop ng server. Kapag naka-on ang pagbabahagi sa awtorisadong computer, puwede ka ring kumonekta sa desktop nito.",
-      "Sa remote desktop lang nagbibigay ng access ang pagpapares ng Linux. Puwede mo itong bawiin anumang oras sa mga setting ng device.",
-      "Kapag naka-on na ang pag-index ng nilalaman, puwede mong piliing i-on ang offline na pagkilala sa text sa pinagmulang device para mahanap ang text sa mga larawang PNG at JPEG."
+      "Mga pagpapahusay sa paghahanap ng file at remote desktop",
+      "Inayos ang problema sa koneksyon kapag iisa ang pampublikong address ng viewer ng Linux at ng server.",
+      "Pinadali ang paglilipat ng file, pagpapatuloy ng mga gawain at pagtanggap at pagsagot sa mga nakabinbing tanong sa iba't ibang device.",
+      "Puwedeng ihambing ng mga workflow sa GitHub ang source code ng commit at mag-build at mag-test lang kapag tugma ito sa bersyong naaprubahan sa lokal na device.",
+      "Pinahusay ang gabay sa demonstrasyon sa file, pag-navigate sa mga setting at mga animation para sa maraming user sa Opisina."
     ],
     "tr-TR": [
-      "Linux uzak masaüstü",
-      "Sunucu masaüstüne bağlanmak için bir Ubuntu bilgisayarı bir Windows bilgisayarla veya Mac ile eşleştirin. İzin veren bilgisayarda paylaşım açıkken onun masaüstüne de bağlanabilirsiniz.",
-      "Linux eşleştirmesi yalnızca uzak masaüstü erişimi sağlar. Bu yetkiyi istediğiniz zaman cihaz ayarlarından iptal edebilirsiniz.",
-      "İçerik dizinlemeyi açtıktan sonra PNG ve JPEG görüntülerindeki metni aramak için kaynak cihazda çevrimdışı metin tanımayı etkinleştirebilirsiniz."
+      "Dosya arama ve uzak masaüstü iyileştirmeleri",
+      "Linux görüntüleyicisi ile sunucu aynı genel IP adresini kullandığında yaşanan bağlantı sorunu giderildi.",
+      "Cihazlar arası dosya aktarımı, görevleri kaldığınız yerden sürdürme ve bekleyen soruları farklı cihazlarda alıp yanıtlama iyileştirildi.",
+      "GitHub iş akışları artık commit’in kaynak kodunu karşılaştırabilir ve yalnızca yerel olarak onaylanmış sürümle eşleştiğinde derleme ve test yapabilir.",
+      "Dosya gösterimi kılavuzu, ayarlarda gezinme ve Ofis’teki çok kullanıcılı animasyonlar iyileştirildi."
     ],
     "uk-UA": [
-      "Віддалений робочий стіл для Linux",
-      "Щоб підключитися до робочого столу сервера, спаруйте один комп’ютер із Ubuntu з іншим комп’ютером (Windows або Mac). Якщо на авторизованому комп’ютері ввімкнено спільний доступ, можна підключитися й до його робочого столу.",
-      "Спарювання з Linux дає доступ лише до віддаленого робочого столу. Доступ можна будь-коли відкликати в налаштуваннях пристрою.",
-      "Увімкнувши індексування вмісту, ви можете за бажанням увімкнути на пристрої-джерелі розпізнавання тексту на зображеннях PNG і JPEG без підключення до інтернету, щоб шукати в цьому тексті."
+      "Покращення пошуку файлів і віддаленого робочого стола",
+      "Усунено проблему з підключенням, коли засіб перегляду для Linux і сервер мають спільну публічну IP-адресу.",
+      "Покращено передавання файлів між пристроями, відновлення завдань і можливість отримувати запитання на одному пристрої та відповідати на них на іншому.",
+      "Робочі процеси GitHub можуть порівнювати вихідний код коміту зі схваленою локальною версією та запускати збирання й тестування лише за умови збігу.",
+      "Покращено підказки для демонстрації на файлі, навігацію в налаштуваннях і анімацію в офісі за участю кількох користувачів."
     ],
     "ur": [
-      "Linux ریموٹ ڈیسک ٹاپ",
-      "سرور کے ڈیسک ٹاپ سے منسلک ہونے کے لیے ایک Ubuntu کمپیوٹر کی Windows یا Mac کے ساتھ پیئرنگ کریں۔ مجاز کمپیوٹر پر شیئرنگ آن ہو تو آپ اس کے ڈیسک ٹاپ سے بھی منسلک ہو سکتے ہیں۔",
-      "Linux کے ساتھ پیئرنگ صرف ریموٹ ڈیسک ٹاپ کی اجازت دیتی ہے۔ آپ آلے کی ترتیبات میں کسی بھی وقت یہ اجازت منسوخ کر سکتے ہیں۔",
-      "مواد کی اشاریہ سازی فعال کرنے کے بعد، آپ تلاش کے لیے اصل آلے پر PNG اور JPEG تصاویر میں متن کی آف لائن شناخت فعال کر سکتے ہیں۔"
+      "فائلوں کی تلاش اور ریموٹ ڈیسک ٹاپ میں بہتری",
+      "Linux ویوئر اور سرور کا عوامی آئی پی ایڈریس ایک ہی ہونے پر کنکشن میں پیش آنے والا مسئلہ حل کر دیا گیا۔",
+      "آلات کے درمیان فائلوں کی منتقلی، کام دوبارہ شروع کرنے اور مختلف آلات پر زیر التوا سوالات وصول کرنے اور ان کے جواب دینے کی سہولت بہتر بنائی گئی۔",
+      "GitHub ورک فلو کمٹ کے سورس کوڈ کا موازنہ کر سکتے ہیں اور صرف مقامی طور پر منظور شدہ ورژن سے مطابقت پر ہی بلڈ اور ٹیسٹ چلا سکتے ہیں۔",
+      "فائل کے عملی مظاہرے کی رہنمائی، ترتیبات میں نیویگیشن اور دفتر میں متعدد افراد کی اینیمیشنز بہتر بنائی گئیں۔"
     ],
     "vi-VN": [
-      "Máy tính từ xa Linux",
-      "Ghép đôi một máy Ubuntu với Windows hoặc Mac để kết nối với màn hình máy chủ. Khi máy tính đã được cấp quyền bật chia sẻ, bạn cũng có thể kết nối với màn hình của máy đó.",
-      "Ghép đôi Linux chỉ cấp quyền dùng tính năng Máy tính từ xa. Bạn có thể thu hồi quyền này bất cứ lúc nào trong cài đặt thiết bị.",
-      "Sau khi bật lập chỉ mục nội dung, bạn có thể bật tính năng nhận diện chữ ngoại tuyến trên thiết bị nguồn để tìm chữ trong ảnh PNG và JPEG."
+      "Cải tiến tính năng tìm kiếm tệp và máy tính từ xa",
+      "Đã khắc phục lỗi kết nối khi trình xem trên Linux và máy chủ dùng chung địa chỉ công cộng.",
+      "Đã cải thiện việc truyền tệp, khôi phục công việc cũng như nhận và trả lời các câu hỏi đang chờ trên nhiều thiết bị.",
+      "Quy trình làm việc trên GitHub có thể đối chiếu mã nguồn của commit và chỉ dựng, kiểm thử khi mã nguồn khớp với phiên bản đã được phê duyệt trên thiết bị cục bộ.",
+      "Đã cải tiến hướng dẫn làm mẫu trên tệp, cách điều hướng trong phần Cài đặt và hiệu ứng hoạt hình dành cho nhiều người dùng trong Văn phòng."
     ]
   }
 }
