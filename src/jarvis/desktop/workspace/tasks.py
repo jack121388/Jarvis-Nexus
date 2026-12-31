@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from ..i18n import bind, labeled, labels, tr
 from ..chat.attachments import _Click
 from ..design import color, icon, tool
+from ..services._task_state import run_start, turn_badge
 from . import SearchField
 
 
@@ -668,30 +669,22 @@ class Tasks(QWidget):
             self.meta.clear()
             self.meta.setToolTip("")
             return
-        running = t.get("state") == "running"
-        online = self.w.s.online
-        if running and online and self.isVisible() and not self._timer.isActive():
-            self._timer.start()
-        elif not running or not online:
-            self._timer.stop()
         if self.cid != self.w.s.cid:
             self._timer.stop()
             return
         chat = self.w.s.chat() or {}
-        state = _STATES.get(t.get("state"), tr("未确认"))
-        if running:
-            if not online:
-                state = tr("连接中断，等待重连")
-            elif chat.get("saving"):
-                state = tr("正在保存结果")
-            elif chat.get("stopping"):
-                state = tr("正在停止")
-            elif chat.get("waiting") or self.w.s.data.get("question"):
-                state = tr("等待你的回答")
-        seconds = t.get("duration")
+        phase = turn_badge(self.w.s, chat, t, self.cid)
+        started = run_start(chat, t, phase) if self.w.s.online else None
+        if started and self.isVisible():
+            if not self._timer.isActive():
+                self._timer.start()
+        else:
+            self._timer.stop()
+        state = phase.detail if phase else _STATES.get(t.get("state"), tr("未确认"))
+        seconds = None if phase else t.get("duration")
         when = t.get("created")
-        if running and online and when:
-            seconds = time() - when
+        if started:
+            seconds = time() - started
         steps = (t.get("plan") or {}).get("steps") or []
         completed = sum(item.get("status") == "completed" for item in steps)
         warning = reply_warning(t)

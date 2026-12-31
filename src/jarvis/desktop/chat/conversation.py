@@ -410,6 +410,14 @@ class _Turn(QWidget):
         view._anchor = None if view._follow else Anchor(self.tid, delta)
         view._jump.start(0)
 
+    def _sync_activity(self, turn):
+        self.activity.sync()
+        issue = tr(turn.get("error")) or ""
+        if not issue and turn.get("state") == "stopped" and not self.activity.phase:
+            issue = tr("任务已停止")
+        self.issue.setText(issue)
+        self.issue.setVisible(bool(issue))
+
     def sync(self, turn):
         state = turn.get("state")
         running = state == "running"
@@ -417,9 +425,9 @@ class _Turn(QWidget):
         root = self.owner._picture_root if state == "done" else None
         translated = self.language != i18n._active
         if not translated and self.record == turn and latest == self._latest and self._picture_root == root:
-            # Waiting, stopping, saving and connectivity are outside the turn.
-            if running:
-                self.activity.sync()
+            # A checkpoint can change even while its stopped body is unchanged.
+            if running or latest:
+                self._sync_activity(turn)
             return
         old, self.record, self._latest = self.record, turn, latest
         self.language = i18n._active
@@ -428,7 +436,7 @@ class _Turn(QWidget):
             self.prompt.sync_heading(turn)
         if old.get("files") != turn.get("files") or old.get("steers") != turn.get("steers"):
             self._sync_prompts(turn)
-        self.activity.sync()
+        self._sync_activity(turn)
         text = turn.get("answer") or ""
         if text != old.get("answer"):
             if self.tools.count() and hasattr(self.reply_tools[0], "_copy_feedback"):
@@ -497,9 +505,6 @@ class _Turn(QWidget):
         if root != self._picture_root or (root is not None and changed):
             self._picture_root = root
             self._sync_pictures(root)
-        issue = tr(turn.get("error")) or (tr("任务已停止") if state == "stopped" else "")
-        self.issue.setText(issue)
-        self.issue.setVisible(bool(issue))
         patch = _patch(turn)
         if patch != _patch(old):
             self._sync_changes(patch)

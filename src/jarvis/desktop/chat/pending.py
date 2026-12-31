@@ -13,6 +13,7 @@ from shiboken6 import isValid
 
 from ..i18n import bind, tr
 from ..design import confirm_action, icon, tool
+from ..services._task_state import badge
 from ..services.transport import RequestError
 from .answer_text import EditorActions, TextOnlyEdit, preserves_prompt_text
 
@@ -427,7 +428,12 @@ class _Queue(QDialog):
             else:
                 bind(self, 'windowTitle', "编辑待发消息")
             if rows and rows[0]["status"] == "queued" and paused:
-                heading = tr("队列暂停 · ") + (tr("任务运行中") if self.s.chat().get("status") == "running" else tr("待核对"))
+                chat = self.s.chat()
+                phase = badge(chat, self.s.data.get("question"))
+                label = tr("任务运行中") if chat.get("status") == "running" else tr("待核对")
+                if phase:
+                    label = phase.short
+                heading = tr("队列暂停 · ") + (label if self.s.online else tr("连接中断"))
         self.heading.setText(heading)
         if rows != self._items:
             chosen = self._base.get("id")

@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
 
 from ..design import color
 from ..i18n import tr
+from ..services._task_state import turn_badge
 from .hardware import _Pixels, _WIDTH
 from .model import _public
 
@@ -41,11 +42,12 @@ class Objects:
     status: str = ""
     delivery: str = ""
     count: int = 0
+    task_detail: str = ""
 
     def description(self, key):
         if key == "delivery":
             return tr("最近交付") + " · " + tr("{} 个文件", self.count)
-        return " · ".join(filter(None, (tr("任务看板"), self.status, tr("打开任务中心"))))
+        return " · ".join(filter(None, (tr("任务看板"), self.task_detail or self.status, tr("打开任务中心"))))
 
 
 def objects(session, state):
@@ -58,26 +60,23 @@ def objects(session, state):
     turns = session.data.get("turns")
     current = turns[-1] if turns else {}
     key = state.turn
-    status = ""
+    status = detail = ""
     if (not key or not _public(current) or current.get("chat", state.chat) != state.chat
             or current.get("id") != key or chat.get("latestTurn") != key):
         key = ""
+    elif phase := turn_badge(session, chat, current, state.chat):
+        status = {"saving": tr("正在保存"), "stopping": tr("正在停止"),
+                  "waiting": tr("等待用户")}.get(phase.key, phase.short)
+        detail = phase.detail
     elif current.get("state") == "running":
-        if chat.get("saving"):
-            status = tr("正在保存")
-        elif chat.get("stopping"):
-            status = tr("正在停止")
-        elif chat.get("waiting") or session.data.get("question"):
-            status = tr("等待用户")
-        else:
-            status = tr("执行中")
+        status = tr("执行中")
     else:
         label = {"done": "已完成", "error": "失败", "stopped": "已停止"}.get(current.get("state"))
         if label:
             status = tr(label)
     latest = delivery.latest(session)
     count = delivery.count(session, latest) if latest else 0
-    return Objects(key, status, latest if count else "", count)
+    return Objects(key, status, latest if count else "", count, detail)
 
 
 def active_worker(session, state, feed, key):

@@ -321,6 +321,7 @@ class OfficeView(QWidget):
         # scene and queue in sync underneath it, with the clock stopped.
         covered = getattr(self.window(), "_active_overlay", None) is not None
         if (not self.isVisible() or getattr(self.s, "authorization_lost", False)
+                or getattr(self.window(), "_locked", False)
                 or (not self.isEnabled() and not covered)):
             if self.state is not None:
                 self._clear()

@@ -704,6 +704,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(store.personalization())
             if path == "/api/state":
                 options = {}
+                if device in ("mac", "windows"):
+                    options["task_state"] = True
                 changes = self.headers.get_all("X-Jarvis-Changes", [])
                 if changes:
                     require(changes == ["1"])

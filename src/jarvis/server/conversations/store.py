@@ -18,6 +18,7 @@ from ..channels.session import chat_origins, current_chats
 from ..projects import editing
 from ..codex import engine as codex
 from . import agents, employees, personalization
+from ._task_state import project_tasks, revised_turn
 from ..tasks import deliveries
 from ..projects import workspace
 from ..values import clean, filename, require, uid, validate_request_id
@@ -753,7 +754,7 @@ class Store:
         if replay != origin:
             body["retryOriginDevice"] = replay
         for field in ("_sourceFiles", "_originPrefix", "_queueVersion", "_localOnly",
-                      "_legacyInterrupted", "_dispatchRole"):
+                      "_legacyInterrupted", "_dispatchRole", "_revised"):
             body.pop(field, None)
         return dict(id=row["id"], created=row["created"], device=row["device"], **body)
 
@@ -864,15 +865,22 @@ class Store:
         require(items and items[0]["id"] == last, "消息范围无效")
         return dict(chat=cid, items=items)
 
-    def _window(self, cid, recent, focus):
+    def _window(self, cid, recent, focus, *, replace=None):
         # Keep the original ordinals for task navigation and branch markers.
         # Only the visible windows need the much larger serialized bodies.
         ids = [r["id"] for r in self.db.execute(
             "SELECT id FROM turns WHERE chat=? ORDER BY created,rowid", (cid,))]
+        # Replace only a revised body and its tail when the client may
+        # still have the stopped or failed checkpoint under the same ID.
+        if replace and replace in ids:
+            recent = min(recent, len(ids) - ids.index(replace))
         earlier = ids[:-recent]
         tail = self._turn_rows(cid, ids[len(earlier)], ids[-1]) if ids else []
         nearby = []
-        if focus and focus in earlier:
+        if replace and replace in earlier:
+            # More than a page of new turns has arrived since the check.
+            nearby = self._turn_rows(cid, replace, replace)
+        elif focus and focus in earlier:
             start = max(0, min(earlier.index(focus) - recent // 2, len(earlier) - recent))
             section = earlier[start:start + recent]
             nearby = self._turn_rows(cid, section[0], section[-1])
@@ -987,7 +995,7 @@ class Store:
         finally:
             self.db.execute(f"PRAGMA busy_timeout={timeout}")
 
-    def snapshot(self, cid=None, after=None, *, recent=None, focus=None, changes=False):
+    def snapshot(self, cid=None, after=None, *, recent=None, focus=None, changes=False, task_state=False):
         if recent is not None:
             require(type(recent) is int and 1 <= recent <= 80, "最近消息数量应在 1 到 80 之间")
             self._validate_request_id(cid)
@@ -1028,6 +1036,9 @@ class Store:
                            FROM outbox GROUP BY chat) q ON q.chat=c.id
                 ORDER BY pinned DESC,updated DESC
             """)]
+            has_tasks = task_state and self._has_table("task_center")
+            if has_tasks:
+                project_tasks(self.db, chats)
             channel_targets = current_chats(self)
             compactions = {r["chat"]: r for r in self.db.execute("""
                 SELECT a.* FROM chats c JOIN chat_compactions a ON a.rowid=(
@@ -1059,18 +1070,24 @@ class Store:
                     c["waitingId"] = waiting["id"]
                     if cid == c["id"]:
                         question = dict(waiting, isBlocking=waiting is active.question)
-            anchor = None
+            anchor = replace = None
             if cid:
                 if after:
                     anchor = self.db.execute("SELECT rowid,created,content FROM turns "
                                              "WHERE id=? AND chat=?", (after, cid)).fetchone()
-                    if anchor and _message_body(anchor, history=True)["state"] == "running":
-                        anchor = None
+                    if anchor:
+                        body = _message_body(anchor, history=True)
+                        if body["state"] == "running":
+                            anchor = None
+                        elif recent is not None and has_tasks and revised_turn(
+                                self.db, cid, after, anchor["created"], body):
+                            # A 2.2 desktop sends this as an exclusive cursor.
+                            replace, anchor = after, None
                 if recent is not None and not anchor:
                     activity = activities.get(cid)
-                    if not focus and activity and activity["unread"]:
+                    if not focus and not replace and activity and activity["unread"]:
                         focus = activity["turn"]
-                    window = self._window(cid, recent, focus)
+                    window = self._window(cid, recent, focus, replace=replace)
                 else:
                     query = "SELECT * FROM turns WHERE chat=?"
                     values = (cid,)

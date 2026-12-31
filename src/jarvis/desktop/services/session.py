@@ -9,6 +9,7 @@ from shiboken6 import isValid
 
 from ..i18n import tr
 from ..office.scenes import SCENES, valid_scene
+from ._task_state import mutable_head, pending_task
 from .changes import ChangeRequests, version
 from .channels import channels_from
 from .transport import Api
@@ -81,7 +82,7 @@ def unread_target(chat):
     if (not activity.get("unread") or activity.get("manual") or chat.get("archived")
             or chat.get("status") not in _FINISHED or chat.get("waiting") or chat.get("saving")
             or chat.get("stopping") or (chat.get("compact") or {}).get("state") == "running"
-            or chat.get("queued") or chat.get("steering") or chat.get("paused")
+            or chat.get("queued") or chat.get("steering") or chat.get("paused") or pending_task(chat)
             or not activity.get("turn") or not activity.get("stamp")):
         return None
     return chat["project"], chat["id"], activity["turn"], activity["stamp"]
@@ -165,7 +166,7 @@ def project_ids(snapshot, index=None):
     return frozenset(index)
 
 
-def _history(snapshot, previous, after):
+def _history(snapshot, previous, after, *, checkpoint=None):
     """Keep ordinals through gaps. Only completed bodies can survive a resync."""
     tail = snapshot["turns"]
     # A missing state would break the next incremental read before it can
@@ -176,6 +177,9 @@ def _history(snapshot, previous, after):
                 or not isinstance(t.get("state"), str) or not t["state"] for t in rows):
             raise ValueError
     ready = {t["id"]: t for t in previous["turns"] if t["state"] in _FINISHED}
+    # A replacement can fall outside both windows during a long disconnect
+    # or explicit navigation. Keep its ordinal as a gap until it is reloaded.
+    ready.pop(checkpoint, None)
     if after and snapshot.get("after") == after:
         # Everything after the anchor is replaced, including a streaming reply.
         ids = previous["turnIds"]
@@ -497,15 +501,22 @@ class Session(QObject):
         target = self._destination
         cid, pid, focus = target or (self.cid, self.pid, "")
         params, after = {}, ""
+        checkpoint = mutable_head(self.chat()) if cid and cid == self.cid else None
         if cid:
             params = dict(chat=cid, recent=_PAGE)
             if focus:
                 params["focus"] = focus
             elif not target and self.online:
+                # A stopped/error body may be a checkpoint. Re-read it until
+                # resolved: recovery can replace it in place with the same ID.
                 after = next((t["id"] for t in reversed(self.data["turns"])
-                              if t["state"] in _FINISHED), "")
+                              if t["state"] in _FINISHED and t["id"] != checkpoint), "")
                 if after:
                     params["after"] = after
+            if checkpoint and not after and not focus:
+                # Ask for the checkpoint even if it has slipped out of the
+                # latest page. This is a read hint, not a UI navigation.
+                params["focus"] = checkpoint
 
         def failed(message):
             if self._read is ticket:
@@ -554,7 +565,8 @@ class Session(QObject):
                              if c["id"] == cid and (cid == self.cid or not c["archived"])), None)
                 missing = False
                 if chat:
-                    _history(snapshot, self.data if cid == self.cid else _empty(), after)
+                    _history(snapshot, self.data if cid == self.cid else _empty(), after,
+                             checkpoint=checkpoint)
                     project_id = chat["project"]
                 else:
                     _clear_chat(snapshot)

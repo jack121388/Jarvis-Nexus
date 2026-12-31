@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel, QSizePolicy
 
 from ..i18n import labels, tr
 from ..design import color, icon, motion_enabled, on_motion_disabled
+from ..services._task_state import run_start, turn_badge
 from ..workspace.tasks import REPLY_ISSUES, REPLY_STATES, activity_entries, entry_identity, reply_warning
 
 
@@ -258,27 +259,20 @@ class Activity(QWidget):
         s = row.w.s
         running = turn.get("state") == "running"
         expanded = row.tid in row.owner.expanded
-        state = ""
-        waiting = False
-        if running:
-            chat = s.chat()
-            latest = chat.get("latestTurn") == row.tid
-            if not s.online:
-                state = tr("连接中断，等待重连")
-            elif latest and chat.get("saving"):
-                state = tr("正在保存结果")
-            elif latest and chat.get("stopping"):
-                state = tr("正在停止")
-            elif latest and (chat.get("waiting") or s.data.get("question")):
-                state = tr("等待你的回答")
-            elif latest and chat.get("status") == "running":
-                waiting = row.cid == s.cid and not (s.loading or turn.get("error") or turn.get("diff"))
+        chat = s.chat() if running or getattr(row, "_latest", True) else {}
+        self.phase = turn_badge(s, chat, turn, row.cid) if chat else None
+        self._started = run_start(chat, turn, self.phase) if s.online else None
+        state = self.phase.detail if self.phase else ""
+        waiting = (running and not self.phase and s.online and chat.get("latestTurn") == row.tid
+                   and chat.get("status") == "running" and row.cid == s.cid
+                   and not (s.loading or turn.get("error") or turn.get("diff")))
         plan = turn.get("plan") or {}
         tools = turn.get("tools") or []
         notes = turn.get("progress") or []
         replies = turn.get("replies") or []
         streaming = running and bool(turn.get("answer") or turn.get("proposed"))
-        snapshot = (row.language, state, expanded, streaming, waiting, turn.get("state"), turn.get("duration"),
+        snapshot = (row.language, self.phase, self._started, expanded, streaming, waiting,
+                    turn.get("state"), turn.get("duration"),
                     turn.get("created"), plan, tools, notes, replies)
         if snapshot == self._snapshot:
             return
@@ -286,7 +280,7 @@ class Activity(QWidget):
         steps = plan.get("steps") or []
         self.has_log = bool(steps or plan.get("explanation") or tools or notes or replies)
         self._waiting = waiting and not (streaming or self.has_log)
-        self.setVisible(self.has_log or (running and not streaming))
+        self.setVisible(self.has_log or (bool(running or self.phase) and not streaming))
         if not streaming:
             self.live.clear()
         self.timeline.setVisible(expanded and self.has_log)
@@ -296,9 +290,8 @@ class Activity(QWidget):
             self._discard(set())
         if not running and self._timer:
             self._timer.stop()
-        if not running and not self.has_log:
-            if self.summary.pulse is not None:
-                self.summary.bind(None, "", "")
+        if not running and not self.has_log and not self.phase:
+            self.summary.bind(None, "", "")
             self.current.clear()
             self._caption = None
             return
@@ -326,7 +319,7 @@ class Activity(QWidget):
             state = state or (tr("{} 项操作执行中", len(active)) if len(active) > 1 else
                               tr("正在执行") if active else tr("正在生成回复") if streaming else
                               tr("正在处理") if self.has_log else tr("正在思考…"))
-        else:
+        elif not state:
             state = _STATES.get(turn.get("state"), tr("执行过程"))
         warning = reply_warning(turn)
         if warning:
@@ -348,7 +341,7 @@ class Activity(QWidget):
         if streaming and not self.has_log:
             self.live.show()
         self._tick()
-        if running and s.online and turn.get("created"):
+        if self._started:
             if not self._timer:
                 self._timer = QTimer(self, interval=1000)
                 self._timer.timeout.connect(self._tick)
@@ -379,14 +372,16 @@ class Activity(QWidget):
     def _tick(self):
         state, parts, current = self._caption
         turn = self.row.record
-        seconds = turn.get("duration")
-        if turn.get("state") == "running" and turn.get("created") and self.row.w.s.online:
-            seconds = time() - turn["created"]
+        seconds = None if self.phase else turn.get("duration")
+        if self._started and self.row.w.s.online:
+            seconds = time() - self._started
         duration = _elapsed(seconds)
         text = "  ·  ".join(filter(None, (state, duration, *parts)))
         glyph = "down" if not self.timeline.isHidden() else "right" if self.has_log else "activity"
         if self._waiting:
             glyph = "waiting"
+        elif self.phase and not self.has_log:
+            glyph = self.phase.icon
         self.summary.bind(None, glyph, text)
         if not self.live.isHidden():
             key, glyph, title = current or (None, "activity", state)

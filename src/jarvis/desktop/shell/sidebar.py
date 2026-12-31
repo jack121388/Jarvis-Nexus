@@ -75,7 +75,7 @@ class _Row:
         if self.kind in _GROUPS:
             parts.append(tr("已折叠") if self.collapsed else tr("已展开"))
         if self.attention:
-            parts.append(tr("隐藏对话中 {} 个需关注（未读、待回答、队列暂停或待核对）", self.attention))
+            parts.append(tr("隐藏对话中 {} 个需关注（未读、待回答、已暂停或待核对）", self.attention))
         if self.working:
             parts.append(tr("隐藏对话中 {} 个任务进行中", self.working))
         if self.pinned:
@@ -1184,7 +1184,8 @@ class Sidebar(QWidget):
             view = group_view(group, s.cid, folded=folded, expanded=key in self._expanded, pins=not project)
             count = view.hidden_attention if folded else 0
             working = view.hidden_busy if folded else 0
-            suffix = str(count) if count else tr("运行中") if working else ""
+            suffix = (str(count) if count else tr("运行中") if working else
+                      view.hidden_status if folded else "")
             if key == unscoped:
                 kind, title = "chats", tr("对话")
             elif key == "phones":
@@ -1218,7 +1219,8 @@ class Sidebar(QWidget):
                 title = tr("再显示 {} 条", view.hidden_count) if view.hidden_count else tr("收起较早对话")
                 rows.insert(start + view.toggle_at, _Row(
                     "more", "more:" + key, title, collapsed=bool(view.hidden_count),
-                    attention=view.hidden_attention, working=view.hidden_busy, first_hidden=view.first_hidden,
+                    attention=view.hidden_attention, working=view.hidden_busy, detail=view.hidden_status,
+                    first_hidden=view.first_hidden,
                     group=key))
         tree = self.tree
         model = tree.model()
