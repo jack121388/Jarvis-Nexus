@@ -34,6 +34,10 @@ def _checked(record):
     return record
 
 
+def _name(path):
+    return path.name + ".linux-viewer"
+
+
 def _read(parent, name):
     # Keep setup's no-follow, owner, single-link and inode checks. Only a
     # private sidecar, including after a manual restore, can confer access.
@@ -56,6 +60,19 @@ def _active(record, server, peers):
     viewer = record["viewer"]
     return (viewer["fingerprint"] not in peers
             and all(viewer["install"] != peer["install"] for peer in peers.values()))
+
+
+def active_install(parent, path, config):
+    """Reserve only a live viewer's installation ID under setup's writer lock."""
+    try:
+        record = _read(parent, _name(path))
+    except (KeyError, TypeError, ValueError, OSError, RuntimeError, RecursionError):
+        # As in Registry._refresh, an invalid sidecar disables only the viewer.
+        return None
+    peers = {d["fingerprint"]: d for d in config["devices"]}
+    if _active(record, config["server"], peers):
+        return record["viewer"]["install"]
+    return None
 
 
 def _binding(record):
@@ -93,7 +110,7 @@ class Registry:
 
     def __init__(self, path, server, disconnect):
         self._path = path
-        self._name = path.name + ".linux-viewer"
+        self._name = _name(path)
         self._server = server
         self._disconnect = disconnect
         self._record = self._invite = self.token = None

@@ -167,6 +167,12 @@ def _register(path, data, *, bootstrap=False, approver=None):
                     raise _EnrollmentError("conflict", "已有设备登记，请先核实原授权。")
             elif d["install"] == install:
                 raise _EnrollmentError("conflict", "设备身份与现有登记重复。")
+        if devices:
+            from . import viewer_registry
+
+            # Check before signing, under the same lock as viewer issuance.
+            if viewer_registry.active_install(parent, path, previous) == install:
+                raise _EnrollmentError("conflict", "设备身份与现有登记重复。")
         if bootstrap or original is None:
             check_tools()
         fingerprint, credentials = enrollment.issue(parent, previous.get("server"), role, install)
