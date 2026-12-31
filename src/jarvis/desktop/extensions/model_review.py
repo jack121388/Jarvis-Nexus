@@ -1,23 +1,19 @@
 """A completed reply can be reviewed in a separate, single-use model question."""
-import re
-
 from PySide6.QtGui import QTextFormat
 from shiboken6 import isValid
 
 from ..design import icon
 from ..i18n import bind, tr
-from ..tasks._center_view import Caption, _result_sections
+from ..tasks._center_view import _result_sections
 from .model_draft import _Question, open_question
-from .models import _MAX, _PROMPT
-from .provider_view import AUTO, CAPABILITIES, _SECRET
+from .models import _MAX
+from .provider_view import AUTO, CAPABILITIES
 
 
 _CAPS = ("text", "code")
 _REQUEST = "请复核以下回复，指出错误或遗漏，说明依据并给出修改建议。"
 _MANUAL = "建议使用“{}”。请在上方选择本次复核使用的模型。"
 _EMPTY = "请在“扩展”中的“模型接入”页面启用支持文本或代码的模型。"
-_SENSITIVE = "内容中可能含有密钥，请移除后再发送。"
-_PRIVATE = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")
 
 
 def _binding(s):
@@ -105,8 +101,6 @@ class _Review(_Question):
         self._preferred = _suggestion(ticket, text)
         self._first_read = True
         super().__init__(composer, origin, dialog)
-        self.problem = Caption()
-        self.layout().insertWidget(3, self.problem)
         for field in ("text", "toolTip", "accessibleName"):
             bind(self.load, field, "重新载入复核内容")
         self.load.show()
@@ -156,17 +150,9 @@ class _Review(_Question):
         # Unlike toPlainText(), preserve non-breaking spaces in code and prose.
         return self.prompt.document().toRawText().replace("\u2029", "\n")
 
-    def _problem(self):
-        text = self._prompt_text()
-        if len(text) > _MAX or "\0" in text:
-            return _PROMPT
-        if _SECRET.search(text) or _PRIVATE.search(text):
-            return _SENSITIVE
-        return ""
-
     def _can_send(self):
         return (self.capability.currentData() in _CAPS and not self._picture
-                and super()._can_send() and not self._problem())
+                and super()._can_send())
 
     def _scope(self):
         local = self._profile()["endpoint"].startswith("http://")
@@ -175,12 +161,6 @@ class _Review(_Question):
     def _confirm(self, title, subject, proceed, detail):
         subject = self._scope() + "\n" + subject + " · " + tr("共 {} 个字符", len(self._prompt_text()))
         return super()._confirm(title, subject, proceed, detail)
-
-    def _typed(self):
-        super()._typed()
-        if hasattr(self, "problem"):
-            self.problem.setText(tr(self._problem()))
-            self.problem.setVisible(bool(self.problem.text()))
 
     def _render(self):
         super()._render()

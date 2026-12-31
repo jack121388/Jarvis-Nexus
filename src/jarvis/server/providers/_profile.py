@@ -1,9 +1,8 @@
 """The only accepted model request shapes. No conversations or tools enter this API."""
-import base64
-import binascii
 import re
 from typing import NamedTuple
 
+from ...resources.model_privacy import clean_image, contains_key, malformed, sensitive
 from ..values import require, uid, validate_request_id
 
 
@@ -14,6 +13,7 @@ _INVALID = "请核对模型名称、编号和用途"
 _ENDPOINT = "请填写公共 HTTPS 模型接口，或指定端口的服务器本机 HTTP 接口"
 _IMAGE = "请提供一张不超过 3 MiB 的 PNG 或 JPEG 图片"
 _KEY = "请核对 API 密钥，并确保其他字段不含密钥"
+_SENSITIVE = "内容中可能含有密钥，请移除后再发送。"
 _MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:+/-]{0,127}")
 _SECRET = re.compile(r"(?:\bBearer\s+\S+|\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,})", re.I)
 _CLOUD = re.compile(r"https://([a-zA-Z0-9.-]{3,253})(?::443)?"
@@ -70,24 +70,6 @@ def _with_key(item, secret, old_secret=None):
     return dict(item, apiKey=secret)
 
 
-def contains_key(token, text):
-    """Short loopback placeholders can occur inside ordinary words. Match
-    them at token boundaries without caching any secrets in a regex."""
-    if not token:
-        return False
-    if len(token) >= 8:
-        return token in text
-    position = text.find(token)
-    while position >= 0:
-        end = position + len(token)
-        before = text[position - 1] if position else ""
-        after = text[end:end + 1]
-        if not (before.isascii() and before.isalnum() or after.isascii() and after.isalnum()):
-            return True
-        position = text.find(token, position + 1)
-    return False
-
-
 def _protect(tokens, values):
     fields = tuple(values)
     for token in tokens:
@@ -137,19 +119,15 @@ def catalog(rows):
 
 
 def _image(value):
-    require(isinstance(value, dict) and set(value) == {"mime", "data"}
-            and value["mime"] in ("image/png", "image/jpeg")
-            and isinstance(value["data"], str) and 0 < len(value["data"]) <= 4 << 20, _IMAGE)
-    try:
-        data = base64.b64decode(value["data"], validate=True)
-    except (binascii.Error, ValueError):
-        raise ValueError(_IMAGE) from None
-    if value["mime"] == "image/png":
-        require(data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
-                and data.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82"), _IMAGE)
-    else:
-        require(data.startswith(b"\xff\xd8\xff") and data.endswith(b"\xff\xd9"), _IMAGE)
+    require(clean_image(value), _IMAGE)
     return {"type": "image_url", "image_url": {"url": "data:" + value["mime"] + ";base64," + value["data"]}}
+
+
+def _prompt(req):
+    text = req.get("prompt")
+    require(not malformed(text) and text.strip(), "请输入不超过 16000 个字符的问题")
+    require(not sensitive(text), _SENSITIVE)
+    return text
 
 
 def content(req):
@@ -159,16 +137,13 @@ def content(req):
             and req["capability"] in CAPABILITIES and type(req["automatic"]) is bool)
     validate_request_id(req["id"])
     validate_request_id(req["requestId"])
-    text = req["prompt"]
-    require(isinstance(text, str) and len(text) <= 16000 and text.strip()
-            and "\0" not in text, "请输入不超过 16000 个字符的问题")
-    text.encode("utf-8")
+    text = _prompt(req)
     return [{"type": "text", "text": text}, _image(req["image"])] if vision else text
 
 
 def select(req, rows):
     """Server repeats the exact first-match decision shown in the approval dialog."""
-    _protect((row["apiKey"] for row in rows.values()), (req["prompt"],))
+    _protect((row["apiKey"] for row in rows.values()), (_prompt(req),))
     for profile in rows.values():
         if profile["enabled"] and req["capability"] in profile["capabilities"]:
             if req["automatic"] and profile["automatic"]:
