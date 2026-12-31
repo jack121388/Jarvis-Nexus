@@ -150,8 +150,30 @@ def load(call, role, path, entry, stop):
         return Result("仅可预览普通文件")
     if entry["size"] == 0:
         return Result("文件内容为空")
+    return _render(_Source(call, role, path, entry, stop), path, stop)
+
+
+class _Bytes:
+    """Already verified delivery bytes. Never open a peer-reported path."""
+    def __init__(self, data, stop):
+        self.data, self.stop = data, stop
+        self.size, self.budget = len(data), _TOTAL
+
+    def read(self, offset, count):
+        if self.stop.is_set() or offset < 0 or not 0 <= count <= self.budget or offset + count > self.size:
+            raise ValueError
+        self.budget -= count
+        return self.data[offset:offset + count]
+
+
+def from_bytes(name, data, stop):
+    return _render(_Bytes(data, stop), name, stop)
+
+
+def _render(source, path, stop):
+    if source.size == 0:
+        return Result("文件内容为空")
     ext = path_module(path).splitext(path)[-1][1:].lower()
-    source = _Source(call, role, path, entry, stop)
     if ext in _SKIP:
         return Result("此文件无法预览，可另存原件")
     if ext in preview_office.EXTENSIONS:

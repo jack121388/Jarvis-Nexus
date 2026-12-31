@@ -327,6 +327,7 @@ class _Turn(QWidget):
         self._latest = False
         self._resume_follow = None
         self.changes = None
+        self.delivered = None
         self._change_pin = self._change_follow = None
         shell = _layout(QVBoxLayout, self, 10)
         self.prompt = _Prompt(self, turn)
@@ -510,7 +511,34 @@ class _Turn(QWidget):
             has_text = bool(text.strip())
             for button in self.reply_tools:
                 button.setVisible(has_text)
+            self._sync_delivery()
         self.controls.setVisible(not running)
+
+    def _sync_delivery(self):
+        amount = self.record.get("deliveryCount")
+        if self.record.get("state") != "done" or type(amount) is not int or not 0 < amount <= 16:
+            if self.delivered:
+                self.delivered.hide()
+            return
+        if not self.delivered:
+            from ..office.delivery import display
+            from ..tasks._center_view import Button
+
+            def target():
+                s = self.w.s
+                if (self.owner.rows.get(self.tid) is self and self.cid == self.owner.cid == s.cid
+                        and not s.loading and not self.w._locked and not self.w._closed):
+                    return s.api, s.navigation, s.connection_epoch, s.pid, self.record.get("deliveryCount")
+
+            self.delivered = Button("交付文件", "download", "accent")
+            self.delivered.setObjectName("turnDeliveries")
+            self.delivered.setProperty("flat", True)
+            _Click(self.delivered, target, lambda: display(self.w, self.tid))
+            self.tools.addWidget(self.delivered)
+        title = tr("交付文件") + f" · {amount}"
+        self.delivered.setText(title)
+        self.delivered.setAccessibleName(title)
+        self.delivered.show()
 
     def _sync_changes(self, patch):
         view = self.owner

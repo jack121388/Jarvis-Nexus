@@ -622,6 +622,8 @@ class Delivery:
         # A delayed acknowledgement may settle a prior new-chat draft. It
         # must not hijack a later visit to the project's empty composer.
         if follow:
+            from ..office import ambience
+            ambience.attach(self.window, item.accepted)
             self.session.select(item.accepted, body["project"])
         else:
             self.editor.refresh()

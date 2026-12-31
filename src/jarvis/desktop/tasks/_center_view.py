@@ -5,7 +5,10 @@ import math
 import re
 
 from PySide6.QtCore import QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QTextCursor, QTextOption
+from PySide6.QtGui import (
+    QColor, QFont, QFontDatabase, QFontMetrics, QPainter, QTextBlockFormat, QTextCharFormat,
+    QTextCursor, QTextOption,
+)
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QProgressBar, QPushButton, QSizePolicy, QStyle, QStyledItemDelegate,
     QStyleOptionButton, QTabWidget, QTextBrowser, QVBoxLayout, QWidget,
@@ -248,6 +251,9 @@ class Reader(QTextBrowser):
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self._key, self._text = "", ""
 
+    def _plain(self, text):
+        self.setPlainText(text)
+
     def show_text(self, key, text, *, formatted=False, follow=False):
         if (key, text) == (self._key, self._text):
             return
@@ -261,7 +267,7 @@ class Reader(QTextBrowser):
         if formatted:
             self.setHtml(text)
         else:
-            self.setPlainText(text)
+            self._plain(text)
         if same:
             cursor = self.textCursor()
             end = self.document().characterCount() - 1
@@ -272,6 +278,63 @@ class Reader(QTextBrowser):
             self.setTextCursor(cursor)
         self.document().size()
         bar.setValue(bar.maximum() if at_end else top if same else 0)
+
+
+class _DetailReader(Reader):
+    def showEvent(self, event):
+        # QTextBrowser tries to reveal the cursor before the split pane has
+        # a height. Keep the position chosen by show_text or by the reader.
+        bar = self.verticalScrollBar()
+        top = bar.value()
+        super().showEvent(event)
+        bar.setValue(top)
+
+
+def _result_sections(text):
+    """Only remove matching, whole-line fences. Keep truncated answers literal."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    start, opening, fence = 0, 0, ""
+    for i, line in enumerate(lines):
+        match = re.fullmatch(r" {0,3}(`{3,}|~{3,})(.*)", line)
+        if not match:
+            continue
+        edge, info = match.groups()
+        if not fence:
+            if edge[0] != "`" or "`" not in info:
+                opening, fence = i, edge
+        elif edge.startswith(fence) and not info.strip():
+            if start < opening:
+                yield False, "\n".join(lines[start:opening])
+            yield True, "\n".join(lines[opening + 1:i])
+            start, fence = i + 1, ""
+    if start < len(lines):
+        yield False, "\n".join(lines[start:])
+
+
+class _Result(_DetailReader):
+    def _plain(self, text):
+        sections = ((False, text),)
+        if len(text) <= 16384 and ("```" in text or "~~~" in text):
+            sections = _result_sections(text)
+        # Insert literals only. Neither HTML nor Markdown links or images are parsed.
+        self.clear()
+        cursor = QTextCursor(self.document())
+        mono = QTextCharFormat()
+        mono.setFontFamilies(QFontDatabase.systemFont(QFontDatabase.FixedFont).families())
+        mono.setFontStyleHint(QFont.Monospace)
+        mono.setFontFixedPitch(True)
+        code = QTextBlockFormat()
+        code.setLayoutDirection(Qt.LeftToRight)
+        code.setLeftMargin(8)
+        code.setRightMargin(8)
+        for index, (fenced, content) in enumerate(sections):
+            block = code if fenced else QTextBlockFormat()
+            if index:
+                cursor.insertBlock(block)
+            else:
+                cursor.setBlockFormat(block)
+            cursor.insertText(content, mono if fenced else QTextCharFormat())
+        self.moveCursor(QTextCursor.Start)
 
 
 def overview(task, rtl=False):
@@ -315,6 +378,8 @@ def overview(task, rtl=False):
 
     entry("任务名称", name(task))
     entry("任务类型", tr(KINDS[task["kind"]][0]))
+    if task.get("deliveryCount"):
+        entry("交付文件", tr("{} 个文件", task["deliveryCount"]))
     if task["kind"] == "agent":
         staff()
     if task.get("reason"):
@@ -394,13 +459,17 @@ class Detail(QWidget):
         row.addWidget(self.steps)
         layout.addWidget(self.plan)
         self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
+        # A macOS document tab bar draws a full-width native gray base.
+        bar = self.tabs.tabBar()
+        bar.setDrawBase(False)
+        bar.setExpanding(False)
+        bar.setFocusPolicy(Qt.StrongFocus)
         self.tabs.setUsesScrollButtons(True)
         self.tabs.setElideMode(Qt.ElideRight)
         self.tabs.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        self.info = Reader("任务概览")
+        self.info = _DetailReader("任务概览")
         self.logs = Reader("执行日志")
-        self.result = Reader("结果预览")
+        self.result = _Result("结果预览")
         self.info.anchorClicked.connect(self._link)
         bind(self.logs, "placeholderText", "暂无执行日志")
         bind(self.result, "placeholderText", "暂无结果")
@@ -411,6 +480,7 @@ class Detail(QWidget):
         actions.setSpacing(4)
         self.buttons = {}
         for key, (label, glyph) in (*ACTIONS.items(), ("chat", ("前往对话", "chat")),
+                                    ("delivery", ("交付文件", "download")),
                                     ("timeline", ("任务时间线", "history")),
                                     ("snapshots", ("任务快照", "archive"))):
             if key in ("timeline", "snapshots"):
@@ -424,6 +494,7 @@ class Detail(QWidget):
             self.buttons[key] = button
             _Click(button, self.target, lambda k=key: self.action.emit(k))
             actions.addWidget(button)
+        self.buttons["delivery"].hide()
         layout.addLayout(actions)
         self.refresh_theme()
         self.refresh_language()
@@ -445,6 +516,16 @@ class Detail(QWidget):
             self.display(self.task)
 
     def refresh_theme(self):
+        self.tabs.setStyleSheet(
+            "QTabWidget::pane { border: none; }"
+            "QTabBar { background: transparent; border: none; }"
+            "QTabBar::tab { background: transparent; border: 1px solid transparent;"
+            " border-radius: 7px; padding: 5px 10px; margin: 2px 1px;"
+            " color: " + color("sideText") + "; }"
+            "QTabBar::tab:hover { background: " + color("hover") + "; }"
+            "QTabBar::tab:selected { background: " + color("active") + ";"
+            " color: " + color("fg") + "; font-weight: 600; }"
+            "QTabBar::tab:selected:focus { border-color: " + color("focus") + "; }")
         self.progress.setStyleSheet(
             "QProgressBar {border:none; border-radius:3px; background:" + color("soft") + "}"
             "QProgressBar::chunk {border-radius:3px; background:" + color("accent") + "}")
@@ -453,6 +534,7 @@ class Detail(QWidget):
 
     def clear(self):
         self.task = None
+        self.buttons["delivery"].hide()
         self.title.clear()
         self.status.clear()
         self.elapsed.clear()
@@ -490,3 +572,4 @@ class Detail(QWidget):
         for key in ACTIONS:
             self.buttons[key].setVisible(task["kind"] != "agent" and key in task["actions"])
         self.buttons["snapshots"].setVisible(bool(task["turn"]))
+        self.buttons["delivery"].setVisible(bool(task["turn"] and task.get("deliveryCount")))

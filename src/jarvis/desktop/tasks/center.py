@@ -39,6 +39,10 @@ def _valid(task, detail=False):
         return False
     if not detail:
         return True
+    amount = task.get("deliveryCount", 0)
+    if (type(amount) is not int or not 0 <= amount <= 16
+            or amount and (task["kind"] != "turn" or task["turn"] != task["id"])):
+        return False
     return (strings(task, "checkpoint", "result") and type(task.get("review")) is bool
             and isinstance(task.get("actions"), list) and all(
                 isinstance(k, str) and k in ACTIONS for k in task["actions"])
@@ -462,7 +466,8 @@ class Page(QWidget):
         if (task and not self._writing and self._fresh and self._context
                 and self._context == self._session() and task["id"] == self._selected):
             return (self._context, self._generation, self._selected, task["version"],
-                    tuple(task["actions"]), task["review"], task["status"], task["turn"])
+                    tuple(task["actions"]), task["review"], task["status"], task["turn"],
+                    task["chat"], task["project"], task.get("deliveryCount", 0))
 
     def _read(self, params, handle):
         """One outstanding read per kind. Rapid selection changes retain just the latest."""
@@ -620,6 +625,10 @@ class Page(QWidget):
             return
         if key == "chat":
             return self._chat(task, target)
+        if key == "delivery" and task.get("deliveryCount"):
+            from ..office.delivery import display
+            return display(self.w, task["turn"], chat=task["chat"], project=task["project"],
+                           parent=self.window())
         if (key not in ACTIONS or key not in task["actions"] or task["kind"] == "agent"
                 or not self._confirm(key, task) or not isValid(self) or self.closed or not self.isVisible()):
             return
