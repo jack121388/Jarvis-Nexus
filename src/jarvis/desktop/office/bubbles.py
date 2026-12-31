@@ -253,7 +253,7 @@ class Bubbles:
         tip = 5 if compact else _clamp(round(w / 86), 6, 12)
         bottom = floor(head.y() - 2 - tip)
         space = floor((bottom - bounds.top() - (12 if pixels == 14 else 14)) / round(pixels * 1.38))
-        if (space < 1 and not speech.reporting) or right - left < 60:
+        if (space < 1 and not (speech.reporting or speech.speaking)) or right - left < 60:
             return None
 
         def place(card, bottom):
@@ -308,6 +308,15 @@ class Bubbles:
             line.box = min((line.box, line.box.translated(left - line.box.left(), 0),
                             line.box.translated(right - line.box.right(), 0)), key=overlap)
             return min((card, line), key=lambda c: overlap(c.box))
+        if space < 1:
+            # Two visitors in the top row can both be too close to the
+            # hardware shelf for a normal line. Their clocks wait for a
+            # visible card, so give each a scrollable line above the head.
+            size = 14 if head.y() - bounds.top() >= 33 else 12
+            card = self._card(speech, size, min(21 * size, right - left), 1)
+            if size == 12:
+                card.box.setHeight(18)
+            return place(card, max(bounds.top() + card.box.height(), bottom))
         card = place(self._card(speech, pixels, min(21 * pixels, right - left), min(space, 4)), bottom)
         if speech.moving and not speech.speaking:
             # A passing update can yield for the few frames where two
@@ -557,7 +566,7 @@ class Bubbles:
                 self._visitors[item.key] = item.portrait
             if item.key == "boss" and item.text:
                 boss = item
-            elif item.text and item.head.y() >= bounds.top() + (22 if item.reporting else 38):
+            elif item.text and item.head.y() >= bounds.top() + (22 if item.speaking or item.reporting else 38):
                 workers.append(item)
         self._limited_height = {c.speech.key: c.box.height() for c in self._cards
                                 if turn_id == self._turn_id and c.overflow

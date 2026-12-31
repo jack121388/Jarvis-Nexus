@@ -198,6 +198,7 @@ class _Visit:
     final: bool
     order: int
     booked: bool = False
+    next_seat_time: float = 0.
 
 
 @dataclass
@@ -230,6 +231,16 @@ class _Actor:
     default_style: int = 1
     seat_time: float = 0.
     brisk: bool = False
+
+    def return_to_desk(self, duration=.36):
+        # A follow-up can finish before the previous result has even been
+        # read. Put the return to the chair between those two visits so
+        # the previous speaker is neither interrupted nor replayed.
+        if self.visits:
+            self.visits[-1].next_seat_time = duration
+        else:
+            self.seat_time = duration
+        self.exit_x = 0.
 
     def assign(self, worker):
         # A completion without the temporary tool hint belongs at the last
@@ -458,7 +469,8 @@ class _Stage:
         for worker in snapshot.workers:
             actor = self._actors.get(worker.key) or self._add(worker)
             if actor.worker.turn != worker.turn or actor.worker.status in (*_ENDED, "done"):
-                actor.seat_time, actor.brisk = .36, False
+                actor.return_to_desk()
+                actor.brisk = False
             actor.assign(worker)
             actor.leaving = False
             actor.exit_x = 0.
@@ -496,6 +508,11 @@ class _Stage:
                 continue
             fast = not actor or actor.worker.turn != worker.turn or bool(actor.seat_time)
             actor = actor or self._add(worker)
+            if worker.status == "done" and (actor.worker.turn != worker.turn
+                                             or job and worker.started > job.updated):
+                # Both edges of a short follow-up can land in one read.
+                actor.return_to_desk()
+                fast = True
             actor.assign(worker)
             actor.leaving = True
             actor.brisk = fast or bool(worker.started and 0 <= worker.updated - worker.started <= 3)
@@ -512,7 +529,7 @@ class _Stage:
                         self._queue.remove(last)
                     if not actor.visits:
                         actor.hold = 0.
-                actor.seat_time = .85
+                actor.return_to_desk(.85)
 
         # A delayed nested result may arrive after its recipient walked out.
         # Bring back only that listener, without replaying their own report.
@@ -708,6 +725,9 @@ class _Stage:
         if actor.hold >= max(1.15 if visit.text else .85, duration / pace):
             actor.visits.pop(0)
             actor.hold = 0.
+            if visit.next_seat_time:
+                actor.seat_time = visit.next_seat_time
+                home.busy = home.online and actor.worker.status in ("running", "done")
             if visit.peer == "boss":
                 self._queue.pop(0)
                 return "reported"
@@ -737,7 +757,11 @@ class _Stage:
                 if host.text == guest.text:
                     host.text = ""
         if reported:
-            self._gap = .12 if len(self._queue) > 4 else .28
+            # A long line already has people standing by. Their 97-unit
+            # approach to the corner leaves the previous speaker enough
+            # time to clear its 66-unit exit leg. Start both walks together
+            # on the next frame, without shortening either reading time.
+            self._gap = .03 if len(self._queue) > 8 else .12 if len(self._queue) > 4 else .28
         if retired:
             for key in retired:
                 del self._actors[key]
