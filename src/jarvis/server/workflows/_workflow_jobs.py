@@ -10,21 +10,49 @@ from ...resources import protocol
 from ..values import uid
 from . import _workflow_state as state, steps, triggers
 from ._step_paths import overlap
-from .store import TERMINAL
+from .store import TERMINAL, github_revision, journal_object
 from .validation import document
 
 
 _TRIGGER_CODES = ("trigger_offline", "trigger_unavailable", "trigger_denied", "trigger_changed",
                   "trigger_rate_limit", "trigger_expired", "trigger_invalid")
 
+# The server owns the data directory for its lifetime. A second connection in
+# that process must not mistake a slow worker for a lease left by a crash.
+_LIVE = set()
+_LIVE_LOCK = threading.Lock()
+
+
+def live_lease(lease):
+    with _LIVE_LOCK:
+        return lease in _LIVE
+
+
 # Keep the worker's final admission test identical to the scheduler's scan.
 # A failed branch blocks new effects but not checks of earlier submissions.
 ELIGIBLE = """
-    s.lease='' AND (r.control='' OR (r.control='pause' AND s.status='running' AND s.verify=1))
-    AND r.status IN ('queued','running','waiting_device')
+    s.lease='' AND s.status IN ('queued','running','waiting_device') AND r.ended IS NULL
+    AND (r.control='' OR (r.control='pause' AND s.verify=1
+         AND (s.status='running' OR s.status='waiting_device' AND s.action IN ('build','test'))))
+    AND (r.status IN ('queued','running','waiting_device') OR
+         (r.status='waiting_user' AND s.status='waiting_device' AND s.verify=1))
     AND (s.verify=1 OR NOT EXISTS (
         SELECT 1 FROM workflow_steps p WHERE p.run=s.run AND p.status IN ('waiting_user','failed')))
 """
+
+
+def reservations(scheduler):
+    """Include live operations and durable reservations whose receipt is still unknown."""
+    rows = scheduler.db.execute("""
+        SELECT * FROM workflow_steps
+        WHERE run IN (SELECT id FROM workflow_runs WHERE ended IS NULL)
+        AND (lease<>'' OR (status='running' AND action IN ('build','test','service'))
+             OR (verify=1 AND action IN ('build','test')
+                 AND status IN ('queued','waiting_device','waiting_user')))
+    """)
+    for row in rows:
+        if row["lease"] or row["status"] == "running" or state.submitted(row):
+            yield Step(scheduler, scheduler.repo.run(row["run"]), row)
 
 
 def _access(step):
@@ -77,12 +105,16 @@ class Observation(Lease):
         super().__init__(scheduler, flow)
         self.key = "poll_" + self.workflow
         self.version = flow["version"]
-        self.cursor = json.loads(flow["state"])
+        self.state, self.due = flow["state"], flow["next"]
+        self.cursor = journal_object(flow["state"])
         self.trigger = json.loads(flow["definition"])["trigger"]
 
     def perform(self):
         started = time.time()
+        revision = ""
         try:
+            if self.cursor is None:
+                raise ValueError
             with protocol.pinned(self.pins), protocol.guarded(self.active):
                 result = triggers.poll(self.store, self.trigger, self.cursor.copy(),
                                        self.pins.copy(), started, self.active)
@@ -95,35 +127,51 @@ class Observation(Lease):
                     or code not in ("", *_TRIGGER_CODES)):
                 raise ValueError
             cursor = document(result["state"], 8192)
+            if event and self.trigger["kind"] == "github":
+                revision = result["state"]["value"]
+                if triggers.github_event(revision) != event:
+                    raise ValueError
         except Exception:
-            cursor, event, due, code = document(self.cursor), "", started + 60, "trigger_unavailable"
+            event, due = "", started + 60
+            if self.cursor is None:
+                cursor, code = self.state, "trigger_invalid"
+            else:
+                cursor, code = document(triggers.interrupted(self.cursor)), "trigger_unavailable"
         with self.store.lock:
             if self.scheduler.stopped.is_set():
                 return
-            flow = self.db.execute("""
-                SELECT * FROM workflows WHERE id=? AND enabled=1 AND version=?
-            """, (self.workflow, self.version)).fetchone()
-            if not flow:
-                return
-            latest = self.repo.latest(flow)
-            if latest and latest["status"] not in TERMINAL:
-                return
             now = time.time()
+            if now < started - 1:
+                # Re-observe after a clock correction instead of persisting
+                # the old clock's future deadline or an early calendar event.
+                return
             with self.repo.write():
+                # Non-firing polls advance the cursor without changing the edit
+                # version. A slow previous poll must not rewind that cursor.
+                flow = self.db.execute("""
+                    SELECT * FROM workflows WHERE id=? AND enabled=1 AND version=?
+                        AND state=? AND next IS ?
+                """, (self.workflow, self.version, self.state, self.due)).fetchone()
+                if not flow:
+                    return
+                latest = self.repo.latest(flow)
+                if latest and latest["status"] not in TERMINAL:
+                    return
                 if not self.registered():
                     state.revoke(self.repo, flow, now)
                     return
                 if not self.active():
+                    original = self.state if self.cursor is None else document(triggers.interrupted(self.cursor))
                     self.db.execute("""
-                        UPDATE workflows SET reason='trigger_denied',next=? WHERE id=?
-                    """, (now + 30, self.workflow))
+                        UPDATE workflows SET reason='trigger_denied',next=?,state=? WHERE id=?
+                    """, (now + 30, original, self.workflow))
                     return
                 if event:
                     inserted = self.db.execute("""
                         INSERT OR IGNORE INTO workflow_events(workflow,event) VALUES(?,?)
                     """, (self.workflow, event)).rowcount
                     if inserted:
-                        self.repo.enqueue(flow, self.trigger["kind"], now)
+                        self.repo.enqueue(flow, self.trigger["kind"], now, github_revision=revision)
                         self.db.execute("""
                             DELETE FROM workflow_events WHERE workflow=? AND rowid<=(
                                 SELECT rowid FROM workflow_events WHERE workflow=?
@@ -143,16 +191,23 @@ class Observation(Lease):
 
 
 class Step(Lease):
+    _SNAPSHOT = ("status", "due", "attempts", "verify", "retry", "checkpoint")
+
     def __init__(self, scheduler, run, row):
         super().__init__(scheduler, {"owner": run["owner"], "id": run["workflow"],
                                      "pins": run["pins"]})
         self.run, self.generation = run["id"], run["generation"]
         self.key, self.lease = row["key"], uid()
-        self.step = next(s for s in json.loads(run["definition"])["steps"] if s["id"] == row["id"])
+        self.snapshot = tuple(row[name] for name in self._SNAPSHOT)
+        self.leased = bool(row["lease"])
+        definition = json.loads(run["definition"])
+        self.trigger = definition["trigger"]
+        self.github_revision = github_revision(run)
+        self.step = next(s for s in definition["steps"] if s["id"] == row["id"])
         self.exclusive = (self.step["action"] == "service"
                           and self.step["params"]["operation"] == "restart")
         self.paths = _access(self.step)
-        self.checkpoint = json.loads(row["checkpoint"])
+        self.checkpoint = journal_object(row["checkpoint"])
         self.retry, self.attempt = bool(row["retry"]), row["attempts"]
         self.verifying = bool(row["verify"])
         self.admitted = False
@@ -177,19 +232,44 @@ class Step(Lease):
                     raise protocol.ResourceError("denied")
             self.checkpoint = json.loads(value)
 
-    def _claimable(self):
-        return self.db.execute("""
+    def _claimable(self, now):
+        row = self.db.execute("""
             SELECT s.* FROM workflow_steps s JOIN workflow_runs r ON s.run=r.id
-            WHERE s.key=? AND s.due IS NOT NULL AND
-        """ + ELIGIBLE, (self.key,)).fetchone()
+            WHERE s.key=? AND s.due<=? AND
+        """ + ELIGIBLE, (self.key, now)).fetchone()
+        if not row or self.snapshot != tuple(row[name] for name in self._SNAPSHOT):
+            return None
+        if self.step["needs"]:
+            completed = {s[0] for s in self.db.execute("""
+                SELECT id FROM workflow_steps WHERE run=? AND status='completed'
+            """, (self.run,))}
+            if not completed.issuperset(self.step["needs"]):
+                # Park a stale frontier entry until its final predecessor commits.
+                if row["status"] == "queued":
+                    self.db.execute("UPDATE workflow_steps SET due=NULL WHERE key=?", (self.key,))
+                return None
+        return row
+
+    def _available(self):
+        occupied = 0
+        for other in reservations(self.scheduler):
+            if other.key != self.key:
+                occupied += other.leased
+                if occupied >= 4 or self.conflicts(other):
+                    return False
+        return True
 
     def _admit(self):
         with self.store.lock:
-            if not self.active() or not self._claimable():
+            if not self.active():
                 return False
-            now = time.time()
-            self.attempt += int(not self.verifying)
             with self.repo.write():
+                # The selection, dependency and conflicting-scope checks all
+                # belong inside the same BEGIN IMMEDIATE as the lease write.
+                now = time.time()
+                if not self._claimable(now) or not self._available() or not self.active():
+                    return False
+                self.attempt += int(not self.verifying)
                 # Any crash from here through the final commit leaves a lease
                 # that is converted into verification on the next scheduler tick.
                 self.db.execute("""
@@ -210,6 +290,8 @@ class Step(Lease):
     def _execute(self):
         if not self.active():
             return dict(status="waiting_device", code="denied", delay=15)
+        if self.checkpoint is None:
+            return dict(status="waiting_user", code="uncertain")
         if self.step["role"] == "auto":
             with protocol.guarded(self.active):
                 chosen = self.scheduler.dispatch.choose(self.step.copy(), self.pins.copy())
@@ -219,29 +301,51 @@ class Step(Lease):
         required = {self.step["role"], *steps.roles(self.step)}
         if any(not self.store.resources.available(role) for role in required):
             return dict(status="waiting_device", code="offline", delay=5)
-        if not self._admit() or not self.active():
+        if not self._admit():
+            return None
+        if not self.active():
             return dict(status="waiting_device", code="denied", delay=15)
+        if self.step["params"].get("fetch") == "github" and not self.github_revision:
+            return dict(status="failed", code="github_event_required")
         return steps.verify(self) if self.verifying else steps.execute(self)
 
     def perform(self):
+        with _LIVE_LOCK:
+            if self.lease in _LIVE:
+                return
+            _LIVE.add(self.lease)
+        try:
+            self._perform()
+        finally:
+            with _LIVE_LOCK:
+                _LIVE.discard(self.lease)
+
+    def _perform(self):
         try:
             with protocol.pinned(self.pins):
                 result = self._execute()
+        except (OSError, protocol.ResourceError):
+            result = (dict(status="waiting_user", code="uncertain") if self.admitted else
+                      dict(status="waiting_device", code="unavailable", delay=10))
         except Exception:
             # Unknown errors after admission cannot prove an operation was rejected.
+            if not self.admitted:
+                raise
             result = dict(status="waiting_user", code="uncertain")
+        if not self.admitted and result is None:
+            return
         with self.store.lock:
             if self.scheduler.stopped.is_set():
                 return
-            if self.admitted:
-                row = self.db.execute("SELECT * FROM workflow_steps WHERE key=? AND lease=?",
-                                      (self.key, self.lease)).fetchone()
-            else:
-                row = self._claimable()
-            if not row:
-                return
-            now = time.time()
             with self.repo.write():
+                now = time.time()
+                if self.admitted:
+                    row = self.db.execute("SELECT * FROM workflow_steps WHERE key=? AND lease=?",
+                                          (self.key, self.lease)).fetchone()
+                else:
+                    row = self._claimable(now)
+                if not row:
+                    return
                 if not self.registered():
                     state.revoke(self.repo, self.repo.flow(self.workflow), now)
                     if not self.admitted:

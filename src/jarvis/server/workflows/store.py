@@ -2,10 +2,11 @@
 
 from contextlib import contextmanager
 import json
+import re
 
 from ...resources import protocol
 from ..values import require, uid
-from .validation import identifier
+from .validation import document, identifier
 
 
 MISSING = "工作流或运行记录已不存在，请刷新列表"
@@ -32,6 +33,9 @@ CREATE TABLE IF NOT EXISTS workflow_runs(
     started REAL, ended REAL);
 CREATE INDEX IF NOT EXISTS workflow_history ON workflow_runs(workflow,created DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS workflow_active ON workflow_runs(workflow) WHERE ended IS NULL;
+CREATE TABLE IF NOT EXISTS workflow_github_revisions(
+    run TEXT PRIMARY KEY REFERENCES workflow_runs(id) ON DELETE CASCADE,
+    revision TEXT NOT NULL CHECK(length(revision) IN (40,64) AND revision NOT GLOB '*[^0-9a-f]*'));
 CREATE TABLE IF NOT EXISTS workflow_steps(
     run TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE, id TEXT NOT NULL,
     action TEXT NOT NULL, role TEXT NOT NULL, key TEXT NOT NULL UNIQUE, status TEXT NOT NULL,
@@ -46,6 +50,9 @@ CREATE INDEX IF NOT EXISTS workflow_step_load ON workflow_steps(role)
     WHERE status IN ('queued','running','waiting_device');
 CREATE INDEX IF NOT EXISTS workflow_pending_receipts ON workflow_steps(action)
     WHERE status='running' AND lease='';
+CREATE TABLE IF NOT EXISTS workflow_retry_delays(
+    step TEXT PRIMARY KEY REFERENCES workflow_steps(key) ON DELETE CASCADE,
+    seconds INTEGER NOT NULL CHECK(seconds BETWEEN 1 AND 3600));
 CREATE TABLE IF NOT EXISTS workflow_logs(
     seq INTEGER PRIMARY KEY, run TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
     at REAL NOT NULL, step TEXT NOT NULL, code TEXT NOT NULL);
@@ -73,11 +80,35 @@ def matches(pins, current):
                for role, identity in pins.items())
 
 
+def journal_object(raw):
+    """An unreadable cursor or checkpoint must never be interpreted as empty history."""
+    try:
+        result = json.loads(raw)
+        document(result, 8192)
+        return result
+    except (ValueError, TypeError, RecursionError):
+        return None
+
+
 def _rights(flow, viewer):
     device, current = viewer
     pins = json.loads(flow["pins"])
     return (device == flow["owner"] and current[device] == pins.get(device),
             flow["reason"] != "changed" and matches(pins, current))
+
+
+def _fetches_source(row):
+    return any(step.get("params", {}).get("fetch") == "github"
+               for step in json.loads(row["definition"])["steps"])
+
+
+def github_revision(run):
+    """Manual runs and pre-upgrade history never acquire a branch head retroactively."""
+    if run["trigger"] == "github" and "github_revision" in run.keys():
+        value = run["github_revision"]
+        if type(value) is str and re.fullmatch("[0-9a-f]{40}(?:[0-9a-f]{24})?", value):
+            return value
+    return ""
 
 
 def flow_actions(flow, latest, viewer):
@@ -90,7 +121,7 @@ def flow_actions(flow, latest, viewer):
         actions.append("disable")
     elif valid and flow["trigger"] != "manual" and flow["reason"] != "expired":
         actions.append("enable")
-    if valid and not active:
+    if valid and not active and not _fetches_source(flow):
         actions.append("run")
     return actions
 
@@ -106,6 +137,8 @@ def run_actions(flow, run, viewer):
         return ["cancel"] if status not in TERMINAL else []
     if status in ("queued", "running", "waiting_device"):
         return ["pause", "cancel"]
+    if not github_revision(run) and _fetches_source(run):
+        return ["cancel"] if status not in TERMINAL else []
     if status == "paused":
         return ["resume", "cancel"]
     if status == "waiting_user":
@@ -131,6 +164,9 @@ def _page(items, req, now):
 def _run_summary(flow, run, viewer):
     result = {field: run[field] for field in _FIELDS}
     result["actions"] = run_actions(flow, run, viewer)
+    revision = github_revision(run)
+    if revision:
+        result["github_revision"] = revision
     return result
 
 
@@ -152,7 +188,10 @@ class Repository:
         return row
 
     def run(self, rid):
-        row = self.db.execute("SELECT * FROM workflow_runs WHERE id=?", (identifier(rid),)).fetchone()
+        row = self.db.execute("""
+            SELECT r.*,g.revision AS github_revision FROM workflow_runs r
+            LEFT JOIN workflow_github_revisions g ON g.run=r.id WHERE r.id=?
+        """, (identifier(rid),)).fetchone()
         require(row is not None, MISSING)
         return row
 
@@ -258,8 +297,13 @@ class Repository:
                     ORDER BY rowid DESC LIMIT 1 OFFSET 8192)
             """)
 
-    def enqueue(self, flow, trigger, now):
+    def enqueue(self, flow, trigger, now, *, github_revision=""):
         fid, rid = flow["id"], uid()
+        if github_revision:
+            require(trigger == flow["trigger"] == "github" and type(github_revision) is str
+                    and re.fullmatch("[0-9a-f]{40}(?:[0-9a-f]{24})?", github_revision), INVALID)
+        else:
+            require(not _fetches_source(flow), INVALID)
         require(self.db.execute("SELECT 1 FROM workflow_runs WHERE workflow=? AND ended IS NULL",
                                 (fid,)).fetchone() is None, STALE)
         self.db.execute("""
@@ -268,6 +312,9 @@ class Repository:
             VALUES(?,?,?,?,?,?,?,?,?,'queued',?,?,?)
         """, (rid, fid, flow["owner"], flow["pins"], flow["definition"], flow["generation"],
               uid(), trigger, flow["name"], flow["count"], now, now))
+        if github_revision:
+            self.db.execute("INSERT INTO workflow_github_revisions(run,revision) VALUES(?,?)",
+                            (rid, github_revision))
         self.db.executemany("""
             INSERT INTO workflow_steps(run,id,action,role,key,status,due)
             VALUES(?,?,?,?,?,'queued',?)

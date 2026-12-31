@@ -3,7 +3,7 @@
 import json
 
 from ..values import uid
-from .store import TERMINAL
+from .store import TERMINAL, journal_object
 from .validation import document
 
 
@@ -14,8 +14,19 @@ _STEP_CODES = frozenset("""
     recipe_failed recipe_ok notice_pending notice_unavailable completed service_disabled
     service_approval service_busy service_backoff service_unverified service_pending service_uncertain
     service_restarted service_healthy service_revoked
+    github_event_required github_fetch_unavailable github_fetch_limited github_source_invalid
+    github_source_mismatch github_recipe_unsupported
 """.split())
-_REPORT = {"files", "bytes", "unchanged", "directories", "cpu", "memory", "disk", "checks"}
+_REPORT = {"files", "bytes", "unchanged", "directories", "cpu", "memory", "disk", "checks",
+           "source_files", "source_bytes"}
+
+
+def submitted(row):
+    """A retained or unreadable dispatch intent keeps the recipe root reserved."""
+    if row["action"] not in ("build", "test") or not row["verify"]:
+        return False
+    checkpoint = journal_object(row["checkpoint"])
+    return checkpoint is None or checkpoint.get("sent", False) is not False
 
 
 def _result(value, verifying):
@@ -39,6 +50,9 @@ def _result(value, verifying):
 def record(repo, row, result, now, *, verifying=False, admitted=True):
     """A lost answer can only lead to verification, never an automatic replay."""
     status, code, delay, report = _result(result, verifying)
+    if submitted(row) and (status == "ready" or status == "failed" and code != "recipe_failed"):
+        # Losing access to a receipt does not prove that the remote run failed.
+        status, code, report = "waiting_user", "uncertain", {}
     due, ended = None, None
     verify = bool(row["verify"] or admitted)
     if status == "ready":
@@ -47,10 +61,21 @@ def record(repo, row, result, now, *, verifying=False, admitted=True):
         due = now + delay
     elif status in TERMINAL:
         ended = now
-    repo.db.execute("""
+    changed = repo.db.execute("""
         UPDATE workflow_steps SET status=?,reason=?,due=?,ended=?,verify=?,report=?,lease=''
-        WHERE key=?
-    """, (status, code, due, ended, int(verify), document(report), row["key"]))
+        WHERE key=? AND lease=?
+    """, (status, code, due, ended, int(verify), document(report), row["key"], row["lease"]))
+    if changed.rowcount != 1:
+        return
+    if status in ("running", "waiting_device"):
+        # Repeated offline observations need not advance the public run version.
+        # Retain their actual delay so a restart can identify a clock rollback.
+        repo.db.execute("""
+            INSERT INTO workflow_retry_delays(step,seconds) VALUES(?,?)
+            ON CONFLICT(step) DO UPDATE SET seconds=excluded.seconds WHERE seconds<>excluded.seconds
+        """, (row["key"], delay))
+    else:
+        repo.db.execute("DELETE FROM workflow_retry_delays WHERE step=?", (row["key"],))
     if row["status"] != status or row["reason"] != code:
         repo.log(row["run"], now, code, row["id"])
     reconcile(repo, row["run"], now)
@@ -115,7 +140,8 @@ def reconcile(repo, rid, now, *, force=False):
     # While pausing, keep polling submitted operations to a known boundary.
     # Parking a pending restart receipt would block unrelated runs indefinitely.
     if controls and (any(row["lease"] for row in rows)
-                     or controls == "pause" and "running" in pending):
+                     or controls == "pause" and ("running" in pending or any(
+                         row["status"] == "waiting_device" and submitted(row) for row in rows))):
         status = "running"
         reason = {"pause": "paused", "cancel": "cancelled", "revoked": "changed"}[controls]
     elif controls in ("cancel", "revoked"):

@@ -5,9 +5,10 @@ import logging
 import threading
 import time
 
-from . import _workflow_state as state
-from ._workflow_jobs import ELIGIBLE, Observation, Step
-from .store import bindings, matches
+from . import _workflow_state as state, triggers
+from ._workflow_jobs import ELIGIBLE, Observation, Step, live_lease, reservations
+from .store import bindings, journal_object, matches
+from .validation import document
 
 
 class Scheduler:
@@ -18,6 +19,7 @@ class Scheduler:
         self._jobs = {}
         self._retry_after = {}
         self._step_cursor = (0., 0)
+        self._clock_offset = None
         self._sweep = self._warning = 0.
         self._thread = threading.Thread(target=self._run, name="Jarvis workflows", daemon=True)
 
@@ -81,23 +83,71 @@ class Scheduler:
     def _recover(self, now):
         # Never clear an in-memory worker's lease, even after a long offline call.
         rows = self.db.execute("""
-            SELECT key,run,id FROM workflow_steps WHERE lease<>''
+            SELECT key,run,id,lease FROM workflow_steps WHERE lease<>''
         """).fetchall()
         for row in rows:
-            if row["key"] not in self._jobs:
-                with self.repo.write():
-                    self.db.execute("""
-                        UPDATE workflow_steps SET lease='',verify=1,due=?,reason='interrupted'
-                        WHERE key=?
-                    """, (now, row["key"]))
+            if row["key"] in self._jobs or live_lease(row["lease"]):
+                continue
+            with self.repo.write():
+                changed = self.db.execute("""
+                    UPDATE workflow_steps SET lease='',verify=1,due=?,reason='interrupted'
+                    WHERE key=? AND lease=?
+                """, (now, row["key"], row["lease"]))
+                if changed.rowcount:
                     self.repo.log(row["run"], now, "interrupted", row["id"])
                     state.reconcile(self.repo, row["run"], now, force=True)
+
+    def _clock(self, now, monotonic):
+        """Recover relative waits after a rollback. Calendar slots retain their high-water mark."""
+        offset = now - monotonic
+        rewind = 0 if self._clock_offset is None else self._clock_offset - offset
+        if self._clock_offset is None or rewind > 1:
+            with self.repo.write():
+                # At cold start only reset impossible deadlines. Older journals
+                # without a recorded retry delay use the result contract's bound.
+                updates = []
+                for step in self.db.execute("""
+                    SELECT s.key,s.status,s.due,r.updated,d.seconds FROM workflow_steps s
+                    JOIN workflow_runs r ON r.id=s.run LEFT JOIN workflow_retry_delays d ON d.step=s.key
+                    WHERE s.lease='' AND s.due>? AND r.ended IS NULL
+                          AND s.status IN ('queued','running','waiting_device')
+                """, (now,)):
+                    if step["status"] == "queued":
+                        due = now
+                    elif rewind:
+                        due = max(now, step["due"] - rewind)
+                    elif step["updated"] > now or step["due"] > now + (step["seconds"] or 3600):
+                        due = min(step["due"], now + (step["seconds"] or 5))
+                    else:
+                        continue
+                    updates.append((due, step["key"]))
+                self.db.executemany("UPDATE workflow_steps SET due=? WHERE key=?", updates)
+                rows = self.db.execute("""
+                    SELECT id,trigger,state,next,reason FROM workflows
+                    WHERE enabled=1 AND next>? AND trigger IN ('device','file','metric','task','github')
+                """, (now,)).fetchall()
+                for row in rows:
+                    delay = triggers.poll_bound(row["trigger"], row["reason"])
+                    if not rewind and row["next"] <= now + delay:
+                        continue
+                    due = max(now, min(now + delay, row["next"] - rewind))
+                    cursor = journal_object(row["state"])
+                    if cursor is None:
+                        self.db.execute("UPDATE workflows SET next=?,reason='trigger_invalid' WHERE id=?",
+                                        (now + 60, row["id"]))
+                        continue
+                    if type(cursor.get("after")) in (int, float):
+                        cursor["after"] = max(now, min(due, cursor["after"] - rewind))
+                    self.db.execute("UPDATE workflows SET next=?,state=? WHERE id=?",
+                                    (due, document(cursor, 8192), row["id"]))
+            self._step_cursor = (0., 0)
+        self._clock_offset = offset
 
     def _revoked(self, now):
         if time.monotonic() < self._sweep:
             return
         rows = self.db.execute("""
-            SELECT w.id,w.latest,w.pins FROM workflows w
+            SELECT w.id,w.latest,w.pins,w.version FROM workflows w
             LEFT JOIN workflow_runs r ON w.latest=r.id
             WHERE w.enabled=1 OR (r.id IS NOT NULL AND r.ended IS NULL AND r.control<>'revoked')
         """).fetchall()
@@ -106,6 +156,9 @@ class Scheduler:
             for row in rows:
                 if not matches(json.loads(row["pins"]), current):
                     with self.repo.write():
+                        if not self.db.execute("SELECT 1 FROM workflows WHERE id=? AND version=?",
+                                               (row["id"], row["version"])).fetchone():
+                            continue
                         state.revoke(self.repo, row, now)
                     self.invalidate(row["id"], rid=row["latest"])
         self._sweep = time.monotonic() + 5
@@ -116,16 +169,9 @@ class Scheduler:
             return
         # A lost connection while checking a submitted recipe cannot release
         # its workspace. An offline step that never submitted holds no scope.
-        pending = []
-        for row in self.db.execute("""
-            SELECT * FROM workflow_steps
-            WHERE run IN (SELECT id FROM workflow_runs WHERE ended IS NULL)
-            AND lease='' AND action IN ('build','test','service')
-            AND (status='running' OR (status='waiting_device' AND verify=1 AND action<>'service'))
-        """):
-            if row["status"] == "waiting_device" and not json.loads(row["checkpoint"]).get("sent"):
-                continue
-            pending.append(Step(self, self.repo.run(row["run"]), row))
+        pending = list(reservations(self))
+        if sum(job.leased for job in pending) >= 4:
+            return
         # Rotate the bounded scan past a page of conflicting scopes. Keep
         # live receipt checks first, irrespective of the previous page.
         rows = self.db.execute("""
@@ -176,6 +222,7 @@ class Scheduler:
                     now = time.time()
                     monotonic = time.monotonic()
                     self._retry_after = {k: t for k, t in self._retry_after.items() if t > monotonic}
+                    self._clock(now, monotonic)
                     self._recover(now)
                     self._revoked(now)
                     self._steps(now)

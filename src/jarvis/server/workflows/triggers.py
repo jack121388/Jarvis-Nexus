@@ -28,6 +28,15 @@ _BOOT = uid()
 _PRESENCE_READY = time.monotonic() + 45
 
 
+def poll_bound(kind, reason):
+    """Longest normal wait for an observation, including the GitHub request budget."""
+    if kind == "github" and reason == "trigger_rate_limit":
+        return 3601
+    if reason:
+        return max(_DELAY.get(kind, 5), 60)
+    return _DELAY.get(kind, 5)
+
+
 def validate(trigger):
     """Accept only known options. This function never polls or starts work."""
     require(type(trigger) is dict and type(trigger.get("kind")) is str, _INVALID)
@@ -118,6 +127,20 @@ def _result(state, upcoming, event="", code=""):
     if code:
         result["code"] = code
     return result
+
+
+def interrupted(state):
+    """Two successful, consecutive observations are required to confirm a settled file."""
+    if type(state) is dict and "pending" in state:
+        state = state.copy()
+        state.pop("pending")
+    return state
+
+
+def github_event(revision):
+    require(type(revision) is str and re.fullmatch("[0-9a-f]{40}(?:[0-9a-f]{24})?", revision),
+            _INVALID)
+    return hashlib.sha256(("github/" + revision).encode("ascii")).hexdigest()
 
 
 def _task(store, trigger, state, now):
@@ -241,7 +264,7 @@ def _observation(store, item, state, pins, now, allowed):
         return _result(cursor, after)
     cursor["count"] += 1
     if kind == "github":
-        event = hashlib.sha256(("github/" + value).encode("ascii")).hexdigest()
+        event = github_event(value)
     else:
         event = kind + "_" + str(cursor["count"])
     return _result(cursor, after, event)
@@ -250,7 +273,7 @@ def _observation(store, item, state, pins, now, allowed):
 def poll(store, trigger, state, pins, now, allowed):
     """Return a cursor proposal. Core atomically admits a unique event and its cursor."""
     if not allowed():
-        return _result(state, now + 60, code="trigger_denied")
+        return _result(interrupted(state), now + 60, code="trigger_denied")
     try:
         item = validate(trigger)
         kind = item["kind"]
@@ -271,12 +294,9 @@ def poll(store, trigger, state, pins, now, allowed):
     except protocol.ResourceError as exc:
         code = {"offline": "trigger_offline", "denied": "trigger_denied",
                 "changed": "trigger_changed"}.get(exc.code, "trigger_unavailable")
-        # An interrupted observation cannot certify a file has remained stable.
-        cursor = state.copy()
-        cursor.pop("pending", None)
-        result = _result(cursor, now + 30, code=code)
+        result = _result(interrupted(state), now + 30, code=code)
     except (sqlite3.Error, OSError, RuntimeError):
-        result = _result(state, now + 60, code="trigger_unavailable")
+        result = _result(interrupted(state), now + 60, code="trigger_unavailable")
     except (TypeError, ValueError, KeyError, OverflowError, AttributeError):
-        result = _result(state, now + 60, code="trigger_invalid")
-    return result if allowed() else _result(state, now + 60, code="trigger_denied")
+        result = _result(interrupted(state), now + 60, code="trigger_invalid")
+    return result if allowed() else _result(interrupted(state), now + 60, code="trigger_denied")
