@@ -127,8 +127,10 @@ class _Fragment(NamedTuple):
         # A single snapshot can prepend a heading and append new paragraphs.
         # Resolve that case while the old text is still available, without
         # retaining it in a saved reading position.
-        if (self.context or self.source != hash(previous) or incoming.startswith(previous)
-                or max(len(previous), len(incoming)) > _CONTEXT_LIMIT):
+        # Only the repeated-text fallback needs the context limit. A
+        # unique short sample takes at most two linear searches during a
+        # rewrite. Ordinary streaming appends still skip both searches.
+        if self.context or self.source != hash(previous) or incoming.startswith(previous):
             return self
         value = previous[self.start:self.start + self.length]
         if hash(value) == self.fingerprint:

@@ -138,6 +138,32 @@ def _scan(lang, line, end, palette):
     yield end, formats
 
 
+# Incoming lexical state for the last line of a streaming fence.
+_STATES = ('', '*/', "'''", '"""', '`')
+
+
+def extend_highlight(view, label, number, state):
+    lang = _LANG.get(label.lower())
+    if lang is None:
+        return
+    doc = view.document()
+    limit = doc.blockCount()
+    tail = view._code_tail
+    if tail is not None and tail.spans and tail.number <= number:
+        # Keep the original queue position and the work on preceding lines.
+        first, _, _ = tail.spans[-1]
+        tail.spans[-1] = (first, limit, lang)
+        if tail.number == number:
+            tail.scan = None
+        return
+    block = doc.findBlockByNumber(number)
+    block.layout().setFormats([])
+    palette = _palette(QColor(color("code")).lightness() < 128)
+    end = _STATES[state] if 0 <= state < len(_STATES) else ""
+    view._code_tail = _Tail([], number, end, palette)
+    view._code_tail.spans.append((number, limit, lang))
+
+
 def highlight(blocks, previous):
     """Color only the layout. Keep original text, spans and undo history untouched."""
     if not blocks:
@@ -163,6 +189,8 @@ def highlight(blocks, previous):
             budget -= len(result[1])
             if budget < 0:
                 return current, _Tail(blocks[index:], block.blockNumber(), end, palette)
+            if not block.next().isValid():
+                block.setUserState(_STATES.index(end))
             end, formats = result
             current[key] = result
             if formats:
@@ -199,6 +227,8 @@ class _Tail:
                 if start is not None and block.length() > 16384:
                     break
                 if self.scan is None:
+                    if self.number == doc.blockCount() - 1:
+                        block.setUserState(_STATES.index(self.end))
                     self.scan = _scan(lang, block.text(), self.end, self.palette)
                 result = next(self.scan)
                 if result is not None:

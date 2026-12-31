@@ -137,7 +137,7 @@ class SelectionBar(QWidget):
             p.setPen(QColor(color("border")))
             p.setBrush(QColor(color("bg")))
             p.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 11, 11)
-            x = self.copy.x() - 4
+            x = self.copy.geometry().right() + 4 if self.isRightToLeft() else self.copy.x() - 4
             p.drawLine(x, 10, x, self.height() - 10)
 
     def _invoke(self, button):
@@ -237,11 +237,20 @@ class SelectionBar(QWidget):
         metrics = self.quote.fontMetrics()
         h = max(30, metrics.height() + 9)
         w = metrics.horizontalAdvance(self.quote.text()) + 38
+        compact = w + h + 14 > bounds.width()
+        self.quote.setToolButtonStyle(Qt.ToolButtonIconOnly if compact else Qt.ToolButtonTextBesideIcon)
+        if compact:
+            w = h
         self.quote.setFixedSize(w, h)
         self.copy.setFixedSize(h, h)
-        self.quote.move(3, 3)
-        self.copy.move(w + 11, 3)
         self.setFixedSize(w + h + 14, h + 6)
+        # Mirror both actions and their separator when switching languages.
+        if self.isRightToLeft():
+            self.quote.move(h + 11, 3)
+            self.copy.move(3, 3)
+        else:
+            self.quote.move(3, 3)
+            self.copy.move(w + 11, 3)
         text = message.viewport()
         offset = text.mapTo(viewport, QPoint())
         end, top, bottom, forward = _selection(message, offset)
