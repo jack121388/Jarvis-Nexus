@@ -58,6 +58,7 @@ PREVIOUS = {
     "2.13.0": "dcd57f01cd294665100a4879f75356864a0acfcb3779bc8c55bfba4d30ae21b9",
     "2.14.0": "e7900c7d915ef43d987c7d9a507984173958b7ad9aa3539b08df372a087bcebc",
     "2.15.0": "6c1c0cc382d404acc814d0e08f3e9285f3cc8e44f12d9358fe7e005ee9d31765",
+    "2.16.0": "4b40b4d17286a470e3a64c4dced8103752b489a2879dd727263b0628926120c7",
 }
 Release = namedtuple("Release", "version tree build")
 HEX = re.compile("[a-f0-9]{64}")
@@ -558,6 +559,43 @@ def compatible(db, version, *, loaded=False):
     """).fetchone(), "service")
 
 
+def snapshot_rollback(opened):
+    # Older servers cannot enforce pending withdrawals or the newer checks
+    # on a deleted file. Compare paths inside SQLite, never fetch file data.
+    db = opened.get("snapshots/history.sqlite3")
+    if db is None:
+        return
+    main = opened[MAIN]
+    if has(main, "snapshot_reviews"):
+        for task, in main.execute("SELECT task FROM snapshot_reviews WHERE decision!='checked'"):
+            require(not db.execute("SELECT 1 FROM records WHERE id=? AND state IN "
+                                   "('interrupted','ready','uncertain')", (task,)).fetchone(), "version")
+    with os.scandir(DATA / "snapshots") as names:
+        for entry in names:
+            marker = re.fullmatch(r"\.capture-denied-([0-9a-f]{32})", entry.name)
+            if marker:
+                require(not db.execute("SELECT 1 FROM records WHERE id=? AND state='interrupted'",
+                                       (marker[1],)).fetchone(), "version")
+    require(not db.execute("""
+        SELECT 1 FROM entries e JOIN records r ON r.id=e.task
+        WHERE e.restored=0 AND r.state='ready' AND e.stamp GLOB 'absent:*' LIMIT 1
+    """).fetchone(), "version")
+    if has(db, "capture_steps") and db.execute("SELECT 1 FROM capture_steps LIMIT 1").fetchone():
+        # Only the newest interruption per Linux path matters. Keep entries
+        # on the outside of the join so SQLite can index the grouped rows
+        # instead of comparing every pair of snapshots in a project.
+        require(not db.execute("""
+            WITH interrupted AS (
+                SELECT r.project,r.root_id,c.path,max(r.rowid) AS latest
+                FROM capture_steps c JOIN records r ON r.id=c.task
+                WHERE r.state='interrupted' GROUP BY r.project,r.root_id,c.path
+            )
+            SELECT 1 FROM entries e JOIN records t ON t.id=e.task CROSS JOIN interrupted i
+            WHERE t.state='ready' AND e.restored=0 AND i.project=t.project
+            AND i.root_id=t.root_id AND i.path=e.path AND t.rowid<i.latest LIMIT 1
+        """).fetchone(), "version")
+
+
 @contextmanager
 def databases(version, *, locked=False, idle=True, loaded=False, serving=None, legacy_models=None,
               restoring=False):
@@ -590,6 +628,8 @@ def databases(version, *, locked=False, idle=True, loaded=False, serving=None, l
                 # Older executors prune retained source artifacts as orphans.
                 require(not db.execute("SELECT 1 FROM recipe_sources LIMIT 1").fetchone(), "version")
         if idle:
+            if not loaded and number(version) < (2, 17, 0):
+                snapshot_rollback(opened)
             for name in MOBILE_STORES.intersection(opened):
                 notice_guard(opened[name], DATA / name, serving)
             # Before 2.9 DingTalk had no provider-time pairing boundary.
