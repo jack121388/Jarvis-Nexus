@@ -30,6 +30,7 @@ _VERSION = re.compile(rf"{_PART}\.{_PART}\.{_PART}")
 _MAX_SIZE = 160 << 20
 _NOTES_LIMIT = 128 << 10
 _CHUNK = 64 << 10
+_INSTALLER_TTL = 600
 _SLOTS = threading.BoundedSemaphore(4)
 
 
@@ -145,16 +146,27 @@ class _Feed:
 
     def __init__(self):
         self.lock = threading.Lock()
+        self._refresh_lock = threading.Lock()
         self.known = {}
         self.current = b""
         self.refresh = self.retry = 0
 
-    def read(self, revision=None):
+    def _lookup(self, revision):
         with self.lock:
+            cached = self.known.get(revision)
+            if cached and cached[0] > time.monotonic():
+                return cached[1]
+            return None
+
+    def read(self, revision=None):
+        # A slow feed refresh must not stall notes or downloads for a revision
+        # we already know. Only refreshes and cache misses wait for the origin.
+        if revision is not None:
+            cached = self._lookup(revision)
+            if cached is not None:
+                return cached
+        with self._refresh_lock:
             now = time.monotonic()
-            self.known = {key: value for key, value in self.known.items() if value[0] > now}
-            if revision in self.known:
-                return self.known[revision][1]
             if now >= self.refresh:
                 if now < self.retry:
                     raise ConnectionError
@@ -165,16 +177,16 @@ class _Feed:
                 except Exception:
                     self.retry = time.monotonic() + 15
                     raise
-                self.current = bytes(body)
-                self.refresh = time.monotonic() + 120
+                now = time.monotonic()
                 key = entry["revision"]
-                self.known.pop(key, None)
-                self.known[key] = (time.monotonic() + 86400, entry)
-                if len(self.known) > 2:
-                    del self.known[next(iter(self.known))]
-            if revision is None:
-                return self.current
-            return self.known[revision][1] if revision in self.known else None
+                with self.lock:
+                    self.known = {k: v for k, v in self.known.items() if v[0] > now and k != key}
+                    self.known[key] = (now + 86400, entry)
+                    if len(self.known) > 2:
+                        del self.known[next(iter(self.known))]
+                self.current = bytes(body)
+                self.refresh = now + 120
+            return self.current if revision is None else self._lookup(revision)
 
 
 class _Installer:
@@ -185,23 +197,27 @@ class _Installer:
         self.file = None
         self.key = None
         self.timer = None
+        self.expires = 0
 
     def _expire(self, handle):
         with self.lock:
             if self.file is handle:
-                self.file = self.timer = None
+                self.file = self.key = self.timer = None
+                self.expires = 0
                 handle.close()
 
     def stage(self, name, entry):
         item = entry[name]
         key = (entry["revision"], item["sha256"], item["size"])
         if self.file is not None:
-            if self.key == key:
+            # A long response can hold the lock past the timer's deadline.
+            if self.key == key and time.monotonic() < self.expires:
                 self.file.seek(0)
                 return self.file
             self.timer.cancel()
             self.file.close()
-            self.file = self.timer = None
+            self.file = self.key = self.timer = None
+            self.expires = 0
         handle = tempfile.TemporaryFile()
         digest = hashlib.sha256()
 
@@ -214,13 +230,14 @@ class _Installer:
             if count != item["size"] or digest.hexdigest() != item["sha256"]:
                 raise ValueError
             handle.seek(0)
-            timer = threading.Timer(600, self._expire, args=(handle,))
+            expires = time.monotonic() + _INSTALLER_TTL
+            timer = threading.Timer(_INSTALLER_TTL, self._expire, args=(handle,))
             timer.daemon = True
             timer.start()
         except BaseException:
             handle.close()
             raise
-        self.file, self.key, self.timer = handle, key, timer
+        self.file, self.key, self.timer, self.expires = handle, key, timer, expires
         return handle
 
 

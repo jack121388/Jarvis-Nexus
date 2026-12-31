@@ -188,6 +188,10 @@ def _chunks(base, package, cancel, *, notes=False):
                         _active(cancel)
                         _require(monotonic() < deadline)
                         data = response.read1(min(128 << 10, limit - total + 1))
+                        # A blocked read can return buffered data or an apparent
+                        # EOF after the watchdog shuts down the transport.
+                        _active(cancel)
+                        _require(monotonic() < deadline)
                         if not data:
                             break
                         total += len(data)
