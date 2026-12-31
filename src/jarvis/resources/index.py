@@ -174,8 +174,9 @@ class _Scan:
         regular(info)
         self.files += 1
         file = entry(path, info)
-        old = self.db.execute("SELECT id,version FROM documents WHERE path=?", (str(path),)).fetchone()
-        if old and old["version"] == file["version"]:
+        old = self.db.execute("SELECT id,version,ext FROM documents WHERE path=?", (str(path),)).fetchone()
+        if (old and old["version"] == file["version"]
+                and (not self.config["content"] or self.session.store.current_extraction(self.db, old))):
             self.stale.discard(old["id"])
             return
         category, ext = classify(path)

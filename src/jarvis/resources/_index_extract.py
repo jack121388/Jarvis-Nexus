@@ -1,9 +1,7 @@
 """Allowlisted, size-limited text and metadata extraction from an already pinned file."""
 from __future__ import annotations
 
-import colorsys
 from contextlib import closing
-from itertools import islice
 import os
 import re
 import struct
@@ -11,7 +9,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 
-from ._index_images import color, image
+from ._index_images import image
+from ._index_office import fill, integer, layers, local as _local
 
 
 _OFFICE = frozenset("docx docm xlsx xlsm pptx pptm ppsx potx odt ods odp".split())
@@ -24,6 +23,7 @@ _PARTS = {
     "slideLayout": "slideLayouts/slideLayout",
     "slideMaster": "slideMasters/slideMaster",
     "theme": "theme/theme",
+    "themeOverride": "theme/theme(?:Override)?",
 }
 _LIMIT = 24_576
 _PRIVATE = re.compile(
@@ -81,50 +81,13 @@ class _Tree(ET.TreeBuilder):
         return super().end(tag)
 
 
-def _local(name):
-    return name.rsplit("}", 1)[-1]
-
-
-def _level(node, name="val"):
-    raw = node.get(name, "")
-    if not re.fullmatch(r"-?[0-9]{1,7}", raw):
-        raise ValueError
-    return int(raw) / 100000
-
-
-def _swatch(node, value, effects=()):
-    # PowerPoint stores linear scRGB and luminance adjustments as thousandths
-    # of one percent. A theme's base color can differ from the rendered fill.
-    if len(node) + len(effects) > 32:
-        return set()
-    if _local(node.tag) == "scrgbClr":
-        def srgb(component):
-            x = max(0., min(1., _level(node, component)))
-            return 12.92 * x if x <= .0031308 else 1.055 * x ** (1 / 2.4) - .055
-        rgb = tuple(srgb(component) for component in "rgb")
-    elif re.fullmatch("[0-9a-fA-F]{6}", value):
-        rgb = tuple(x / 255 for x in bytes.fromhex(value))
-    else:
-        return set()
-    for effect in (*node, *effects):
-        operation = _local(effect.tag)
-        if operation in ("lumMod", "lumOff"):
-            h, light, s = colorsys.rgb_to_hls(*rgb)
-            light = light * _level(effect) if operation == "lumMod" else light + _level(effect)
-            rgb = colorsys.hls_to_rgb(h, max(0., min(1., light)), s)
-        elif operation in ("tint", "shade"):
-            weight = max(0., min(1., _level(effect)))
-            base = 1 - weight if operation == "tint" else 0.
-            rgb = tuple(base + x * weight for x in rgb)
-    return color(tuple(round(x * 255) for x in rgb))
-
-
 class _Office:
     def __init__(self, archive, desktop):
         self.archive, self.desktop = archive, desktop
         self.budget = 6 << 20
         self.images = 0
         self.width = self.height = 0
+        self.active = None
         self.pages, self.themes, self.pictures = {}, {}, {}
         self.tags = set()
         self.words, self.notes, self.descriptions = [], [], []
@@ -159,7 +122,8 @@ class _Office:
         parent, name = member.rsplit("/", 1)
         links = self._xml(parent + "/_rels/" + name + ".rels")
         for link in links:
-            if link.get("Id") != rid or link.get("TargetMode", "Internal") != "Internal":
+            if (link.get("Id") != rid or link.get("TargetMode", "Internal") != "Internal"
+                    or not link.get("Type", "/image").endswith("/image")):
                 continue
             match = re.fullmatch(r"(?:\.\./|/ppt/)media/([a-zA-Z0-9_-]+\.(?:png|jpe?g|bmp))",
                                  link.get("Target", ""), re.I)
@@ -170,86 +134,81 @@ class _Office:
                 return self.pictures[member, rid]
         return set()
 
-    def _fill(self, member, element, aliases, palette, styles):
-        reference = element if _local(element.tag) == "fillRef" else element.find("./{*}bgRef")
-        if reference is not None:
-            # A background style may supply its own fill. Only phClr takes
-            # the color (and its transforms) from the slide's reference.
-            index = int(reference.get("idx", "0"))
-            if index in styles:
-                member, element = styles[index]
-        for item in islice(element.iter(), 64):
-            tag, value = _local(item.tag), item.get("val", "")
-            effects = ()
-            if tag == "schemeClr" and value == "phClr" and reference is not None and len(reference):
-                item, effects = reference[0], item
-                tag, value = _local(item.tag), item.get("val", "")
-            if tag == "blip":
-                try:
-                    return self._picture(member, item)
-                except _ERRORS:
-                    return set()
-            if tag == "schemeClr":
-                value = palette.get(aliases.get(value, value), "")
-            elif tag == "prstClr":
-                value = {"black": "000000", "white": "FFFFFF"}.get(value, "")
-            elif tag not in ("srgbClr", "sysClr", "scrgbClr"):
-                continue
-            try:
-                return _swatch(item, item.get("lastClr", value), effects)
-            except ValueError:
-                return set()
-        return set()
-
-    def _related(self, member, kind):
-        # Follow exactly one internal slide -> layout -> master -> theme
-        # edge at a time. Never resolve arbitrary paths or external targets.
+    def _links(self, member):
+        # Follow only the PowerPoint inheritance chain and local theme
+        # overrides. A relationship is never a path to open on the host.
         parent, name = member.rsplit("/", 1)
-        path = parent + "/_rels/" + name + ".rels"
+        result = {}
         try:
-            for link in self._xml(path):
-                if (link.get("TargetMode", "Internal") != "Internal"
-                        or not link.get("Type", "").endswith("/" + kind)):
+            for link in self._xml(parent + "/_rels/" + name + ".rels"):
+                kind = link.get("Type", "").rsplit("/", 1)[-1]
+                if kind not in _PARTS or link.get("TargetMode", "Internal") != "Internal":
                     continue
                 match = re.fullmatch(r"(?:\.\./|/ppt/)(" + _PARTS[kind] + r"[0-9]{1,8}\.xml)",
                                      link.get("Target", ""))
                 if match:
-                    return "ppt/" + match[1]
+                    result.setdefault(kind, "ppt/" + match[1])
         except _ERRORS:
             pass
-        return ""
+        return result
+
+    def _active_slides(self, root):
+        # Exports may leave slides no longer in the presentation in the ZIP.
+        # Older/partial packages with no slide list keep the old fallback.
+        listing = root.find("./{*}sldIdLst")
+        if listing is None:
+            return None
+        ids = {value for slide in listing[:4096] if _local(slide.tag) == "sldId"
+               for key, value in slide.attrib.items() if key.endswith("}id")}
+        if not ids:
+            return None
+        try:
+            links = self._xml("ppt/_rels/presentation.xml.rels")
+        except _ERRORS:
+            return None
+        active = set()
+        for link in links:
+            if (link.get("Id") in ids and link.get("TargetMode", "Internal") == "Internal"
+                    and link.get("Type", "/slide").endswith("/slide")):
+                match = re.fullmatch(r"(?:/ppt/|\./)?(slides/slide[0-9]{1,8}\.xml)", link.get("Target", ""))
+                if match:
+                    active.add("ppt/" + match[1])
+        return active
 
     def _theme(self, member):
         if member not in self.themes:
-            palette, styles = {"dk1": "000000", "lt1": "FFFFFF"}, {}
+            palette, styles = {}, {}
             self.themes[member] = palette, styles
-            if member:
-                try:
-                    theme = self._xml(member)
-                except _ERRORS:
-                    return palette, styles
-                scheme = theme.find(".//{*}clrScheme")
-                if scheme is not None:
-                    for key in scheme[:16]:
-                        if len(key):
-                            palette[_local(key.tag)] = key[0].get("lastClr", key[0].get("val", ""))
-                for name, base in (("fillStyleLst", 1), ("bgFillStyleLst", 1001)):
-                    fills = theme.find(".//{*}fmtScheme/{*}" + name)
-                    if fills is not None:
-                        for i, fill in enumerate(fills[:32], base):
-                            styles[i] = member, fill
+            try:
+                root = self._xml(member)
+            except _ERRORS:
+                return palette, styles
+            elements = root.find("./{*}themeElements")
+            if elements is None:
+                elements = root
+            scheme = elements.find("./{*}clrScheme")
+            if scheme is not None:
+                for key in scheme[:16]:
+                    if len(key):
+                        palette[_local(key.tag)] = key[0]
+            for name, base in (("fillStyleLst", 1), ("bgFillStyleLst", 1001)):
+                fills = elements.find("./{*}fmtScheme/{*}" + name)
+                if fills is not None:
+                    for i, element in enumerate(fills[:32], base):
+                        styles[i] = member, element
         return self.themes[member]
 
-    def _page(self, member, kind):
+    def _page(self, member, master=False):
         if member not in self.pages:
-            result = "", None, {}
+            result = {}, (), {}, True
             if member:
                 try:
                     root = self._xml(member)
-                    mapping = root.find("./{*}clrMap" if kind == "theme" else
+                    mapping = root.find("./{*}clrMap" if master else
                                         "./{*}clrMapOvr/{*}overrideClrMapping")
-                    result = (self._related(member, kind), self._background(root),
-                              mapping.attrib if mapping is not None else {})
+                    result = (self._links(member), layers(root, self.width, self.height),
+                              mapping.attrib if mapping is not None else {},
+                              root.get("showMasterSp") not in ("0", "false", "off"))
                 except _ERRORS:
                     pass
             self.pages[member] = result
@@ -257,19 +216,31 @@ class _Office:
 
     def _slides(self, member, root):
         if member.endswith("presentation.xml"):
+            self.active = self._active_slides(root)
             for item in root:
                 if _local(item.tag) == "sldSz":
-                    self.width, self.height = int(item.get("cx", 0)), int(item.get("cy", 0))
+                    self.width, self.height = integer(item.get("cx", "0")), integer(item.get("cy", "0"))
             return
-        background = self._background(root)
-        if (background is not None and _local(background.tag) != "fillRef"
-                and background.find("./{*}bgRef") is None and background.find(".//{*}schemeClr") is None):
-            # A literal slide fill is independent of every template.
-            self.tags.update(self._fill(member, background, {}, {}, {}))
+        if (root.get("show") in ("0", "false", "off")
+                or self.active is not None and member not in self.active):
             return
-        layout = self._related(member, "slideLayout")
-        master, layout_bg, layout_map = self._page(layout, "slideMaster")
-        theme, master_bg, master_map = self._page(master, "theme")
+
+        backgrounds = layers(root, self.width, self.height)
+        if backgrounds:
+            top = backgrounds[0]
+            if (_local(top.tag) != "fillRef" and top.find("./{*}bgRef") is None
+                    and top.find(".//{*}schemeClr") is None):
+                # A visible literal slide fill needs no template reads.
+                tags = fill(member, top, {}, {}, {}, self._picture)
+                if tags is not None or _local(top.tag) == "bg":
+                    self.tags.update(tags or ())
+                    return
+
+        links = self._links(member)
+        layout = links.get("slideLayout", "")
+        layout_links, layout_bg, layout_map, layout_shows_master = self._page(layout)
+        master = layout_links.get("slideMaster", "")
+        master_links, master_bg, master_map, _ = self._page(master, master=True)
         aliases = {"bg1": "lt1", "tx1": "dk1", "bg2": "lt2", "tx2": "dk2"}
         aliases.update(master_map)
         override = root.find("./{*}clrMapOvr/{*}overrideClrMapping")
@@ -277,55 +248,26 @@ class _Office:
             aliases.update(override.attrib)
         elif root.find("./{*}clrMapOvr/{*}masterClrMapping") is None:
             aliases.update(layout_map)
-        for source, bg in ((member, background), (layout, layout_bg), (master, master_bg)):
-            if bg is not None:
-                self.tags.update(self._fill(source, bg, aliases, *self._theme(theme)))
-                break
 
-    def _cover(self, item):
-        # Only count the portion of a full-bleed shape visible on the slide.
-        props = item.find("./*/{*}cNvPr")
-        if props is not None and props.get("hidden") in ("1", "true"):
-            return None
-        size = item.find("./{*}spPr/{*}xfrm/{*}ext")
-        if size is None:
-            return None
-        offset = item.find("./{*}spPr/{*}xfrm/{*}off")
-        for axis, extent in (("x", self.width), ("y", self.height)):
-            origin = int(offset.get(axis, 0)) if offset is not None else 0
-            end = origin + int(size.get("c" + axis, 0))
-            if min(extent, end) - max(0, origin) < .95 * extent:
-                return None
-        fill = item.find("./{*}spPr/{*}solidFill")
-        if fill is not None:
-            alpha = fill.find("./*/{*}alpha")
-            if alpha is not None and _level(alpha) < .5:
-                return None
-            return fill
-        if _local(item.tag) == "pic":
-            return item.find("./{*}blipFill")
-        props = item.find("./{*}spPr")
-        if any(_local(child.tag).endswith("Fill") for child in props):
-            return None
-        reference = item.find("./{*}style/{*}fillRef")
-        if reference is not None and reference.get("idx") not in (None, "0", "1000"):
-            return reference
-        return None
-
-    def _background(self, root):
-        background = None
-        for item in root.iter():
-            tag = _local(item.tag)
-            if tag == "bg":
-                background = item
-            elif tag in ("sp", "pic") and min(self.width, self.height) > 0:
-                try:
-                    fill = self._cover(item)
-                except ValueError:
+        palette, styles = {}, {}
+        for path in (master_links.get("theme"), layout_links.get("themeOverride"),
+                     links.get("themeOverride")):
+            if path:
+                colors, fills = self._theme(path)
+                palette.update(colors)
+                styles.update(fills)
+        graphics = root.get("showMasterSp") not in ("0", "false", "off")
+        for source, candidates, visible in (
+                (member, backgrounds, True), (layout, layout_bg, graphics),
+                (master, master_bg, graphics and layout_shows_master)):
+            for candidate in candidates:
+                explicit = _local(candidate.tag) == "bg"
+                if not visible and not explicit:
                     continue
-                if fill is not None:
-                    background = fill
-        return background
+                tags = fill(source, candidate, aliases, palette, styles, self._picture)
+                if tags is not None or explicit:
+                    self.tags.update(tags or ())
+                    return
 
     def _content(self, root, member):
         words = self.notes if member.startswith("ppt/notesSlides/") else self.words

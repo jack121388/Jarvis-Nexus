@@ -11,6 +11,8 @@ from .files_paths import directory, regular, require
 from .protocol import ResourceError
 
 
+_PRESENTATIONS = ("pptx", "pptm", "ppsx", "potx")
+_PRESENTATION_GENERATION = 1
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS state(
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -27,6 +29,18 @@ CREATE INDEX IF NOT EXISTS modified ON documents(mtime DESC, id DESC);
 CREATE INDEX IF NOT EXISTS created ON documents(created);
 CREATE INDEX IF NOT EXISTS by_kind ON documents(kind,mtime DESC,id DESC);
 CREATE INDEX IF NOT EXISTS by_ext ON documents(ext,mtime DESC,id DESC);
+CREATE TABLE IF NOT EXISTS presentation_extractions(
+    id INTEGER PRIMARY KEY, generation INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS forget_presentation AFTER DELETE ON documents WHEN OLD.kind='presentation'
+BEGIN
+    DELETE FROM presentation_extractions WHERE id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS reset_presentation AFTER UPDATE OF version ON documents
+WHEN OLD.kind='presentation' AND OLD.version<>NEW.version
+BEGIN
+    DELETE FROM presentation_extractions WHERE id=OLD.id;
+END;
 CREATE TABLE IF NOT EXISTS image_permission(revision INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS image_reads(
     id INTEGER PRIMARY KEY, name TEXT, body TEXT, original TEXT, description TEXT
@@ -69,6 +83,7 @@ class Store:
         self.path = self.root / "search.sqlite3"
         self._lifetime = threading.Lock()
         self.ready = self.fts = False
+        self._check_presentations = False
 
     @contextmanager
     def _database(self, folder):
@@ -126,27 +141,45 @@ class Store:
                                 db.execute(_UNPOST_IMAGE)
                                 if not present:
                                     db.execute("INSERT INTO image_terms(image_terms) VALUES('rebuild')")
-                            # Old snippets predate the credential and slide
-                            # filters. Never serve them during the first rescan.
+                            # Claim the writer lock before checking the version. Two
+                            # processes opening the same store must migrate it once.
+                            if not db.in_transaction:
+                                db.execute("BEGIN IMMEDIATE")
                             version = db.execute("PRAGMA user_version").fetchone()[0]
                             if version == 0:
+                                # These snippets predate the credential filters.
                                 if self.state(db)["content"]:
                                     self._clear(db)
                                     db.execute("""UPDATE state SET revision=revision+1,
                                                   last_scan=0, skipped=0, limited=0""")
-                            elif version == 1 and self.state(db)["content"]:
-                                # Invalidate only old PowerPoint extractions. An empty
-                                # version can neither match a file nor pass verification
-                                # before the next scan. Preserve all grants and OCR.
+                            elif version in (1, 2, 3) and self.state(db)["content"]:
+                                # Older binaries preserve user_version but can rescan
+                                # during a downgrade. Their replacement rows have no
+                                # generation marker, even when SQLite reuses an id.
+                                # Empty versions fail both scanner and search checks.
                                 changed = db.execute("""UPDATE documents SET version=''
-                                    WHERE ext IN ('pptx','pptm','ppsx','potx')""")
+                                    WHERE ext IN (?,?,?,?) AND version<>'' AND
+                                    (? < 3 OR NOT EXISTS (
+                                        SELECT 1 FROM presentation_extractions p
+                                        WHERE p.id=documents.id AND p.generation>=?
+                                    ))""", (*_PRESENTATIONS, version, _PRESENTATION_GENERATION))
                                 if changed.rowcount:
                                     db.execute("UPDATE state SET last_scan=0")
-                            if version < 2:
-                                db.execute("PRAGMA user_version=2")
+                            if version < 3:
+                                db.execute("PRAGMA user_version=3")
                             db.commit()
+                            self._check_presentations = version <= 3
                             self.ready = True
                 yield db
+
+    def current_extraction(self, db, row):
+        # A still-running older binary may replace a document after our
+        # startup migration. Check only unchanged PowerPoint content rows.
+        if row["ext"] not in _PRESENTATIONS or not self._check_presentations:
+            return True
+        return db.execute("""SELECT 1 FROM presentation_extractions
+                             WHERE id=? AND generation>=?""",
+                          (row["id"], _PRESENTATION_GENERATION)).fetchone() is not None
 
     @staticmethod
     def state(db):
@@ -215,6 +248,9 @@ class Store:
                 db.execute("DELETE FROM documents WHERE id=?", (key,))
             for row in changes:
                 key = db.execute("INSERT INTO documents VALUES(NULL,?,?,?,?,?,?,?,?,?,?,?,?)", row).lastrowid
+                if row[6] in _PRESENTATIONS:
+                    db.execute("""INSERT INTO presentation_extractions(id,generation)
+                                  SELECT ?,? FROM state WHERE content""", (key, _PRESENTATION_GENERATION))
                 if self.fts:
                     db.execute("INSERT INTO terms(rowid,name,body,description) VALUES(?,?,?,?)",
                                (key, row[7], row[8], row[10]))

@@ -25,7 +25,8 @@ _TYPES = {
 }
 _EXTENSIONS = {ext: kind for kind, names in _TYPES.items() for ext in names.split()}
 _KINDS = {
-    "presentation": r"幻灯片|演示文稿|演示稿|简报|投影片|pptx?|presentations?|(?:(?:pitch|slide)[ -]*)?decks?|slides?",
+    "presentation": (r"幻灯片|演示文稿|演示稿|简报|投影片|ppt[xm]?|power[ -]?point|"
+                     r"presentations?|(?:(?:pitch|slide)[ -]*)?decks?|slides?"),
     "spreadsheet": r"电子表格|表格|excel|xlsx?|spreadsheets?",
     "document": r"文档|文稿|word|docx?|documents?",
     "pdf": r"pdf", "image": r"图片|照片|图像|相片|images?|photos?|pictures?",
@@ -38,16 +39,17 @@ _KIND = re.compile("|".join(rf"(?P<{key}>(?<![a-z0-9.])(?:{pattern})(?![a-z0-9])
                             for key, pattern in _KINDS.items()))
 _COLORS = {
     "dark": "深色 暗色 暗黑 深底 暗底 dark", "light": "浅色 亮色 浅底 light",
-    "black": "黑色 黑底 纯黑 黑 black", "white": "白色 白底 纯白 白 white",
+    "black": "黑色 黑底 纯黑色 纯黑 深黑色 黑 black", "white": "白色 白底 纯白色 纯白 白 white",
     "gray": "灰色 灰底 灰 gray grey", "red": "红色 红底 红 red", "orange": "橙色 橙底 橙 orange",
     "yellow": "黄色 黄底 黄 yellow", "green": "绿色 绿底 绿 green", "cyan": "青色 青底 青 cyan",
     "blue": "蓝色 蓝底 蓝 blue", "purple": "紫色 紫底 紫 purple", "pink": "粉色 粉底 粉 pink",
     "landscape": "横版 横向 横屏 landscape", "portrait": "竖版 竖向 纵向 竖屏 portrait", "square": "正方形 square",
 }
 _ALIASES = {word: tag for tag, words in _COLORS.items() for word in words.split()}
-_COLOR = re.compile(r"(?<![a-z])(?:(?:背景(?:颜色|色)?|底色)\s*[是为:]?\s*)?(" +
+_COLOR = re.compile(r"(?<![a-z])(?:(?:背景(?:颜色|色)?|底色)\s*[是为:]?\s*|"
+                    r"[以用](?=\S{1,4}[为做当]背景))?(" +
                     "|".join(sorted(_ALIASES, key=len, reverse=True)) +
-                    r")(?![a-z])(?:[ -]*(?:的?背景|底色|底图|底|back(?:ground|drop)))?")
+                    r")(?![a-z])(?:[ -]*(?:[的为做当]?背景色?|底色|底图|底|back(?:ground|drop)))?")
 _CN_NUMBER = r"(?:[0-9]{1,2}|[一二三]?十[一二三四五六七八九]?|[一二三四五六七八九])"
 _END_DAY = re.compile(rf"({_CN_NUMBER})\s*[日号]")
 _DATE = re.compile(
@@ -239,7 +241,8 @@ class Query:
                       *((start, end) * len(columns)))
             text = text[:match.start()].removesuffix("从") + " " + re.sub(r"^['’]s\b", "", tail)
             text = re.sub(r"(?:修改|更改|编辑|更新|保存|创建|新建|生成|制作|完成)(?:时间|过)?|[做写改][过的了]|"
-                          r"\b(?:modified|edited|updated|created|made|from|in|during|on)\b", " ", text)
+                          r"\b(?:(?:(?:i|we) )?(?:modified|edited|updated|created|made)|"
+                          r"from|in|during|on)\b", " ", text)
         text = re.sub(r"\bproduct[ -](?:pitch|introduction|overview)\b", " 产品介绍 ", text)
         if match := _KIND.search(text):
             self._add("kind=?", match.lastgroup)
