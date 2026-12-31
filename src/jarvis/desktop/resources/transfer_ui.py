@@ -7,10 +7,11 @@ import time
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit,
+    QApplication, QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit,
     QProgressBar, QPushButton, QSizePolicy, QToolButton, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
+from shiboken6 import isValid
 
 from .._selection import bind_selection, selected_item
 from ..design import icon
@@ -101,6 +102,13 @@ class Prompt(QDialog):
     """A modeless decision, scoped to one persisted conflict token."""
 
     def __init__(self, manager, job, parent):
+        # Cocoa returns keyboard focus to the transient parent. Between two
+        # queued prompts the active window can briefly be unset.
+        resource = getattr(manager.hub, "dialog", None)
+        if (isinstance(resource, QWidget) and isValid(resource) and resource.isVisible()
+                and resource.isEnabled() and not resource.isMinimized()
+                and QApplication.activeWindow() in (None, resource)):
+            parent = resource
         super().__init__(parent)
         self.manager = manager
         self.group = job["id"]
@@ -149,6 +157,29 @@ class Prompt(QDialog):
         if choice != "later":
             self.manager.resolve(self.group, choice, self.batch.isChecked(), token=self.token)
         self.accept()
+
+    def done(self, result):
+        owner, manager = self.parentWidget(), self.manager
+        follow = (owner is not None and owner is getattr(manager.hub, "dialog", None)
+                  and QApplication.activeWindow() is self)
+        super().done(result)
+        if not follow or not isValid(owner):
+            return
+
+        def restore():
+            # Let a new prompt or a deliberate change of window win. Qt keeps
+            # the focused pane and its selection when the shell reactivates.
+            focus = QApplication.focusWindow()
+            if (not manager.closed and manager._dialog is None and manager.hub.dialog is owner
+                    and owner.isVisible() and owner.isEnabled() and not owner.isMinimized()
+                    and QApplication.applicationState() == Qt.ApplicationActive
+                    and QApplication.activeWindow() is None and QApplication.focusWidget() is None
+                    and not (focus and focus.isVisible())
+                    and not QApplication.activeModalWidget() and not QApplication.activePopupWidget()):
+                owner.activateWindow()
+
+        # A finished slot may have queued a competing window activation.
+        QTimer.singleShot(0, owner, lambda: QTimer.singleShot(0, owner, restore))
 
     def refresh_language(self):
         job = self.job
