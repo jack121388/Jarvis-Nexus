@@ -41,6 +41,7 @@ _LOCAL = (Qt.MetaModifier if sys.platform == "darwin" else Qt.ControlModifier) |
 # A local frame from the native decoder. Never a network packet.
 _PICTURE = struct.Struct("!cIHH")
 _FRAME_LIFETIME = 2.5
+_PAINT_RECHECK = .25
 
 
 class Canvas(QWidget):
@@ -61,6 +62,7 @@ class Canvas(QWidget):
         self._seq = self.displayed_seq = 0
         self.displayed_size = None
         self._received_until = self._displayed_until = self._painted_until = 0.
+        self._paint_due = 0.
         self._control = False
         self._preedit = ""
         self._ime_point = None
@@ -93,7 +95,10 @@ class Canvas(QWidget):
                 raise MemoryError
         self._image.bits().cast("B")[:] = memoryview(packet)[_PICTURE.size:]
         self._seq = seq
-        self._received_until = monotonic() + _FRAME_LIFETIME
+        now = monotonic()
+        self._received_until = now + _FRAME_LIFETIME
+        if not self._paint_due:
+            self._paint_due = now + _PAINT_RECHECK
         if resized:
             self._refit()
         self.update()
@@ -107,10 +112,25 @@ class Canvas(QWidget):
         self.displayed_seq = 0
         self.displayed_size = None
         self._received_until = self._displayed_until = self._painted_until = 0.
+        self._paint_due = 0.
         self._projection = None
         self._stalled = False
         self._viewport.layout(self._image)
         self.update()
+
+    def check_pending_paint(self):
+        # Qt can keep a dirty widget without a queued window update after
+        # updates were suspended. With both frame credits in use there may
+        # be no further delivery to wake it. Only paintEvent grants credit.
+        if not self._paint_due or (now := monotonic()) < self._paint_due:
+            return
+        self._paint_due = now + _PAINT_RECHECK
+        if not self.isVisible() or not self.updatesEnabled() or self.window().isMinimized():
+            return
+        handle = self.window().windowHandle()
+        if handle is not None and handle.isExposed():
+            self.update()
+            handle.requestUpdate()
 
     def fresh(self):
         return monotonic() < self._painted_until
@@ -223,6 +243,7 @@ class Canvas(QWidget):
         # Only painting a new picture renews input. Repaints of an old frame
         # (including cursor movement and focus changes) grant no extra time.
         if self._seq > self.displayed_seq and self.isVisible() and not self.window().isMinimized():
+            self._paint_due = 0.
             self.displayed_seq = self._seq
             self.displayed_size = self._image.width(), self._image.height()
             self._displayed_until = self._received_until

@@ -716,7 +716,10 @@ class Viewer(QMainWindow):
         self._canvas.clear(through=seq)
 
     def check_picture(self):
-        if self._fresh and not self._end and not self._canvas.fresh():
+        if self._end:
+            return
+        self._canvas.check_pending_paint()
+        if self._fresh and not self._canvas.fresh():
             self._expire_picture()
 
     def _expire_picture(self):
