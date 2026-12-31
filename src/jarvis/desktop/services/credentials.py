@@ -23,8 +23,9 @@ from urllib.parse import urlsplit
 
 _ENDPOINT = re.compile(
     r"(?:(https?)://)?([a-z0-9.-]{1,253}|\[::1\])(?::([1-9][0-9]{0,4}))?/?", re.ASCII | re.I)
-_INVITE = re.compile(
-    r"jarvis://([a-zA-Z0-9.-]{1,253}:[1-9][0-9]{0,4})/join#([0-9a-f]{64})\.([A-Za-z0-9_-]{43})")
+_INVITATION = r"jarvis://([a-zA-Z0-9.-]{1,253}:[1-9][0-9]{0,4})/%s#([0-9a-f]{64})\.([A-Za-z0-9_-]{43})"
+_INVITE = re.compile(_INVITATION % "join")
+_LINUX_INVITE = re.compile(_INVITATION % "linux")
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 _ID = re.compile(r"[0-9a-f]{32}")
 _PIN = re.compile(r"[0-9a-f]{64}")
@@ -76,6 +77,16 @@ def parse_invite(code: str) -> tuple[str, str, str]:
     if not isinstance(code, str) or len(code) > 512:
         raise ValueError("Invalid invitation")
     match = _INVITE.fullmatch(code.strip())
+    if not match:
+        raise ValueError("Invalid invitation")
+    return _secure(match[1]), match[2], match[3]
+
+
+def parse_linux_invite(code: str) -> tuple[str, str, str]:
+    """The remote-only Linux invitation is never a regular desktop invitation."""
+    if not isinstance(code, str) or len(code) > 512:
+        raise ValueError("Invalid invitation")
+    match = _LINUX_INVITE.fullmatch(code.strip(" \t\r\n"))
     if not match:
         raise ValueError("Invalid invitation")
     return _secure(match[1]), match[2], match[3]
@@ -211,9 +222,9 @@ def _pem(value, kinds):
     _check(base64.b64decode("".join(lines[1:-1]), validate=True))
 
 
-def _validate(data, local):
+def _validate(data, local, *, expected=None):
     _check(type(data) is dict and set(data) == {"v", "id", "install", "server", "ca", "cert", "key"})
-    _check(type(data["v"]) is int and data["v"] == 1 and data["id"] == role()
+    _check(type(data["v"]) is int and data["v"] == 1 and data["id"] == (expected or role())
            and data["install"] == local and type(data["server"]) is str and _PIN.fullmatch(data["server"]))
     _pem(data["ca"], ("CERTIFICATE",))
     _pem(data["cert"], ("CERTIFICATE",))
@@ -356,6 +367,10 @@ class CredentialError(PermissionError):
     """A local device record could not be used to authenticate this installation."""
 
 
+class ProtocolError(ssl.SSLError):
+    """The pinned server did not select the Jarvis API protocol."""
+
+
 def connect(base, timeout=10) -> ssl.SSLSocket:
     base = _secure(base)
     try:
@@ -364,10 +379,14 @@ def connect(base, timeout=10) -> ssl.SSLSocket:
         raise
     except (ValueError, OSError):
         raise CredentialError("Invalid local device credentials") from None
+    return _connect_pinned(base, pin, ctx, timeout)
+
+
+def _connect_pinned(base, pin, ctx, timeout):
     sock = _open(base, pin, ctx, monotonic() + timeout)
     try:
         if sock.selected_alpn_protocol() != "http/1.1":
-            raise ssl.SSLError("Server did not negotiate the Jarvis API protocol")
+            raise ProtocolError("Server did not negotiate the Jarvis API protocol")
         sock.settimeout(timeout)
     except BaseException:
         sock.close()
@@ -383,15 +402,65 @@ class PairError(ValueError):
         super().__init__(code)
 
 
-def _read_exact(sock, size, deadline):
+def _read_exact(sock, size, deadline, *, cancel=None):
     data = bytearray()
     while len(data) < size:
-        sock.settimeout(_remaining(deadline))
-        part = sock.recv(size - len(data))
+        if cancel is not None and cancel.is_set():
+            raise PairError("cancelled")
+        left = _remaining(deadline)
+        sock.settimeout(min(.25, left) if cancel is not None else left)
+        try:
+            part = sock.recv(size - len(data))
+        except socket.timeout:
+            if cancel is None:
+                raise
+            continue
         if not part:
             raise ConnectionError
         data.extend(part)
     return data
+
+
+def _redeem(base, pin, secret, local, device, cancel):
+    """Authenticate the exact invitation leaf before disclosing the secret."""
+    stage = "network"
+    try:
+        if cancel.is_set():
+            raise PairError("cancelled")
+        with _open(base, pin, _context(pairing=True), monotonic() + 10) as sock:
+            if sock.selected_alpn_protocol() != _PAIR:
+                raise PairError("protocol")
+            body = json.dumps(dict(id=device, install=local, secret=secret), separators=(",", ":")).encode()
+            if cancel.is_set():
+                raise PairError("cancelled")
+            deadline = monotonic() + 20
+            sock.settimeout(_remaining(deadline))
+            sock.sendall(struct.pack("!I", len(body)) + body)
+            interrupt = cancel if device == "linux" else None
+            size, = struct.unpack("!I", _read_exact(sock, 4, deadline, cancel=interrupt))
+            if not 0 < size <= _LIMIT:
+                raise PairError("protocol")
+            data = _read_exact(sock, size, deadline, cancel=interrupt)
+        stage = "protocol"
+        reply = _decode(data)
+        _check(type(reply) is dict and type(reply.get("ok")) is bool)
+        if not reply["ok"]:
+            raise PairError("rejected")
+        if device == "linux":
+            _check(set(reply) == {"ok", "port", "changed", "credentials"} and reply["changed"] is True)
+        _check(type(reply.get("port")) is int and reply["port"] == urlsplit(base).port)
+        bundle = _validate(reply.get("credentials"), local, expected=device)
+        if not hmac.compare_digest(bundle["server"], pin):
+            raise PairError("identity")
+        if cancel.is_set():
+            raise PairError("cancelled")
+        return bundle
+    except PairError:
+        raise
+    except ssl.SSLCertVerificationError:
+        raise PairError("identity") from None
+    except (ValueError, OSError, NotImplementedError):
+        raise PairError(stage) from None
 
 
 def pair(code, cancel) -> str:
@@ -401,39 +470,13 @@ def pair(code, cancel) -> str:
         base, pin, secret = parse_invite(code)
         if cancel.is_set():
             raise PairError("cancelled")
+        device = role()
         stage = "storage"
         local = installation()
-        stage = "network"
-        with _open(base, pin, _context(pairing=True), monotonic() + 10) as sock:
-            if sock.selected_alpn_protocol() != _PAIR:
-                raise PairError("protocol")
-            body = json.dumps(dict(id=role(), install=local, secret=secret), separators=(",", ":")).encode()
-            if cancel.is_set():
-                raise PairError("cancelled")
-            deadline = monotonic() + 20
-            sock.settimeout(_remaining(deadline))
-            sock.sendall(struct.pack("!I", len(body)) + body)
-            size, = struct.unpack("!I", _read_exact(sock, 4, deadline))
-            if not 0 < size <= _LIMIT:
-                raise PairError("protocol")
-            data = _read_exact(sock, size, deadline)
-        stage = "protocol"
-        reply = _decode(data)
-        _check(type(reply) is dict and type(reply.get("ok")) is bool)
-        if not reply["ok"]:
-            raise PairError("rejected")
-        _check(type(reply.get("port")) is int and reply["port"] == urlsplit(base).port)
-        bundle = _validate(reply.get("credentials"), local)
-        if not hmac.compare_digest(bundle["server"], pin):
-            raise PairError("identity")
-        if cancel.is_set():
-            raise PairError("cancelled")
-        stage = "storage"
+        bundle = _redeem(base, pin, secret, local, device, cancel)
         install(base, bundle)
         return base
     except PairError:
         raise
-    except ssl.SSLCertVerificationError:
-        raise PairError("identity") from None
     except (ValueError, OSError, NotImplementedError):
         raise PairError(stage) from None

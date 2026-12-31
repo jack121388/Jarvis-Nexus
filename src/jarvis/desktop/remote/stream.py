@@ -40,7 +40,7 @@ def _body(request):
     if request.get("role") == "viewer":
         _require(len(request) == 3 and request.get("target") in ("mac", "windows", "server"))
     else:
-        _require(request.get("role") == "host" and len(request) == 4
+        _require(request.get("role") == "host" and len(request) == (5 if request.get("viewer") == "linux" else 4)
                  and isinstance(request.get("scope"), str) and re.fullmatch("[a-f0-9]{64}", request["scope"])
                  and isinstance(request.get("id"), str) and re.fullmatch("[a-f0-9]{32}", request["id"]))
     return json.dumps(request, separators=(",", ":")).encode("ascii")
@@ -55,10 +55,11 @@ def _shutdown(sock):
 class _Session:
     """One reader and one serialized writer, sharing bounded queues and the negotiated grant."""
 
-    def __init__(self, base, token, request, notify):
+    def __init__(self, base, token, request, notify, *, connector=None):
         request = dict(request) if isinstance(request, dict) else {}
         self.credentials = base, token, request
         self.viewer = request.get("role") == "viewer"
+        self.connector = connector if self.viewer else None
         self.linux = self.viewer and request.get("target") == "server"
         self.requested = request.get("control") is True
         self.notify = notify
@@ -230,7 +231,8 @@ class _Session:
         # give this worker the token or a request it could send after cancel.
         sock, code = None, "failed"
         try:
-            sock = credentials.connect(base, timeout=10)
+            dial = self.connector if self.connector is not None else credentials.connect
+            sock = dial(base, timeout=10)
             code = ""
         except (FileNotFoundError, PermissionError, ssl.SSLCertVerificationError, ValueError):
             code = "denied"
@@ -333,14 +335,14 @@ class Stream(QObject):
     _queued = Signal()
     _done = Signal(str)
 
-    def __init__(self, base: str, token: str, request: dict, parent=None):
+    def __init__(self, base: str, token: str, request: dict, parent=None, *, connector=None):
         super().__init__(parent)
         try:
             base = credentials.normalize_base(base)
         except ValueError:
             base = ""
         self._used = False
-        self._session = _Session(base, token, request, self._queued.emit)
+        self._session = _Session(base, token, request, self._queued.emit, connector=connector)
         self._queued.connect(self._deliver, Qt.ConnectionType.QueuedConnection)
         self._done.connect(self._finish, Qt.ConnectionType.QueuedConnection)
         self.destroyed.connect(self._session.detached)
