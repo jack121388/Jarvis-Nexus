@@ -39,7 +39,7 @@ class ConversationChanged(ValueError):
     """A queued request must never fall through to a different chat."""
 
 
-def set_peer(store, channel, peer, *, stop=None, closed=None, generation=""):
+def set_peer(store, channel, peer, *, stop=None, closed=None, generation="", initializing=False):
     """Keep the active binding in memory. Never expose it in a snapshot."""
     if not hasattr(store, "channel_peers"):
         return
@@ -53,8 +53,12 @@ def set_peer(store, channel, peer, *, stop=None, closed=None, generation=""):
             store.channel_generations = {}
         if not hasattr(store, "_channel_stops"):
             store._channel_stops = {}
+        checked = getattr(getattr(store, "notifications", None), "channel_checked", None)
         unchanged = (store.channel_peers.get(channel) == peer
                      and store.channel_generations.get(channel, "") == generation)
+        if unchanged and not initializing and callable(checked):
+            # An initial check with no pairing is also a final answer.
+            checked(channel)
         if unchanged and store._channel_stops.get(channel, ()) == flags:
             return
         if hasattr(store, "db") and hasattr(store, "_has_table") and store._has_table("channel_focus"):
@@ -81,6 +85,8 @@ def set_peer(store, channel, peer, *, stop=None, closed=None, generation=""):
         getattr(store, "_channel_reply_windows", {}).pop(channel, None)
         store.channel_peers[channel] = peer
         store.channel_generations[channel] = generation
+        if not initializing and callable(checked):
+            checked(channel)
         store.tick()
 
 

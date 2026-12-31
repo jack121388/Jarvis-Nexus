@@ -17,6 +17,7 @@ from ._notification_rules import (
     DAY, DESKTOP, LABELS, LINK_STATES, MOBILE, PROGRESS_PERIODS, ROLES, SIGNAL_STATES, category,
     defaults, metric_state, mobile_text, options, quiet, relevant, report, summary, task_alert,
 )
+from ._notification_startup import Startup
 
 
 def _digest(*items):
@@ -127,6 +128,7 @@ class Notifications:
         self._check = {}
         with store.lock:
             self.db.executescript(_SCHEMA)
+            self._startup = Startup(self, _workflow_key)
             # Preserve queued receipts and cursors when upgrading an existing store.
             for table, fields in (
                 ("notification_routes", {"source": "INTEGER NOT NULL DEFAULT 0",
@@ -188,6 +190,9 @@ class Notifications:
         # Do not keep monitoring for a lost registration or a replaced phone owner.
         return any(row["owner"] == self._owner(row["route"])
                    for row in self.db.execute("SELECT route,owner FROM notification_routes"))
+
+    def channel_checked(self, channel):
+        self._startup.checked(channel)
 
     def _version(self, registration, record):
         generations = getattr(self.store, "channel_generations", {})
@@ -267,6 +272,8 @@ class Notifications:
                 "设备授权已失效")
         now = time.time()
         with self._write():
+            # No unresolved subscription may survive a new settings revision.
+            self.db.execute("DELETE FROM notification_startup")
             edge = self._latest()
             source = self.db.execute("SELECT coalesce(max(seq),0) FROM task_events").fetchone()[0]
             consumed = record["consumed"] if self._enabled() else source
@@ -380,9 +387,27 @@ class Notifications:
         require(isinstance(run_id, str) and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", run_id))
         require(status in ("completed", "failed") and role in (*ROLES, ""))
         with self.store.lock:
-            if not self._stop.is_set() and self._enabled() and "workflow" in self._settings()[1]["events"]:
-                with self._write():
-                    self._emit(_workflow_key(run_id), time.time(), "workflow_" + status, role, task)
+            self._workflow_event(_workflow_key(run_id), "workflow_" + status, role, task)
+
+    def _workflow_event(self, key, kind, role, task=""):
+        if self._stop.is_set():
+            return
+        enabled = self._enabled()
+        if not enabled and (task or not self._startup.unchecked):
+            return
+        record, settings = self._settings()
+        if "workflow" not in settings["events"]:
+            return
+        now = time.time()
+        with self._write():
+            if key.endswith("/wait"):
+                self.db.execute("DELETE FROM notification_feed WHERE key=? AND kind<>?", (key, kind))
+                self.db.execute("DELETE FROM notification_startup WHERE key=? AND kind<>?", (key, kind))
+            if enabled:
+                self._startup.before_event()
+                self._emit(key, now, kind, role, task)
+            else:
+                self._startup.hold(record["revision"], key, now, kind, role)
 
     def workflow_wait(self, run_id, state, *, role=""):
         """One pending reminder per run. Retire it in the same transaction as resolution."""
@@ -392,11 +417,9 @@ class Notifications:
         with self.store.lock, self._write():
             if not state:
                 self.db.execute("DELETE FROM notification_feed WHERE key=?", (key,))
-            elif (not self._stop.is_set() and self._enabled()
-                  and "workflow" in self._settings()[1]["events"]):
-                kind = "workflow_" + state
-                self.db.execute("DELETE FROM notification_feed WHERE key=? AND kind<>?", (key, kind))
-                self._emit(key, time.time(), kind, role)
+                self.db.execute("DELETE FROM notification_startup WHERE key=?", (key,))
+            else:
+                self._workflow_event(key, "workflow_" + state, role)
 
     def _progress(self, kind, task, role, started, at, *, source=0):
         period = PROGRESS_PERIODS[kind]
@@ -585,6 +608,8 @@ class Notifications:
 
     def _mobile(self, channel, now):
         with self.store.lock:
+            if self.store.channel_peers.get(channel):
+                self._startup.checked(channel)
             route = self._route(channel)
             if not route or route["owner"] != self._owner(channel) or self._stop.is_set():
                 return
@@ -734,6 +759,7 @@ class Notifications:
         now, clock = time.time(), time.monotonic()
         periodic = clock >= self._check.get("metrics", 0)
         with self.store.lock:
+            self._startup.retry()
             if self._stop.is_set() or not self._enabled():
                 return False
             revision, events, more = self._consume(now, periodic)

@@ -263,7 +263,9 @@ def _watch(store, directory, root, shutdown, channel):
             config, state = _load(source)
             if current != (config, state, changed):
                 stop.set()
-                set_peer(store, channel, None)
+                # Only the first configured gateway is still checking its
+                # saved pairing. A missing or replaced config retires it.
+                set_peer(store, channel, None, initializing=current is None and bool(config))
                 retiring = worker is not None
                 current = config, state, changed
                 status = _Status(state, weixin=channel == "weixin", config_changed=changed)
