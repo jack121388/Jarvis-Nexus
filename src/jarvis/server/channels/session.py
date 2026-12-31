@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from . import _mobile_relay as relay
 from .handoff import Handoff, STALE, review_focus
 from .phone_questions import check
 from ..values import require, validate_request_id
@@ -37,19 +38,30 @@ class ConversationChanged(ValueError):
     """A queued request must never fall through to a different chat."""
 
 
-def set_peer(store, channel, peer, *, stop=None, generation=""):
+def set_peer(store, channel, peer, *, stop=None, closed=None, generation=""):
     """Keep the active binding in memory. Never expose it in a snapshot."""
     if not hasattr(store, "channel_peers"):
         return
     if peer is not None:
         validate_request_id(peer)
     with store.lock:
-        if stop is not None and stop.is_set():
+        flags = tuple(flag for flag in (stop, closed) if flag is not None)
+        if any(flag.is_set() for flag in flags):
             return
         if not hasattr(store, "channel_generations"):
             store.channel_generations = {}
-        if (store.channel_peers.get(channel) == peer
-                and store.channel_generations.get(channel, "") == generation):
+        if not hasattr(store, "_channel_stops"):
+            store._channel_stops = {}
+        unchanged = (store.channel_peers.get(channel) == peer
+                     and store.channel_generations.get(channel, "") == generation)
+        if unchanged and store._channel_stops.get(channel, ()) == flags:
+            return
+        if hasattr(store, "db") and hasattr(store, "_has_table") and store._has_table("channel_focus"):
+            # Any transition, even unbind followed by the same credentials,
+            # permanently retires both halves of a pending or active relay.
+            relay.invalidate(store.db)
+        store._channel_stops[channel] = flags
+        if unchanged:
             return
         if (generation and store.channel_generations.get(channel) != generation
                 and hasattr(store, "db") and store._has_table("channel_focus")):
@@ -77,14 +89,18 @@ def turn_authorized(store, channel, cid, tid):
     if channel not in _CHANNELS or not peer or not store._has_table("channel_dispatch"):
         return False
     generation = getattr(store, "channel_generations", {}).get(channel, "")
-    return bool(store.db.execute("""
-        SELECT 1 FROM channel_dispatch d JOIN turns t ON t.id=d.turn AND t.device=d.channel
+    row = store.db.execute("""
+        SELECT d.ticket FROM channel_dispatch d JOIN turns t ON t.id=d.turn AND t.device=d.channel
         JOIN chats c ON c.id=t.chat AND c.archived=0
         WHERE d.channel=? AND d.peer=? AND d.generation=? AND t.chat=? AND t.id=?
-        AND (d.ticket='' OR EXISTS(
-            SELECT 1 FROM channel_focus f WHERE f.channel=d.channel AND f.peer=d.peer
-                AND f.generation=d.generation AND f.ticket=d.ticket AND f.chat=t.chat AND f.turn=t.id))
-    """, (channel, peer, generation, cid, tid)).fetchone())
+    """, (channel, peer, generation, cid, tid)).fetchone()
+    if not row or not row["ticket"]:
+        return bool(row)
+    focus = store.db.execute("SELECT ticket,chat,turn FROM channel_focus WHERE channel=? AND peer=? AND generation=?",
+                             (channel, peer, generation)).fetchone()
+    focus = relay.resolve(store, channel, peer, generation, focus)
+    return bool(focus and (focus["ticket"], focus["chat"], focus["turn"]) == (row["ticket"], cid, tid)
+                and (not relay.is_route(row["ticket"]) or store._head_id(cid) == tid))
 
 
 def chat_origins(store):
@@ -113,11 +129,17 @@ def current_chats(store):
         if peer and store._has_table(table):
             if has_focus:
                 generation = getattr(store, "channel_generations", {}).get(channel, "")
-                focus = store.db.execute("SELECT chat,turn FROM channel_focus "
+                focus = store.db.execute("SELECT chat,turn,ticket FROM channel_focus "
                                          "WHERE channel=? AND peer=? AND generation=?",
                                          (channel, peer, generation)).fetchone()
+                focus = relay.resolve(store, channel, peer, generation, focus)
                 if focus:
                     if focus["chat"] and focus["turn"] and store._head_id(focus["chat"]) == focus["turn"]:
+                        if relay.is_route(focus["ticket"]):
+                            # The snapshot has a single origin badge. The
+                            # original phone still owns this default chat.
+                            active.add(focus["chat"])
+                            continue
                         if focus["chat"] not in store.channel_origins:
                             store._phone_selections.add(focus["chat"])
                         store.channel_origins[focus["chat"]] = channel
@@ -204,6 +226,7 @@ class Session:
         validate_request_id(peer)
         validate_request_id(rid)
         require(isinstance(text, str) and text.strip(), "请输入消息。")
+        check(not relay.contains_code(text), relay.DENIED)
         store = self.store
         with store.lock:
             if self.handoff.live is not None:
@@ -231,12 +254,15 @@ class Session:
                     check((ticket or "") == (expected_route or "").partition(":")[0], STALE)
                 if expected_chat is not _CURRENT_CHAT and expected_chat:
                     check(previous["chat"] == expected_chat, STALE)
+                if relay.is_route(ticket):
+                    check(self.handoff.route(peer) == ticket + ":" + previous["turn"], relay.EXPIRED)
                 return previous["chat"], previous["turn"]
             if recover_only:
                 return None
 
             current = self._current(peer)
             route = self.handoff.route(peer)
+            check(not files or not relay.is_route(route), relay.TEXT_ONLY)
             if expected_route is not _CURRENT_CHAT:
                 check(route == expected_route, STALE)
             if expected_chat is not _CURRENT_CHAT and expected_chat != (current[0] if current else ""):
@@ -332,6 +358,8 @@ class Session:
         selected = focus and (cid, tid) == (focus["chat"], focus["turn"])
         if selected:
             self.handoff._bound(focus)
+            if relay.is_route(focus["ticket"]):
+                check(self.store._head_id(cid) == tid, relay.EXPIRED)
         if not selected and not self.store.db.execute(f"""
             SELECT 1 FROM {self._table} r JOIN turns t ON t.id=r.turn AND t.chat=r.chat AND t.device=?
             LEFT JOIN channel_dispatch d ON d.turn=r.turn
@@ -412,6 +440,8 @@ class Session:
         with self.store.lock:
             current = self._current(peer)
             if not current or self.store.channel_peers.get(self._channel) != peer:
+                return None
+            if relay.is_route(self.handoff.route(peer)):
                 return None
             state, answer = self._read(*current)
             if state == "done":

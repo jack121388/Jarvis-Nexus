@@ -1,4 +1,4 @@
-"""Owner-selected desktop conversation, separate from each phone's default chat."""
+"""Owner-selected desktop conversations and explicitly approved phone relays."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import hashlib
 import re
 
-from . import phone_questions as questions
+from . import _mobile_relay as relay, phone_questions as questions
 from .phone_questions import PhoneError, check
 
 
@@ -19,7 +19,7 @@ HELP = ("手机接续桌面对话\n"
         "/恢复 或 /resume 核对并继续已暂停的任务\n"
         "/问题 或 /question 查看提问\n"
         "/选择 问题码 编号 或 /回答 问题码 文字（/choose、/answer）\n"
-        "/默认 或 /default 回到原手机对话\n"
+        "/默认 或 /default 回到原手机对话\n" + relay.HELP + "\n"
         "/status、/result、/stop、/new、/help 同样可用。")
 STALE = "对话已更新、已归档或无法访问。请发送 /对话 重新选择，或发送 /默认。"
 BUSY = "正在切换对话，这条消息未执行。请等切换确认后重新发送。"
@@ -27,6 +27,7 @@ WAITING = ("这条消息未执行，也未排队。发送 /问题 查看问题�
            "若问题来自桌面端的新任务，请先发送 /对话 接管该轮任务。")
 _LEGACY = {"/help": "/帮助", "/status": "/状态", "/stop": "/停止", "/result": "/结果", "/new": "/新对话"}
 _ACTIONS = {
+    **relay.ACTIONS,
     "/任务": "tasks", "/tasks": "tasks",
     "/对话": "chats", "/chats": "chats",
     "/切换": "switch", "/接管": "switch", "/switch": "switch", "/takeover": "switch",
@@ -68,6 +69,8 @@ def classic(text):
 def command(text):
     parts = text.split(None, 1)
     verb = _ACTIONS.get(parts[0].casefold()) if parts else None
+    if verb not in relay.ACTIONS.values() and relay.contains_code(text):
+        return "relay_invalid", ""
     return verb, parts[1] if len(parts) == 2 else ""
 
 
@@ -88,6 +91,7 @@ def prepare(db):
     db.execute("""CREATE TABLE IF NOT EXISTS channel_resolution(
         turn TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE, proof BLOB NOT NULL)""")
     db.execute("CREATE INDEX IF NOT EXISTS by_phone_recent ON chats(updated DESC,id) WHERE archived=0")
+    relay.prepare(db)
 
 
 def review_focus(db, channel):
@@ -141,9 +145,10 @@ class Handoff:
               and (self.live is None or self.live()), "手机绑定已变化，请重新连接。")
 
     def focus(self, peer):
-        return self.store.db.execute("""
+        row = self.store.db.execute("""
             SELECT chat,turn,ticket,target,binding FROM channel_focus WHERE channel=? AND peer=? AND generation=?
         """, (self.channel, peer, self.generation)).fetchone()
+        return relay.resolve(self.store, self.channel, peer, self.generation, row)
 
     def _binding(self, target):
         if target not in ("mac", "windows"):
@@ -166,7 +171,7 @@ class Handoff:
         if focus:
             self.authorize(peer)
             check(focus["chat"] and focus["turn"] and self.store._head_id(focus["chat"]) == focus["turn"],
-                  STALE)
+                  relay.EXPIRED if relay.is_route(focus["ticket"]) else STALE)
             self._bound(focus)
         return focus
 
@@ -175,6 +180,7 @@ class Handoff:
         return row["ticket"] + ":" + row["turn"] if row else None
 
     def release(self, peer):
+        relay.invalidate(self.store.db)
         return self.store.db.execute("DELETE FROM channel_focus WHERE channel=? AND peer=? AND generation=?",
                                      (self.channel, peer, self.generation)).rowcount
 
@@ -184,11 +190,16 @@ class Handoff:
         ticket = ""
         if route:
             ticket, previous = route.split(":")
-            self._bound(self.focus(peer))
-            check(db.execute("""
-                UPDATE channel_focus SET turn=? WHERE channel=? AND peer=? AND generation=?
-                AND ticket=? AND chat=? AND turn=?
-            """, (turn, self.channel, peer, self.generation, ticket, chat, previous)).rowcount, STALE)
+            focus = self.focus(peer)
+            self._bound(focus)
+            if relay.is_route(ticket):
+                check((focus["ticket"], focus["chat"], focus["turn"]) == (ticket, chat, previous), relay.EXPIRED)
+                relay.advance(db, ticket, chat, previous, turn)
+            else:
+                check(db.execute("""
+                    UPDATE channel_focus SET turn=? WHERE channel=? AND peer=? AND generation=?
+                    AND ticket=? AND chat=? AND turn=?
+                """, (turn, self.channel, peer, self.generation, ticket, chat, previous)).rowcount, STALE)
         else:
             check(not self.focus(peer), STALE)
         db.execute("INSERT INTO channel_dispatch(turn,channel,peer,generation,ticket) VALUES(?,?,?,?,?)",
@@ -274,6 +285,8 @@ class Handoff:
         """Capture identifiers on receipt. Never resolve a mutable title on retry."""
         with self.store.lock:
             self.authorize(peer)
+            if verb.startswith("relay_"):
+                return relay.plan(self, peer, verb, args)
             if verb in ("tasks", "chats"):
                 check(not args or re.fullmatch("[1-9][0-9]{0,4}", args), "请在命令后填写有效页码。")
                 return dict(action=verb, page=int(args or 1))
@@ -381,6 +394,7 @@ class Handoff:
                 ticket=excluded.ticket,chat=excluded.chat,turn=excluded.turn,
                 target=excluded.target,binding=excluded.binding
         """, (self.channel, peer, self.generation, rid, cid, tid, target, plan["binding"]))
+        relay.invalidate(self.store.db)
         self.store.tick()
         text = "已接管 " + self._describe(rows[0])
         notice = self.notice(peer, cid, tid)
@@ -495,6 +509,14 @@ class Handoff:
             authorize()
             if action == "blocked":
                 return Reply(plan["error"])
+            if action in relay.ACTIONS.values():
+                with self.store._interactive_write(reject=False), self.store.db:
+                    self.store.db.execute("BEGIN IMMEDIATE")
+                    text, route = relay.execute(self, peer, rid, plan)
+                    authorize()
+                if route or action == "relay_cancel":
+                    self.store.tick()
+                return Reply(text, switched=bool(route), route=route)
             if action == "chats":
                 page = plan["page"]
                 rows = self._rows(peer, "1", (), _SIZE + 1, (page - 1) * _SIZE)

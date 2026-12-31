@@ -9,7 +9,7 @@ import threading
 import time
 from functools import cached_property
 
-from . import handoff, mobile, notices
+from . import _mobile_relay as relay, handoff, mobile, notices
 from .phone_questions import PhoneError
 from .session import ConversationChanged, Session, SessionBusy, set_peer
 from ...resources.protocol import ResourceError
@@ -169,7 +169,7 @@ class Gateway:
             """)
             # Commit the downgrade barrier even if no reply worker ever starts.
             mobile.retire_legacy_deliveries(db)
-        set_peer(self.store, self.channel, self.peer, stop=self.stop, generation=self.generation)
+        set_peer(self.store, self.channel, self.peer, stop=self.stop, closed=self.closed, generation=self.generation)
         if self.peer:
             self.notices.restore()
             # A queued delivery can survive restart. Reuse only a still-valid
@@ -208,7 +208,7 @@ class Gateway:
             command = handoff.COMMAND
         # Reserve three control slots and one stop slot. A poll must advance
         # even at capacity, or a stop on the next page would never arrive.
-        if count >= (32 if stripped == "/停止" else 31):
+        if count >= (32 if stripped == "/停止" or verb == "relay_cancel" else 31):
             return False
         if stripped in ("/停止", "/新对话"):
             self.inbox.need_number = True
@@ -223,7 +223,7 @@ class Gateway:
         try:
             # A switch is a queue barrier. Until it succeeds a follow-up may
             # belong to either conversation. Never guess, even in one poll.
-            if text and self.db.execute("""
+            if text and verb != "relay_cancel" and self.db.execute("""
                 SELECT 1 FROM pending WHERE command=? AND chat IS NULL AND body IN ('switch','default','resume')
             """, (handoff.COMMAND,)).fetchone():
                 raise PhoneError(handoff.BUSY)
@@ -232,6 +232,25 @@ class Gateway:
             if command == handoff.COMMAND:
                 control = self.session.handoff.plan(self.peer, verb, args)
                 text = verb
+                if verb in relay.ACTIONS.values():
+                    if verb == "relay_cancel":
+                        # Revoke on authenticated receipt. A slow provider or
+                        # expired reply hook must not extend the other role's access.
+                        with self.store.lock:
+                            self.session.handoff.authorize(self.peer)
+                            relay.invalidate(self.store.db)
+                            self.store.tick()
+                    # A downgrade understands this barrier and returns a
+                    # fixed error. Never treat a queued code as a prompt.
+                    text = "switch"
+                    control = dict(action="blocked", error=relay.EXPIRED, relay=control)
+                if relay.is_route(control.get("route")):
+                    route = control["route"]
+            elif stripped in ("/状态", "/结果"):
+                with self.store.lock:
+                    selected = self.session.handoff.route(self.peer)
+                    if relay.is_route(selected):
+                        route = selected
             elif not command and verb == "continue" and not args:
                 with self.store.lock:
                     current = self.session._current(self.peer)
@@ -242,6 +261,10 @@ class Gateway:
                             control = self.session.handoff.plan(self.peer, text, "")
                         elif current[0] in self.store.running or state in ("queued", "waiting_device"):
                             command, text = True, "/状态"
+                        if command:
+                            selected = self.session.handoff.route(self.peer)
+                            if relay.is_route(selected):
+                                route = selected
             if not command and (source is not None or mobile.command(stripped)):
                 task = self.inbox.plan(rid, stripped, source, recipient, now, expires)
                 if task["action"] != "analysis":
@@ -261,6 +284,8 @@ class Gateway:
                     with self.store.lock:
                         target, waiting = self.session.destination(self.peer, after_stop=after_stop)
                         route = self.session.handoff.route(self.peer)
+                        if task and relay.is_route(route):
+                            raise PhoneError(relay.TEXT_ONLY)
                         if target and not route:
                             # A default chat may also be open on the desktop.
                             # Capture its visible head at receipt, before a
@@ -308,7 +333,7 @@ class Gateway:
                 self.peer = peer
             self.notices.remember(hook, expires)
         if bind:
-            set_peer(self.store, self.channel, peer, stop=self.stop, generation=self.generation)
+            set_peer(self.store, self.channel, peer, stop=self.stop, closed=self.closed, generation=self.generation)
         elif handoff.classic(text.strip()) == "/停止":
             self._interrupt()
         self.report("paired" if bind else "received")
@@ -502,7 +527,10 @@ class Gateway:
 
     def _handoff(self, row):
         plan = json.loads(row["handoff"])
-        if plan["action"] in ("switch", "default", "resume") and self._waiting_before(row):
+        if plan["action"] == "blocked" and "relay" in plan:
+            plan = plan["relay"]
+        switches = ("switch", "default", "resume", "relay_code", "relay_offer", "relay_accept")
+        if plan["action"] in switches and self._waiting_before(row):
             raise PhoneError("还有消息在排队。请等它们完成，或发送 /停止 取消后再切换对话。")
         result = self.session.handoff.execute(
             self.peer, row["rid"], plan, lambda: self.valid(row["hook"], row["expires"]))
@@ -714,6 +742,16 @@ class Gateway:
         # response must not overtake an already-started receipt.
         with self.delivered:
             self.delivered.wait_for(lambda: self.announcing != row["rid"])
+        if text and "route" in row.keys() and relay.is_route(row["route"]):
+            # The other private channel can revoke while we wait for an ACK.
+            # Never release an already-rendered answer to a retired grant.
+            try:
+                with self.store.lock:
+                    route = self.session.handoff.route(self.peer)
+                    if not route or route.partition(":")[0] != row["route"].partition(":")[0]:
+                        text = relay.EXPIRED
+            except PhoneError:
+                text = relay.EXPIRED
         if self._authorized() and self.valid(row["hook"], row["expires"]):
             ok = text and self.reply(row["hook"], row["expires"], text)
             self.report("sent" if ok else "send_failed")
