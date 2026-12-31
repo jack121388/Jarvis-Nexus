@@ -12,6 +12,13 @@ import threading
 import time
 
 
+def notice_id(peer, key):
+    # Reserve a namespace for opted-in task alerts. A queued alert can outlive
+    # both the quiet hours configuration and its owner's consent.
+    digest = hashlib.sha256((peer + "\0" + key).encode()).hexdigest()
+    return ("alert-" if key.startswith("jarvis.alert.") else "") + digest
+
+
 def prepare(db):
     db.execute("""CREATE TABLE IF NOT EXISTS notices(
         id TEXT PRIMARY KEY, peer TEXT NOT NULL, created INTEGER NOT NULL,
@@ -65,7 +72,7 @@ def _notice(root, channel, key, text, expected_peer):
         if len(row) != 1 or not row[0][0] or (expected_peer is not None and row[0][0] != expected_peer):
             return "unbound"
         peer = row[0][0]
-        token = hashlib.sha256((peer + "\0" + key).encode()).hexdigest()
+        token = notice_id(peer, key)
         prepare(db)
         now = int(time.time())
         _expire(db, now)
@@ -113,13 +120,23 @@ class Delivery:
             row = db.execute("""
                 SELECT id,body,created FROM notices n
                 JOIN binding b ON b.peer=n.peer AND b.generation=?
-                WHERE n.peer=? AND status='queued' ORDER BY n.rowid LIMIT 1
+                WHERE n.peer=? AND status='queued' ORDER BY n.id LIKE 'alert-%', n.rowid LIMIT 1
             """, (g.generation, g.peer)).fetchone()
             if not row:
                 return
             if row["created"] <= time.time() - 7 * 86400:
                 _expire(db, int(time.time()))
                 return
+            if row["id"].startswith("alert-"):
+                service = getattr(g.store, "notifications", None)
+                if service is None:
+                    return
+                policy = service.mobile_policy(g.channel, g.peer, row["id"])
+                if policy == "expire":
+                    db.execute("UPDATE notices SET body=NULL,status='expired' WHERE id=? AND status='queued'",
+                               (row["id"],))
+                if policy != "allow":
+                    return
             # Death or timeout here must not replay a possibly delivered notice.
             if db.execute("UPDATE notices SET body=NULL,status='uncertain' WHERE id=? AND status='queued'",
                           (row["id"],)).rowcount:
