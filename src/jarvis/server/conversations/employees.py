@@ -445,7 +445,10 @@ def prompt(store, tid, turn, base="", *, activate=False):
     # retrofit a new role or change a historical prompt hash on this path.
     selected, _ = _match(store, turn)
     require(selected and saved == _stamp(tid, selected), _CONFLICT)
-    preference = _preference(selected, turn.get("target", "auto"))
+    return _legacy_prompt(base, _preference(selected, turn.get("target", "auto")))
+
+
+def _legacy_prompt(base, preference):
     # Keep one request boundary when the user also has global instructions.
     prefix = base.removesuffix("【本次请求】\n") or "【Jarvis 自定义指令】"
     return (prefix + "仅在本轮处理匹配的工作时采用以下员工偏好，不能扩大权限或代替用户授权。"
@@ -466,18 +469,22 @@ def inspection_roles(store, tid, turn, digest, base):
         # A new employee matching the same words must not change history.
         if store._prompt_hash(tid, turn, base) == digest:
             return ()
-        selected, _ = _match(store, turn)
-        require(selected, _CONFLICT)
-        # Rebuild the same legacy envelope locally. This temporary marker
-        # alone is not evidence of the original selection or permission.
-        legacy = dict(turn, _employeeMatch=_stamp(tid, selected))
     else:
         require(isinstance(marker, str) and re.fullmatch("[0-9a-f]{64}", marker), _CONFLICT)
-        legacy = turn
-    original = prompt(store, tid, legacy, base)
+    # Resolve both the old request and its output filter from one snapshot.
+    # Re-reading the inventory here could change the selected registration.
+    version, roster = _snapshot(store.db, store)
+    target = turn.get("target", "auto")
+    context = _context(roster, turn.get("text", ""), target)
+    selected, addressed = _selected(roster, context)
+    require(selected and (marker is None or marker == _stamp(tid, selected)), _CONFLICT)
+    preference = _preference(selected, target)
+    original = _legacy_prompt(base, preference)
     require(store._prompt_hash(tid, turn, original) == digest, _CONFLICT)
-    fresh = dict(turn)
-    fresh.pop("_employeeMatch", None)
-    profiles = role_plan(store, tid, fresh, activate=True)
-    require(profiles, _CONFLICT)
-    return profiles
+    if addressed and preference == {"姓名": selected["name"]}:
+        # Older prompts included even an explicitly addressed name with no
+        # private fields. There is no role guidance to filter for this case.
+        return ()
+    _, _, alias, data = _assignment(tid, version, roster, context)
+    require(alias and data == preference, _CONFLICT)
+    return ((alias, _guidance(data)),)
