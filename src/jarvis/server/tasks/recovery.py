@@ -8,9 +8,11 @@ import sqlite3
 import threading
 import time
 
+from ...resources.protocol import ResourceError
+from ..codex.agents import restricted
 from ..conversations import agents, employees, personalization
 from ..values import require, uid
-from .journal import BINDING, MOBILE, PEERS, Journal, body_of
+from .journal import BINDING, MOBILE, PEERS, Journal, _queue_stamp, body_of
 
 
 _CHANGED = "任务状态已变化，请刷新后重试"
@@ -42,7 +44,6 @@ class _WakeHost:
 
     def call(self, role, action, params, data=b""):
         if not self._allowed():
-            from ...resources.protocol import ResourceError
             raise ResourceError("denied")
         return self._host.call(role, action, params, data)
 
@@ -105,7 +106,7 @@ class Recovery(Journal):
                 binding = host.binding(role)
                 if isinstance(binding, str) and BINDING.fullmatch(binding):
                     return binding
-            except (OSError, ValueError, PermissionError):
+            except (OSError, ValueError, ResourceError):
                 pass
         return ""
 
@@ -113,7 +114,7 @@ class Recovery(Journal):
         return dict(sender_binding=self._binding(sender), binding=self._binding(target))
 
     def _availability(self, row):
-        target, sender = row["target"], row["device"]
+        sender = row["device"]
         if row["sender_binding"] and self._binding(sender) != row["sender_binding"]:
             return "changed"
         if sender in PEERS and getattr(self.store, "resources", None) and not row["sender_binding"]:
@@ -122,14 +123,45 @@ class Recovery(Journal):
             from ..channels.session import turn_authorized
             if not row["sender_binding"] or not turn_authorized(self.store, sender, row["chat"], row["id"]):
                 return "changed"
+        return self._destination(row)
+
+    def _destination(self, row):
+        target = row["target"]
         if target not in PEERS:
             return "ready"
         host = getattr(self.store, "resources", None)
-        if not row["binding"] or not host or host.binding(target) != row["binding"]:
+        if not row["binding"] or not host or self._binding(target) != row["binding"]:
             return "changed"
-        if host.available(target):
-            return "ready"
-        return "offline" if host.status(target) == "offline" else "changed"
+        try:
+            route = getattr(getattr(host, "transport", None), "task_status", None)
+            if callable(route):
+                status, stamp = route(target, row["binding"])
+                active = self.store.running.get(row["chat"])
+                if active and active.id == row["id"]:
+                    # Retain only evidence of revoked grants. A cached stamp
+                    # can veto execution but can never authorize it.
+                    current = host, target, stamp
+                    if getattr(active, "task_grant", current) != current:
+                        return "changed"
+                    active.task_grant = current
+                if status == "initializing":
+                    # A loss at turn/start can leave a waiting head without
+                    # a wake attempt. It has the same pre-submission guard.
+                    waiting = row["status"] == "waiting_device" or row["control"] == "lost" or row["wake"]
+                    return "offline" if waiting and not row["submitted"] else "changed"
+                if status != "server":
+                    return "offline" if status == "offline" else "changed"
+            if host.available(target):
+                return "ready"
+            # A reconnect can land between the two calls. The server route
+            # then reports connected even though the first check was false.
+            return "offline" if host.status(target) in ("offline", "server") else "changed"
+        except (TimeoutError, ConnectionError):
+            return "offline"
+        except ResourceError as error:
+            return "offline" if error.code in ("offline", "timeout", "unavailable") else "changed"
+        except (OSError, ValueError):
+            return "changed"
 
     def pin(self, active):
         if not getattr(active, "pins", None):
@@ -148,13 +180,14 @@ class Recovery(Journal):
         def invoke():
             try:
                 from ...resources.power import wake_required
-                from ...resources.protocol import ResourceError, pinned
+                from ...resources.protocol import pinned
 
                 def allowed():
                     with self.store.lock:
                         return (not self.closed.is_set() and not active.is_set()
                                 and self.store.running.get(row["chat"]) is active
                                 and self.store.resources is host
+                                and host.status(row["target"]) == "offline"
                                 and self._availability(row) == "offline")
 
                 try:
@@ -171,36 +204,58 @@ class Recovery(Journal):
         except (RuntimeError, OSError):
             self._wake_slots.release()
 
+    @contextmanager
+    def _preparing(self, cid, active, row):
+        # The database may have been recovered between reading the device
+        # state and acquiring the writer. Never submit against a stale head.
+        with self._write(reject=False):
+            require(self._row(active.id) == row and self.store._running_head(cid, active)
+                    and row["chat"] == cid and row["kind"] == "turn"
+                    and row["status"] in ("running", "waiting_device")
+                    and not row["control"] and not row["submitted"], _CHANGED)
+            yield
+
     def prepare(self, cid, active):
         """Wait before opening Codex. Return true after an offline wait."""
+        from ..conversations.store import _write_blocked
         store = self.store
         while not active.is_set() and not self.closed.is_set():
             wake = False
             with store.changed:
                 row = self._row(active.id)
-                require(row and store.running.get(cid) is active and not row["submitted"], _CHANGED)
+                require(row and store.running.get(cid) is active and not row["submitted"]
+                        and not row["control"] and row["status"] in ("running", "waiting_device"), _CHANGED)
                 state = self._availability(row)
-                if state == "changed":
-                    self.stopping(active, "changed")
-                    active.set()
-                    return
-                if state == "ready":
-                    active.pins = {row["target"]: row["binding"]} if row["binding"] else {}
-                    if row["status"] == "waiting_device":
-                        with self._write():
+                try:
+                    if state == "changed":
+                        with self._preparing(cid, active, row):
+                            self._intent(row, "changed")
+                        active.set()
+                        return
+                    if state == "ready":
+                        active.pins = {row["target"]: row["binding"]} if row["binding"] else {}
+                        if row["status"] != "waiting_device":
+                            return False
+                        with self._preparing(cid, active, row):
                             self._transition(row, "running", "online", role="server", started=time.time())
                         store.tick()
                         return True
-                    return False
-                if row["status"] != "waiting_device" or not row["wake"]:
-                    dispatch = getattr(getattr(store, "workflows", None), "dispatch", None)
-                    if dispatch:
-                        dispatch.registry.offline(row["target"])
-                    wake = not row["wake"]
-                    with self._write():
-                        self._transition(row, "waiting_device", "offline", role=row["target"],
-                                         started=None, wake=1)
-                    store.tick()
+                    if row["status"] != "waiting_device" or not row["wake"]:
+                        wake = not row["wake"]
+                        with self._preparing(cid, active, row):
+                            self._transition(row, "waiting_device", "offline", role=row["target"],
+                                             started=None, wake=1)
+                        dispatch = getattr(getattr(store, "workflows", None), "dispatch", None)
+                        if dispatch:
+                            dispatch.registry.offline(row["target"])
+                        store.tick()
+                except sqlite3.OperationalError as error:
+                    if not _write_blocked(error, locks_only=True):
+                        raise
+                    # No submission or wake has happened. Release the Store
+                    # lock so a stop, shutdown or changed grant wins the retry.
+                    store.changed.wait(timeout=.1)
+                    continue
             if wake and not active.is_set() and not self.closed.is_set():
                 self._wake(row, active)
             active.wait(.9)
@@ -218,16 +273,20 @@ class Recovery(Journal):
                         and not active.is_set() and row and not row["control"] and not row["submitted"],
                         _CHANGED)
                 state = self._availability(row)
-                if state != "ready":
-                    self.stopping(active, "lost" if state == "offline" else "changed")
-                    active.set()
-                    raise ValueError(_UNBOUND)
                 try:
-                    with self._write(reject=False):
-                        if active.remote is not None:
-                            self.db.execute("UPDATE chats SET remote=? WHERE id=?", (active.remote, cid))
-                        row = self._change(row, submitted=1, updated=time.time())
-                        self._event(row, "checkpoint", "submitted")
+                    with self._preparing(cid, active, row):
+                        if state != "ready":
+                            self._intent(row, "lost" if state == "offline" else "changed")
+                        else:
+                            require(row["status"] == "running", _CHANGED)
+                            if active.remote is not None:
+                                self.db.execute("UPDATE chats SET remote=? WHERE id=?", (active.remote, cid))
+                            row = self._change(row, submitted=1, updated=time.time())
+                            self._event(row, "checkpoint", "submitted")
+                    if state != "ready":
+                        active.set()
+                        raise ValueError(_UNBOUND)
+                    self.store.tick()
                     return
                 except sqlite3.OperationalError as error:
                     if not _write_blocked(error, locks_only=True) or time.monotonic() >= deadline:
@@ -253,20 +312,36 @@ class Recovery(Journal):
                     self._transition(row, "running", "answered")
 
     def _intent(self, row, control):
-        if not row or row["control"]:
+        if not row or row["control"] and (control != "cancel" or row["control"] == "cancel"):
             return
         row = self._change(row, controls=True, control=control, updated=time.time())
         code = {"pause": "pausing", "cancel": "cancelling"}.get(control, "restarted")
         self._event(row, "checkpoint", code)
 
     def stopping(self, active, control="cancel"):
+        # Store.stop sets the handle even if SQLite temporarily rejects the
+        # intent. A concurrent shutdown must not turn that stop into a restart.
+        if control == "cancel":
+            active.task_cancel_requested = True
         with self._write():
-            self._intent(self._row(active.id), control)
+            row = self._row(active.id)
+            # Persist a withdrawal before the process-local grant counter is
+            # discarded. Mobile sessions may already be down during cleanup,
+            # so inspect only the pinned execution destination here.
+            if control == "restart" and row and not row["submitted"] and self._destination(row) == "changed":
+                control = "changed"
+            self._intent(row, control)
 
     def _final(self, row, active):
         turn, control = active.final, row["control"]
-        if self.closed.is_set() and not control and active.is_set():
+        if getattr(active, "task_cancel_requested", False):
+            control = "cancel"
+        elif self.closed.is_set() and not control and active.is_set():
             control = "restart"
+        # A grant can also be withdrawn during worker teardown, including
+        # while the first intent write is blocked by another SQLite writer.
+        if control in ("restart", "lost") and not row["submitted"] and self._destination(row) == "changed":
+            control = "changed"
         fields = dict(ended=active.ended, elapsed=turn.get("duration") if row["started"] else None,
                       control="", confirmed=active.confirmed, question="")
         if turn["state"] == "done":
@@ -281,6 +356,10 @@ class Recovery(Journal):
         elif control == "lost":
             status, code = "waiting_device", "offline"
             fields["role"] = row["target"]
+            if not row["submitted"]:
+                # Waiting after an already-open engine does not schedule a
+                # second wake, even when the process restarts before reconnect.
+                fields["wake"] = 1
         elif control == "restart" and not row["submitted"]:
             status, code = "queued", "interrupted"
             fields.update(started=None, ended=None, elapsed=None)
@@ -298,9 +377,13 @@ class Recovery(Journal):
         # malformed or restored legacy fragments out of automatic replay.
         return (body.get("state") in ("stopped", "error")
                 and isinstance(body.get("text"), str) and isinstance(body.get("files"), list)
-                and all(not body.get(k) for k in ("tools", "answer", "steers", "replies",
-                                                   "proposed", "diff", "progress", "plan", "usage"))
-                and not self.db.execute("SELECT 1 FROM remote_turns WHERE turn=?", (tid,)).fetchone())
+                and all(not body.get(k) for k in ("tools", "answer", "steers", "replies", "_deliveries",
+                                                   "proposed", "diff", "progress", "plan", "usage",
+                                                   "_legacyInterrupted"))
+                and not self.db.execute("SELECT 1 FROM remote_turns WHERE turn=?", (tid,)).fetchone()
+                and not self.db.execute("""SELECT 1 FROM task_events WHERE task=? AND
+                    (kind IN ('tool','plan') OR (kind='checkpoint' AND code IN ('submitted','confirmed')))
+                    LIMIT 1""", (tid,)).fetchone())
 
     def _interrupted(self):
         # Store has closed legacy running rows and held its queue. Only work
@@ -312,11 +395,13 @@ class Recovery(Journal):
             if row["chat"] in self.store.running:
                 continue
             control = row["control"]
+            conflict = False
             self._end_tools(row)
             if not row["submitted"]:
                 saved = self.db.execute("SELECT content FROM turns WHERE id=?", (row["id"],)).fetchone()
                 body = body_of(saved) if saved else {}
                 if not self._local(row["id"], body):
+                    conflict = True
                     row = self._change(row, submitted=1)
                 elif not body.get("_localOnly"):
                     body["_localOnly"] = True
@@ -330,21 +415,33 @@ class Recovery(Journal):
             elif self.store._head_id(row["chat"]) != row["id"]:
                 status, code = "failed", "review"
             elif not row["submitted"]:
+                # Earlier versions recorded a pre-submit link loss without
+                # consuming the wake latch. Retain that waiting history when
+                # converting the head back to the restart queue.
+                if (not row["wake"] and row["target"] in PEERS
+                        and (row["status"] == "waiting_device" or control == "lost" or self.db.execute(
+                            "SELECT 1 FROM task_events WHERE task=? AND kind='status' AND code='offline' LIMIT 1",
+                            (row["id"],)).fetchone())):
+                    row = self._change(row, wake=1)
                 status, code = "queued", "interrupted"
-            elif row["status"] == "waiting_device" or control == "lost":
+            elif not conflict and (row["status"] == "waiting_device" or control == "lost"):
                 status, code = "waiting_device", "offline"
             else:
                 status, code = "waiting_user", "uncertain"
             self._transition(row, status, code, control="", question="")
         for row in self.db.execute("SELECT * FROM outbox").fetchall():
             task = self._row(row["id"])
+            context = body_of(row).get("_queueContext", {})
             original = self.db.execute(
                 "SELECT 1 FROM task_center WHERE chat=? AND kind='turn' AND status='queued' "
                 "AND code='interrupted'", (row["chat"],)).fetchone()
-            if original and task and task["status"] == "queued" and not task["submitted"]:
+            if (original and task and task["kind"] == "queued" and task["chat"] == row["chat"]
+                    and task["status"] == "queued" and not task["submitted"]
+                    and isinstance(context, dict) and not context.get("attempted")
+                    and task["queue_version"] and task["queue_version"] == _queue_stamp(row)):
                 # Only an unattempted queue item behind an unsubmitted head.
                 self.db.execute("UPDATE outbox SET paused=0 WHERE id=?", (row["id"],))
-            else:
+            elif not task or task["kind"] == "queued" and task["chat"] == row["chat"]:
                 self.queued(row)
 
     def _restart(self, row):
@@ -372,11 +469,16 @@ class Recovery(Journal):
                 store._pause(cid)
             store.tick()
             return
-        turn.update(state="running", error="")
+        # Older clients may have cached this same ID as terminal. Keep the
+        # revision in the body that every subsequent worker flush persists.
+        turn.update(state="running", error="", _revised=True)
         turn.pop("_localOnly", None)
         turn.pop("duration", None)
         now = time.time()
         with self._write():
+            require(self._row(tid) == row and row["status"] == "queued"
+                    and not row["control"] and store._head_id(cid) == tid
+                    and store._chat(cid) == chat, _CHANGED)
             self.db.execute("UPDATE turns SET content=? WHERE id=?", (json.dumps(turn), tid))
             self.db.execute("UPDATE chats SET status='running',updated=max(updated,?) WHERE id=?", (now, cid))
             self.db.execute("DELETE FROM chat_activity WHERE chat=? AND turn=?", (cid, tid))
@@ -445,10 +547,15 @@ class Recovery(Journal):
                 for item in rows:
                     if self.closed.is_set():
                         return
-                    with self.store.lock:
-                        row = self._row(item["id"])
-                        if row and not row["control"]:
-                            self._watch_one(row)
+                    try:
+                        with self.store.lock:
+                            row = self._row(item["id"])
+                            if row and not row["control"]:
+                                self._watch_one(row)
+                    except (sqlite3.Error, ValueError, OSError, TypeError, KeyError):
+                        # One stale enrollment or damaged record must not
+                        # prevent other chats from observing a reconnection.
+                        continue
             except (sqlite3.Error, ValueError, OSError):
                 pass  # Do not expose local paths, credentials or engine replies.
             self.closed.wait(1.)
@@ -471,17 +578,28 @@ class Recovery(Journal):
 
     def _inspect(self, probe):
         inspect = getattr(self.store.engine, "inspect_turn", None)
-        if not callable(inspect) or not probe["thread_id"] or self.closed.is_set():
+        if (not callable(inspect) or not probe["thread_id"] or self.closed.is_set()
+                or not probe["turn_id"] and (probe["previous"] is None or not probe["prompt_hash"])):
             return None
         try:
+            from ..conversations.store import _check_event_text
             result = inspect(**probe)
             if (isinstance(result, dict) and isinstance(result.get("id"), str)
-                    and 0 < len(result["id"]) <= 256 and result["id"] != probe["previous"]
+                    and result["id"].strip() and len(result["id"]) <= 256 and result["id"] != probe["previous"]
                     and (not probe["turn_id"] or probe["turn_id"] == result["id"])
+                    and isinstance(result.get("hidden", False), bool)
+                    and (not restricted(result) or result.get("hidden"))
                     and (not result.get("hidden") or result.get("status") == "completed")
+                    and all(isinstance(result.get(field, ""), str) for field in ("answer", "proposed"))
+                    and isinstance(result.get("tools", []), list)
+                    and all(isinstance(tool, dict) and isinstance(tool.get("status", ""), str)
+                            for tool in result.get("tools", ()))
+                    and isinstance(result.get("concealed", ()), (list, tuple))
+                    and all(isinstance(key, str) for key in result.get("concealed", ()))
                     and result.get("status") in ("completed", "failed", "interrupted")):
+                _check_event_text(result)
                 return result
-        except (OSError, ValueError, RuntimeError, TimeoutError):
+        except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, EOFError):
             pass
         return None
 
@@ -498,6 +616,9 @@ class Recovery(Journal):
         require(turn, _UNCERTAIN)
         previous = turn.get("state")
         turn.pop("_localOnly", None)
+        # A read-only reconciliation can change the answer even when its
+        # terminal state is unchanged. Event retention must not lose this.
+        turn["_revised"] = True
         turn["state"] = {"completed": "done", "failed": "error", "interrupted": "stopped"}[status]
         turn["error"] = "任务未完成，请核对已有结果" if status == "failed" else ""
         concealed = outcome.get("concealed", ())
@@ -509,7 +630,8 @@ class Recovery(Journal):
                 turn["proposed"] = outcome["proposed"]
         if outcome.get("hidden"):
             from ..codex.engine import _HIDDEN
-            turn.pop("plan", None)
+            for key in ("plan", "proposed", "progress", "diff", "_deliveries"):
+                turn.pop(key, None)
             turn.update(answer=_HIDDEN, tools=[])
             self.db.execute("UPDATE task_events SET files='' WHERE turn=? AND files!=''", (tid,))
             self.db.execute("UPDATE task_center SET name=?,agent_result='' WHERE turn=? AND kind='agent'",
@@ -518,8 +640,16 @@ class Recovery(Journal):
                                "WHERE chat=? AND turn=?", (_HIDDEN, _HIDDEN, cid, tid)).rowcount:
                 self.store._agent_rev = uid()
             row = self._change(row, done=None, total=None)
-        elif "tools" in outcome:
-            turn["tools"] = outcome["tools"]
+        elif "tools" in outcome or concealed:
+            # Some older adapters return only withdrawn IDs. Remove previous
+            # tool details in the same transaction as their event summaries.
+            incoming = outcome.get("tools", turn.get("tools", []))
+            require(isinstance(incoming, list), _UNCERTAIN)
+            concealed = set(concealed)
+            concealed.update(tool["id"] for tool in incoming if isinstance(tool, dict)
+                             and isinstance(tool.get("id"), str) and restricted(tool))
+            turn["tools"] = [tool for tool in incoming if isinstance(tool, dict)
+                             and not restricted(tool) and tool.get("id") not in concealed]
             _finish_tools(turn)
             row = self.recovered_tools(row, turn["tools"], concealed)
         self.db.execute("UPDATE turns SET content=? WHERE id=?", (json.dumps(turn), tid))
@@ -548,9 +678,12 @@ class Recovery(Journal):
                     if self.closed.is_set():
                         return
                     current = self._row(tid)
-                    if not current or current["version"] != version:
+                    if not current or current["version"] != version or current["code"] != "uncertain":
                         continue
                     with self._write():
+                        # A thread remap or predecessor receipt can change
+                        # independently of the task's control version.
+                        require(self._probe(current) == probe, _CHANGED)
                         if outcome:
                             self._apply_inspection(current, outcome)
                             self._next_check.pop(tid, None)
@@ -559,7 +692,7 @@ class Recovery(Journal):
                             self._next_check[tid] = time.monotonic() + min(600, 10 * 2**min(tries, 6))
                             self._change(current, attempt=tries)
                         self.store.tick()
-            except (sqlite3.Error, OSError, ValueError):
+            except (sqlite3.Error, OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
                 self._next_check[tid] = time.monotonic() + 60
             finally:
                 with self.store.lock:

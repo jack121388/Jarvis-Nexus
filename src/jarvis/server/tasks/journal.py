@@ -6,9 +6,9 @@ import re
 import time
 
 from ..codex import engine
-from ..codex.agents import _device, restricted
+from ..codex.agents import _device
 from ..values import uid
-from .timeline import file_summary
+from .timeline import _hidden, clean_summary, file_summary
 
 
 STATES = ("queued", "running", "waiting_device", "waiting_user", "paused",
@@ -23,9 +23,11 @@ OUTCOME = {"done": "completed", "error": "failed", "stopped": "cancelled"}
 CHILD = dict(OUTCOME, pending="queued", waiting="waiting_user", running="running", unknown="unknown")
 _SENSITIVE = re.compile(
     r"(?i)[\ud800-\udfff]|(?<!\w)(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[\w-]{6,}|"
-    r"(?:密码|密钥|口令|令牌|验证码|私钥)(?:\s*(?:为|是|[:：=]|\d{4,})|\s+[\w+/.-]{4,})|"
+    r"(?:密码|密碼|密钥|密鑰|口令|令牌|验证码|驗證碼|私钥|私鑰|授权码|授權碼)"
+    r"(?:\s*(?:为|是|[:：=]|\d{4,})|\s+[\w+/.-]{4,})|"
     r"\b(?:password|api[_-]?key|token|secret|otp)\s+[\w+/.-]{6,}|"
-    r"(?:passwd|credential|session[_-]?id|private[_-]?key)\s*[:=]|[\u202a-\u202e\u2066-\u2069]"
+    r"(?:passwd|passcode|credential|session[_-]?id|private[_-]?key|(?:\b|_)(?:pwd|otp|totp|pin))"
+    r"[\"']?\s*[:：=]|\b[a-z][a-z0-9+.-]{0,24}://[^\s/@:]+:[^\s/@]+@|[\u202a-\u202e\u2066-\u2069]"
 )
 _TERMINAL = STATES[5:]
 _SCHEMA = """
@@ -129,6 +131,8 @@ def tool_role(tool):
 
 
 def _queue_stamp(row):
+    if not isinstance(row["device"], str) or not isinstance(row["content"], str):
+        return ""
     return hashlib.sha256((row["device"] + "\0" + row["content"]).encode()).hexdigest()
 
 
@@ -175,7 +179,13 @@ class Journal:
             rows = self.db.execute("""
                 SELECT seq,at,task,chat,turn,kind,status,role,agent,code,files FROM task_events
                 WHERE seq>? ORDER BY seq LIMIT ?""", (after, min(max(limit, 1), 1000)))
-            return [dict(row) for row in rows]
+            events = [dict(row) for row in rows]
+        # Apply current path policy to records created by older releases too.
+        for event in events:
+            if event["files"]:
+                allowed = event["kind"] == "tool" and event["code"] == "files" and event["status"] == "completed"
+                event["files"] = clean_summary(event["files"]) if allowed else ""
+        return events
 
     def _transition(self, row, status, code, **fields):
         if (row["status"], row["code"]) == (status, code) and all(row[k] == v for k, v in fields.items()):
@@ -334,7 +344,10 @@ class Journal:
         if not isinstance(item, dict) or not isinstance(item.get("id"), str):
             return
         key = hashlib.sha256(item["id"].encode()).hexdigest()[:32]
-        hidden = restricted(item) or item.get("commandHidden") or item.get("outputHidden")
+        prior = active.task_seen.get((agent, key))
+        # A subsequent replay of an earlier public event cannot undo a
+        # withdrawal received for this tool ID during the same turn.
+        hidden = _hidden(item) or (prior and prior[3])
         code = tool_code(item)
         if hidden:
             code = item.get("kind") if item.get("kind") in engine._TOOL_KINDS.values() else "tool"
@@ -343,7 +356,7 @@ class Journal:
         role = tool_role(item)
         files = file_summary(item) if code == "files" and not hidden else ""
         marker = (code, status, role, bool(hidden), files)
-        if active.task_seen.get((agent, key)) != marker:
+        if prior != marker:
             active.task_seen[agent, key] = marker
             active.task_tools.append((time.time(), agent, key, *marker))
 
@@ -365,6 +378,7 @@ class Journal:
         # A terminal snapshot may confirm a previously unknown tool result or
         # withdraw a file listing streamed before a disconnect.
         tid = row["id"]
+        concealed = set(concealed)
         for key in concealed:
             digest = hashlib.sha256(key.encode()).hexdigest()[:32]
             self.db.execute("UPDATE task_events SET files='' WHERE turn=? AND agent='' "
@@ -377,8 +391,9 @@ class Journal:
             role = tool_role(tool)
             if role in PEERS:
                 row = self._change(row, role=role)
-            files = file_summary(tool)
-            if not files and (tool.get("commandHidden") or tool.get("outputHidden")):
+            hidden = tool["id"] in concealed or _hidden(tool)
+            files = "" if hidden else file_summary(tool)
+            if hidden:
                 self.db.execute("UPDATE task_events SET files='' WHERE turn=? AND agent='' "
                                 "AND tool_id=? AND tool_id!=''", (tid, digest))
             previous = self.db.execute("SELECT status FROM task_events WHERE turn=? AND agent='' "

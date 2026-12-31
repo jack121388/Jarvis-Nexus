@@ -12,6 +12,9 @@ from ..resources import protocol
 from ..resources.protocol import ResourceError, SIBLING
 
 
+_ROSTER_TTL = 7.
+
+
 @dataclass(eq=False, repr=False)
 class _Peer:
     device: str
@@ -25,13 +28,17 @@ class _Peer:
     seen: float = 0.
     announced: str = ""
     ready: bool = False
+    first_report: float = 0.
+    # Last explicit grant, independent of the roster socket's liveness.
+    # None means this link has never finished its initial negotiation.
+    grant: bool | None = None
 
     def status(self):
         if self.stop.is_set() or not self.channels:
             return "offline"
         if not self.identity:
             return "unsupported"
-        if not self.seen or monotonic() - self.seen >= 7:
+        if not self.seen or monotonic() - self.seen >= _ROSTER_TTL:
             return "offline"
         return "server" if self.enabled and self.lease and self.lease.active(self.owner) else "denied"
 
@@ -50,6 +57,7 @@ class Resources:
         self._server = server
         self._identity = protocol.binding(server_pin) if protocol.valid_binding(server_pin) else ""
         self._peers = {}
+        self._withdrawals = {}
         self._host = None
         self._lock = threading.Lock()
         self._closed = False
@@ -100,6 +108,29 @@ class Resources:
 
     def available(self, role):
         return self.status(role) == "server"
+
+    def task_status(self, role, identity):
+        """A waiting hint and revocation counter, never a grant to make a call."""
+        with self._lock:
+            host = self._host
+            if self._closed or not host or not host.enabled or not self._identity:
+                return "denied", None
+            stamp = (host.epoch, self._withdrawals.get(role, 0))
+            peer = self._peers.get(role)
+            if not peer or peer.stop.is_set():
+                return "offline", stamp
+            if (not identity or peer.identity != identity or peer.owner is not host
+                    or peer.lease and not peer.lease.active(host)):
+                return "changed", stamp
+            status = peer.status()
+            # During desktop startup the device link can answer before the
+            # resource hub is attached. The first false reply is ambiguous
+            # for at most one heartbeat lifetime. A withdrawal never is.
+            if (status == "denied" and peer.lease and not peer.enabled
+                    and peer.grant is None and peer.first_report
+                    and monotonic() - peer.first_report < _ROSTER_TTL):
+                return "initializing", stamp
+            return status, stamp
 
     def offer(self, device, address, stop, headers):
         """Negotiate once on the original authenticated HTTP upgrade."""
@@ -223,8 +254,22 @@ class Resources:
                                 or type(reply["enabled"]) is not bool):
                             raise ValueError
                         with self._lock:
+                            if (self._peers.get(peer.device) is not peer or peer.stop.is_set()
+                                    or not lease.active(self._host)):
+                                break
                             peer.lease = lease
                             peer.seen = monotonic()
+                            if not peer.first_report:
+                                peer.first_report = peer.seen
+                            expired = peer.grant is None and peer.seen - peer.first_report >= _ROSTER_TTL
+                            if expired or peer.grant is True and not reply["enabled"]:
+                                # Retain a withdrawal even when a subsequent
+                                # re-grant arrives between two task checks or
+                                # immediately after an expired first refusal.
+                                self._withdrawals[peer.device] = self._withdrawals.get(peer.device, 0) + 1
+                                peer.grant = False
+                            if reply["enabled"]:
+                                peer.grant = True
                             peer.enabled = reply["enabled"]
                             peer.announced = identity
                             peer.ready = status == "server"

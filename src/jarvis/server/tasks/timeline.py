@@ -33,7 +33,8 @@ _SENSITIVE = re.compile(
     r"(?:api|private|access|signing)[_-]?key|session[_-]?id|(?:^|/)\.(?:env|netrc|npmrc|"
     r"pypirc|ssh|aws|gnupg)|id_(?:rsa|dsa|ecdsa|ed25519)|\.(?:pem|p12|pfx|key|kdbx|jks)(?:$|\.)|"
     r"(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|eyJ|AKIA)[\w-]{6,}|[a-z0-9_-]{36,}|"
-    r"密码|密钥|口令|令牌|验证码"
+    r"(?:^|[./_-])(?:otp|pwd|passcode|totp|mfa|2fa|pin)(?:$|[./_-]|\d)|"
+    r"密码|密碼|密钥|密鑰|私钥|私鑰|口令|令牌|验证码|驗證碼|授权码|授權碼"
 )
 
 
@@ -68,16 +69,39 @@ def _files(item):
     return [entry for change in changes[:20] if (entry := _path(change))], count
 
 
-def file_summary(tool):
-    """Called by Tasks before writing an event. Never parse commands or diffs."""
-    if (not isinstance(tool, dict) or restricted(tool) or tool.get("kind") != "files"
-            or tool.get("status") not in ("done", "completed") or tool.get("commandHidden")
-            or tool.get("outputHidden") or tool.get("label") == "含敏感信息，已隐藏"):
-        return ""
-    paths, count = _files(tool)
+def _hidden(tool):
+    return (restricted(tool) or tool.get("commandHidden") or tool.get("outputHidden")
+            or tool.get("label") == "含敏感信息，已隐藏")
+
+
+def _encode(paths, count):
     if not count:
         return ""
     return json.dumps(dict(paths=paths, pathCount=count), ensure_ascii=False, separators=(",", ":"))
+
+
+def file_summary(tool):
+    """Called by Tasks before writing an event. Never parse commands or diffs."""
+    if (not isinstance(tool, dict) or _hidden(tool) or tool.get("kind") != "files"
+            or tool.get("status") not in ("done", "completed")):
+        return ""
+    return _encode(*_files(tool))
+
+
+def _saved(files):
+    if isinstance(files, str) and 0 < len(files) <= 6144:
+        try:
+            saved = json.loads(files)
+        except (ValueError, RecursionError):
+            return [], 0
+        if isinstance(saved, dict) and not _hidden(saved):
+            return _files(saved)
+    return [], 0
+
+
+def clean_summary(files):
+    """Re-validate public path metadata without returning arbitrary stored JSON."""
+    return _encode(*_saved(files))
 
 
 def _event(row):
@@ -90,13 +114,8 @@ def _event(row):
     if code not in _CODES[kind]:
         code = "unknown"
     paths, count = [], 0
-    if code == "files" and status == "completed" and isinstance(files, str) and 0 < len(files) <= 6144:
-        try:
-            saved = json.loads(files)
-        except (ValueError, RecursionError):
-            saved = None
-        if isinstance(saved, dict) and not restricted(saved):
-            paths, count = _files(saved)
+    if code == "files" and status == "completed":
+        paths, count = _saved(files)
     return dict(seq=seq, at=at, task=task, chat=chat, turn=turn, kind=kind, status=status,
                 role=role, agent=agent, code=code, files=paths, fileCount=count)
 

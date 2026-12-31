@@ -151,11 +151,11 @@ def _summary(row, groups, unscoped, now):
     if (row["status"] in ("running", "waiting_user") and row["started"] is not None
             and row["ended"] is None and row["chat_status"] == "running"):
         result["elapsed"] = max(0., round(now - row["started"], 2))
-    result.update(chatTitle=public(row["title"], 160),
+    result.update(name=public(row["name"], 128), chatTitle=public(row["title"], 160),
                   projectName="不在项目中工作" if row["project"] == unscoped else public(row["project_name"]),
                   progress=dict(done=row["done"], total=row["total"]) if row["total"] else None,
                   actions=_actions(row), version=_version(row), reason=_reason(row), review=_review(row),
-                  staff=[dict(id=s["agent"], name=s["staff_name"], role=s["staff_role"],
+                  staff=[dict(id=s["agent"], name=public(s["staff_name"], 128), role=public(s["staff_role"], 128),
                               status=CHILD.get(s["agent_state"], "unknown"), device=s["role"]) for s in staff])
     return result
 
@@ -219,7 +219,9 @@ class Tasks(Recovery):
         uri = (self.store.root / "jarvis.db").as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
             db.row_factory = sqlite3.Row
-            db.create_function("fold", 1, str.casefold)
+            # A literal query must not reveal a hidden legacy name or title
+            # indirectly through the result count.
+            db.create_function("fold", 1, lambda value: public(value, 160).casefold())
             db.execute("BEGIN")
             source = _JOIN if query else " FROM task_center t"
             for row in db.execute("SELECT t.status,count(*)" + source + where + " GROUP BY t.status", args):
@@ -265,11 +267,11 @@ class Tasks(Recovery):
             item["actions"] = []
         logs = self.db.execute("""SELECT at,kind,code,status FROM task_events
             WHERE task=? ORDER BY seq DESC LIMIT 200""", (tid,)).fetchall()
-        links = [dict(kind="agent", id=r["id"], title=r["staff_name"]) for r in groups.get(tid, ())]
+        links = [dict(kind="agent", id=r["id"], title=public(r["staff_name"], 128)) for r in groups.get(tid, ())]
         for key in (row["parent"], row["successor"]):
             if key and (linked := self._row(key)):
-                links.append(dict(kind="task", id=key, title=linked["name"]))
-        result = row["agent_result"]
+                links.append(dict(kind="task", id=key, title=public(linked["name"], 128)))
+        result = public(row["agent_result"], 4096)
         history = [_log(log) for log in reversed(logs)]
         if row["kind"] == "turn":
             data = self.db.execute("SELECT content FROM turns WHERE id=?", (tid,)).fetchone()
