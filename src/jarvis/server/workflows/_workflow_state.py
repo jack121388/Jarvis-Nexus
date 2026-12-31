@@ -1,0 +1,173 @@
+"""Atomic state changes for claims, dependencies, controls and receipts."""
+
+import json
+
+from ..values import uid
+from .store import TERMINAL
+from .validation import document
+
+
+_STEP_CODES = frozenset("""
+    offline denied changed uncertain unavailable failed invalid limits waiting checking interrupted
+    unsupported health_ok health_unavailable backup_ok sync_ok verify_ok checksum file_conflict
+    file_changed file_unavailable file_unsupported file_limit file_io recipe_approval recipe_running
+    recipe_failed recipe_ok notice_pending notice_unavailable completed service_disabled
+    service_approval service_busy service_backoff service_unverified service_pending service_uncertain
+    service_restarted service_healthy service_revoked
+""".split())
+_REPORT = {"files", "bytes", "unchanged", "directories", "cpu", "memory", "disk", "checks"}
+
+
+def _result(value, verifying):
+    if type(value) is dict:
+        status = value.get("status")
+        if status in ("completed", "failed", "waiting_device", "waiting_user", "running") or (
+                status == "ready" and verifying):
+            code, delay, report = value.get("code"), value.get("delay"), value.get("report")
+            if type(code) is not str or code not in _STEP_CODES:
+                code = {"waiting_device": "offline", "waiting_user": "uncertain",
+                        "ready": "checking", "running": "checking"}.get(status, status)
+            if type(delay) is not int or not 1 <= delay <= 3600:
+                delay = 5
+            if type(report) is not dict or not report.keys() <= _REPORT or not all(
+                    type(number) is int and 0 <= number <= 2**53 for number in report.values()):
+                report = {}
+            return status, code, delay, report
+    return "waiting_user", "uncertain", 5, {}
+
+
+def record(repo, row, result, now, *, verifying=False, admitted=True):
+    """A lost answer can only lead to verification, never an automatic replay."""
+    status, code, delay, report = _result(result, verifying)
+    due, ended = None, None
+    verify = bool(row["verify"] or admitted)
+    if status == "ready":
+        status, verify, due = "queued", False, now
+    elif status in ("waiting_device", "running"):
+        due = now + delay
+    elif status in TERMINAL:
+        ended = now
+    repo.db.execute("""
+        UPDATE workflow_steps SET status=?,reason=?,due=?,ended=?,verify=?,report=?,lease=''
+        WHERE key=?
+    """, (status, code, due, ended, int(verify), document(report), row["key"]))
+    if row["status"] != status or row["reason"] != code:
+        repo.log(row["run"], now, code, row["id"])
+    reconcile(repo, row["run"], now)
+
+
+def control(repo, run, action, now):
+    """Issue a request under the same transaction that will consume its version."""
+    rid = run["id"]
+    repo.log(rid, now, action)
+    if action in ("pause", "cancel"):
+        repo.db.execute("UPDATE workflow_runs SET control=? WHERE id=?", (action, rid))
+        if action == "cancel":
+            repo.db.execute("""
+                UPDATE workflows SET enabled=0,next=NULL,updated=?,version=? WHERE id=?
+            """, (now, uid(), run["workflow"]))
+    elif action in ("retry", "review"):
+        if action == "retry":
+            repo.db.execute("UPDATE workflow_runs SET retries=retries+1,ended=NULL WHERE id=?", (rid,))
+            repo.db.execute("""
+                UPDATE workflow_steps SET status='queued',reason='',due=NULL
+                WHERE run=? AND status='paused' AND reason='blocked'
+            """, (rid,))
+        repo.db.execute("""
+            UPDATE workflow_steps SET status='queued',verify=1,reason='checking',
+                ended=NULL,retry=CASE WHEN ? THEN 1 ELSE retry END,due=?
+            WHERE run=? AND status=?
+        """, (action == "retry", now, rid, "failed" if action == "retry" else "waiting_user"))
+    # Resume reconsiders the same ready set without altering any completed step.
+    reconcile(repo, rid, now, force=True)
+
+
+def revoke(repo, flow, now):
+    repo.db.execute("""
+        UPDATE workflows SET enabled=0,reason='changed',next=NULL,updated=?,version=? WHERE id=?
+    """, (now, uid(), flow["id"]))
+    if flow["latest"]:
+        run = repo.run(flow["latest"])
+        if run["status"] not in TERMINAL:
+            repo.db.execute("UPDATE workflow_runs SET control='revoked' WHERE id=?", (run["id"],))
+            reconcile(repo, run["id"], now, force=True)
+
+
+def _frontier(repo, run, rows, complete, now):
+    """Expose a step only after all predecessors have durable success receipts."""
+    needs = {s["id"]: s["needs"] for s in json.loads(run["definition"])["steps"]}
+    ready = False
+    for row in rows:
+        if row["status"] == "queued" and complete.issuperset(needs[row["id"]]):
+            ready = True
+            if row["due"] is None and not row["lease"]:
+                repo.db.execute("UPDATE workflow_steps SET due=? WHERE key=?", (now, row["key"]))
+    return ready
+
+
+def reconcile(repo, rid, now, *, force=False):
+    run, rows = repo.run(rid), repo.steps(rid)
+    complete = {row["id"] for row in rows if row["status"] == "completed"}
+    done = len(complete)
+    controls = run["control"]
+    pending = {row["status"]: row["reason"] for row in rows if row["status"] != "completed"}
+    reason = ""
+    # While pausing, keep polling submitted operations to a known boundary.
+    # Parking a pending restart receipt would block unrelated runs indefinitely.
+    if controls and (any(row["lease"] for row in rows)
+                     or controls == "pause" and "running" in pending):
+        status = "running"
+        reason = {"pause": "paused", "cancel": "cancelled", "revoked": "changed"}[controls]
+    elif controls in ("cancel", "revoked"):
+        status, reason = ("failed", "changed") if controls == "revoked" else ("cancelled", "cancelled")
+        controls = ""
+        repo.db.execute("""
+            UPDATE workflow_steps SET status='cancelled',due=NULL,ended=?,reason=?
+            WHERE run=? AND ended IS NULL
+        """, (now, reason, rid))
+    elif done == len(rows):
+        status, controls = "completed", ""
+    elif controls == "pause":
+        status, reason, controls = "paused", "paused", ""
+    elif any(row["lease"] for row in rows) or "running" in pending:
+        status = "running"
+        if "failed" not in pending and "waiting_user" not in pending:
+            _frontier(repo, run, rows, complete, now)
+    elif "waiting_user" in pending:
+        status, reason = "waiting_user", pending["waiting_user"]
+    elif "failed" in pending:
+        # A different branch can have failed while this one was losing a
+        # receipt. Keep its verification alive and block the next occurrence.
+        checks = {row["status"] for row in rows if row["verify"] and row["ended"] is None}
+        if "queued" in checks:
+            status, reason = "queued", "checking"
+        elif "waiting_device" in checks:
+            status, reason = "waiting_device", pending["waiting_device"]
+        else:
+            status, reason = "failed", pending["failed"]
+            repo.db.execute("""
+                UPDATE workflow_steps SET status='paused',due=NULL,reason='blocked'
+                WHERE run=? AND ended IS NULL
+            """, (rid,))
+    elif _frontier(repo, run, rows, complete, now):
+        status = "queued"
+    else:
+        status, reason = "waiting_device", pending.get("waiting_device", "offline")
+
+    if not force and (status, reason, controls, done) == (
+            run["status"], run["reason"], run["control"], run["done"]):
+        return
+    repo.db.execute("""
+        UPDATE workflow_runs SET status=?,reason=?,control=?,version=?,done=?,updated=?,ended=?
+        WHERE id=?
+    """, (status, reason, controls, uid(), done, now, now if status in TERMINAL else None, rid))
+    if status != run["status"]:
+        repo.log(rid, now, status)
+    if status in ("completed", "failed") and reason != "changed":
+        notifications = getattr(repo.store, "notifications", None)
+        if notifications is not None:
+            # The notification journal joins this SQLite transaction. A user
+            # retry is a separate outcome but has its own stable deduplication key.
+            key = rid + ("." + str(run["retries"]) if run["retries"] else "")
+            roles = {r["role"] for r in rows if r["role"] != "auto"}
+            notifications.workflow(key, status, role=next(iter(roles)) if len(roles) == 1 else "")
