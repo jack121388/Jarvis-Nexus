@@ -2374,6 +2374,7 @@ class Store:
         started = time.monotonic()
         tool_starts = {}
         seen_agents = {}
+        reports = deliveries.Reports(cwd)
         parts, commentary = {}, set()
 
         def ask(questions, ended=None, on_delivery=None, item_id=None):
@@ -2547,6 +2548,8 @@ class Store:
                     data["tool"].get("commandHidden") or data["tool"].get("outputHidden")))
                 if hidden and self.snapshots:
                     self.snapshots.redact(tid)
+                if hidden:
+                    reports.conceal()
                 # Stopping a turn suppresses new progress, but a privacy
                 # correction for an already published worker must still land.
                 withdrawal = kind == "subagent" and data.get("redacted") is True
@@ -2567,6 +2570,7 @@ class Store:
                 elif kind == 'subagent':
                     if not agents.record(data, seen_agents, cancel.subagents):
                         return
+                    reports.observe(seen_agents[data["id"]])
                 elif kind == 'usage':
                     turn['usage'] = data
                 elif kind == 'plan':
@@ -2632,6 +2636,8 @@ class Store:
                         self.engine.run(cwd=cwd, thread_id=remote, text=packet["text"], model=turn["model"] or None,
                                         effort=turn["effort"] or None, images=packet["images"], emit=emit,
                                         cancel=cancel, **options)
+                        with self.lock:
+                            reports.finish()
                         if evidence:
                             evidence.finish()
             if not turn["answer"] and not turn["tools"] and not turn.get("proposed") and not cancel.is_set():
@@ -2662,7 +2668,8 @@ class Store:
             items = []
             if outcome == "done" and (not cancel.is_set() or cancel.terminal):
                 with suppress(Exception):
-                    items = deliveries.record(self, cid, tid, dict(turn, state="done"), cwd, evidence=evidence)
+                    items = deliveries.record(self, cid, tid, dict(turn, state="done"), cwd,
+                                              evidence=evidence, reports=reports)
             with self.changed:
                 turn["state"], turn["error"] = outcome, error
                 turn["duration"] = round(time.monotonic() - started, 2)
@@ -2672,7 +2679,7 @@ class Store:
                     turn["_localOnly"] = True
                 _finish_tools(turn)
                 wake.notify()  # A late stream flush must not overwrite the frozen result.
-                if items and turn["state"] == "done":
+                if items and turn["state"] == "done" and reports.current:
                     turn["_deliveries"] = items
                 self._end_turn(cid, cancel, turn)
                 # Retain ownership until commit. A watch or snapshot can complete

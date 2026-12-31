@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import re
 import time
+from typing import NamedTuple
 
+from ..codex.engine import _HIDDEN
 from ..values import require, uid, validate_request_id
 from . import _delivery_downloads as downloads, _delivery_files as files, _snapshot_files as safety
 from ._delivery_downloads import begin
+from .journal import public, worker_id
 
 
 _PAGE = 12
@@ -26,22 +30,104 @@ def install(db):
     db.execute("CREATE INDEX IF NOT EXISTS by_delivery ON turns(chat,created) WHERE " + _PRESENT)
 
 
-def record(store, cid, tid, turn, cwd, *, evidence=None):
+class _Claim(NamedTuple):
+    name: str
+    worker: str
+    at: int
+    binary: bool
+
+
+class Reports:
+    """Verified final messages from this execution only, never replayed wait/list results."""
+
+    def __init__(self, cwd):
+        self.cwd = cwd
+        self.answers = {}
+        self.excluded = set()
+        self.current = True
+        self.ended = None
+
+    def conceal(self):
+        self.current = False
+
+    def observe(self, row):
+        if self.ended is not None:
+            # The writer will reject receipts prepared during a late correction.
+            self.conceal()
+            return
+        key, text = row["id"], row["result"]
+        prior = self.answers.pop(key, None)
+        if row.get("redacted") or row["status"] in ("error", "stopped"):
+            # Keep no withdrawn result. Exclude even an echo in the parent,
+            # without losing the other workers' independently verified files.
+            if prior or row.get("_verified"):
+                for binary in (False, True):
+                    self.excluded.update(hash(Path(name)) for name in files.nominated(
+                        self.cwd, prior[0] if prior else text, downloads=binary))
+            elif row.get("redacted"):
+                self.conceal()
+            return
+        if row.get("_verified") and not row["observed"] and text:
+            # A status or acknowledgement may follow the first public final
+            # message. It cannot extend the worker's file creation window.
+            at = prior[1] if prior and prior[0] == text else time.time_ns()
+            self.answers[key] = text, at, row["status"] == "done"
+
+    def finish(self):
+        self.ended = time.time_ns()
+
+    def claims(self, tid, deadline):
+        claims = {}
+        for agent, (answer, at, done) in self.answers.items():
+            if time.monotonic() >= deadline:
+                return {}
+            if not done or public(answer, 8192) == _HIDDEN:
+                continue
+            owner = worker_id(tid, agent)
+            ordinary = list(files.nominated(self.cwd, answer, worker=True))
+            binaries = list(files.nominated(self.cwd, answer, downloads=True))
+            for name in dict.fromkeys(ordinary + binaries):
+                path = Path(name)
+                if hash(path) in self.excluded:
+                    continue
+                # Never assign a shared path to whichever employee finished last.
+                if path in claims:
+                    if claims[path] and claims[path].worker != owner:
+                        claims[path] = None
+                elif len(claims) < 48:
+                    claims[path] = _Claim(name, owner, at, name in binaries)
+        return {path: claim for path, claim in claims.items() if claim}
+
+
+def record(store, cid, tid, turn, cwd, *, evidence=None, reports=None):
     """Prepare metadata outside the write transaction. Store commits it with the final answer."""
     answer = turn.get("answer")
-    if (turn.get("state") != "done" or not isinstance(answer, str) or not answer.strip()
-            or safety.redacted(turn)):
+    if (turn.get("state") != "done" or not isinstance(answer, str) or safety.redacted(turn)
+            or reports and not reports.current):
         return []
+    deadline = time.monotonic() + 4
     paths = list(files.nominated(cwd, answer))
     requested = list(files.nominated(cwd, answer, downloads=True)) if evidence and "](" in answer else []
-    if not paths and not requested:
+    if reports and reports.excluded:
+        paths = [p for p in paths if hash(Path(p)) not in reports.excluded]
+        requested = [p for p in requested if hash(Path(p)) not in reports.excluded]
+    claims = {}
+    if reports and reports.answers and evidence and public(answer, 8192) != _HIDDEN:
+        claims = reports.claims(tid, deadline)
+    if not paths and not requested and not claims:
         return []
     known = {}
     with store.lock:
-        row = store.db.execute("SELECT project FROM chats JOIN turns ON chat=chats.id "
+        row = store.db.execute("SELECT project,turns.created FROM chats JOIN turns ON chat=chats.id "
                                "WHERE chat=? AND turns.id=?", (cid, tid)).fetchone()
         if not row or store.project_path(row["project"]) != str(cwd):
             return []
+        if claims and downloads.consistent(store, evidence, cid, tid, row["project"], turn):
+            paths = list({Path(name): name for name in paths + [c.name for c in claims.values()]}.values())
+            requested = list({Path(name): name for name in requested +
+                              [c.name for c in claims.values() if c.binary]}.values())
+        else:
+            claims = {}
         if requested and not downloads.active(store, evidence, cid, tid, row["project"], turn):
             requested = []
         if requested and evidence.capture.index.artifacts:
@@ -52,17 +138,28 @@ def record(store, cid, tid, turn, cwd, *, evidence=None):
                     if item["path"] in requested:
                         known[item["path"], item["version"], item["parent"], item["root"]] = item["sha256"]
     result, budget = [], 64 << 20
-    deadline = time.monotonic() + 4
     at = time.time()
     for path in paths:
         if len(result) >= files.MAX_FILES or time.monotonic() >= deadline:
             break
+        claim = claims.get(Path(path))
+        started = None
+        if claim:
+            # Some filesystems round writes down to the previous clock tick.
+            # Only the inventory can prove a name was absent before submission.
+            started = (int(row["created"] * 1_000_000_000) if evidence.capture.index.missing(path)
+                       else evidence.started)
         try:
-            attrs, payload = files.read(cwd, path, budget=budget)
+            attrs, payload = files.read(cwd, path, budget=budget,
+                                        reported=claim.at if claim else reports and reports.ended,
+                                        started=started,
+                                        root=evidence.capture.identity if evidence else None)
         except ValueError:
             continue
         budget -= len(payload)
         del payload
+        if claim:
+            attrs["worker"] = claim.worker
         result.append(dict(attrs, id=uid(), at=at))
     if requested:
         allowance, extra = downloads.Budget(deadline), []
@@ -73,14 +170,22 @@ def record(store, cid, tid, turn, cwd, *, evidence=None):
                 break
             if path in ordinary:
                 continue
+            claim = claims.get(Path(path))
             try:
-                attrs = downloads.capture(cwd, path, evidence, known, added, allowance)
+                attrs = downloads.capture(cwd, path, evidence, known, added, allowance,
+                                          reported=claim.at if claim else None)
             except ValueError:
                 continue
+            if claim:
+                attrs["worker"] = claim.worker
             extra.append(dict(attrs, id=uid(), at=at))
         with store.lock:
             if extra and downloads.active(store, evidence, cid, tid, row["project"], turn):
                 result.extend(extra)
+    if claims:
+        with store.lock:
+            if not downloads.consistent(store, evidence, cid, tid, row["project"], turn):
+                result = [it for it in result if "worker" not in it]
     return result
 
 
@@ -89,6 +194,7 @@ def _valid(items):
         return False
     try:
         return (all(isinstance(it, dict) and _ID.fullmatch(it["id"])
+                    and ("worker" not in it or _ID.fullmatch(it["worker"]))
                     and type(it["size"]) is int
                     and (downloads.valid(it) if "downloadOnly" in it else
                          files.eligible(it["path"]) and 0 <= it["size"] <= files.LIMIT)

@@ -73,7 +73,7 @@ def _relative(cwd, raw, *, download=False):
     return path if eligible(path, installer=download) else ""
 
 
-def nominated(cwd, answer, *, downloads=False):
+def nominated(cwd, answer, *, downloads=False, worker=False):
     """Only explicit file links, inline paths and standalone output paths."""
     seen, fence, comment = set(), "", False
     for line in answer[:200000].splitlines():
@@ -88,8 +88,8 @@ def nominated(cwd, answer, *, downloads=False):
             continue
         if line.startswith(("    ", "\t")) or text.startswith(">"):
             continue
-        if downloads:
-            # A binary requires a labelled relative Markdown link in prose.
+        if downloads or worker:
+            # A worker report or binary requires a labelled Markdown link in prose.
             # Never infer one from examples, image references or commands.
             if comment or "<!--" in text:
                 comment = "-->" not in text.split("<!--")[-1]
@@ -101,7 +101,7 @@ def nominated(cwd, answer, *, downloads=False):
                       and m[0][1:].partition("]")[0].strip()]
         else:
             tokens = [m[1] or m[2] for m in _LINK.finditer(text)]
-        if not tokens and not downloads:
+        if not tokens and not (downloads or worker):
             # A standalone path is also common in a compact answer. Never
             # search the body of ordinary prose, quoted text or commands.
             bare = text.removeprefix("- ").removeprefix("* ")
@@ -197,9 +197,17 @@ def pinned(cwd, path, *, expected=None, budget, installer=False):
         raise ValueError(UNAVAILABLE) from None
 
 
-def read(cwd, path, *, expected=None, budget=LIMIT):
+def read(cwd, path, *, expected=None, budget=LIMIT, reported=None, started=None, root=None):
     try:
         with pinned(cwd, path, expected=expected, budget=min(budget, LIMIT)) as (stream, attrs, live):
+            # Snapshot finalization can take seconds after the last answer.
+            # A newly replaced file must not inherit that answer's receipt.
+            if reported is not None:
+                require(max(live.st_mtime_ns, live.st_ctime_ns) <= reported)
+            if started is not None:
+                require(live.st_mtime_ns >= started)
+            if root is not None:
+                require(attrs["root"] == root)
             data = stream.read(live.st_size + 1)
             require(len(data) == live.st_size)
         attrs["sha256"] = hashlib.sha256(data).hexdigest()

@@ -47,6 +47,12 @@ def _valid(task, detail=False):
     if (type(amount) is not int or not 0 <= amount <= 16
             or amount and (task["kind"] != "turn" or task["turn"] != task["id"])):
         return False
+    if "deliveryIds" in task:
+        ids = task["deliveryIds"]
+        if (task["kind"] != "agent" or task["status"] != "completed" or not task["turn"]
+                or task["turn"] != task["parent"] or not isinstance(ids, list) or not 0 < len(ids) <= 16
+                or not all(isinstance(v, str) and _ID.fullmatch(v) for v in ids) or len(set(ids)) != len(ids)):
+            return False
     return (strings(task, "checkpoint", "result") and type(task.get("review")) is bool
             and isinstance(task.get("actions"), list) and all(
                 isinstance(k, str) and k in ACTIONS for k in task["actions"])
@@ -501,7 +507,7 @@ class Page(QWidget):
                 and self._context == self._session() and task["id"] == self._selected):
             return (self._context, self._generation, self._selected, task["version"],
                     tuple(task["actions"]), task["review"], task["status"], task["turn"],
-                    task["chat"], task["project"], task.get("deliveryCount", 0))
+                    task["chat"], task["project"], task.get("deliveryCount", 0), tuple(task.get("deliveryIds", ())))
 
     def _read(self, params, handle):
         """One outstanding read per kind. Rapid selection changes retain just the latest."""
@@ -645,6 +651,8 @@ class Page(QWidget):
             return False
         self._issue = ""
         self._fresh = True
+        if "deliveryIds" in task:
+            task = dict(task, deliveryCount=len(task["deliveryIds"]))
         self.detail.display(task)
         return True
 
@@ -684,7 +692,7 @@ class Page(QWidget):
         if key == "delivery" and task.get("deliveryCount"):
             from ..office.delivery import display
             return display(self.w, task["turn"], chat=task["chat"], project=task["project"],
-                           parent=self.window())
+                           parent=self.window(), receipts=tuple(task.get("deliveryIds", ())))
         if (key not in ACTIONS or key not in task["actions"] or task["kind"] == "agent"
                 or not self._confirm(key, task) or not isValid(self) or self.closed or not self.isVisible()):
             return

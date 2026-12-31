@@ -54,16 +54,17 @@ def available(session, turn_id=""):
     return count(session, turn_id) > 0
 
 
-def display(window, turn_id="", *, chat="", project="", parent=None):
+def display(window, turn_id="", *, chat="", project="", parent=None, receipts=()):
     """Task Center may explicitly target another conversation in the same live session."""
     s = window.s
     cid, pid = chat or s.cid, project or s.pid
     context = data.context(window, cid, pid)
-    if (not context or bool(chat) != bool(project) or turn_id != "" and not data.identifier(turn_id)):
+    if (not context or bool(chat) != bool(project) or turn_id != "" and not data.identifier(turn_id)
+            or receipts and (not turn_id or not all(data.identifier(key) for key in receipts))):
         if not window._closed and not window._locked:
             window.notify(tr("请等待连接和对话加载完成"))
         return
-    dialog = _Files(window, parent or window, context, cid, pid, turn_id)
+    dialog = _Files(window, parent or window, context, cid, pid, turn_id, receipts)
     dialog.open()
     dialog.load()
     return dialog
@@ -79,10 +80,11 @@ def _tool(glyph, label, callback):
 class _Files(QDialog):
     decoded = Signal(object, object)
 
-    def __init__(self, window, parent, context, cid, pid, tid):
+    def __init__(self, window, parent, context, cid, pid, tid, receipts=()):
         super().__init__(parent)
         self.w, self.s, self.context = window, window.s, context
         self.cid, self.pid, self.tid = cid, pid, tid
+        self.receipts = frozenset(receipts)
         self.items, self.before, self.trail = [], "", [""]
         self.stop, self.closed = Event(), False
         self.picker = self.reading = self.result = self.selected = None
@@ -101,7 +103,7 @@ class _Files(QDialog):
         self.history = Button("交付记录", "history")
         self.history.setMaximumWidth(200)
         self.history_active = not tid
-        self.history.setVisible(bool(tid))
+        self.history.setVisible(bool(tid) and not self.receipts)
         self.history.clicked.connect(self._toggle)
         header.addWidget(self.head, 1)
         header.addWidget(self.history)
@@ -215,6 +217,17 @@ class _Files(QDialog):
         if not isValid(self.w) or self.context != data.context(self.w, self.cid, self.pid):
             self.reject()
             return False
+        if self.cid == self.s.cid:
+            # A correction can withdraw a receipt without changing the chat
+            # or connection. Absence from a paged chat alone proves nothing.
+            turns = {item.turn for item in self.items}
+            if not self.history_active:
+                turns.add(self.tid)
+            if any(row.get("id") in turns and row.get("state") != "running"
+                   and (row.get("state") != "done" or not row.get("deliveryCount"))
+                   for row in self.s.data.get("turns", ())):
+                self.reject()
+                return False
         return True
 
     def _new(self):
@@ -230,6 +243,8 @@ class _Files(QDialog):
         self.load()
 
     def _toggle(self):
+        if self.receipts:
+            return
         self.history_active = not self.history_active
         self._reset()
 
@@ -272,6 +287,8 @@ class _Files(QDialog):
                 return
             try:
                 self.items, self.before = data.page(reply, self.cid, self.pid, turn, self.trail)
+                if self.receipts:
+                    self.items = [item for item in self.items if item.id in self.receipts]
             except (TypeError, ValueError):
                 self._clear(tr("无法读取交付记录，请刷新后重试"))
                 return

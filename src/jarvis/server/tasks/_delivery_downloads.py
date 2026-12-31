@@ -49,7 +49,7 @@ def begin(store, cid, tid, cwd):
         return Evidence(capture, task, store.file_versions.get(capture.project), time.time_ns())
 
 
-def active(store, evidence, cid, tid, pid, turn):
+def consistent(store, evidence, cid, tid, pid, turn):
     """Called under the Store lock. A hidden or concurrent writer invalidates provenance."""
     if not evidence or not 0 < evidence.started <= evidence.ended:
         return False
@@ -58,7 +58,11 @@ def active(store, evidence, cid, tid, pid, turn):
             and evidence.task is store.running.get(cid) and evidence.task.id == tid
             and not evidence.task.hidden_workers and pid not in store.writing
             and store.file_versions.get(pid) == evidence.revision
-            and turn.get("collaboration", "default") == "default"
+            and turn.get("collaboration", "default") == "default")
+
+
+def active(store, evidence, cid, tid, pid, turn):
+    return (consistent(store, evidence, cid, tid, pid, turn)
             and any(t.get("status") == "done" and t.get("kind") in ("command", "files", "mcp", "tool", "agent")
                     and not t.get("action") for t in turn.get("tools", ())))
 
@@ -158,12 +162,14 @@ def _metadata(data, carry, offset, size):
     require(not any(files._private(sample) for sample in samples))
 
 
-def capture(cwd, path, evidence, known, added, budget):
+def capture(cwd, path, evidence, known, added, budget, *, reported=None):
     """Compute a bounded manifest exactly once before the final turn is committed."""
     with files.pinned(cwd, path, budget=budget.remaining, installer=True) as (stream, attrs, info):
         size = attrs["size"]
         kind = _kind(path, size)
         require(kind)
+        if reported is not None:
+            require(max(info.st_mtime_ns, info.st_ctime_ns) <= reported)
         prior = _origin(evidence, attrs, info, known, added)
         budget.remaining -= size
         head = stream.read(min(65536, size))

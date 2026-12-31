@@ -298,6 +298,12 @@ class Tasks(Recovery):
                 result = public(body.get("answer") or body.get("proposed"), 8192)
                 if not history:
                     history = _saved_logs(body)
+        elif row["kind"] == "agent" and row["agent_state"] == "done" and result:
+            owner = self.db.execute(deliveries._SELECT + " AND id=?", (row["chat"], row["turn"])).fetchone()
+            ids = [it["id"] for it in deliveries._items(owner) if it.get("worker") == tid]
+            if ids:
+                # Older clients reserve deliveryCount for whole turns.
+                item["deliveryIds"] = ids
         item.update(checkpoint=_checkpoint(row), logs=history,
                     links=links, result=result)
         return dict(task=item, now=now)
