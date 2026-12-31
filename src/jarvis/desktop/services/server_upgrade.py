@@ -48,6 +48,8 @@ _ERRORS = labels({
     "peer": "请退出另一台电脑上的 Jarvis，等待 45 秒后重试。",
     "package": "服务器更新包校验失败，请重新安装最新桌面端。",
     "existing": "仅支持升级由 Jarvis 部署向导安装且未自行修改的用户服务。",
+    "notice": "无法确认移动通知是否已发送完毕，升级已停止。请检查微信和钉钉的发送状态，勿重复发送。",
+    "queue_check": "无法检查服务器上的本地套接字队列，已停止升级。请让管理员检查内核的 CONFIG_UNIX_DIAG 支持和访问权限。",
     "busy": "服务器正在使用中，请等待任务和传输结束，并断开远程桌面后重试。",
     "version": "服务器版本已变化或不支持本次升级，请刷新版本后再确认。",
     "current": "服务器版本已是最新或高于内置版本，无需升级。",
@@ -327,6 +329,13 @@ class _Operation:
         if result["ok"] is False:
             _require(rc == 1 and set(result) == {"ok", "code"} and isinstance(result["code"], str))
             code = result["code"]
+            if code == "queue_check":
+                _require(not self.committed and phase == "check")
+                return code
+            if code == "notice":
+                _require((not self.committed and phase == "check")
+                         or (self.committed and phase == "restart"))
+                return code
             if code == "rollback":
                 _require(self.committed and phase == "rollback")
                 return code

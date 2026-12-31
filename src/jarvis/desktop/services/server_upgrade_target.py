@@ -1,7 +1,7 @@
 """Isolated Python helper sent with the pinned server archive over one verified SSH session."""
 
 SCRIPT = r'''"""Replace only a wizard-managed runtime. Run as the SSH user with python3 -IB."""
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from collections import namedtuple
 import ctypes
 import errno
@@ -49,6 +49,7 @@ PREVIOUS = {
     "2.4.0": "81fd8482ebaa9b8648cb50079c918aae72ee7d53d282d28a6e05b8d2f417b8fb",
     "2.5.0": "6148e559f082ca78871344f9105bfdb55c9d3071eac060176f6f63cd996aa131",
     "2.6.0": "d23b06f44a412bc64558330a5b3b5a57a8620ad26b1ad91c6e87d4803911e8d5",
+    "2.7.0": "93166d1b6df291bb4576c7d1323b634529081d3fa0fab14725666e5c0430305e",
 }
 Release = namedtuple("Release", "version tree build")
 HEX = re.compile("[a-f0-9]{64}")
@@ -329,8 +330,8 @@ def seal():
     # mobile credentials, chat contents or artifact payloads go in a receipt.
     required = [REGISTRY, FRAGMENT, *(LINK / n for n in (
         "ca.key", "ca.pem", "server.key", "server.pem", "turn.json", "turn.secret"))]
-    optional = ("server.json.linux-viewer", "linux-desktop.enabled", "mobile-downloads.json",
-                "weixin.json", "dingtalk.json")
+    optional = ("server.json.linux-viewer", "server.json.desktop-hosts", "linux-desktop.enabled",
+                "mobile-downloads.json", "weixin.json", "dingtalk.json")
     required.extend(CONFIG / n for n in optional if os.path.lexists(CONFIG / n))
     return {p: stamp(info(p, private=p != FRAGMENT and p.name != "linux-desktop.enabled"))
             for p in required}
@@ -389,9 +390,62 @@ BUSY = {
     "resources/files/transfers.sqlite3": (
         "receipts WHERE complete=0 AND touched>=strftime('%s','now')-300",),
 }
-for channel in MOBILE:
-    BUSY[channel + ".db"] = ("pending",
-                             "notices WHERE status='uncertain' AND created>=strftime('%s','now')-90")
+MOBILE_STORES = {channel + ".db" for channel in MOBILE}
+for channel_db in MOBILE_STORES:
+    BUSY[channel_db] = ("pending",)
+
+
+def earlier_receipts(db, path, entry, proc):
+    # A legacy claim always commits to the channel DB before any network
+    # call. An untouched rollback-journal DB from a prior process therefore
+    # contains only historical receipts. Exclude sidecars and ambiguous times.
+    if db.execute("PRAGMA journal_mode").fetchone() != ("delete",) or any(
+            os.path.lexists(str(path) + s) for s in ("-journal", "-wal", "-shm")):
+        return False
+    try:
+        ticks = int((proc / "stat").read_bytes().rsplit(b") ", 1)[1].split()[19])
+        boot = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+        start = boot + ticks * 1_000_000_000 // os.sysconf("SC_CLK_TCK")
+        # Both endpoints are created before any channel workers are started.
+        endpoints = [(LINK / (key + ".sock")).lstat().st_mtime_ns for key in ("mac", "windows")]
+        return max(entry.st_ctime_ns, entry.st_mtime_ns) + 2_000_000_000 < min(start, *endpoints)
+    except (OSError, IndexError, ValueError, AttributeError):
+        return False
+
+
+def notice_guard(db, path):
+    # A claim clears the body and sets uncertain before delivery. Enqueue
+    # time says nothing about when that happened. The legacy gateway sends
+    # serially, in rowid order within each priority. Only a later terminal
+    # receipt for that same peer and priority proves its sender moved on.
+    if not db.execute("SELECT 1 FROM notices WHERE status='uncertain' LIMIT 1").fetchone():
+        return
+    pending = db.execute("""
+        SELECT 1 FROM notices WHERE status IN ('uncertain','accepted','failed')
+        GROUP BY peer, id LIKE 'alert-%'
+        HAVING max(CASE WHEN status='uncertain' THEN rowid END)=max(rowid)
+        LIMIT 1
+    """).fetchone()
+    if not pending:
+        return
+    pid, state, _ = unit()
+    if not pid:
+        require(state in ("inactive", "failed"), "notice")
+        return
+    # Gateway joins its sender before closing the channel DB. A retired
+    # gateway cannot still be delivering. The final scan runs with a DB
+    # write lock held through stop, so a replacement cannot claim any work.
+    require(state == "active", "notice")
+    owner = info(path)
+    proc = Path("/proc") / str(pid)
+    for descriptor in (proc / "fd").iterdir():
+        try:
+            entry = descriptor.stat()
+        except FileNotFoundError:
+            continue
+        if os.path.samestat(entry, owner):
+            require(earlier_receipts(db, path, owner, proc), "notice")
+            return
 
 
 def stores(*, work=False):
@@ -467,6 +521,9 @@ def databases(version, *, locked=False, idle=True, loaded=False):
                     require(db.execute("SELECT 1 FROM " + clause + " LIMIT 1").fetchone() is None, "busy")
             if name == MAIN:
                 compatible(db, version, loaded=loaded)
+        if idle:
+            for name in MOBILE_STORES.intersection(opened):
+                notice_guard(opened[name], DATA / name)
         require(stores(work=idle) == before, "busy")
         yield opened
 
@@ -597,15 +654,27 @@ def tcp(proc, owned, endpoint, work):
     return accepted
 
 
-def queue(sock, inode, listening):
+_DIAG_UNAVAILABLE = {errno.EPROTONOSUPPORT, errno.EAFNOSUPPORT, errno.EOPNOTSUPP,
+                     errno.ENOSYS, errno.EPERM, errno.EACCES}
+
+
+def queue(sock, inode, listening, *, probe=False):
     # Linux SOCK_DIAG_BY_FAMILY, restricted to this process's socket.
     # Ask for peer and queue lengths only. No traffic is read or retained.
     request = struct.pack("=BBH5I", socket.AF_UNIX, 0, 0, 0xffffffff,
                           inode, 20, 0xffffffff, 0xffffffff)
-    sock.sendto(struct.pack("=IHHII", len(request) + 16, 20, 1, inode, 0) + request, (0, 0))
+    header = struct.pack("=IHHII", len(request) + 16, 20, 1, inode, 0)
+    sock.sendto(header + request, (0, 0))
     data, source = sock.recvfrom(4096)
     size, kind, _, seq, _ = struct.unpack_from("=IHHII", data)
-    require(source == (0, 0) and kind == 20 and seq == inode and 32 <= size <= len(data), "busy")
+    require(source == (0, 0) and seq == inode and 32 <= size <= len(data), "busy")
+    if probe and kind == 2 and size >= 36 and data[20:36] == header:  # NLMSG_ERROR
+        # ENOENT on a service socket can simply mean a connection just closed.
+        # Only the control socket below is known to be alive for the whole query.
+        error, = struct.unpack_from("=i", data, 16)
+        if error == -errno.ENOENT or -error in _DIAG_UNAVAILABLE:
+            raise Refused("queue_check")
+    require(kind == 20, "busy")
     family, style, state, _, actual, cookie = struct.unpack_from("=4BIQ", data, 16)
     require(family == socket.AF_UNIX and style == socket.SOCK_STREAM and actual == inode
             and state == (10 if listening else 1), "busy")
@@ -623,12 +692,27 @@ def queue(sock, inode, listening):
     return other, cookie
 
 
+def queue_support():
+    """Check UNIX_DIAG on our own connected pair before staging an upgrade."""
+    try:
+        left, right = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        with left, right, socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM, 4) as diag:
+            diag.settimeout(.4)
+            peer, _ = queue(diag, os.fstat(left.fileno()).st_ino, False, probe=True)
+            require(peer == os.fstat(right.fileno()).st_ino, "busy")
+    except (OSError, struct.error) as error:
+        if isinstance(error, OSError) and error.errno in _DIAG_UNAVAILABLE:
+            raise Refused("queue_check") from None
+        raise Refused("busy") from None
+
+
 def local_streams(proc, owned, connected=None):
     paths = {str(LINK / (name + ".sock")) for name in ("mac", "windows")}
     bridge = False
     pairs = {}
-    with socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM, 4) as diag:
-        diag.settimeout(.4)
+    with (nullcontext() if connected is None else socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM, 4)) as diag:
+        if diag is not None:
+            diag.settimeout(.4)
         for line in (proc / "net/unix").read_text(errors="surrogateescape").splitlines()[1:]:
             row = line.split(maxsplit=7)
             inode = int(row[6])
@@ -638,6 +722,7 @@ def local_streams(proc, owned, connected=None):
             if connected is None and not listening:
                 continue
             if len(row) == 7:
+                require(diag is not None, "busy")
                 pairs[inode] = queue(diag, inode, False)
                 continue
             require(listening, "busy")
@@ -916,6 +1001,7 @@ def run(digest, version, data):
         health(pid, endpoint)
         with databases(old.version, loaded=True):
             pass
+        queue_support()
         emit(stage="stage")
         new, files, directories = unpack(digest, version)
         require(shutil.disk_usage(BASE).free >= (128 << 20) + sum(map(len, files.values()))
