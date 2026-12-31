@@ -35,6 +35,9 @@ LABELS = {
 }
 RANK = {name: i for i, name in enumerate(LABELS)}
 DEVICE_NAMES = {"server": "服务器", "windows": "Windows", "mac": "Mac"}
+LINK_STATES = {"network_down": ("network",), "device_down": ("device",),
+               "network_up": ("ok",), "device_up": ("ok", "network")}
+PROGRESS_PERIODS = {"stage": 900, "progress": 1800}
 DAY = 86400
 
 
@@ -71,7 +74,8 @@ def task_alert(row):
     kind, status, code = row["kind"], row["status"], row["code"]
     if kind == "workflow" and status in ("completed", "failed"):
         return "workflow_" + status
-    if kind == "plan" and status == "running" and row["started"] and row["at"] - row["started"] >= 900:
+    if (kind == "plan" and status == "running" and row["started"]
+            and row["at"] - row["started"] >= PROGRESS_PERIODS["stage"]):
         return "stage"
     if kind != "status" or code == "steered":
         # A steer only confirms that input reached an existing turn.
@@ -87,7 +91,7 @@ def relevant(row, route, direct=(), events=()):
     kind = row["kind"]
     if kind not in LABELS:
         return False
-    if kind.startswith(("device_", "network_")) and row["role"] == route:
+    if kind in LINK_STATES and row["role"] == route:
         # The disconnected computer observes its own server link locally.
         return False
     if not row["task"]:
@@ -106,8 +110,8 @@ def relevant(row, route, direct=(), events=()):
     if kind in ("question", "decision"):
         return (not row["control"] and status == "waiting_user"
                 and (kind == "question") == (row["code"] == "question"))
-    if kind in ("stage", "progress"):
-        return status == "running"
+    if kind in PROGRESS_PERIODS:
+        return status == "running" and not row["control"]
     if kind in ("waiting_device", "completed", "failed"):
         return status == kind
     if kind == "accepted" and status not in ("queued", "running"):
@@ -131,7 +135,11 @@ def summary(rows, route, direct=(), events=()):
             # A fast acceptance must not obscure its outcome or a question.
             if kind == "accepted" and key in current:
                 continue
-        elif category(kind) in ("device", "network", "disk", "memory"):
+        elif kind in LINK_STATES:
+            # Both describe the same desktop link. Only the last qualified
+            # transition can still be current after a quiet period.
+            key = ("link", row["role"])
+        elif category(kind) in ("device", "disk", "memory"):
             key = (category(kind), row["role"])
         elif (kind.startswith("workflow_") and "key" in row.keys()
               and isinstance(row["key"], str) and row["key"].startswith("workflow/")):

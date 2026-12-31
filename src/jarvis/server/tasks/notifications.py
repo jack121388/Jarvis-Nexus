@@ -14,8 +14,8 @@ from .. import channels
 from ..channels.notices import notice_id
 from ..values import require, uid, validate_request_id
 from ._notification_rules import (
-    DAY, DESKTOP, LABELS, MOBILE, ROLES, category, defaults, metric_state, mobile_text,
-    options, quiet, relevant, summary, task_alert,
+    DAY, DESKTOP, LABELS, LINK_STATES, MOBILE, PROGRESS_PERIODS, ROLES, category, defaults,
+    metric_state, mobile_text, options, quiet, relevant, summary, task_alert,
 )
 
 
@@ -50,7 +50,7 @@ def _desktop(item):
 
 _FEED = """
     SELECT n.seq,n.at,n.kind,n.role,n.task,n.key,n.source,
-           t.status,t.code,t.device,t.question,t.control
+           t.status,t.code,t.device,t.question,t.control,t.started
     FROM notification_feed n LEFT JOIN task_center t ON t.id=n.task
 """
 _SCHEMA = """
@@ -76,6 +76,9 @@ _SCHEMA = """
     CREATE TABLE IF NOT EXISTS notification_signals(
         role TEXT NOT NULL, metric TEXT NOT NULL, binding TEXT NOT NULL, state TEXT NOT NULL,
         PRIMARY KEY(role,metric));
+    CREATE TABLE IF NOT EXISTS notification_slots(
+        task TEXT NOT NULL, kind TEXT NOT NULL, started REAL NOT NULL, slot INTEGER NOT NULL,
+        PRIMARY KEY(task,kind));
 """
 
 
@@ -293,6 +296,11 @@ class Notifications:
         return True
 
     def _current(self, row, *, dispatch=False):
+        if row["kind"] in PROGRESS_PERIODS:
+            # A pre-submission restart can retain the task ID and start a new
+            # clock. Do not attach a delayed update to that new execution.
+            delay = PROGRESS_PERIODS[row["kind"]]
+            return bool(row["started"] and row["at"] >= row["started"] + delay)
         if row["kind"] in ("service_attention", "service_clear"):
             # Check again when dispatching a delayed mobile notification.
             monitor = getattr(getattr(getattr(self.store, "workflows", None), "maintenance", None),
@@ -341,12 +349,34 @@ class Notifications:
                 self.db.execute("DELETE FROM notification_feed WHERE key=? AND kind<>?", (key, kind))
                 self._emit(key, time.time(), kind, role)
 
+    def _progress(self, kind, task, role, started, at, *, source=0):
+        period = PROGRESS_PERIODS[kind]
+        slot = int((at - started) // period)
+        # The bounded history can be evicted by a burst while a task is still
+        # in the same time slot. Keep one watermark per active task and kind.
+        changed = self.db.execute("""
+            INSERT INTO notification_slots(task,kind,started,slot) VALUES(?,?,?,?)
+            ON CONFLICT(task,kind) DO UPDATE SET started=excluded.started,slot=excluded.slot
+            WHERE started<>excluded.started OR slot<excluded.slot
+        """, (task, kind, started, slot)).rowcount
+        if not changed:
+            return
+        key = f"{kind}/{task}/{slot}"
+        boundary = started + slot * period
+        # Keep the original key on upgrade, but retire its previous execution.
+        self.db.execute("DELETE FROM notification_feed WHERE key=? AND at<?", (key, boundary))
+        self._emit(key, at if kind == "stage" else boundary, kind, role, task, source=source)
+
     def _consume(self, now, periodic):
         record, settings = self._settings()
         events = settings["events"]
         limits = {row["event"]: row["source"] for row in self.db.execute("SELECT * FROM notification_limits")}
         rows = self.db.execute("""
             SELECT e.seq,e.at,e.task,e.kind,e.status,e.role,e.code,t.started,t.question,
+                CASE WHEN e.kind='status' AND e.code IN ('accepted','started') THEN (
+                    SELECT min(a.seq) FROM task_events a WHERE a.task=e.task AND a.kind='status'
+                    AND a.code IN ('accepted','started')
+                ) END AS first_accept,
                 CASE WHEN e.code='question' THEN (
                     SELECT max(q.seq) FROM task_events q WHERE q.task=e.task AND q.kind='status'
                 ) END AS latest_status
@@ -361,6 +391,10 @@ class Notifications:
                             or row["seq"] <= limits.get(category(kind), 0)):
                         continue
                     key = "event/" + str(row["seq"])
+                    # Enqueue and start share one receipt, even if a change of
+                    # subscription removed its pending feed row on another route.
+                    if kind == "accepted" and row["seq"] != row["first_accept"]:
+                        continue
                     if kind in ("accepted", "completed", "failed"):
                         key = kind + "/" + row["task"]
                     elif kind == "question" and row["question"]:
@@ -371,19 +405,29 @@ class Notifications:
                         # a route's cursor. Offer it only to unserved routes.
                         self.db.execute("DELETE FROM notification_feed WHERE key=?", (key,))
                     elif kind == "stage":
-                        key = "stage/{}/{}".format(row["task"], int((row["at"] - row["started"]) // 900))
+                        self._progress(kind, row["task"], row["role"], row["started"], row["at"],
+                                       source=row["seq"])
+                        continue
                     self._emit(key, row["at"], kind, row["role"], row["task"], source=row["seq"])
                 if rows:
                     self.db.execute("UPDATE notification_settings SET consumed=?", (rows[-1]["seq"],))
                 if periodic:
                     if "progress" in events:
+                        period = PROGRESS_PERIODS["progress"]
+                        # Skip tasks already sampled in this slot so a busy
+                        # server does not scan the same first 256 forever.
                         for row in self.db.execute("""
-                            SELECT id,started,role FROM task_center WHERE status='running'
-                            AND kind='turn' AND started>0 AND started<=? ORDER BY started LIMIT 256
-                        """, (now - 1800,)):
-                            slot = int((now - row["started"]) // 1800)
-                            self._emit("progress/{}/{}".format(row["id"], slot), row["started"] + slot * 1800,
-                                       "progress", row["role"], row["id"])
+                            SELECT t.id,t.started,t.role FROM task_center t WHERE t.status='running'
+                            AND t.kind='turn' AND t.control='' AND t.started>0 AND t.started<=?
+                            AND NOT EXISTS(SELECT 1 FROM notification_slots s WHERE s.task=t.id
+                                AND s.kind='progress' AND s.started=t.started AND t.started + (s.slot + 1) * ? > ?)
+                            ORDER BY t.started,t.id LIMIT 256
+                        """, (now - period, period, now)).fetchall():
+                            self._progress("progress", row["id"], row["role"], row["started"], now)
+                    self.db.execute("""DELETE FROM notification_slots WHERE NOT EXISTS(
+                        SELECT 1 FROM task_center t WHERE t.id=notification_slots.task
+                        AND t.started=notification_slots.started AND t.status NOT IN ('completed','failed','cancelled'))
+                    """)
                     self.db.execute("""DELETE FROM notification_feed WHERE at<? OR seq<=(
                         SELECT seq FROM notification_feed ORDER BY seq DESC LIMIT 1 OFFSET 2048)
                         OR (task!='' AND NOT EXISTS(SELECT 1 FROM task_center WHERE id=task))
@@ -394,6 +438,7 @@ class Notifications:
 
     def _batch(self, route, edge, now, settings, direct=()):
         limits = {row["event"]: row for row in self.db.execute("SELECT * FROM notification_limits")}
+        links = {}
         rows = self.db.execute(_FEED + """
             WHERE n.seq>? AND n.seq<=? AND n.at>=? AND (n.source=0 OR n.source>?)
                 AND NOT EXISTS(SELECT 1 FROM notification_questions q
@@ -403,10 +448,21 @@ class Notifications:
               route["route"], route["owner"], route["pending"]))
 
         def selected(row):
-            event = category(row["kind"])
+            kind, role = row["kind"], row["role"]
+            event = category(kind)
             limit = limits.get(event)
-            return (event in settings["events"] and self._current(row, dispatch=True)
-                    and (not limit or row["seq"] > limit["edge"] and row["at"] >= limit["since"]))
+            if event not in settings["events"] or (
+                    limit and (row["seq"] <= limit["edge"] or row["at"] < limit["since"])):
+                return False
+            if kind in LINK_STATES:
+                # A later transition may be unsubscribed or removed while the
+                # route is muted. Check the current link once per desktop.
+                if role not in links:
+                    signal = self.db.execute("""SELECT binding,state FROM notification_signals
+                        WHERE role=? AND metric='link'""", (role,)).fetchone()
+                    links[role] = signal["state"] if signal and signal["binding"] == self._owner(role) else None
+                return links[role] in LINK_STATES[kind]
+            return self._current(row, dispatch=True)
 
         return summary((row for row in rows if selected(row)), route["route"], direct, settings["events"])
 
@@ -533,6 +589,14 @@ class Notifications:
                                   (role, metric)).fetchone()
             before = row["state"] if row and row["binding"] == binding else ""
             key = (role, metric)
+            if metric == "link":
+                # An offline device supplies no evidence of data-link recovery.
+                # Conversely, an authenticated heartbeat proves device presence
+                # even if its separate data connection has not recovered yet.
+                if value == "device" and "device" not in settings["events"] and before == "network":
+                    value = None
+                elif value == "network" and "network" not in settings["events"] and before == "device":
+                    value = "ok"
             if not value or before == value:
                 self._candidates.pop(key, None)
                 return

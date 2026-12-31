@@ -94,6 +94,7 @@ class Controller(QObject):
         self.w, self.s = window, window.s
         self._closed = False
         self._scope = self._pending = self._tray = None
+        self._last = None
         self._clear()
         self._timer = QTimer(self)
         self._timer.setInterval(4000)
@@ -104,9 +105,10 @@ class Controller(QObject):
 
     def _clear(self):
         self._pending = self._settings = self._disconnected = None
+        self._refresh_policy = False
         self._announced = False
         self._target = ""
-        self._next = self._after = 0
+        self._next = 0
         if self._tray is not None:
             self._tray.hide()
 
@@ -125,15 +127,23 @@ class Controller(QObject):
             self._next = 0
 
     def _apply(self, data):
+        self._refresh_policy = False
         if data["channels"]["desktop"]:
             self._settings = data["options"]
+            if "network" not in self._settings["events"]:
+                self._disconnected = None
+                self._announced = False
         else:
             self._clear()
 
     def _ready(self):
-        if not self._settings or self._after > time.monotonic() or not supported():
+        if not self._settings or not supported():
             return False
         pref = self._settings
+        # Re-evaluate the current interval against the last actual tray message.
+        # Muting and re-enabling the same desktop must not reset this clock.
+        if self._last is not None and time.monotonic() < self._last + pref["interval"]:
+            return False
         minute = (int(time.time() // 60) + pref["offset"]) % 1440
         a, b = pref["start"], pref["end"]
         return not pref["quiet"] or not (a <= minute < b if a < b else minute >= a or minute < b)
@@ -145,6 +155,7 @@ class Controller(QObject):
         identity = scope(s)
         if self._scope != identity:
             self._clear()
+            self._last = None
             self._scope = identity
         if not identity:
             return
@@ -159,13 +170,19 @@ class Controller(QObject):
                 elif now - self._disconnected >= 30 and not self._announced and self._ready():
                     self._show(tr("与 Jarvis 服务器的连接已中断"))
                     self._announced = True
+            # Another desktop can lengthen the shared interval while we are
+            # offline. The server cannot know when our local outage was shown.
+            self._refresh_policy = self._last is not None
             return
         self._disconnected = None
         if self._pending or now < self._next or not s.api.token:
             return
         ticket = self._pending = object()
         epoch = s.connection_epoch
-        native = supported() if self._settings is None else self._ready()
+        # If the cached policy was cleared after a message, refresh it before
+        # claiming another server batch that the local cooldown might suppress.
+        refresh = self._refresh_policy or (self._settings is None and self._last is not None)
+        native = not refresh and (supported() if self._settings is None else self._ready())
 
         def received(data):
             if not isValid(self) or self._closed or self._pending is not ticket:
@@ -178,7 +195,15 @@ class Controller(QObject):
                 return
             self._apply(data)
             self._next = time.monotonic() + (6 if self._settings else 60)
-            if not self._settings:
+            if not self._ready():
+                return
+            if refresh:
+                # Claim immediately once the current policy permits it, so
+                # recovery and any pending task can share a single message.
+                self._next = 0
+                self._sync()
+                return
+            if not native:
                 return
             alert = data.get("alert")
             text = message(alert)
@@ -186,12 +211,9 @@ class Controller(QObject):
             maintenance = bool(text and alert.get("kind") in ("service_attention", "service_clear")
                                and alert.get("count", 1) == 1 and not task)
             if self._announced:
-                if "network" not in self._settings["events"]:
-                    self._announced = False
-                elif native and self._ready():
-                    self._announced = False
-                    text = tr("与 Jarvis 服务器的连接已恢复") + (" · " + text if text else "")
-            if native and text and self._ready():
+                self._announced = False
+                text = tr("与 Jarvis 服务器的连接已恢复") + (" · " + text if text else "")
+            if text:
                 self._show(text, "maintenance" if maintenance else task)
 
         s.api.post("notifications", {"action": "fetch", "native": native}, received, lambda _: received(None))
@@ -204,7 +226,7 @@ class Controller(QObject):
             self._tray.messageClicked.connect(self._clicked)
             self._tray.activated.connect(self._activated)
         self._target = task
-        self._after = time.monotonic() + self._settings["interval"]
+        self._last = time.monotonic()
         self._tray.show()
         self._tray.showMessage("Jarvis", text, QSystemTrayIcon.MessageIcon.NoIcon, 8000)
 
