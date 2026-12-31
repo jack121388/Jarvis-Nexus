@@ -7,7 +7,7 @@ from PySide6.QtCore import QDate, QRect, QSignalBlocker, QSize, Qt, QTimer, Sign
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDateEdit, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMenu, QPushButton, QSizePolicy, QStyle, QStyledItemDelegate,
+    QListWidget, QListWidgetItem, QMenu, QPushButton, QScrollArea, QSizePolicy, QStyle, QStyledItemDelegate,
     QStyleOptionButton, QVBoxLayout, QWidget,
 )
 
@@ -72,6 +72,11 @@ def _state(call, role, action, params):
     if not isinstance(value, dict):
         raise ResourceError("invalid")
     roots = value.get("roots")
+    # Older hosts have neither field. A partial or malformed grant is unsafe to edit.
+    if "ocrEnabled" in value or "ocrAvailable" in value:
+        if (any(type(value.get(k)) is not bool for k in ("ocrEnabled", "ocrAvailable"))
+                or value["ocrEnabled"] and value.get("content") is not True):
+            raise ResourceError("invalid")
     if (not isinstance(roots, list) or len(roots) > 16 or not all(map(absolute, roots))
             or any(type(value.get(k)) is not bool for k in ("content", "running", "limited", "can_configure"))
             or any(type(value.get(k)) is not int or value[k] < 0 for k in ("revision", "count", "skipped"))
@@ -204,7 +209,7 @@ class _Filters(QDialog):
         self.page = page
         self.setAttribute(Qt.WA_DeleteOnClose)
         bind(self, "windowTitle", "筛选条件")
-        self.resize(530, 330)
+        self.resize(600, 340)
         box = QVBoxLayout(self)
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.WrapLongRows)
@@ -232,12 +237,13 @@ class _Filters(QDialog):
                 active.setChecked(previous is not None)
                 stamp.setEnabled(active.isChecked())
                 self.dates[key + suffix] = active, stamp
-                row.addWidget(active)
-                row.addWidget(stamp, 1)
+                column = QVBoxLayout()
+                column.addWidget(active)
+                column.addWidget(stamp)
+                row.addLayout(column, 1)
             form.addRow(labeled(QLabel, title), row)
-        self.refresh_language()
         box.addWidget(_label("按本机时区筛选，包含首尾两天。部分设备不提供创建时间。"))
-        box.addWidget(_label("正文和图片特征需要开启内容索引。可按颜色和图片描述搜索，不识别图片中的文字。"))
+        box.addWidget(_label("搜索正文和图片特征需开启内容索引。搜索图片中的文字还需在来源设备上开启文字识别。"))
         self.note = _label(muted=False)
         box.addWidget(self.note)
         row = QHBoxLayout()
@@ -246,12 +252,17 @@ class _Filters(QDialog):
         row.addWidget(_Action("x", "取消", self.reject))
         row.addWidget(_Action("search", "应用并搜索", self.apply, primary=True))
         box.addLayout(row)
+        self.refresh_language()
 
     def refresh_language(self):
         for key, (box, stamp) in self.dates.items():
             title = tr("创建时间" if key.startswith("created") else "修改时间")
             stamp.setAccessibleName(title + " · " + box.text())
             box.setAccessibleName(stamp.accessibleName())
+        self._fit()
+
+    def _fit(self):
+        self.resize(self.width(), max(self.height(), self.layout().heightForWidth(self.width())))
 
     def reset(self):
         self.note.clear()
@@ -269,6 +280,7 @@ class _Filters(QDialog):
             start, end = filters.get(key + "_from"), filters.get(key + "_to")
             if start and end and end < start:
                 self.note.setText(tr("结束日期不能早于开始日期。"))
+                self._fit()
                 return
         self.page.filters = filters
         self.accept()
@@ -397,15 +409,21 @@ def _describe(state, detail=False):
     return " · ".join(parts)
 
 
+class _Roots(QListWidget):
+    def sizeHint(self):
+        # Yield space to wrapped permission text before scrolling the whole form.
+        return QSize(super().sizeHint().width(), self.minimumHeight())
+
+
 class _Settings(QDialog):
     def __init__(self, page):
         super().__init__(page)
         self.setAttribute(Qt.WA_DeleteOnClose)
         bind(self, "windowTitle", "管理索引")
-        self.resize(570, 455)
+        self.resize(640, 560)
         self.page = page
         self.revision, self.dirty = None, False
-        box = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
         head = QHBoxLayout()
         self.device = _combo("设备")
         _devices(self.device, page.availability, page.device.currentData() or page.preferred)
@@ -413,11 +431,22 @@ class _Settings(QDialog):
         head.addWidget(_tool("refresh", "刷新", self.refresh))
         self.scan = _Action("history", "立即扫描", lambda: page.request(self.device.currentData(), "scan"))
         head.addWidget(self.scan)
-        box.addLayout(head)
+        outer.addLayout(head)
+        # Keep device and save controls reachable with long translations or a small window.
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        body = QWidget()
+        box = QVBoxLayout(body)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(4)
+        self.scroll.setWidget(body)
+        outer.addWidget(self.scroll, 1)
         self.status = _label(muted=False)
         box.addWidget(self.status)
         box.addWidget(_label("最多添加 16 个互不重叠的文件夹。隐藏目录和系统目录会被跳过。"))
-        self.folders = QListWidget()
+        self.folders = _Roots()
+        self.folders.setMinimumHeight(68)
         self.folders.setProperty("wrapItemTips", True)
         self.folders.setTextElideMode(Qt.ElideMiddle)
         bind(self.folders, "accessibleName", "索引目录")
@@ -431,9 +460,14 @@ class _Settings(QDialog):
         box.addLayout(row)
         self.content = _Option("索引正文和图片特征")
         box.addWidget(self.content)
-        box.addWidget(_label("索引保存在来源设备。获准搜索的设备可以看到文件路径和匹配的内容片段。"))
+        self.ocr = _Option("离线识别 PNG 和 JPEG 图片中的文字")
+        box.addWidget(self.ocr)
+        self.ocr_note = _label()
+        box.addWidget(self.ocr_note)
+        self.privacy = _label()
+        box.addWidget(self.privacy)
         self.message = _label(muted=False)
-        box.addWidget(self.message)
+        outer.addWidget(self.message)
         row = QHBoxLayout()
         self.revert = _Action("refresh", "撤销更改", self.reload)
         self.save = _Action("save", "保存并扫描", self.apply, primary=True)
@@ -441,8 +475,9 @@ class _Settings(QDialog):
         row.addStretch()
         row.addWidget(_Action("x", "关闭", self.reject))
         row.addWidget(self.save)
-        box.addLayout(row)
+        outer.addLayout(row)
         self.content.toggled.connect(self.edited)
+        self.ocr.toggled.connect(self.edited)
         self.folders.currentRowChanged.connect(self.controls)
         self.device.currentIndexChanged.connect(self.reload)
         self.device.currentIndexChanged.connect(self.refresh)
@@ -473,9 +508,14 @@ class _Settings(QDialog):
         self.edited()
 
     def edited(self):
+        if not self.content.isChecked():
+            with QSignalBlocker(self.ocr):
+                self.ocr.setChecked(False)
         self.dirty = True
         self.message.clear()
         self.controls()
+        if self.sender() is self.ocr and self.ocr.isChecked():
+            self.scroll.ensureWidgetVisible(self.privacy, 0, 0)
 
     def refresh(self):
         self.page.request(self.device.currentData())
@@ -506,18 +546,44 @@ class _Settings(QDialog):
                 self.reload()
             self.controls()
 
+    @staticmethod
+    def _settings(state):
+        # A capability or a grant can change across a host upgrade, even at the same revision.
+        return (state.get("revision"), tuple(state.get("roots", ())), state.get("content"),
+                state.get("ocrEnabled"), state.get("ocrAvailable"), state.get("can_configure"))
+
     def reload(self):
         state = self.page.states.get(self.device.currentData(), {})
         self.binding = self.page.bindings.get(self.device.currentData())
+        self.loaded = self._settings(state)
+        self.stale = False
         self.message.clear()
         self.dirty = False
         self.revision = state.get("revision")
         self.folders.clear()
         for path in state.get("roots", []):
             self._insert(path)
-        with QSignalBlocker(self.content):
+        with QSignalBlocker(self.content), QSignalBlocker(self.ocr):
             self.content.setChecked(state.get("content", False))
+            self.ocr.setChecked(state.get("ocrEnabled", False))
         self.controls()
+
+    def _ocr_help(self, state):
+        supported = state and "ocrEnabled" in state
+        if not supported:
+            note = "来源设备的当前版本不支持图片文字识别。"
+        elif not state["ocrAvailable"]:
+            note = "来源设备的文字识别功能暂不可用，请检查系统组件和语言包。"
+        elif not self.content.isChecked():
+            note = "请先开启正文和图片特征索引。"
+        else:
+            note = "可识别的语言取决于来源设备上安装的语言包。"
+        self.ocr.setVisible(bool(state))
+        self.ocr_note.setVisible(bool(state))
+        self.ocr_note.setText(tr(note))
+        self.privacy.setText(tr("索引和识别出的文字保存在来源设备。获准搜索的设备可查看文件路径和匹配片段。" if supported
+                                else "索引保存在来源设备。获准搜索的设备可以看到文件路径和匹配的内容片段。"))
+        self.ocr.setAccessibleDescription(self.ocr_note.text() + " " + self.privacy.text())
 
     def controls(self):
         role = self.device.currentData()
@@ -533,25 +599,43 @@ class _Settings(QDialog):
         else:
             text = tr("正在读取索引…")
         self.status.setText(text)
-        editable = bool(state and state["can_configure"] and not reason and busy not in ("scan", "configure"))
-        stale = bool(state and self.revision != state["revision"])
-        if stale:
+        if state and self.loaded != self._settings(state):
+            self.stale = True
+        editable = bool(state and state["can_configure"] and not reason and not self.stale
+                        and busy not in ("scan", "configure"))
+        if self.stale:
             self.message.setText(tr("索引设置已变化，请撤销更改后重试。"))
+        self.message.setVisible(bool(self.message.text()))
         self.device.setEnabled(not self.dirty and busy not in ("scan", "configure"))
         self.scan.setEnabled(bool(editable and state["roots"] and not state["running"] and not self.dirty and not busy))
         self.content.setEnabled(editable)
-        self.browse.setEnabled(editable and self.folders.count() < 16)
+        self._ocr_help(state)
+        available = bool(state and state.get("ocrAvailable"))
+        # A previously granted permission can still be revoked if the reader is missing.
+        self.ocr.setEnabled(editable and self.content.isChecked()
+                            and (available or state.get("ocrEnabled") is True and self.ocr.isChecked()))
+        self.browse.setEnabled(editable and self.folders.count() < 16 and (available or not self.ocr.isChecked()))
         self.remove.setEnabled(editable and self.folders.currentRow() >= 0)
         self.revert.setEnabled(self.dirty and busy != "configure")
-        self.save.setEnabled(editable and self.dirty and not stale and not busy)
+        self.save.setEnabled(editable and self.dirty and not busy)
 
     def apply(self):
-        if self.binding != self.page.hub.binding(self.device.currentData()):
+        role = self.device.currentData()
+        if self.binding != self.page.hub.binding(role):
             self.page.devices_changed()
+            return
+        self.controls()
+        if not self.save.isEnabled():
             return
         roots = [self.folders.item(i).data(Qt.UserRole) for i in range(self.folders.count())]
         params = dict(roots=roots, content=self.content.isChecked(), revision=self.revision)
-        self.page.request(self.device.currentData(), "configure", params)
+        state = self.page.states[role]
+        if "ocrEnabled" in state:
+            params["ocrEnabled"] = self.content.isChecked() and self.ocr.isChecked()
+            if params["ocrEnabled"] and not state["ocrAvailable"]:
+                if not state["ocrEnabled"] or not set(roots).issubset(state["roots"]):
+                    return
+        self.page.request(role, "configure", params)
 
 
 class _Hit(QListWidgetItem):
@@ -816,7 +900,8 @@ class Page(QWidget):
             elif action == "status":
                 self.states.pop(role, None)
                 self.errors[role] = error
-            if (not value and action == "status") or (value and old and old["revision"] != value["revision"]):
+            if (not value and action == "status") or (value and old and (
+                    old["revision"] != value["revision"] or old.get("ocrEnabled") and not value.get("ocrEnabled"))):
                 self.discard(role, error or "changed")
             self.updated.emit(role, action, error)
             self.render()
