@@ -205,6 +205,10 @@ def _launch(app, server, check, *, settings=False, chat=""):
 
 
 def main(argv=None) -> int:
+    if sys.platform == "linux":
+        from .linux_viewer import main as viewer_main
+        return viewer_main(argv)
+
     parser = argparse.ArgumentParser(prog="Jarvis", allow_abbrev=False)
     parser.add_argument("--server", type=_loopback, metavar="ADDRESS", help=tr("连接本机测试服务"))
     options = parser.add_mutually_exclusive_group()

@@ -61,13 +61,18 @@ def available() -> bool:
         return False
 
 
-def _environment(path, extra, *, data_only=False):
+def _environment(path, extra, *, data_only=False, viewer=False):
     # In particular, do not export access tokens, proxy settings, plugin
     # paths, PyInstaller state or a login desktop into the media process.
-    if data_only and extra is not None:
+    if type(data_only) is not bool or type(viewer) is not bool:
+        raise ValueError
+    headless = data_only or viewer
+    if headless and extra is not None:
         raise ValueError
     if sys.platform == "linux":
-        if data_only:
+        if headless:
+            # The viewer returns decoded frames to Qt over its pipe. Only
+            # the managed display host may receive Xvfb credentials.
             extra = {"LANG": "C.UTF-8"}
         elif (not isinstance(extra, dict) or extra.keys() != _LINUX_ENV
               or extra["JARVIS_X11_OWNER_PID"] != str(os.getpid())):
@@ -131,7 +136,7 @@ class Engine:
         if not available():
             raise FileNotFoundError
         path = _program()
-        environment = _environment(path, env, data_only=self._data_only)
+        environment = _environment(path, env, data_only=self._data_only, viewer=viewer)
         self._viewer = viewer
         self._connected = False
         self._cv = threading.Condition()
