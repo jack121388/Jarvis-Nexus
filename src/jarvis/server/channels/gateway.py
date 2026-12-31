@@ -167,6 +167,8 @@ class Gateway:
                     ORDER BY q.rowid DESC LIMIT 1
                 ) WHERE p.target_chat IS NULL AND p.chat IS NULL AND p.command=0
             """)
+            # Commit the downgrade barrier even if no reply worker ever starts.
+            mobile.retire_legacy_deliveries(db)
         set_peer(self.store, self.channel, self.peer, stop=self.stop, generation=self.generation)
         if self.peer:
             # A queued delivery can survive restart. Reuse only a still-valid
@@ -678,7 +680,9 @@ class Gateway:
             self.receipts.set()
         if cancelled and reply:
             reply += f"已取消 {len(cancelled)} 条排队消息。"
-        self._reply(row, reply if fresh else None)
+        sent = self._reply(row, reply if fresh else None)
+        if row["command"] == mobile.COMMAND:
+            self.inbox.listed(rid, sent)
         if cancelled and not fresh:
             # Do not replay an old answer or execute dependent instructions.
             for item in reversed(cancelled):
@@ -694,6 +698,8 @@ class Gateway:
         if self._authorized() and self.valid(row["hook"], row["expires"]):
             ok = text and self.reply(row["hook"], row["expires"], text)
             self.report("sent" if ok else "send_failed")
+            return bool(ok)
+        return False
 
     def work(self):
         while not self.ending():

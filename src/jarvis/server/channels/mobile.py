@@ -7,6 +7,7 @@ import json
 import re
 import sqlite3
 import time
+from typing import NamedTuple
 
 from . import media, mobile_files
 from .media import MAX_AI, MAX_MEDIA, require
@@ -54,6 +55,8 @@ _ERRORS = {
     "checksum": "文件校验失败，未确认传输成功。请重新选择原文件。",
     "unsupported": "该设备暂不支持文件传输，请升级 Jarvis 后重试。",
     "no_result": "当前对话没有对应的已完成任务或文件。请确认文件出现在最近一次手机任务的回复中。",
+    "unverified_result": "这轮任务没有匹配的已核验文件。请在桌面端查看交付记录。",
+    "installer": mobile_files.INSTALLER,
     "select_result": "请先发送 /交付 并核对这轮任务的文件编号。",
     "artifact": "交付文件不可访问、已变化或过大。请在桌面端核对文件和大小。",
     "uncertain": "无法确认文件是否已提交，未自动重试。请先核对手机或目标目录，再决定是否重发命令。",
@@ -81,6 +84,30 @@ def prepare(db):
         source TEXT NOT NULL, name TEXT, size INTEGER, sha TEXT)""")
 
 
+def retire_legacy_deliveries(db):
+    """Seal unclaimed, unverified requests before either version can work the queue."""
+    rows = db.execute("SELECT rid,file_task FROM pending WHERE command=? AND chat IS NULL "
+                      "AND NOT file_claim AND file_task IS NOT NULL", (COMMAND,)).fetchall()
+    blocked = json.dumps(dict(action="error", code="select_result"))
+    for rid, encoded in rows:
+        try:
+            task = json.loads(encoded)
+        except (ValueError, TypeError, RecursionError):
+            continue
+        if not isinstance(task, dict):
+            continue
+        action = task.get("action")
+        if action != "result" and not (action == "download" and "turn" in task):
+            continue  # Explicit computer downloads are independent of AI receipts.
+        digest, path = task.get("manifest"), task.get("path")
+        if (isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest)
+                and isinstance(path, str) and re.fullmatch("receipt:(?:list|[0-9a-f]{32})", path)):
+            continue
+        # Preserve rid, seen and the reply window. Claimed rows keep their
+        # original action so both versions report uncertain/interrupted.
+        db.execute("UPDATE pending SET file_task=?,receipt_pending=0 WHERE rid=?", (blocked, rid))
+
+
 def cutoff(db):
     return db.execute("SELECT coalesce(max(n),0) FROM mobile_inbox").fetchone()[0]
 
@@ -102,6 +129,12 @@ def _select(db, args, action, now):
         numbers = ids
     require(len(numbers) == 1 or action == "analysis", "usage")
     return numbers, args
+
+
+class _Offer(NamedTuple):
+    manifest: str
+    pending: str
+    expires: float = 0
 
 
 class Inbox:
@@ -173,13 +206,13 @@ class Inbox:
                 task.update(mobile_files.device(g.store, args))
                 require(action != "fetch" or task["path"], "usage")
             elif action == "result":
-                current = g.session.output(g.peer)
-                require(current, "no_result")
-                if args.startswith("#"):
-                    require(self.offer and self.offer[0] == current[:2] and time.monotonic() < self.offer[1],
-                            "select_result")
+                if not args:
+                    self.offer = None
+                offered = None
+                if self.offer and not self.offer.pending and time.monotonic() < self.offer.expires:
+                    offered = self.offer.manifest
                 task.update(mobile_files.device(g.store, "server"))
-                task.update(turn=current[:2], path=args)
+                task.update(mobile_files.plan_delivery(g.session, g.peer, args, offered))
             if task["action"] in ("fetch", "result"):
                 task["recipient"] = recipient
             return task
@@ -200,6 +233,13 @@ class Inbox:
             keep = {r[0] for r in db.execute("SELECT n FROM mobile_inbox")}
         for n in set(self.cache) - keep:
             del self.cache[n]
+
+    def listed(self, rid, sent):
+        # A failed or partial listing cannot authorize a subsequent number.
+        # A stop, switch or newer list can retire the offer during the send.
+        with self.g.lock:
+            if self.offer and self.offer.pending == rid:
+                self.offer = _Offer(self.offer.manifest, "", time.monotonic() + 900) if sent else None
 
     def live(self, row):
         g = self.g
@@ -401,15 +441,15 @@ class Inbox:
                     return self._oversize()
                 raise
             if isinstance(artifact, str):
+                server.live()
                 with g.lock:
-                    self.offer = (tuple(task["turn"]), time.monotonic() + 900)
+                    self.offer = _Offer(task["manifest"], row["rid"])
                 return artifact
             name, data = artifact
 
             def authorized():
                 server.live()
-                current = g.session.output(g.peer)
-                require(current and current[:2] == tuple(task["turn"]), "no_result")
+                mobile_files.selection(g.session, g.peer, task)
                 return True
         else:
             raise ResourceError("invalid")

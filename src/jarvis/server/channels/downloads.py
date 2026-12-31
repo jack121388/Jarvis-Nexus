@@ -14,11 +14,11 @@ import weakref
 from . import mobile_files
 from .media import MAX_MEDIA, require, safe_name
 from ..projects import workspace
-from ...resources.files_paths import version
+from ..tasks import _delivery_downloads as chunks, _delivery_files as files
 from ...resources.protocol import ResourceError
 
 
-LIMIT = 128 << 20
+LIMIT = mobile_files.MAX_DOWNLOAD
 TTL = 300
 TRANSFER_TIMEOUT = 600
 CHUNK = 256 << 10
@@ -39,9 +39,9 @@ class Source:
             result = mobile_files.selection(gateway.session, self.peer, task)
             require(isinstance(result, tuple), "usage")
             self.project = result
-            self.turn = tuple(task["turn"])
-            path, info, _ = self._visible()
-            self.name, self.length, self.stamp = safe_name(path.name), info.st_size, version(info)
+            self.selection = {k: task[k] for k in ("turn", "path", "manifest")}
+            item = result[1]
+            self.name, self.length = safe_name(item["path"].rsplit("/", 1)[-1]), item["size"]
         else:
             self.description = self.device.describe(LIMIT)
             self.name, self.length = self.description[:2]
@@ -58,18 +58,24 @@ class Source:
             require(g.store.channel_generations.get(self.channel) == self.generation, "denied")
         return g
 
-    def _visible(self):
-        current = self.owner().session.output(self.peer)
-        require(current and current[:2] == self.turn and current[2] == self.project[0], "changed")
+    @contextmanager
+    def _pinned(self):
+        # No reply token or mutable selector survives in a grant. Revalidate
+        # the same turn and recorded file before staging and at redemption.
+        result = mobile_files.selection(self.owner().session, self.peer, self.selection)
+        require(result == self.project, "changed")
+        cwd, item = result
         try:
-            return workspace.visible_artifact(*self.project)
+            with files.pinned(cwd, item["path"], expected=item, budget=LIMIT) as (stream, _, _info):
+                yield stream
         except ValueError:
             raise ResourceError("artifact") from None
 
     def validate(self):
         self.device.live()
         if self.project:
-            require(version(self._visible()[1]) == self.stamp, "changed")
+            with self._pinned():
+                pass
         else:
             require(self.device.describe(LIMIT) == self.description, "changed")
 
@@ -77,25 +83,19 @@ class Source:
         if not self.project:
             yield from self.device.blocks(self.description)
             return
-        path, before, root = self._visible()
-        require(version(before) == self.stamp, "changed")
-        try:
-            with os.fdopen(workspace._open_leaf(root, path), "rb") as stream:
-                info = os.fstat(stream.fileno())
-                # Windows lstat and fstat can report different ctime semantics.
-                # Compare both path snapshots and both handle snapshots, and
-                # bind the handle to that exact regular object in between.
-                require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and os.path.samestat(before, info)
-                        and info.st_size == before.st_size and info.st_mtime_ns == before.st_mtime_ns
-                        and (os.name == "nt" or version(info) == self.stamp), "changed")
-                while True:
-                    block = stream.read(CHUNK)
-                    if not block:
-                        break
-                    yield block
-                require(version(os.fstat(stream.fileno())) == version(info), "changed")
-        except workspace._Unavailable:
-            raise ResourceError("artifact") from None
+        item = self.project[1]
+        whole = hashlib.sha256()
+        with self._pinned() as stream:
+            for offset in range(0, self.length, chunks.CHUNK):
+                count = min(chunks.CHUNK, self.length - offset)
+                block = stream.read(count)
+                require(len(block) == count, "changed")
+                if item.get("downloadOnly"):
+                    require(hashlib.sha256(block).hexdigest() == item["blocks"][offset // chunks.CHUNK],
+                            "checksum")
+                whole.update(block)
+                yield block
+            require(not stream.read(1) and whole.hexdigest() == item["sha256"], "checksum")
 
     def stage(self, stream, check):
         seen, tail = 0, b""

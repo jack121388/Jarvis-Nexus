@@ -2,16 +2,16 @@
 
 from contextlib import suppress
 import hashlib
+import json
 from pathlib import PurePosixPath, PureWindowsPath
 import re
 import secrets
-from urllib.parse import unquote
 
 from .media import MAX_MEDIA, require, safe_name, size
 from ...resources import protocol
-from ...resources.files_paths import version
 from ...resources.protocol import ResourceError
 from ..projects import workspace
+from ..tasks import _delivery_files as files, deliveries
 
 
 _ROLES = {"w": "windows", "windows": "windows", "m": "mac", "mac": "mac",
@@ -19,6 +19,8 @@ _ROLES = {"w": "windows", "windows": "windows", "m": "mac", "mac": "mac",
 _SHORTCUTS = {"": "downloads", "下载": "downloads", "桌面": "desktop",
               "downloads": "downloads", "desktop": "desktop"}
 _CHUNK = 1 << 20
+MAX_DOWNLOAD = 128 << 20
+INSTALLER = "安装包需在桌面端核对来源后下载，无法通过手机交付。"
 
 
 def device(store, args):
@@ -198,53 +200,77 @@ def _relative(cwd, target):
     return path.removeprefix("./")
 
 
-def _artifacts(cwd, answer):
-    # A model-provided link only nominates an item. No network access, file
-    # reads or sends take place until the owner explicitly selects one.
-    items = []
-    for match in re.finditer(r"\]\(([^)\r\n]{1,2048})\)", answer[:200000]):
-        path = _relative(cwd, unquote(match[1].strip("<>")))
-        if len(path) <= 256 and workspace._allowed(path, mention=True) and path not in items:
-            items.append(path)
-            if len(items) >= 8:
-                break
-    return items
+def _receipts(session, peer):
+    """The successful turn owns the list. Never infer a file from its prose."""
+    store = session.store
+    with store.lock:
+        current = session.output(peer)
+        require(current, "no_result")
+        cid, tid, cwd, _ = current
+        require(store._head_id(cid) == tid, "changed")
+        row = store.db.execute(deliveries._SELECT + " AND id=?", (cid, tid)).fetchone()
+        items = deliveries._items(row)
+        require(items and len({it["path"] for it in items}) == len(items), "unverified_result")
+        # Bind the order as well as every private file identity and digest.
+        # The private queue only needs the fingerprint and one opaque ID.
+        scope = (session._channel, peer, session.handoff.generation, session.handoff.route(peer),
+                 cid, tid, store._chat(cid)["project"], cwd, store.resources.binding("server"),
+                 store.resources.epoch, items)
+        fingerprint = hashlib.sha256(json.dumps(scope, sort_keys=True, separators=(",", ":")).encode())
+        return (cid, tid), fingerprint.hexdigest(), cwd, items
+
+
+def plan_delivery(session, peer, selected, offered):
+    """Resolve the owner's selector at receipt, before a queued file operation."""
+    turn, manifest, cwd, items = _receipts(session, peer)
+    # Even a list must not let an older server reparse the original answer.
+    path = "receipt:list"
+    if selected:
+        if selected.startswith("#"):
+            require(offered == manifest, "select_result")
+            require(re.fullmatch(r"#[1-9][0-9]?", selected), "no_result")
+            index = int(selected[1:]) - 1
+            require(index < len(items), "no_result")
+            item = items[index]
+        else:
+            requested = _relative(cwd, selected)
+            item = next((it for it in items if it["path"] == requested), None)
+            require(item, "unverified_result")
+        require(item.get("kind") != "installer", "installer")
+        # An older server cannot interpret this as a relative file path if
+        # the installation is downgraded with a delivery still pending.
+        path = "receipt:" + item["id"]
+    return dict(turn=turn, manifest=manifest, path=path)
 
 
 def selection(session, peer, task):
-    current = session.output(peer)
-    require(current and current[:2] == tuple(task["turn"]), "no_result")
-    _, _, cwd, answer = current
-    candidates = _artifacts(cwd, answer)
-    selected = task["path"]
-    if not selected:
-        if not candidates:
-            return "最近的手机任务没有可列出的文件链接。可发送 /交付 文件相对路径，取回回复中提到的文件。"
-        return "请核对后发送 /交付 #编号\n" + "\n".join(f"#{i} {path}" for i, path in enumerate(candidates, 1))
-    if re.fullmatch(r"#[1-8]", selected):
-        index = int(selected[1:]) - 1
-        require(index < len(candidates), "no_result")
-        path = candidates[index]
-    else:
-        path = _relative(cwd, selected)
-        require(path and workspace._allowed(path, mention=True)
-                and (path in candidates or re.search(r"(?<![\w./-])" + re.escape(path) + r"(?![\w./-])", answer)),
-                "no_result")
-    return cwd, path
+    # A pre-upgrade queue has only a mutable path or index. The user must
+    # select again even if the same names happen to exist today.
+    require(task.get("manifest"), "select_result")
+    turn, manifest, cwd, items = _receipts(session, peer)
+    require(tuple(task["turn"]) == turn and task["manifest"] == manifest, "changed")
+    if task["path"] == "receipt:list":
+        lines = [f"#{i} {it['path']}" for i, it in enumerate(items, 1) if it.get("kind") != "installer"]
+        if not lines:
+            return INSTALLER
+        if len(lines) < len(items):
+            lines.append(INSTALLER)
+        return "请核对后发送 /交付 #编号\n" + "\n".join(lines)
+    item = next((it for it in items if "receipt:" + it["id"] == task["path"]), None)
+    require(item, "select_result")
+    require(item.get("kind") != "installer", "installer")
+    return cwd, item
 
 
 def deliver(session, peer, task):
     selected = selection(session, peer, task)
     if isinstance(selected, str):
         return selected
-    cwd, path = selected
+    cwd, item = selected
+    require(item["size"] <= MAX_DOWNLOAD, "download_size")
+    size(item["size"])
     try:
-        file = workspace.visible_artifact(cwd, path)
-        size(file[1].st_size)
-        data = workspace._read(file, MAX_MEDIA)
-        require(version(workspace.visible_artifact(cwd, path)[1]) == version(file[1]), "changed")
-        require(not workspace._KEY.search(data), "denied")
-    except (ValueError, OSError, workspace._Unavailable):
+        _, data = files.read(cwd, item["path"], expected=item, budget=MAX_MEDIA)
+    except ValueError:
         raise ResourceError("artifact") from None
-    size(len(data))
-    return safe_name(path.split("/")[-1]), data
+    return safe_name(item["path"].rsplit("/", 1)[-1]), data
