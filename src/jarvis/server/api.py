@@ -724,6 +724,7 @@ class Handler(BaseHTTPRequestHandler):
                                          remoteDesktop=1 if device in ("mac", "windows") else 0,
                                          taskCenter=1 if device in ("mac", "windows") else 0,
                                          workflows=1 if device in ("mac", "windows") else 0,
+                                         workflowGithubFetch=1 if device in ("mac", "windows") else 0,
                                          extensions=1 if device in ("mac", "windows") else 0,
                                          employees=1 if device in ("mac", "windows") else 0,
                                          resources={role: supported(role) for role in ("server", "windows", "mac")}
@@ -866,7 +867,19 @@ def main():
     parser.add_argument("--watch-enrollment", action="store_true", help="允许新登记的设备连接时自动生效")
     args = parser.parse_args()
     os.umask(0o077)
-    config = setup.checked(json.loads(setup.read_config(args.config), object_pairs_hook=_unique_fields))
+    try:
+        raw = setup.read_config(args.config)
+    except (OSError, RuntimeError, ValueError):
+        print("无法读取服务器设备登记文件，请检查文件路径、类型、大小及文件和目录权限。", file=sys.stderr)
+        return 1
+    if raw is None:
+        print("未找到服务器设备登记文件，请检查 --config 指定的路径，或在 Jarvis 的连接向导中部署服务器。", file=sys.stderr)
+        return 1
+    try:
+        config = setup.checked(json.loads(raw, object_pairs_hook=_unique_fields))
+    except (ValueError, TypeError, KeyError, RecursionError):
+        print("设备登记文件内容无效，请检查配置或恢复备份。", file=sys.stderr)
+        return 1
     with Server(config, args.root, watch_enrollment=args.config.absolute()) as httpd:
         # Daemon workers may still write after server_close. Leave the CLI's
         # non-inheritable lock descriptor open until this process exits.
