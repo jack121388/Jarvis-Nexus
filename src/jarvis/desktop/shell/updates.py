@@ -22,6 +22,7 @@ from ..design import motion_enabled, tool
 from ..i18n import tr
 from ..services.release import _version
 from .actions import NewChatGuard, _button, _label
+from .server_upgrade import ServerUpgrade, ServerUpgradeControl
 
 
 _INTERVAL = 6 * 60 * 60 * 1000
@@ -242,9 +243,10 @@ class Updates(QObject):
         self.enabled = (sys.platform in ("win32", "darwin") and bool(getattr(sys, "frozen", False))
                         and not app.property("temporarySettings") and window.s.api.base.startswith("https://"))
         window.s.changed.connect(self._sync_server)
+        self.server_upgrade = ServerUpgrade(self)
+        app.aboutToQuit.connect(self.stop)
         self._sync_server()
         if self.enabled:
-            app.aboutToQuit.connect(self.stop)
             window.s.changed.connect(self._connected)
             self._connected()
 
@@ -340,7 +342,8 @@ class Updates(QObject):
     def _automatic(self):
         if self._stopped or self.w._closed or self.closing or self.job:
             return
-        if self.w.s.online and not self.w.s.authorization_lost and not self.w._locked:
+        if (self.w.s.online and not self.w.s.authorization_lost and not self.w._locked
+                and not self.server_upgrade.job):
             self._start(None)
         else:
             self._schedule.start(60000)
@@ -374,12 +377,14 @@ class Updates(QObject):
 
     def stop(self):
         self._stopped = True
+        self.server_upgrade.stop()
         self._schedule.stop()
         self._cancel_notes()
         self._cancel()
 
     def activate(self):
-        if not self.enabled or self._stopped or self.closing or self.w._closed or self.w._locked:
+        if (not self.enabled or self._stopped or self.closing or self.w._closed
+                or self.w._locked or self.server_upgrade.job):
             return
         if self.job:
             self._cancel()
@@ -452,7 +457,8 @@ class Updates(QObject):
         hub = getattr(w, "resource_hub", None)
         recipes = hub.host.services.get("recipes") if hub and getattr(hub, "host", None) else None
         modal = QApplication.activeModalWidget()
-        return (w._closed or w._locked or w.local_drafts.closing or w.local_drafts._pending()
+        return (w._closed or w._locked or self.server_upgrade.job is not None
+                or w.local_drafts.closing or w.local_drafts._pending()
                 or w.local_drafts.answers.blocking_reason() or w.workspace.review.git.busy
                 or w.workspace.files.saving()
                 or (hub and hub.files.busy()) or (recipes and recipes.busy())
@@ -642,6 +648,7 @@ class UpdateControl(QPushButton):
         row.title.setBuddy(self)
         self.note = row.note
         self.note.show()
+        self.server_control = ServerUpgradeControl(page)
         self.updates.changed.connect(self.refresh_ui)
         self.refresh_ui()
 
