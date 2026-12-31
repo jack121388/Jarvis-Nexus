@@ -129,6 +129,7 @@ class _Scan:
         self.skipped = self.visited = self.directories = self.files = 0
         self.limited = False
         self.changes, self.replaced = [], []
+        self.data_version = db.execute("PRAGMA data_version").fetchone()[0]
         self.stale = {row[0] for row in db.execute("SELECT id FROM documents")}
         self.started = time.monotonic()
         self.slice = self.started
@@ -139,10 +140,17 @@ class _Scan:
         self.session.check()
         require(not self.session.changed.is_set(), "changed")
 
+    def _write_guard(self):
+        # A concurrent writer can replace a row and reuse its integer ID
+        # without changing the permission revision. Check while holding the
+        # writer lock. Commits on our own connection leave this value alone.
+        self._guard()
+        require(self.db.execute("PRAGMA data_version").fetchone()[0] == self.data_version, "changed")
+
     def _flush(self):
         self._guard()
         if self.changes or self.replaced:
-            self.session.store.write(self.db, self.revision, self.changes, self.replaced, self._guard)
+            self.session.store.write(self.db, self.revision, self.changes, self.replaced, self._write_guard)
             self.changes.clear()
             self.replaced.clear()
 
@@ -283,7 +291,7 @@ class _Scan:
         if self.config["content"] and self.config["ocrEnabled"]:
             from ._index_read import read_images
             read_images(self)
-        self.session.store.finish(self.db, self.revision, time.time(), self.skipped, self.limited, self._guard)
+        self.session.store.finish(self.db, self.revision, time.time(), self.skipped, self.limited, self._write_guard)
 
 
 class _Session:
@@ -296,6 +304,7 @@ class _Session:
         self.changed.set()
         self.lock = threading.Lock()
         self.rescan = False
+        self.ocr_cursor = (None, 0)
         self.running, self.error = False, ""
         self.searches = threading.BoundedSemaphore(2)
 
@@ -435,6 +444,8 @@ class _Session:
                     break
                 self.guard()
                 try:
+                    if config["content"]:
+                        require(self.store.current_extraction(db, row), "changed")
                     item = self._current(row, roots, remote)
                 except (OSError, ValueError, ResourceError):
                     before = row["mtime"], row["id"]

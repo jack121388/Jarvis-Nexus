@@ -86,10 +86,10 @@ class _Office:
     def __init__(self, archive, desktop):
         self.archive, self.desktop = archive, desktop
         self.budget = 6 << 20
-        self.images = 0
         self.width = self.height = 0
         self.active = None
-        self.pages, self.themes, self.pictures = {}, {}, {}
+        self.pages, self.themes = {}, {}
+        self.pictures, self.picture_refs = {}, {}
         self.tags = set()
         self.words, self.notes, self.descriptions = [], [], []
         self.title, self.picture_text = "", []
@@ -115,11 +115,11 @@ class _Office:
 
     def _picture(self, member, element):
         rid = next((v for k, v in element.attrib.items() if _local(k) == "embed"), None)
-        if (member, rid) in self.pictures:
-            return self.pictures[member, rid]
-        if not rid or self.images >= 3:
+        if (member, rid) in self.picture_refs:
+            return self.picture_refs[member, rid]
+        if not rid or len(self.pictures) >= 3:
             return set()
-        self.images += 1
+        self.picture_refs[member, rid] = set()
         parent, name = member.rsplit("/", 1)
         links = self._xml(parent + "/_rels/" + name + ".rels")
         for link in links:
@@ -129,10 +129,16 @@ class _Office:
             match = re.fullmatch(r"(?:\.\./|/ppt/)media/([a-zA-Z0-9_-]+\.(?:png|jpe?g|bmp))",
                                  link.get("Target", ""), re.I)
             if match:
-                description, tags = image(self._read("ppt/media/" + match[1], 2 << 20), self.desktop)
-                self.descriptions.append(description[:512])
-                self.pictures[member, rid] = tags - {"landscape", "portrait", "square"}
-                return self.pictures[member, rid]
+                # Relationship IDs are local to a slide. Count distinct
+                # archive members, including failed decodes, against the cap.
+                target = "ppt/media/" + match[1]
+                if target not in self.pictures:
+                    self.pictures[target] = set()
+                    description, tags = image(self._read(target, 2 << 20), self.desktop)
+                    self.descriptions.append(description[:512])
+                    self.pictures[target] = tags - {"landscape", "portrait", "square"}
+                self.picture_refs[member, rid] = self.pictures[target]
+                return self.pictures[target]
         return set()
 
     def _links(self, member):
@@ -160,8 +166,8 @@ class _Office:
         if listing is None:
             return None
         if not len(listing):
-            return set()
-        ids = {value for slide in listing[:4096] if _local(slide.tag) == "sldId"
+            return {}
+        ids = {value: pos for pos, slide in enumerate(listing[:4096]) if _local(slide.tag) == "sldId"
                for key, value in slide.attrib.items() if key.endswith("}id")}
         if not ids:
             return None
@@ -169,13 +175,13 @@ class _Office:
             links = self._xml("ppt/_rels/presentation.xml.rels")
         except _ERRORS:
             return None
-        active = set()
+        active = {}
         for link in links:
             if (link.get("Id") in ids and link.get("TargetMode", "Internal") == "Internal"
                     and link.get("Type", "/slide").endswith("/slide")):
                 match = re.fullmatch(r"(?:/ppt/|\./)?(slides/slide[0-9]{1,8}\.xml)", link.get("Target", ""))
                 if match:
-                    active.add("ppt/" + match[1])
+                    active["ppt/" + match[1]] = ids[link.get("Id")]
         return active
 
     def _theme(self, member):
@@ -304,18 +310,32 @@ class _Office:
         if len(names) > 4096 or len(names) != len(set(names)):
             raise ValueError
         names = [n for n in names if len(n) < 128 and _XML.fullmatch(n)]
+        # Read the manifest before allocating the part budget. A deck's
+        # opening slide can have a large part number after edits or imports.
+        remaining = 256
+        manifest = "ppt/presentation.xml"
+        powerpoint = manifest in names
+        if powerpoint:
+            names.remove(manifest)
+            remaining -= 1
+            try:
+                self._slides(manifest, self._xml(manifest))
+            except _ERRORS:
+                pass
 
         def order(name):
-            # Read dimensions first, then actual slides before speaker notes.
-            for i, prefix in enumerate(("ppt/presentation", "ppt/slides",
-                                        "word/document", "xl/sharedStrings", "content", "docProps")):
+            if self.active is not None and name in self.active:
+                return 0, self.active[name], name
+            for i, prefix in enumerate(("ppt/slides", "word/document", "xl/sharedStrings", "content", "docProps")):
                 if name.startswith(prefix):
                     return i, len(name), name
             return 9, len(name), name
 
         has_notes = any(name.startswith("ppt/notesSlides/") for name in names)
         linked_notes = set()
-        for name in sorted(names, key=order)[:256]:
+        for name in sorted(names, key=order):
+            if not remaining:
+                break
             # Detached parts can still contain deleted titles, notes and
             # picture descriptions. Apply the slide list to all searchable
             # fields, while keeping hidden slides in document text.
@@ -324,9 +344,10 @@ class _Office:
                     continue
                 if name.startswith("ppt/notesSlides/") and name not in linked_notes:
                     continue
+            remaining -= 1
             try:
                 root = self._xml(name)
-                if name.startswith("ppt/") and not name.startswith("ppt/notes"):
+                if name.startswith("ppt/slides/"):
                     try:
                         # Follow each slide's actual notes relationship. Its
                         # number need not match the slide number.
@@ -338,8 +359,6 @@ class _Office:
                         self._slides(name, root, links)
                     except _ERRORS:
                         pass  # Broken styling must not discard the slide text.
-                    if "/slides/" not in name:
-                        continue
                 self._content(root, name)
             except _ERRORS:
                 continue
@@ -350,7 +369,7 @@ class _Office:
             notes = " ".join(self.notes)
             text = text[:_LIMIT - 1 - min(len(notes), 4096)] + " " + notes
         descriptions = self.descriptions
-        if "ppt/presentation.xml" in names:
+        if powerpoint:
             # Preserve the document title and picture alternatives before
             # repeated shape descriptions consume the metadata budget.
             if self.title:

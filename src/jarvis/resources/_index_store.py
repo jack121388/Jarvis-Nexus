@@ -12,8 +12,8 @@ from .protocol import ResourceError
 
 
 _PRESENTATIONS = ("pptx", "pptm", "ppsx", "potx")
-# Generation 2 omits detached slides and their notes from searchable text.
-_PRESENTATION_GENERATION = 2
+# Generation 3 budgets active parts in slide order and deduplicates shared pictures.
+_PRESENTATION_GENERATION = 3
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS state(
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -175,7 +175,7 @@ class Store:
 
     def current_extraction(self, db, row):
         # A still-running older binary may replace a document after our
-        # startup migration. Check only unchanged PowerPoint content rows.
+        # startup migration. Check PowerPoint content before reuse or display.
         if row["ext"] not in _PRESENTATIONS or not self._check_presentations:
             return True
         return db.execute("""SELECT 1 FROM presentation_extractions
@@ -232,8 +232,10 @@ class Store:
             require(db.execute("SELECT 1 FROM documents WHERE id=? AND path=? AND version=? AND kind='image'",
                                (key, row["path"], row["version"])).fetchone(), "changed")
             fields = (row["name"], body, original, row["description"]) if body else (None,) * 4
-            db.execute("INSERT INTO image_reads VALUES(?,?,?,?,?)", (key, *fields))
-            if self.fts:
+            # Another worker can finish this exact version while our reader
+            # is running. Keep the winning row and its postings together.
+            inserted = db.execute("INSERT OR IGNORE INTO image_reads VALUES(?,?,?,?,?)", (key, *fields))
+            if self.fts and inserted.rowcount:
                 db.execute("INSERT INTO image_terms(rowid,name,body,description) VALUES(?,?,?,?)",
                            (key, fields[0], fields[1], fields[3]))
             guard()
@@ -242,6 +244,7 @@ class Store:
         with db:
             db.execute("BEGIN IMMEDIATE")
             self.check(db, revision)
+            guard()
             for key in stale:
                 if self.fts:
                     db.execute("""INSERT INTO terms(terms,rowid,name,body,description)

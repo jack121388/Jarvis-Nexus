@@ -145,6 +145,9 @@ def _process(scan, rows, stack):
         scan._guard()
         if batch.timed_out or batch.budget <= 0 or time.monotonic() >= batch.deadline:
             break
+        # Retry inaccessible or deferred entries on the next wrap. One
+        # unreadable prefix must not hide all later images indefinitely.
+        scan.session.ocr_cursor = scan.revision, row["id"]
         # Reopen the exact indexed version under the original permission and
         # identity checks. Never give the recognizer a path or a file handle.
         try:
@@ -173,10 +176,17 @@ def read_images(scan):
         return
     # Empty tags also include files suppressed by the existing privacy filter.
     # Deferred items and pre-upgrade images are picked up on later passes.
-    rows = scan.db.execute("""SELECT * FROM documents d WHERE kind='image'
+    revision, after = scan.session.ocr_cursor
+    if revision != scan.revision:
+        after = 0
+    statement = """SELECT * FROM documents d WHERE kind='image' AND d.id>?
         AND ext IN ('png','jpg','jpeg') AND length(tags)>2
         AND NOT EXISTS (SELECT 1 FROM image_reads WHERE id=d.id)
-        ORDER BY d.id LIMIT ?""", (_BATCH,)).fetchall()
+        ORDER BY d.id LIMIT ?"""
+    rows = scan.db.execute(statement, (after, _BATCH)).fetchall()
+    if not rows and after:
+        scan.session.ocr_cursor = scan.revision, 0
+        rows = scan.db.execute(statement, (0, _BATCH)).fetchall()
     if rows:
         try:
             with ExitStack() as stack:
