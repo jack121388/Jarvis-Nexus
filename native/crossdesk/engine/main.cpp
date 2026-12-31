@@ -131,14 +131,94 @@ class Session {
     std::uint32_t pulse_ = 0;
     std::deque<std::pair<std::uint32_t, Clock::time_point>> outstanding_;
     Clock::time_point next_pulse_{}, input_until_{};
-    std::string quality_ = "auto";
+    VideoSettings video_;
+    Json displays_;
+    std::string selected_, selecting_;
     std::deque<std::pair<Json, Clock::time_point>> pending_;
     std::vector<std::uint8_t> pixels_;
-    Point cursor_{-1, -1};
-    Clock::time_point deadline_ = Clock::now() + 30s, refresh_{}, last_capture_{};
+    Point cursor_{-2, -2};
+    Clock::time_point deadline_ = Clock::now() + 30s, refresh_{}, next_capture_{};
     Clock::time_point next_subscription_{}, last_paint_{};
 
-    bool streaming() const { return visible_ && subscriptions_.empty(); }
+    bool streaming() const { return visible_ && subscriptions_.empty() && selecting_.empty(); }
+
+    const Json &display(const std::string &id) const {
+        for (const auto &item : displays_) if (item.at("id") == id) return item;
+        throw std::runtime_error("protocol");
+    }
+
+    Json inventory() const {
+        return {{"type", "displays"}, {"items", displays_}, {"selected", selected_}};
+    }
+
+    void open_screen() {
+        lease_.check();
+        desktop_ = open_desktop(options_.control);
+        auto items = desktop_->displays();
+        auto primary = primary_display(items);
+        if (selected_.empty()) {
+            displays_ = std::move(items);
+            selected_ = primary;
+        } else {
+            // A resume must never silently share a different display.
+            require(displays_ == items, "screen");
+            if (selected_ != primary)
+                require(desktop_->select_display(selected_), "screen");
+        }
+        const auto &item = display(selected_);
+        video_.portrait = item.at("width") < item.at("height");
+        cursor_ = {-2, -2};
+        pipes_.event(inventory());
+    }
+
+    void advance_epoch() {
+        require(epoch_ < std::numeric_limits<std::uint32_t>::max());
+        ++epoch_;
+    }
+
+    void request_display(const Json &j) {
+        require(video_.extended && streaming() && painted_);
+        selecting_ = j.at("id").get<std::string>();
+        display(selecting_);
+        require(selecting_ != selected_);
+        painted_ = false;
+        ack_ = sent_;
+        next_subscription_ = Clock::now() + 15s;
+        send(j);
+    }
+
+    void switch_display(const Json &j) {
+        require(video_.extended);
+        const auto &id = j.at("id").get_ref<const std::string &>();
+        const auto &item = display(id);
+        require(id != selected_);
+        advance_epoch();
+        if (options_.viewer) {
+            require(id == selecting_);
+            selecting_.clear();
+            selected_ = id;
+            inbox_.picture();
+            pipes_.event({{"type", "display"}, {"id", id}, {"seq", sent_}});
+        } else {
+            require(visible_ && painted_ && desktop_);
+            // Retire local authorizations for the old coordinates. No input
+            // resumes until a fresh keyframe of the new epoch was painted.
+            capture_ = painted_ = false;
+            retired_ = pending_.size();
+            desktop_->release();
+            lease_.check();
+            require(desktop_->select_display(id), "screen");
+            selected_ = id;
+            cursor_ = {-2, -2};
+            video_.portrait = item.at("width") < item.at("height");
+            require(peer_->settings(video_), "network");
+            pipes_.event(j); // host checks the sharing bar against this display
+            send(j);
+        }
+        if (streaming()) peer_->refresh();
+        deadline_ = Clock::now() + 20s;
+        refresh_ = Clock::now() + 1s;
+    }
 
     // A viewer must echo each host pulse on the same ordered stream as
     // input. A delayed action cannot ride on a later echo. The host uses
@@ -180,10 +260,7 @@ class Session {
     void subscription(const Json &j) {
         const bool show = j.at("value").get<bool>();
         const auto now = Clock::now();
-        if (show) {
-            require(epoch_ < std::numeric_limits<std::uint32_t>::max());
-            ++epoch_;
-        }
+        if (show) advance_epoch();
         if (options_.viewer) {
             require(!subscriptions_.empty() && subscriptions_.front() == show);
             subscriptions_.pop_front();
@@ -204,8 +281,7 @@ class Session {
             }
             retired_ = pending_.size();
             if (show) {
-                desktop_ = open_desktop(options_.control);
-                cursor_ = {-1, -1};
+                open_screen();
                 peer_->refresh();
             }
             send(j);
@@ -242,6 +318,8 @@ class Session {
         if (options_.viewer) {
             if (kind == "visible") {
                 subscribe(j);
+            } else if (kind == "display") {
+                request_display(j);
             } else if (kind == "ack") {
                 require(streaming());
                 const auto &seq = j.at("seq");
@@ -254,7 +332,7 @@ class Session {
                     painted_ = true;
                 }
             } else {
-                if (kind == "quality") {
+                if (kind == "quality" || kind == "video") {
                     send(j);
                     return;
                 }
@@ -295,15 +373,39 @@ class Session {
             pulse(j);
         } else if (kind == "visible") {
             subscription(j);
+        } else if (kind == "display") {
+            switch_display(j);
         } else if (options_.viewer) {
-            require(kind == "cursor");
-            if (streaming()) pipes_.event(j);
+            if (kind == "displays") {
+                require(!video_.extended);
+                displays_ = j.at("items");
+                selected_ = j.at("selected").get<std::string>();
+                video_.extended = true;
+                pipes_.event(j);
+            } else {
+                require(kind == "cursor" || kind == "cursorhidden");
+                if (streaming()) {
+                    if (kind == "cursor") pipes_.event(j);
+                    else pipes_.event({{"type", "cursor"}, {"x", -1}, {"y", -1}});
+                }
+            }
+        } else if (kind == "features") {
+            require(!video_.extended);
+            video_.extended = true;
+            require(peer_->settings(video_), "network");
+            send(inventory());
+            cursor_ = {-2, -2};
         } else if (kind == "painted") {
             require(!painted_ && visible_);
             painted_ = true;
         } else if (kind == "quality") {
-            quality_ = j.at("value").get<std::string>();
-            require(peer_->quality(quality_), "network");
+            video_.quality = j.at("value").get<std::string>();
+            require(peer_->settings(video_), "network");
+        } else if (kind == "video") {
+            require(video_.extended);
+            video_.resolution = j.at("resolution").get<std::string>();
+            video_.fps = j.at("fps").get<int>();
+            require(peer_->settings(video_), "network");
         } else {
             // A peer cannot issue a local grant. The host application checks
             // that sharing is still visible and that its stop controls are
@@ -326,8 +428,11 @@ class Session {
         case Item::Connected:
             require(!connected_);
             connected_ = true;
-            if (!options_.data_only && !options_.viewer) desktop_ = open_desktop(options_.control);
             pipes_.event({{"type", "connected"}});
+            if (!options_.data_only) {
+                if (options_.viewer) send({{"type", "features"}});
+                else open_screen();
+            }
             deadline_ = Clock::now() + 20s;
             refresh_ = Clock::now() + 1s;
             break;
@@ -366,17 +471,21 @@ class Session {
 
     void share() {
         capture_ = false;
-        last_capture_ = Clock::now();
-        const bool sharp = quality_ == "sharp", smooth = quality_ == "smooth";
-        auto image = desktop_->grab(sharp ? 1920 : smooth ? 960 : 1280,
-                                    sharp ? 1200 : smooth ? 600 : 800);
+        const auto now = Clock::now();
+        const auto interval = 1'000'000us / video_.ceiling();
+        next_capture_ += interval;
+        if (next_capture_ <= now) next_capture_ = now + interval;
+        const auto [width, height] = video_.limits();
+        auto image = desktop_->grab(width, height);
         if (image.bytes.empty()) return;
         image.epoch = epoch_;
         lease_.check();
         require(peer_->video(image), "video_send");
         const auto pos = desktop_->cursor();
         if (pos.x != cursor_.x || pos.y != cursor_.y) {
-            send({{"type", "cursor"}, {"x", pos.x}, {"y", pos.y}});
+            if (pos.x == -1 && pos.y == -1) {
+                if (video_.extended) send({{"type", "cursorhidden"}});
+            } else send({{"type", "cursor"}, {"x", pos.x}, {"y", pos.y}});
             cursor_ = pos;
         }
     }
@@ -410,7 +519,7 @@ public:
                 inbox_.wait(false);
                 continue;
             }
-            require(subscriptions_.empty() || now < next_subscription_, "timeout");
+            require((subscriptions_.empty() && selecting_.empty()) || now < next_subscription_, "timeout");
             // A minimized viewer may remain connected indefinitely. A visible
             // viewer must keep presenting fresh frames even if ICE stays up.
             if (!connected_ || (streaming() && (options_.viewer || !painted_)))
@@ -426,7 +535,7 @@ public:
                     refresh_ = now + 2s;
                 }
             }
-            if (capture_ && now - last_capture_ >= 28ms) {
+            if (capture_ && now >= next_capture_) {
                 lease_.check();
                 share();
             }

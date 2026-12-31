@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <dlfcn.h>
 #include <iconv.h>
 #include <map>
 #include <mutex>
@@ -22,6 +23,7 @@
 #include <string_view>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <tuple>
 #include <unistd.h>
 
 #include <X11/Xlib.h>
@@ -30,6 +32,18 @@
 #include <X11/extensions/XTest.h>
 #include <X11/keysym.h>
 #include <x11_error_trap.h>
+#if __has_include(<X11/extensions/Xrandr.h>)
+#include <X11/extensions/Xrandr.h>
+#else
+// Public RandR 1.5 monitor ABI. The minimal Linux SDK only ships the
+// protocol headers, and libXrandr remains optional at runtime.
+struct XRRMonitorInfo {
+    Atom name;
+    Bool primary, automatic;
+    int noutput, x, y, width, height, mwidth, mheight;
+    XID* outputs;
+};
+#endif
 #ifndef DESK_NO_XSHM
 #include <X11/extensions/XShm.h>
 #include <sys/shm.h>
@@ -93,6 +107,76 @@ Connection private_display(pid_t supervisor) {
     return display;
 }
 
+struct Monitor {
+    Atom name;
+    int x, y, width, height;
+    bool primary;
+
+    // Atoms are stable for the lifetime of this X server. Do not transmit
+    // arbitrary monitor names supplied by clients of the virtual display.
+    std::string id() const { return name ? "x11-" + std::to_string(name) : "x11-root"; }
+    bool same_region(const Monitor& other) const {
+        return name == other.name && x == other.x && y == other.y &&
+               width == other.width && height == other.height;
+    }
+};
+
+class RandR {
+    using Query = Status (*)(Display*, int*, int*);
+    using Get = XRRMonitorInfo* (*)(Display*, Window, Bool, int*);
+    using Free = void (*)(XRRMonitorInfo*);
+    Get get_ = nullptr;
+    Free free_ = nullptr;
+public:
+    explicit RandR(Display* display) {
+        // Xlib retains extension callbacks until XCloseDisplay. Keep this
+        // optional library loaded for the lifetime of the peer process.
+        static void* const lib = dlopen("libXrandr.so.2", RTLD_LOCAL | RTLD_NOW);
+        if (!lib) return;
+        const auto query = reinterpret_cast<Query>(dlsym(lib, "XRRQueryVersion"));
+        const auto get = reinterpret_cast<Get>(dlsym(lib, "XRRGetMonitors"));
+        const auto drop = reinterpret_cast<Free>(dlsym(lib, "XRRFreeMonitors"));
+        int opcode, event, error;
+        if (!query || !get || !drop ||
+            !XQueryExtension(display, "RANDR", &opcode, &event, &error)) return;
+        int major = 0, minor = 0;
+        require(query(display, &major, &minor));
+        if (major < 1 || (major == 1 && minor < 5)) return;
+        get_ = get;
+        free_ = drop;
+    }
+
+    std::vector<Monitor> read(Display* display, Window root) const {
+        XWindowAttributes attr{};
+        require(ScreenCount(display) == 1 && XGetWindowAttributes(display, root, &attr) &&
+                attr.width == kWidth && attr.height == kHeight && attr.depth == 24 &&
+                attr.visual && attr.visual->c_class == TrueColor);
+        if (!get_) return {{None, 0, 0, kWidth, kHeight, true}};
+
+        // Never widen an invalid or vanished monitor to the whole root.
+        int count = 0;
+        crossdesk::ScopedX11ErrorTrap trap(display);
+        std::unique_ptr<XRRMonitorInfo, Free> list(get_(display, root, True, &count), free_);
+        require(!trap.FinishAfterReply() && list && count > 0 && count <= 32);
+        std::vector<Monitor> result;
+        result.reserve(count);
+        for (int i = 0; i < count; ++i) {
+            const auto& m = list.get()[i];
+            require(m.name && m.width >= 64 && m.height >= 64 &&
+                    m.x >= 0 && m.y >= 0 && m.x <= kWidth - m.width && m.y <= kHeight - m.height &&
+                    std::none_of(result.begin(), result.end(),
+                                 [&](const Monitor& prev) { return prev.name == m.name; }));
+            result.push_back({m.name, m.x, m.y, m.width, m.height, m.primary != False});
+        }
+        // Xvfb need not mark a primary. Fall back to the top-left monitor.
+        std::sort(result.begin(), result.end(), [](const Monitor& a, const Monitor& b) {
+            if (a.primary != b.primary) return a.primary;
+            return std::tie(a.y, a.x, a.name) < std::tie(b.y, b.x, b.name);
+        });
+        return result;
+    }
+};
+
 struct DestroyImage {
     void operator()(XImage* image) const { XDestroyImage(image); }
 };
@@ -107,12 +191,12 @@ class SharedImage {
     Image image_;
     bool attached_ = false;
 public:
-    explicit SharedImage(Display* display) : display_(display) {
+    SharedImage(Display* display, const Monitor& monitor) : display_(display) {
         if (!XShmQueryExtension(display)) return;
         image_.reset(XShmCreateImage(display, DefaultVisual(display, 0), 24, ZPixmap,
-                                     nullptr, &segment_, kWidth, kHeight));
-        if (!image_ || image_->bytes_per_line != kWidth * 4) return;
-        segment_.shmid = shmget(IPC_PRIVATE, kWidth * kHeight * 4, IPC_CREAT | 0600);
+                                     nullptr, &segment_, monitor.width, monitor.height));
+        if (!image_ || image_->bytes_per_line != monitor.width * 4) return;
+        segment_.shmid = shmget(IPC_PRIVATE, monitor.width * monitor.height * 4, IPC_CREAT | 0600);
         if (segment_.shmid < 0) return;
         void* address = shmat(segment_.shmid, nullptr, 0);
         // Linux allows attaching a segment already marked for deletion.
@@ -128,10 +212,10 @@ public:
         if (image_) image_->data = nullptr;
         if (segment_.shmaddr) shmdt(segment_.shmaddr);
     }
-    XImage* read(Window root) const {
+    XImage* read(Window root, int x, int y) const {
         if (!attached_) return nullptr;
         crossdesk::ScopedX11ErrorTrap trap(display_);
-        const bool ok = XShmGetImage(display_, root, image_.get(), 0, 0, AllPlanes);
+        const bool ok = XShmGetImage(display_, root, image_.get(), x, y, AllPlanes);
         return ok && !trap.FinishAfterReply() ? image_.get() : nullptr;
     }
 };
@@ -194,11 +278,13 @@ class LinuxDesktop final : public Desktop {
     Connection connection_ = private_display(supervisor_);
     Display* const display_ = connection_.get();
     const Window root_ = DefaultRootWindow(display_);
+    const RandR randr_{display_};
+    Monitor selected_ = randr_.read(display_, root_).front();
     const bool control_;
     std::mutex mutex_;
     std::vector<uint8_t> scaled_;
 #ifndef DESK_NO_XSHM
-    SharedImage shared_{display_};
+    std::unique_ptr<SharedImage> shared_;
 #endif
     std::map<std::string, Key> keys_;
     std::vector<Key> held_;
@@ -209,6 +295,16 @@ class LinuxDesktop final : public Desktop {
     int key_width_ = 0;
     std::unique_ptr<KeySym, decltype(&XFree)> original_{nullptr, XFree};
     std::array<bool, 256> mapped_{};
+
+    std::vector<Monitor> current_monitors() const {
+        require(getppid() == supervisor_, "permission");
+        auto monitors = randr_.read(display_, root_);
+        // Coordinates from a painted frame are valid only for that exact
+        // region. Stop sharing if it was removed, moved or resized.
+        require(std::any_of(monitors.begin(), monitors.end(),
+                            [&](const Monitor& m) { return selected_.same_region(m); }));
+        return monitors;
+    }
 
     void prepare_input() {
         int event, error, major, minor;
@@ -319,10 +415,6 @@ class LinuxDesktop final : public Desktop {
 
 public:
     explicit LinuxDesktop(bool control) : control_(control) {
-        XWindowAttributes attr{};
-        require(ScreenCount(display_) == 1 && XGetWindowAttributes(display_, root_, &attr) &&
-                attr.width == kWidth && attr.height == kHeight && attr.depth == 24 &&
-                attr.visual && attr.visual->c_class == TrueColor);
         if (control_) prepare_input();
     }
 
@@ -336,34 +428,64 @@ public:
         XSync(display_, True);
     }
 
+    Json displays() override {
+        std::lock_guard lock(mutex_);
+        auto result = Json::array();
+        for (const auto& m : current_monitors())
+            result.push_back({{"id", m.id()}, {"width", m.width}, {"height", m.height},
+                              {"primary", result.empty()}});
+        return result;
+    }
+
+    bool select_display(const std::string& id) override {
+        std::lock_guard lock(mutex_);
+        for (const auto& m : current_monitors()) {
+            if (m.id() != id) continue;
+            if (selected_.same_region(m)) return true;
+            release_held();
+#ifndef DESK_NO_XSHM
+            shared_.reset();
+#endif
+            selected_ = m;
+            return true;
+        }
+        return false;
+    }
+
     Picture grab(int max_width, int max_height) override {
         std::lock_guard lock(mutex_);
-        require(getppid() == supervisor_ && max_width >= 64 && max_height >= 64);
-        // The fixed 16:10 display keeps its true aspect at every even scale.
-        const int units = std::min({kWidth / 16, max_width / 16, max_height / 10});
-        const int width = units * 16, height = units * 10;
-        require(width >= 64 && height >= 64);
+        require(max_width >= 64 && max_height >= 64);
+        current_monitors();
+        const auto& m = selected_;
+        max_width = std::min(max_width, 2560);
+        max_height = std::min(max_height, 1600);
+        // RandR permits odd source dimensions. Fit the whole monitor into
+        // the negotiated bounds, rounding only the output to even NV12.
+        const int fit_width = std::min({m.width, max_width, m.width * max_height / m.height});
+        const int fit_height = std::min({m.height, max_height, m.height * max_width / m.width});
+        const int width = std::max(64, fit_width & ~1), height = std::max(64, fit_height & ~1);
         Image owned;
         XImage* image = nullptr;
 #ifndef DESK_NO_XSHM
-        image = shared_.read(root_);
+        if (!shared_) shared_ = std::make_unique<SharedImage>(display_, m);
+        image = shared_->read(root_, m.x, m.y);
 #endif
         if (!image) {
             crossdesk::ScopedX11ErrorTrap trap(display_);
-            owned.reset(XGetImage(display_, root_, 0, 0, kWidth, kHeight, AllPlanes, ZPixmap));
+            owned.reset(XGetImage(display_, root_, m.x, m.y, m.width, m.height, AllPlanes, ZPixmap));
             require(!trap.FinishAfterReply());
             image = owned.get();
         }
-        require(image && image->data && image->width == kWidth && image->height == kHeight &&
+        require(image && image->data && image->width == m.width && image->height == m.height &&
                 image->bits_per_pixel == 32 && image->byte_order == LSBFirst &&
-                image->bytes_per_line == kWidth * 4 && image->green_mask == 0x00ff00);
+                image->bytes_per_line == m.width * 4 && image->green_mask == 0x00ff00);
         const bool abgr = image->red_mask == 0x0000ff && image->blue_mask == 0xff0000;
         require(abgr || (image->red_mask == 0xff0000 && image->blue_mask == 0x0000ff));
         const auto* pixels = reinterpret_cast<const uint8_t*>(image->data);
         int stride = image->bytes_per_line;
-        if (width != kWidth) {
+        if (width != m.width || height != m.height) {
             scaled_.resize(size_t(width) * height * 4);
-            require(libyuv::ARGBScale(pixels, stride, kWidth, kHeight, scaled_.data(), width * 4,
+            require(libyuv::ARGBScale(pixels, stride, m.width, m.height, scaled_.data(), width * 4,
                                       width, height, libyuv::kFilterBox) == 0);
             pixels = scaled_.data();
             stride = width * 4;
@@ -379,14 +501,17 @@ public:
 
     Point cursor() override {
         std::lock_guard lock(mutex_);
+        current_monitors();
         Window root, child;
         int x, y, local_x, local_y;
         unsigned mask;
-        require(getppid() == supervisor_ &&
-                XQueryPointer(display_, root_, &root, &child, &x, &y, &local_x, &local_y, &mask) &&
+        require(XQueryPointer(display_, root_, &root, &child, &x, &y, &local_x, &local_y, &mask) &&
                 root == root_);
-        return {std::clamp(x, 0, kWidth - 1) / double(kWidth - 1),
-                std::clamp(y, 0, kHeight - 1) / double(kHeight - 1)};
+        const auto& m = selected_;
+        x -= m.x;
+        y -= m.y;
+        if (x < 0 || y < 0 || x >= m.width || y >= m.height) return {-1, -1};
+        return {x / double(m.width - 1), y / double(m.height - 1)};
     }
 
     void apply(const Json& event) override {
@@ -397,6 +522,7 @@ public:
             release_held();
             return;
         }
+        current_monitors();
         if (kind == "key") {
             const auto entry = keys_.find(event.at("key").get<std::string>());
             require(entry != keys_.end(), "protocol");
@@ -405,8 +531,8 @@ public:
             text(event.at("text").get_ref<const std::string&>());
         } else {
             require(kind == "move" || kind == "wheel" || kind == "button", "protocol");
-            const int x = coordinate(event.at("x"), kWidth);
-            const int y = coordinate(event.at("y"), kHeight);
+            const int x = selected_.x + coordinate(event.at("x"), selected_.width);
+            const int y = selected_.y + coordinate(event.at("y"), selected_.height);
             require(XTestFakeMotionEvent(display_, 0, x, y, CurrentTime), "permission");
             if (kind == "button") {
                 const auto& which = event.at("button");

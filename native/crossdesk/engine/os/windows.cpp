@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <mutex>
 #include <stdexcept>
 #include <string_view>
@@ -78,27 +79,83 @@ bool interactive(DWORD session) noexcept {
 struct Display {
     HMONITOR handle = nullptr;
     MONITORINFOEXW info{};
-    int outputs = 0;
-    int width() const { return info.rcMonitor.right; }
-    int height() const { return info.rcMonitor.bottom; }
+    std::string id;
+    int width() const { return info.rcMonitor.right - info.rcMonitor.left; }
+    int height() const { return info.rcMonitor.bottom - info.rcMonitor.top; }
+    bool primary() const { return (info.dwFlags & MONITORINFOF_PRIMARY) != 0; }
 
-    bool primary() noexcept {
-        handle = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTONULL);
-        info.cbSize = sizeof(info);
-        outputs = GetSystemMetrics(SM_CMONITORS);
-        return handle && outputs > 0 && GetMonitorInfoW(handle, &info) &&
-            (info.dwFlags & MONITORINFOF_PRIMARY) &&
-            info.rcMonitor.left == 0 && info.rcMonitor.top == 0 &&
-            width() == GetSystemMetrics(SM_CXSCREEN) && height() == GetSystemMetrics(SM_CYSCREEN) &&
-            width() >= 64 && height() >= 64 && width() <= 16384 && height() <= 16384 &&
-            std::int64_t(width()) * height() <= 64 * 1024 * 1024;
+    bool current() const noexcept {
+        MONITORINFOEXW now{};
+        now.cbSize = sizeof(now);
+        return GetMonitorInfoW(handle, &now) && info.dwFlags == now.dwFlags &&
+            EqualRect(&info.rcMonitor, &now.rcMonitor) && lstrcmpiW(info.szDevice, now.szDevice) == 0;
+    }
+};
+
+// Freeze the physical layout for this grant. A change anywhere can also
+// change the meaning of an absolute mouse coordinate on an untouched screen.
+struct Topology {
+    std::vector<Display> outputs;
+    int x = 0, y = 0, width = 0, height = 0;
+
+    static BOOL CALLBACK collect(HMONITOR handle, HDC, LPRECT, LPARAM data) noexcept {
+        auto &list = reinterpret_cast<Topology *>(data)->outputs;
+        if (list.size() == list.capacity()) return FALSE;
+        auto &display = list.emplace_back();
+        display.handle = handle;
+        display.info.cbSize = sizeof(display.info);
+        return GetMonitorInfoW(handle, &display.info);
+    }
+
+    bool read() {
+        const int count = GetSystemMetrics(SM_CMONITORS);
+        if (count < 1 || count > 32) return false;
+        outputs.reserve(count); // no allocations across the Win32 callback
+        if (!EnumDisplayMonitors(nullptr, nullptr, collect, reinterpret_cast<LPARAM>(this)) ||
+            outputs.size() != std::size_t(count)) return false;
+        std::sort(outputs.begin(), outputs.end(), [](const Display &a, const Display &b) {
+            if (a.primary() != b.primary()) return a.primary();
+            const RECT &p = a.info.rcMonitor, &q = b.info.rcMonitor;
+            return p.left != q.left ? p.left < q.left : p.top < q.top;
+        });
+        RECT bounds{};
+        for (std::size_t i = 0; i < outputs.size(); ++i) {
+            auto &display = outputs[i];
+            const auto &rect = display.info.rcMonitor;
+            const auto w = std::int64_t(rect.right) - rect.left;
+            const auto h = std::int64_t(rect.bottom) - rect.top;
+            if (w < 64 || h < 64 || w > 16384 || h > 16384 || w * h > 64 * 1024 * 1024 ||
+                !display.info.szDevice[0] || display.primary() != (i == 0))
+                return false;
+            // A device key survives re-enumeration on resume. Keep system
+            // device names, handles and the desktop layout off the wire.
+            display.id = "win-" + std::to_string(std::hash<std::wstring_view>{}(display.info.szDevice));
+            for (std::size_t j = 0; j < i; ++j) {
+                const auto &prior = outputs[j];
+                RECT overlap{};
+                if (prior.id == display.id || IntersectRect(&overlap, &prior.info.rcMonitor, &rect))
+                    return false;
+            }
+            UnionRect(&bounds, &bounds, &rect);
+        }
+        x = bounds.left;
+        y = bounds.top;
+        const auto w = std::int64_t(bounds.right) - x, h = std::int64_t(bounds.bottom) - y;
+        // SendInput has exactly 65536 positions on each virtual axis.
+        if (w > 65536 || h > 65536) return false;
+        width = static_cast<int>(w);
+        height = static_cast<int>(h);
+        return outputs.front().info.rcMonitor.left == 0 && outputs.front().info.rcMonitor.top == 0 &&
+            current();
     }
 
     bool current() const noexcept {
-        Display now;
-        return now.primary() && handle == now.handle && outputs == now.outputs &&
-            EqualRect(&info.rcMonitor, &now.info.rcMonitor) &&
-            lstrcmpiW(info.szDevice, now.info.szDevice) == 0;
+        return GetSystemMetrics(SM_CMONITORS) == static_cast<int>(outputs.size()) &&
+            GetSystemMetrics(SM_XVIRTUALSCREEN) == x && GetSystemMetrics(SM_YVIRTUALSCREEN) == y &&
+            GetSystemMetrics(SM_CXVIRTUALSCREEN) == width && GetSystemMetrics(SM_CYVIRTUALSCREEN) == height &&
+            GetSystemMetrics(SM_CXSCREEN) == outputs.front().width() &&
+            GetSystemMetrics(SM_CYSCREEN) == outputs.front().height() &&
+            std::all_of(outputs.begin(), outputs.end(), [](const Display &d) { return d.current(); });
     }
 };
 
@@ -165,25 +222,34 @@ class WindowsDesktop final : public Desktop {
     DWORD session_ = 0;
     ULONG host_pid_ = 0;
     Caption pending_caption_;
-    Display display_;
+    Topology topology_;
+    const Display *display_ = nullptr;
     std::mutex mutex_;
     bool stopped_ = false;
     std::vector<Held> held_;
     crossdesk::CaptureDib dib_;
     std::vector<std::uint8_t> scaled_;
-    Point last_cursor_{};
 
-    void check() {
+    void check_access() {
         if (stopped_) throw std::runtime_error("denied");
         const char *reason = nullptr;
         if (!interactive(session_)) reason = "locked";
         else if (!ordinary_token()) reason = "permission";
-        else if (!display_.current()) reason = "screen";
         if (reason) {
             // An unlock or desktop change must never replay an earlier key-up.
             stopped_ = true;
+            pending_caption_ = {};
             held_.clear();
             throw std::runtime_error(reason);
+        }
+    }
+
+    void check() {
+        check_access();
+        if (!topology_.current()) {
+            clear_held();
+            stopped_ = true;
+            throw std::runtime_error("screen");
         }
     }
 
@@ -308,13 +374,14 @@ class WindowsDesktop final : public Desktop {
     }
 
     void pointer(const Json &j, std::string_view kind) {
-        // Without MOUSEEVENTF_VIRTUALDESK, absolute coordinates select only
-        // the primary monitor. Position and action form one ordered batch.
-        const POINT pt{crossdesk::MouseDisplayCoordinate(coordinate(j.at("x")), 0, display_.width()),
-                       crossdesk::MouseDisplayCoordinate(coordinate(j.at("y")), 0, display_.height())};
-        INPUT items[3]{mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE)};
-        items[0].mi.dx = crossdesk::NormalizeAbsoluteMouseCoordinate(pt.x, 0, display_.width());
-        items[0].mi.dy = crossdesk::NormalizeAbsoluteMouseCoordinate(pt.y, 0, display_.height());
+        // Hit testing takes physical screen coordinates. Only SendInput
+        // needs the final conversion into the entire virtual desktop.
+        const RECT &r = display_->info.rcMonitor;
+        const POINT pt{crossdesk::MouseDisplayCoordinate(coordinate(j.at("x")), r.left, display_->width()),
+                       crossdesk::MouseDisplayCoordinate(coordinate(j.at("y")), r.top, display_->height())};
+        INPUT items[3]{mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK)};
+        items[0].mi.dx = crossdesk::NormalizeAbsoluteMouseCoordinate(pt.x, topology_.x, topology_.width);
+        items[0].mi.dy = crossdesk::NormalizeAbsoluteMouseCoordinate(pt.y, topology_.y, topology_.height);
         if (kind == "button") {
             require(j.size() == 5);
             const bool down = j.at("down").get<bool>();
@@ -340,7 +407,16 @@ class WindowsDesktop final : public Desktop {
     void release_owned() {
         pending_caption_ = {};
         while (!held_.empty()) {
-            send(&held_.back().up, 1);
+            // An unplug invalidates positions, but a held key or button
+            // still needs its position-free up on the same active desktop.
+            check_access();
+            if (SendInput(1, &held_.back().up, sizeof(INPUT)) != 1) {
+                // release() is noexcept. Do not let a subsequent monitor
+                // switch continue a drag or modifier whose up was refused.
+                stopped_ = true;
+                held_.clear();
+                throw std::runtime_error("permission");
+            }
             held_.pop_back();
         }
     }
@@ -360,7 +436,8 @@ public:
         if (!ProcessIdToSessionId(GetCurrentProcessId(), &session_) || !interactive(session_))
             throw std::runtime_error("locked");
         if (!ordinary_token()) throw std::runtime_error("permission");
-        if (!dpi.previous || !display_.primary()) throw std::runtime_error("screen");
+        if (!dpi.previous || !topology_.read()) throw std::runtime_error("screen");
+        display_ = &topology_.outputs.front();
         // The writer of the private command pipe is the sharing app.
         // Other applications keep their ordinary press and drag behavior.
         if (!GetNamedPipeClientProcessId(GetStdHandle(STD_INPUT_HANDLE), &host_pid_))
@@ -370,12 +447,42 @@ public:
 
     ~WindowsDesktop() override { release(); }
 
+    Json displays() override {
+        std::lock_guard guard(mutex_);
+        PhysicalPixels dpi;
+        if (!dpi.previous) throw std::runtime_error("screen");
+        check();
+        auto list = Json::array();
+        for (const auto &d : topology_.outputs)
+            list.push_back({{"id", d.id}, {"primary", d.primary()},
+                            {"width", d.width()}, {"height", d.height()}});
+        return list;
+    }
+
+    bool select_display(const std::string &id) override {
+        std::lock_guard guard(mutex_);
+        PhysicalPixels dpi;
+        if (!dpi.previous) throw std::runtime_error("screen");
+        check();
+        for (const auto &d : topology_.outputs) {
+            if (d.id != id) continue;
+            if (display_ != &d) {
+                release_owned();
+                check();
+                dib_.Reset();
+                display_ = &d;
+            }
+            return true;
+        }
+        return false;
+    }
+
     Picture grab(int max_width, int max_height) override {
         std::lock_guard guard(mutex_);
         PhysicalPixels dpi;
         if (!dpi.previous) throw std::runtime_error("screen");
         check();
-        const int sw = display_.width(), sh = display_.height();
+        const int sw = display_->width(), sh = display_->height();
         max_width = std::min(max_width, 2560);
         max_height = std::min(max_height, 1600);
         require(max_width >= 64 && max_height >= 64);
@@ -386,8 +493,9 @@ public:
 
         HDC screen = GetDC(nullptr);
         if (!screen) throw std::runtime_error("screen");
+        const RECT &r = display_->info.rcMonitor;
         const bool copied = dib_.EnsureSize(sw, sh, screen) &&
-            BitBlt(dib_.dc(), 0, 0, sw, sh, screen, 0, 0, SRCCOPY) && GdiFlush();
+            BitBlt(dib_.dc(), 0, 0, sw, sh, screen, r.left, r.top, SRCCOPY) && GdiFlush();
         ReleaseDC(nullptr, screen);
         check();
         if (!copied) throw std::runtime_error("screen");
@@ -418,9 +526,11 @@ public:
         check();
         POINT p;
         if (!GetCursorPos(&p)) throw std::runtime_error("screen");
-        if (PtInRect(&display_.info.rcMonitor, p))
-            last_cursor_ = {double(p.x) / (display_.width() - 1), double(p.y) / (display_.height() - 1)};
-        return last_cursor_;
+        check();
+        const RECT &r = display_->info.rcMonitor;
+        if (!PtInRect(&r, p)) return {-1, -1};
+        return {double(p.x - r.left) / (display_->width() - 1),
+                double(p.y - r.top) / (display_->height() - 1)};
     }
 
     void apply(const Json &input) override {
@@ -457,8 +567,12 @@ public:
         pending_caption_ = {};
         if (held_.empty()) return;
         PhysicalPixels dpi;
-        if (dpi.previous) clear_held();
-        else held_.clear();
+        if (dpi.previous) {
+            clear_held();
+        } else {
+            stopped_ = true;
+            held_.clear();
+        }
     }
 };
 

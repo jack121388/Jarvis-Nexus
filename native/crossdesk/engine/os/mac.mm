@@ -180,14 +180,70 @@ Size fit(int width, int height, int maxWidth, int maxHeight) {
     return {w, h};
 }
 
-Size captureSize(CGDirectDisplayID display, CGRect bounds) {
+Size backingSize(CGDirectDisplayID display, CGRect bounds) {
     CFHandle<CGDisplayModeRef> mode(CGDisplayCopyDisplayMode(display));
     ensureValid(mode && CGDisplayModeGetWidth(mode.get()), "screen");
     // Use display points for event locations, backing pixels for Retina video.
     const double scale = double(CGDisplayModeGetPixelWidth(mode.get())) / CGDisplayModeGetWidth(mode.get());
     const double width = bounds.size.width * scale, height = bounds.size.height * scale;
-    ensureValid(width >= 2 && width <= 65536 && height >= 2 && height <= 65536, "screen");
-    return fit(static_cast<int>(std::round(width)), static_cast<int>(std::round(height)), 2560, 1600);
+    ensureValid(width >= 64 && width <= 32768 && height >= 64 && height <= 32768, "screen");
+    return {int(std::round(width)), int(std::round(height))};
+}
+
+struct Display {
+    CGDirectDisplayID id;
+    CGRect bounds;
+    Size pixels;
+
+    std::string token() const { return "mac-" + std::to_string(id); }
+    bool current() const {
+        return CGDisplayIsActive(id) && !CGDisplayIsAsleep(id) &&
+               CGDisplayMirrorsDisplay(id) == kCGNullDirectDisplay &&
+               CGRectEqualToRect(bounds, CGDisplayBounds(id));
+    }
+    Size captureSize() const {
+        return fit(pixels.width, pixels.height, 2560, 1600);
+    }
+    CGPoint location(double x, double y) const {
+        return CGPointMake(bounds.origin.x + std::round(x * (bounds.size.width - 1)),
+                           bounds.origin.y + std::round(y * (bounds.size.height - 1)));
+    }
+    Point cursor(CGPoint global) const {
+        const double x = global.x - bounds.origin.x, y = global.y - bounds.origin.y;
+        if (x < 0 || y < 0 || x >= bounds.size.width || y >= bounds.size.height) return {-1, -1};
+        return {std::min(x / (bounds.size.width - 1), 1.0),
+                std::min(y / (bounds.size.height - 1), 1.0)};
+    }
+};
+
+// Snapshot the independent Quartz desktops once, under DisplayWatch. Reject a
+// truncated list or ambiguous coordinates instead of targeting another screen.
+std::vector<Display> activeDisplays() {
+    constexpr std::uint32_t limit = 32;
+    std::array<CGDirectDisplayID, limit + 1> ids{};
+    std::uint32_t count = 0;
+    const auto primary = CGMainDisplayID();
+    ensureValid(primary && CGGetActiveDisplayList(limit + 1, ids.data(), &count) == kCGErrorSuccess &&
+                count > 0 && count <= limit, "screen");
+    std::sort(ids.begin(), ids.begin() + count);
+    std::vector<Display> result;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto id = ids[i];
+        ensureValid(id && (!i || id != ids[i - 1]), "screen");
+        if (CGDisplayMirrorsDisplay(id) != kCGNullDirectDisplay || CGDisplayIsAsleep(id)) continue;
+        const CGRect bounds = CGDisplayBounds(id);
+        ensureValid(CGDisplayIsActive(id) && std::isfinite(bounds.origin.x) && std::isfinite(bounds.origin.y) &&
+                    bounds.size.width >= 2 && bounds.size.height >= 2, "screen");
+        for (const auto &other : result)
+            ensureValid(!CGRectIntersectsRect(other.bounds, bounds), "screen");
+        result.push_back({id, bounds, backingSize(id, bounds)});
+    }
+    const auto main = std::find_if(result.begin(), result.end(), [primary](const Display &d) {
+        return d.id == primary;
+    });
+    ensureValid(main != result.end() && main->bounds.origin.x == 0 && main->bounds.origin.y == 0, "screen");
+    std::rotate(result.begin(), main, main + 1);
+    return result;
 }
 
 Picture convert(CVPixelBufferRef frame, Size src, int maxWidth, int maxHeight,
@@ -307,13 +363,13 @@ int wheelDelta(const Json &value) {
 
 class MacDesktop final : public Desktop {
     DisplayWatch watch_;
-    const CGDirectDisplayID display_ = CGMainDisplayID();
-    const CGRect bounds_ = CGDisplayBounds(display_);
+    const std::vector<Display> displays_ = activeDisplays();
+    const Display *selected_ = &displays_.front();
     const bool control_;
     JNDisplayOutput *__strong output_ = [[JNDisplayOutput alloc] init];
     SCStream *__strong stream_ = nil;
     std::optional<Clock::time_point> requested_;
-    Size capture_{};
+    Size capture_ = selected_->captureSize();
     std::vector<std::uint8_t> scratch_;
     const char *failure_ = nullptr;
     bool delivered_ = false;
@@ -329,9 +385,8 @@ class MacDesktop final : public Desktop {
     const char *unavailable() const {
         if (![NSThread isMainThread] || !output_ || output_.closed) return "denied";
         if (output_.locked || !activeConsole()) return "locked";
-        if (!display_ || watch_.changedSinceOpen() || display_ != CGMainDisplayID() ||
-            !CGDisplayIsActive(display_) || CGDisplayIsAsleep(display_) ||
-            !CGRectEqualToRect(bounds_, CGDisplayBounds(display_)) ||
+        if (watch_.changedSinceOpen() || displays_.front().id != CGMainDisplayID() ||
+            !displays_.front().current() || (selected_ != &displays_.front() && !selected_->current()) ||
             output_.failed || !CGPreflightScreenCaptureAccess()) return "screen";
         if (control_ && (!AXIsProcessTrustedWithOptions(nullptr) || !CGPreflightPostEventAccess()))
             return "permission";
@@ -341,7 +396,7 @@ class MacDesktop final : public Desktop {
         if (!failure_) failure_ = unavailable();
         if (failure_) throw std::runtime_error(failure_);
     }
-    void shutdown() noexcept {
+    void stopCapture() noexcept {
         if (!output_) return;
         [output_ close];
         if (stream_) {
@@ -349,10 +404,15 @@ class MacDesktop final : public Desktop {
             [stream_ stopCaptureWithCompletionHandler:nil];
             stream_ = nil;
         }
+        output_ = nil;
+        requested_.reset();
+        delivered_ = false;
+    }
+    void shutdown() noexcept {
+        stopCapture();
         source_.reset();
         keys_.clear();
         pressed_.clear();
-        output_ = nil;
     }
     template<class Fn> auto guarded(Fn fn) {
         @autoreleasepool {
@@ -373,21 +433,21 @@ class MacDesktop final : public Desktop {
 
     void requestDisplay() {
         requested_ = Clock::now();
-        const CGDirectDisplayID main = display_;
+        const CGDirectDisplayID targetID = selected_->id;
         JNDisplayOutput *sink = output_;
         [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
             completionHandler:^(SCShareableContent *content, NSError *error) {
                 if (sink.closed) return;
                 if (!error) {
                     for (SCDisplay *d in content.displays) {
-                        if (d.displayID == main) { sink.target = d; return; }
+                        if (d.displayID == targetID) { sink.target = d; return; }
                     }
                 }
                 sink.failed = YES;
             }];
     }
     void start(SCDisplay *target) {
-        ensureValid(target.displayID == display_, "screen");
+        ensureValid(target.displayID == selected_->id, "screen");
         SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:target excludingWindows:@[]];
         SCStreamConfiguration *config = [[SCStreamConfiguration alloc] init];
         ensureValid(filter && config, "screen");
@@ -396,7 +456,7 @@ class MacDesktop final : public Desktop {
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
         config.colorMatrix = kCGDisplayStreamYCbCrMatrix_ITU_R_601_4;
         config.colorSpaceName = kCGColorSpaceSRGB;
-        config.minimumFrameInterval = CMTimeMake(1, 30);
+        config.minimumFrameInterval = CMTimeMake(1, 60);
         config.queueDepth = 3;
         config.showsCursor = NO;  // The engine sends a separate normalized cursor.
         config.capturesAudio = NO;
@@ -510,10 +570,6 @@ class MacDesktop final : public Desktop {
 public:
     explicit MacDesktop(bool control) : control_(control) {
         preflight();
-        ensureValid(bounds_.origin.x == 0 && bounds_.origin.y == 0 &&
-                std::isfinite(bounds_.size.width) && bounds_.size.width >= 2 &&
-                std::isfinite(bounds_.size.height) && bounds_.size.height >= 2, "screen");
-        capture_ = captureSize(display_, bounds_);
         if (control_) {
             keys_.reserve(128);
             pressed_.reserve(3);
@@ -527,6 +583,42 @@ public:
             release();
             shutdown();
         }
+    }
+    Json displays() override {
+        return guarded([&] {
+            Json result = Json::array();
+            for (const auto &d : displays_) {
+                ensureValid(d.current(), "screen");
+                result.push_back({{"id", d.token()}, {"width", d.pixels.width}, {"height", d.pixels.height},
+                                  {"primary", &d == &displays_.front()}});
+            }
+            preflight();
+            return result;
+        });
+    }
+    bool select_display(const std::string &token) override {
+        return guarded([&] {
+            const auto next = std::find_if(displays_.begin(), displays_.end(), [&](const Display &d) {
+                return d.token() == token;
+            });
+            if (next == displays_.end() || !next->current()) return false;
+            if (selected_ == &*next) return true;
+
+            releaseHeld();  // Mouse-up must still use the old display's global position.
+            // Each SCStream owns a distinct mailbox. Overlap the workspace
+            // observers, but never let a late callback feed the new stream.
+            JNDisplayOutput *replacement = [[JNDisplayOutput alloc] init];
+            ensureValid(replacement != nil, "screen");
+            preflight();
+            stopCapture();
+            selected_ = &*next;
+            capture_ = selected_->captureSize();
+            output_ = replacement;
+            preflight();
+            // The next local capture grant starts the stream. Input remains
+            // disabled until the first frame from this display is delivered.
+            return true;
+        });
     }
     Picture grab(int maxWidth, int maxHeight) override {
         return guarded([&]() -> Picture {
@@ -549,8 +641,7 @@ public:
             ensureValid(bool(event), "screen");
             const CGPoint p = CGEventGetLocation(event.get());
             ensureValid(std::isfinite(p.x) && std::isfinite(p.y), "screen");
-            return {std::clamp(p.x / (bounds_.size.width - 1), 0.0, 1.0),
-                    std::clamp(p.y / (bounds_.size.height - 1), 0.0, 1.0)};
+            return selected_->cursor(p);
         });
     }
     void apply(const Json &input) override {
@@ -571,8 +662,7 @@ public:
             } else {
                 ensureValid((type == "move" && input.size() == 3) ||
                         ((type == "button" || type == "wheel") && input.size() == 5));
-                const CGPoint at = CGPointMake(std::round(coordinate(input.at("x")) * (bounds_.size.width - 1)),
-                                               std::round(coordinate(input.at("y")) * (bounds_.size.height - 1)));
+                const CGPoint at = selected_->location(coordinate(input.at("x")), coordinate(input.at("y")));
                 if (type == "button") {
                     ensureValid(input.at("down").is_boolean());
                     const auto &b = buttonFor(input.at("button").get_ref<const std::string &>());

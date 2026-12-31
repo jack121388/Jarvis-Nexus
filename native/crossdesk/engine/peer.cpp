@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <mutex>
 #include <sstream>
@@ -22,7 +23,7 @@ namespace {
 
 constexpr std::size_t kSignalLimit = 256 * 1024;
 constexpr std::size_t kControlLimit = 8192;  // Matches the Wire action limit.
-constexpr int kFps = 30;  // MiniRTC's lowest supported startup ceiling.
+constexpr int kStartupFps = 30;  // MiniRTC's lowest supported startup ceiling.
 constexpr auto kPreference = MiniRtcVideoDegradationPreferenceMaintainFrameRate;
 const std::string kDisplay = crossdesk::MakeDisplayStreamId(0);
 
@@ -108,6 +109,8 @@ struct Callbacks {
     std::atomic<bool> stopped{false};
     std::atomic<bool> connected{false};
     std::uint64_t sent = 0;
+    std::chrono::steady_clock::time_point sample_start{};
+    std::uint64_t decoded_count = 0;
 
     Callbacks(const Options& settings, Hooks output)
         : options(settings), hooks(std::move(output)) {}
@@ -174,7 +177,10 @@ struct Callbacks {
         dispatch(context, [&](Callbacks& c) {
             if (!matches(peer, size, c.options.remote_id)) return c.fail("peer_id");
             if (state == MiniRtcConnectionConnected) {
-                if (!c.connected.exchange(true)) c.hooks.connected();
+                if (!c.connected.exchange(true)) {
+                    c.sample_start = std::chrono::steady_clock::now();
+                    c.hooks.connected();
+                }
             } else if (state != MiniRtcConnectionConnecting && state != MiniRtcConnectionGathering) {
                 c.fail(state == MiniRtcConnectionFailed ? "ice_failed" : "disconnected");
             }
@@ -202,6 +208,7 @@ struct Callbacks {
             const auto* pixels = reinterpret_cast<const std::uint8_t*>(f->data);
             c.hooks.picture({static_cast<int>(f->width), static_cast<int>(f->height),
                              std::vector<std::uint8_t>(pixels, pixels + f->size), f->epoch});
+            ++c.decoded_count;
         });
     }
 
@@ -227,6 +234,18 @@ struct Callbacks {
                         std::string_view(expected, sizeof(expected))) return c.fail("codec");
                     info["backend"] = "libaom";
                 }
+                if (c.options.viewer && stats->video_inbound_stats.rtp_packet_count) {
+                    // The SDK measures inbound video RTP bits per second. Raw
+                    // NV12 bytes and configured bitrate ceilings are unrelated.
+                    info["rx_bps"] = stats->video_inbound_stats.bitrate;
+                    const auto now = std::chrono::steady_clock::now();
+                    const double seconds = std::chrono::duration<double>(now - c.sample_start).count();
+                    if (seconds >= 0.5) {
+                        info["fps"] = std::round(c.decoded_count * 10.0 / seconds) / 10.0;
+                        c.sample_start = now;
+                        c.decoded_count = 0;
+                    }
+                }
             }
             if (std::isfinite(stats->rtt_ms) && stats->rtt_ms >= 0)
                 info["rtt_ms"] = stats->rtt_ms;
@@ -240,16 +259,35 @@ class DirectPeer final : public Peer {
     MiniRtcPeerPtr* peer_ = nullptr;
     std::uint64_t received_ = 0;
     std::mutex video_gate_;
-    MiniRtcVideoQuality profile_ = MiniRtcVideoQualityMedium;
+    VideoSettings settings_;
     bool pending_ = true;
     int width_ = 0, height_ = 0;
 
-    bool apply_quality() {
+    bool apply_settings() {
         if (!pending_) return true;
         const auto& id = callbacks_.options.remote_id;
-        const int budget = profile_ == MiniRtcVideoQualityLow ? 2'000'000 :
-                           profile_ == MiniRtcVideoQualityHigh ? 8'000'000 : 4'000'000;
-        if (MiniRtcUpdateVideoSettings(peer_, id.data(), id.size(), profile_, kFps, kPreference) ||
+        const auto [w, h] = settings_.limits();
+        const int fps = settings_.ceiling();
+        // MiniRTC profiles impose pixel limits of their own. A manual
+        // resolution overrides the preset's source size, keeping its
+        // motion/detail preference independent of that limit.
+        const MiniRtcVideoQuality profile = w * h > 1920 * 1080 ? MiniRtcVideoQualityHigh :
+            w * h > 1280 * 720 ? MiniRtcVideoQualityMedium : MiniRtcVideoQualityLow;
+        MiniRtcVideoDegradationPreference preference = kPreference;
+        int budget = profile == MiniRtcVideoQualityLow ? 2'000'000 :
+                     profile == MiniRtcVideoQualityHigh ? 8'000'000 : 4'000'000;
+        if (settings_.extended) {
+            // Use the SDK's live bandwidth estimate, encoder queue delay and
+            // frame health to adapt resolution and admitted frame rate.
+            if (settings_.quality == "sharp")
+                preference = MiniRtcVideoDegradationPreferenceMaintainResolution;
+            else if (settings_.quality == "auto")
+                preference = MiniRtcVideoDegradationPreferenceBalanced;
+            budget = MiniRtcEstimateVideoBitrate(
+                MiniRtcVideoContentTypeScreenContent, profile, w, h, fps).maximum_bps;
+            if (budget <= 0) return false;
+        }
+        if (MiniRtcUpdateVideoSettings(peer_, id.data(), id.size(), profile, fps, preference) ||
             MiniRtcUpdateVideoBitrateLimit(peer_, id.data(), id.size(), budget)) return false;
         pending_ = false;
         if (width_) MiniRtcRequestVideoKeyFrame(peer_, kDisplay.c_str());
@@ -294,8 +332,8 @@ public:
         p.native_video_output = false;
         p.video_content_type = MiniRtcVideoContentTypeScreenContent;
         p.desktop_encoding_mode = MiniRtcDesktopEncodingModeLowLoad;
-        p.video_quality = profile_;
-        p.video_frame_rate = kFps;
+        p.video_quality = MiniRtcVideoQualityMedium;
+        p.video_frame_rate = kStartupFps;
         p.video_degradation_preference = kPreference;
         p.direct_start_bitrate_bps = 4'000'000;
         peer_ = MiniRtcCreatePeerWithVideoCodec(&p, nullptr, MiniRtcVideoCodecAV1);
@@ -364,7 +402,7 @@ public:
         const auto& o = callbacks_.options;
         std::lock_guard<std::mutex> lock(video_gate_);
         if (o.data_only || o.viewer || !callbacks_.connected || callbacks_.stopped ||
-            !valid_picture(image.width, image.height, image.bytes.size()) || !apply_quality())
+            !valid_picture(image.width, image.height, image.bytes.size()) || !apply_settings())
             return false;
         // The SDK drops queued frames at the old dimensions and requests a
         // keyframe on the next admitted picture, including the initial frame.
@@ -386,16 +424,15 @@ public:
                                            o.remote_id.data(), o.remote_id.size()) == 0;
     }
 
-    bool quality(const std::string& name) override {
+    bool settings(const VideoSettings& settings) override {
         std::lock_guard<std::mutex> lock(video_gate_);
-        if (callbacks_.options.data_only || callbacks_.stopped) return false;
-        const auto previous = profile_;
-        if (name == "smooth") profile_ = MiniRtcVideoQualityLow;
-        else if (name == "auto") profile_ = MiniRtcVideoQualityMedium;
-        else if (name == "sharp") profile_ = MiniRtcVideoQualityHigh;
-        else return false;
-        pending_ = pending_ || previous != profile_;
-        return callbacks_.options.viewer || !callbacks_.connected || apply_quality();
+        if (callbacks_.options.data_only || callbacks_.options.viewer || callbacks_.stopped)
+            return false;
+        // Coalesce changes until the next locally granted capture. No codec
+        // work while minimized, or from the MiniRTC callback thread.
+        pending_ = pending_ || settings_ != settings;
+        settings_ = settings;
+        return true;
     }
 
     void refresh() override {

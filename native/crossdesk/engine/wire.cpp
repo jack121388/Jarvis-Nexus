@@ -6,6 +6,7 @@
 #include <stream_names.h>
 
 #include <cmath>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -18,6 +19,10 @@ namespace cd = crossdesk;
 // MiniRTC stream. Delivery on separate reliable streams is not ordered.
 constexpr char painted[] = R"({"type":"painted"})";
 constexpr std::size_t max_message = 8192;
+// 1.1.1 accepts and ignores the opaque request ID of a normal automatic
+// quality request. Only a viewer sends this marker. A new host responds on
+// this authenticated ordered stream, never in SDP or on a data-only peer.
+constexpr std::uint32_t video_v1 = 0x4a565301; // JVS, version 1
 
 [[noreturn]] void invalid() { throw std::runtime_error("protocol"); }
 void check(bool condition) {
@@ -80,6 +85,31 @@ void check_text(std::string_view text) {
         check(c >= 0x20 && c != 0x7f && !(previous == 0xc2 && c < 0xa0));
         if ((c & 0xc0) != 0x80) check(++count <= 64);
         previous = c;
+    }
+}
+
+const std::string &display_id(const Json &value) {
+    const auto &id = value.get_ref<const std::string &>();
+    check(!id.empty() && id.size() <= 96);
+    for (unsigned char c : id) check(c >= 0x21 && c <= 0x7e);
+    return id;
+}
+
+void extension(const Json &event) {
+    const auto &type = event.at("type");
+    if (type == "displays") {
+        check(event.size() == 3 && event.at("selected") == primary_display(event.at("items")));
+    } else if (type == "display") {
+        check(event.size() == 2);
+        display_id(event.at("id"));
+    } else if (type == "video") {
+        const auto &mode = event.at("resolution");
+        const int fps = integer(event.at("fps"), 0, 60);
+        check(event.size() == 3 && (mode == "auto" || mode == "native" ||
+              mode == "720p" || mode == "1080p" || mode == "1440p") &&
+              (fps == 0 || fps == 15 || fps == 30 || fps == 60));
+    } else {
+        check(type == "cursorhidden" && event.size() == 1);
     }
 }
 
@@ -151,6 +181,8 @@ Json mouse_event(const cd::RemoteAction &action) {
 }
 
 class SessionWire final : public Wire {
+    enum class Features { Legacy, Offered, Requested, Active };
+    Features features_ = Features::Legacy;
     bool sent_paint_ = false, received_paint_ = false;
     std::uint32_t cursor_seq_ = 0, release_seq_ = 0, quality_seq_ = 0;
     std::uint32_t preview_seq_ = 0;
@@ -180,7 +212,23 @@ public:
             return {{cd::kControlStream, request.ToJson().dump()}};
         }
         cd::RemoteAction action{};
-        if (kind == "cursor") {
+        if (kind == "features") {
+            check(event.size() == 1 && features_ == Features::Legacy && !quality_seq_);
+            features_ = Features::Offered;
+            action.type = cd::video_settings;
+            action.vs = {1, 30, 0, video_v1, false};
+        } else if (kind == "displays" || kind == "display" || kind == "video" ||
+                   kind == "cursorhidden") {
+            extension(event);
+            if (kind == "displays") {
+                check(features_ == Features::Requested);
+                features_ = Features::Active;
+            } else check(features_ == Features::Active);
+            if (kind == "display") sent_paint_ = false;
+            auto bytes = event.dump();
+            check(bytes.size() < max_message);
+            return {{cd::kControlStream, std::move(bytes)}};
+        } else if (kind == "cursor") {
             check(event.size() == 3);
             action.type = cd::cursor_state;
             action.cs = {};
@@ -230,8 +278,8 @@ public:
             received_paint_ = true;
             return {Json{{"type", "painted"}}};
         }
-        // Preflight before the general parser. Never dispatch desktop service,
-        // privacy, clipboard, file, display management or other action types.
+        // Only selection of an existing display is allowed. Never dispatch
+        // desktop service, privacy, clipboard, file or OS display changes.
         const auto envelope = Json::parse(bytes, [](int depth, Json::parse_event_t, Json &value) {
             check(depth <= 3);
             if (value.is_number_float()) coordinate(value);
@@ -240,6 +288,17 @@ public:
         if (envelope.at("type") == "pulse") {
             check(envelope.size() == 2 && envelope.dump() == bytes);
             integer(envelope.at("seq"), 1, 0x7fffffff);
+            return {envelope};
+        }
+        const auto &kind = envelope.at("type");
+        if (kind == "displays" || kind == "display" || kind == "video" || kind == "cursorhidden") {
+            check(bytes.size() < max_message && envelope.dump() == bytes);
+            extension(envelope);
+            if (kind == "displays") {
+                check(features_ == Features::Offered);
+                features_ = Features::Active;
+            } else check(features_ == Features::Active);
+            if (kind == "display") received_paint_ = false;
             return {envelope};
         }
         if (envelope.at("type") == "deskhub_preview") {
@@ -277,6 +336,11 @@ public:
             return {Json{{"type", "cursor"}, {"x", action.cs.x}, {"y", action.cs.y}}};
         case cd::video_settings: {
             check(action.vs.frame_rate == 30 && !action.vs.preference && !action.vs.accepted);
+            if (action.vs.request_id == video_v1) {
+                check(features_ == Features::Legacy && action.vs.quality == 1);
+                features_ = Features::Requested;
+                return {Json{{"type", "features"}}};
+            }
             constexpr const char *profiles[] = {"smooth", "auto", "sharp"};
             return {Json{{"type", "quality"}, {"value", profiles[action.vs.quality]}}};
         }
@@ -302,6 +366,34 @@ public:
     }
 };
 }  // namespace
+
+std::string primary_display(const Json &items) {
+    check(items.is_array() && !items.empty() && items.size() <= 32);
+    std::set<std::string> ids;
+    std::string primary;
+    for (const auto &item : items) {
+        check(item.is_object() && item.size() == (item.contains("name") ? 5 : 4));
+        const auto &id = display_id(item.at("id"));
+        check(ids.insert(id).second);
+        integer(item.at("width"), 64, 32768);
+        integer(item.at("height"), 64, 32768);
+        if (item.at("primary").get<bool>()) {
+            check(primary.empty());
+            primary = id;
+        }
+        if (item.contains("name")) {
+            const auto &name = item.at("name").get_ref<const std::string &>();
+            check(!name.empty() && name.size() <= 96);
+            unsigned char previous = 0;
+            for (unsigned char c : name) {
+                check(c >= 0x20 && c != 0x7f && !(previous == 0xc2 && c < 0xa0));
+                previous = c;
+            }
+        }
+    }
+    check(!primary.empty());
+    return primary;
+}
 
 std::unique_ptr<Wire> open_wire() { return std::make_unique<SessionWire>(); }
 }  // namespace desk
