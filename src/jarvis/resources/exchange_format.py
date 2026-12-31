@@ -10,6 +10,7 @@ import unicodedata
 
 
 _INVALID = "工作流分享文件无效或版本不受支持"
+NAME_ERROR = "工作流名称请勿包含账号、凭据、链接或本机路径。"
 _ROLES = ("windows", "mac", "server")
 _TRIGGERS = {
     "manual": (), "once": ("at",), "interval": ("seconds",),
@@ -18,15 +19,25 @@ _TRIGGERS = {
     "metric": ("role", "metric", "op", "percent"), "github": ("repo", "branch"),
 }
 _SECRET = re.compile(
-    r"(?i)://|^\\\\|-----BEGIN [A-Z ]*PRIVATE KEY|"
-    r"(?:password|passwd|pwd|token|secret|api[-_ ]?key|access[-_ ]?key|authorization|"
-    r"cookie|session[-_ ]?id|private[-_ ]?key|credential|otp|验证码|密码|密钥|口令|令牌)(?:\s*['\"])?\s*[:=]|"
-    r"\b(?:bearer|basic|password|api[_-]?key|token|secret|otp)\s+[a-z0-9_+./=-]{6,}|"
-    r"(?:密码|密钥|口令|令牌|验证码|私钥)\s*(?:为|是|[0-9]{4,})|"
-    r"(?<![a-z0-9])(?:gh[pousr]_|github_pat_|glpat-|sk-|xox[baprs]-|AIza)[a-z0-9_-]{8,}|"
+    r"(?i)://|^\s*(?:\\\\|//)|-----BEGIN [A-Z0-9 ]*PRIVATE KEY|"
+    r"(?:password|passwd|passcode|passphrase|pwd|token|secret|api[-_ ]?key|access[-_ ]?key|authorization|"
+    r"cookie|session[-_ ]?id|private[-_ ]?key|credentials?|otp|\bpin|验证码|密码|密钥|口令|令牌|"
+    r"配对码|授权码|私钥|凭证)(?:\s*['\"])?\s*[:=]|"
+    r"\b(?:bearer|basic|password|passcode|api[_-]?key|token|secret|otp)\s+[a-z0-9_+./=-]{6,}|"
+    r"\b(?:pin|otp|passcode)\s+\d{4,}|"
+    r"(?:密码|密钥|口令|令牌|验证码|私钥|配对码|授权码)(?:\s*(?:为|是|[0-9]{4,})|\s+[\w+/=-]{4,})|"
+    r"(?<![a-z0-9])(?:gh[pousr]_|github_pat_|glpat-|sk-|sk_(?:live|test)_|xox[baprs]-|AIza)[a-z0-9_-]{8,}|"
     r"(?-i:(?:AKIA|ASIA)[A-Z0-9]{16})|"
     r"eyJ[a-z0-9_-]{6,}\.[a-z0-9_-]{4,}\.[a-z0-9_-]{4,}|"
     r"[^\s/\\:@]{1,64}:[^\s/\\@]{1,128}@"
+)
+_PRIVATE_NAME = re.compile(
+    r"(?i)(?:\b(?:account|username|user|email|login)|账号|帐号|账户|用户名|\b用户|邮箱)(?:\s*['\"])?\s*[:=]|"
+    r"[^\s/\\@]+@[^\s/\\@]+|[a-z]:[/\\]|/(?:users|home|root)/|"
+    # Recognize delimited paths while preserving titles such as CI/CD and 1/2.
+    r"(?:^|[\s:=,;({\[<\"'“‘「『【、])(?:/|\\\\)(?=\S)|"
+    r"(?:~|%[a-z_]\w*%|\$(?:\{[a-z_]\w*\}|(?:env:)?[a-z_]\w*))[/\\](?=\S)|"
+    r"(?<![a-z0-9])[a-f0-9]{32,}(?![a-z0-9])"
 )
 
 
@@ -34,6 +45,11 @@ def safe_binding(value):
     """Reject common accidental pastes before upload as well as on receipt."""
     return (type(value) is str and len(value) <= 2048 and value.isprintable()
             and not _SECRET.search(unicodedata.normalize("NFKC", value)))
+
+
+def safe_name(value):
+    """Keep account and host details out of titles without rejecting path inputs."""
+    return safe_binding(value) and not _PRIVATE_NAME.search(unicodedata.normalize("NFKC", value))
 
 
 def _check(condition):

@@ -1,6 +1,7 @@
 """Share portable workflow structure and review a new, disabled copy."""
 from __future__ import annotations
 
+from collections import Counter
 from html import escape
 from pathlib import Path
 from uuid import uuid4
@@ -33,6 +34,7 @@ from .transfer_fields import Bindings
 _INVALID = "无法读取工作流数据，请刷新后重试。"
 _FILE = "工作流分享文件无效或版本不受支持"
 _EXPIRED = "预览已过期或内容已变化，请重新检查"
+_STALE = "工作流或运行状态已变化，请刷新后重试"
 _UNCERTAIN = "导入结果未确认，请先核对工作流列表。"
 _MODES = {"templates": "内置模板", "workflows": "工作流版本", "file": "本机文件"}
 
@@ -72,6 +74,8 @@ class Page(QWidget):
         self._generation = 0
         self._pending = self._catalog = self._package = self._review = self.form = None
         self._bindings, self._versions = {}, []
+        self._guard = ""
+        self._reviewed_package = None
         self._mode, self._item, self._version = "templates", "", ""
         self._message = self._imported = ""
         self._expiry = QTimer(self, singleShot=True, interval=590000)
@@ -123,7 +127,7 @@ class Page(QWidget):
         content = QVBoxLayout(share)
         content.setContentsMargins(4, 6, 4, 0)
         note = Caption(muted=True)
-        bind(note, "text", "分享文件只保留工作流结构，接收方需重新填写名称、路径等参数。")
+        bind(note, "text", "分享文件只保留原模板结构。导入参数仅用于新副本，不会写入分享文件。")
         content.addWidget(note)
         self.raw = Reader("分享文件")
         self.raw.setLayoutDirection(Qt.LeftToRight)
@@ -190,6 +194,7 @@ class Page(QWidget):
         self._expiry.stop()
         self._generation += 1
         self._review, self._bindings = None, {}
+        self._reviewed_package = None
 
     def _clear(self):
         self._invalidate()
@@ -222,6 +227,7 @@ class Page(QWidget):
         self._pending = self._catalog = None
         self._mode, self._item, self._version = "templates", "", ""
         self._versions = []
+        self._guard = ""
         for dialog in self.findChildren(QDialog):
             if isValid(dialog) and dialog.isVisible():
                 dialog.reject()
@@ -266,12 +272,16 @@ class Page(QWidget):
         if mode == "file":
             items.append((self._item, self._item))
         elif self._catalog:
+            names = Counter(row["name"] for row in self._catalog[mode])
             for row in self._catalog[mode]:
                 name = tr(row["name"]) if mode == "templates" else row["name"]
+                if mode == "workflows" and names[name] > 1:
+                    name = join(name, row["id"][:8])
                 items.append((row["id"], join(name, trigger_name(row["trigger"]), tr("{} 个步骤", row["count"]))))
         _options(self.entries, items, self._item)
         versions = [(v["version"], join(tr("当前版本") if v["current"] else "", stamp(v["updated"]),
-                                         v["version"][:8])) for v in self._versions]
+                                         v["version"][:8], trigger_name(v["trigger"]),
+                                         tr("{} 个步骤", v["count"]))) for v in self._versions]
         _options(self.versions, versions, self._version)
         self.versions.setVisible(mode == "workflows" and bool(versions))
 
@@ -319,7 +329,8 @@ class Page(QWidget):
                 self.reader.show_text("imported", tr(_import_message(self._package)))
             else:
                 devices = self.form.devices() if self.form else {}
-                html = transfer.overview(self._package, self._review, self._bindings.get("name", ""), devices)
+                plan = self.form.draft() if self.form else self._package
+                html = transfer.overview(plan, self._review, self._bindings.get("name", ""), devices)
                 self.reader.show_text("review" if self._review else "draft", html, formatted=True)
         elif message == "暂无工作流":
             self.reader.show_text("empty", tr("选择“新建工作流”，用一句话描述需求或手动编排步骤。保存后可先运行一次，再决定是否启用。"))
@@ -366,6 +377,8 @@ class Page(QWidget):
                     self._uncertain = True
                 else:
                     self._message = _safe_error(error, _EXPIRED if ticket[0] == "import" else _INVALID)
+                    if ticket[0] in ("history", "export") and self._message == _STALE:
+                        self._stale()
             if isValid(self):
                 self._render()
 
@@ -378,6 +391,7 @@ class Page(QWidget):
 
     def _load(self, workflows=False):
         def loaded(data):
+            data = transfer.private_catalog(data)
             if not transfer.catalog(data):
                 return False
             self._catalog = data
@@ -408,22 +422,43 @@ class Page(QWidget):
         self._item = item if any(row["id"] == item for row in items) else items[0]["id"] if items else ""
         if not version:
             self._versions = []
+            self._guard = ""
         self._selectors()
         if not self._item:
             self._render()
         elif mode == "templates":
             self._post(dict(action="template", id=self._item), self._received)
         elif version:
-            self._post(dict(action="export", id=self._item, version=version), self._received)
+            body = dict(action="export", id=self._item, version=version)
+            if self._guard:
+                body["current"] = self._guard
+            self._post(body, self._received)
         else:
             self._post(dict(action="history", id=self._item), self._history)
 
-    def _history(self, data):
+    def _stale(self):
+        self._versions = []
+        self._guard = self._version = ""
+        self._message = _STALE
+        self._selectors()
+
+    def _history(self, data, package=None):
         if not transfer.history(data):
             return False
+        current = next(v for v in data["versions"] if v["current"])
+        selected = next((v for v in self._catalog["workflows"] if v["id"] == self._item), None)
+        if (not selected or any(current[k] != selected[k] for k in ("version", "trigger", "count"))
+                or package and not any(v["version"] == self._version for v in data["versions"])):
+            self._stale()
+            return True
         self._versions = data["versions"]
-        current = next(v["version"] for v in self._versions if v["current"])
-        self._choose("workflows", self._item, current)
+        if package is None:
+            guard = data.get("versionGuard")
+            self._guard = current["version"] if type(guard) is int and guard == 1 else ""
+            self._choose("workflows", self._item, current["version"])
+        else:
+            self._package = package
+            self._preview({})
         return True
 
     def _received(self, data):
@@ -436,14 +471,18 @@ class Page(QWidget):
         target = next((v for v in rows if v[key] == value), None)
         if not target or package["trigger"]["kind"] != target["trigger"] or len(package["steps"]) != target["count"]:
             return False
+        if versions and not self._guard:
+            # Older servers cannot compare the selected head during export.
+            self._post(dict(action="history", id=self._item), lambda info: self._history(info, package))
+            return True
         self._package = package
         self._preview({})
         return True
 
-    def edited(self, *, device_changed=False):
+    def edited(self, *, plan_changed=False):
         if self.closed or not self.form or self._imported:
             return
-        if self._dirty and not self._review and not self._message and not device_changed:
+        if self._dirty and not self._review and not self._message and not plan_changed:
             return
         self._dirty, self._message = True, ""
         self._invalidate()
@@ -467,10 +506,12 @@ class Page(QWidget):
         self._preview(values)
 
     def _preview(self, values):
+        package = self.form.draft() if self.form else self._package
+
         def previewed(data):
-            if not transfer.preview(data, self._package, values, self.s.data["device"]):
+            if not transfer.preview(data, package, values, self.s.data["device"]):
                 return False
-            if values and (not self.form or self.form.values() != values):
+            if values and (not self.form or self.form.values() != values or self.form.draft() != package):
                 return False
             if not self.form:
                 self.form = Bindings(self, self._package, data["variables"])
@@ -479,6 +520,7 @@ class Page(QWidget):
             self._review = data
             if data["ready"]:
                 self._bindings = values
+                self._reviewed_package = package
                 self._expiry.start()
                 self._message = ""
             else:
@@ -486,7 +528,7 @@ class Page(QWidget):
             return True
 
         self.tabs.setCurrentIndex(0)
-        self._post(dict(action="preview", package=self._package, bindings=values), previewed)
+        self._post(dict(action="preview", package=package, bindings=values), previewed)
 
     def _import(self):
         target = self._verified()
@@ -498,11 +540,11 @@ class Page(QWidget):
         if self._verified() != target:
             return
         try:
-            if self.form.values() != self._bindings:
+            if self.form.values() != self._bindings or self.form.draft() != self._reviewed_package:
                 return self._expire()
         except ValueError:
             return self._expire()
-        body = dict(action="import", package=self._package, bindings=self._bindings,
+        body = dict(action="import", package=self._reviewed_package, bindings=self._bindings,
                     token=self._review["token"], requestId=uuid4().hex, confirm=True)
         expected = self._bindings["name"].strip()
         self._invalidate()

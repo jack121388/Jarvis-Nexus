@@ -6,7 +6,7 @@ import time
 from typing import NamedTuple
 
 from ...resources import protocol
-from ...resources.exchange_format import loads_package, safe_binding
+from ...resources.exchange_format import loads_package, safe_name
 from ..values import require, uid
 from .exchange_templates import bind, portable, template, templates
 from .store import INVALID, MISSING, STALE
@@ -66,7 +66,7 @@ def _dependencies(store, viewer, definition, issues):
     trigger = definition["trigger"]
     if not issues and trigger["kind"] == "task" and trigger["task"]:
         active = store.db.execute("""
-            SELECT 1 FROM task_center WHERE id=? AND kind='turn' AND id=turn
+            SELECT 1 FROM task_center WHERE id=? AND kind='turn' AND id=turn AND agent=''
                 AND status IN ('queued','running','waiting_device','paused','waiting_user')
         """, (trigger["task"],)).fetchone()
         if not active:
@@ -115,7 +115,7 @@ class Exchange:
                 if _owned(row, viewer):
                     item = _current(row)
                     item.pop("current")
-                    name = row["name"] if safe_binding(row["name"]) else "•••"
+                    name = row["name"] if safe_name(row["name"]) else "•••"
                     items.append(dict(item, id=row["id"], name=name))
             return dict(workflows=items, templates=templates())
         if action == "template":
@@ -127,7 +127,11 @@ class Exchange:
                 SELECT version,updated,count,trigger FROM workflow_exchange_history
                 WHERE workflow=? ORDER BY rowid DESC LIMIT 31
             """, (flow["id"],))
-            return dict(versions=[_current(flow), *(dict(row, current=False) for row in history)])
+            return dict(versionGuard=1, versions=[_current(flow), *(dict(row, current=False) for row in history)])
+        # An explicit historical version remains exportable. A version selected
+        # as current must not silently turn into a historical one mid-request.
+        if "current" in req:
+            require(identifier(req["current"]) == flow["generation"], STALE)
         version = identifier(req["version"])
         if version == flow["generation"]:
             return dict(package=portable(json.loads(flow["definition"])))
@@ -143,6 +147,12 @@ class Exchange:
         now = time.monotonic()
         self.pending = {k: item for k, item in self.pending.items() if item.expires > now}
         if req["action"] == "preview":
+            # Imports run the ordinary create check. A retry of the last
+            # successful creation still needs access to its saved receipt.
+            if self.db.execute("SELECT count(*) FROM workflows").fetchone()[0] >= 256:
+                issues.append("最多保留 256 个工作流")
+            elif self.db.execute("SELECT 1 FROM workflow_requests WHERE creation=1 LIMIT 1 OFFSET 65535").fetchone():
+                issues.append("工作流创建记录已达上限")
             require(self.engine._viewer(viewer[0], authorize) == viewer, _DENIED)
             token = ""
             if not issues:
@@ -173,8 +183,11 @@ def handle(store, device, req, *, authorize=None):
         require(device in ("windows", "mac"), _DENIED)
         document(req, _MAX_REQUEST)
         action = req.get("action")
-        require(type(action) is str and action in _RULES
-                and req.keys() == {"action", *_RULES[action]}, INVALID)
+        require(type(action) is str and action in _RULES, INVALID)
+        expected = {"action", *_RULES[action]}
+        if action == "export" and "current" in req:
+            expected.add("current")
+        require(req.keys() == expected, INVALID)
         engine = store.workflows
         with store.lock:
             viewer = engine._viewer(device, authorize, action == "import")

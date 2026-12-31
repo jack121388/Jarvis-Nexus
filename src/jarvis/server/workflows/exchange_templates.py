@@ -2,7 +2,7 @@
 from copy import deepcopy
 import re
 
-from ...resources.exchange_format import check_package, safe_binding
+from ...resources.exchange_format import NAME_ERROR, check_package, safe_binding, safe_name
 from ...resources.protocol import ROLES
 from ..values import require
 from .store import INVALID
@@ -65,6 +65,10 @@ _TEMPLATES = {
     "pipeline": ("Python 编译与测试", _chain(
         _MANUAL, ("build", "server", dict(recipe="python-build", root=None)),
         ("test", "server", dict(recipe="python-test", root=None)), _NOTICE)),
+    "sync": ("单向同步", _chain(_MANUAL, ("sync", "server",
+                                      dict(source=None, target="server", destination=None)))),
+    "interval": ("固定间隔", _chain(dict(kind="interval", seconds=3600), ("health", "auto", {}), _NOTICE)),
+    "file": ("文件或目录变化", _chain(dict(kind="file", role="server", mode="change", path=None), _NOTICE)),
 }
 
 
@@ -83,6 +87,7 @@ def bind(package, values):
     check_package(package)
     # Name, up to three trigger inputs and four fields for each copy step.
     require(type(values) is dict and len(values) <= 4 + 4 * len(package["steps"]), INVALID)
+    require(safe_name(values.get("name", "")), NAME_ERROR)
     require(all(safe_binding(v) for v in values.values()), "请勿输入凭据或链接")
     variables, issues = [], []
 

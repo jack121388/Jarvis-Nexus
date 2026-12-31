@@ -9,7 +9,7 @@ import stat
 
 from PySide6.QtCore import QIODevice, QSaveFile
 
-from ...resources.exchange_format import check_package, loads_package, safe_binding
+from ...resources.exchange_format import check_package, loads_package, safe_binding, safe_name
 from ..i18n import tr
 from ..workflows import _flow_model as model
 from ..workflows._editor_rules import allowed_roles, complete, matches, requires_fetch
@@ -91,12 +91,25 @@ def catalog(reply):
             if key == "workflows":
                 if not identifier(item.get("id")) or not _version(item):
                     return False
-            elif not model._text(item.get("id"), 64):
+            elif not model._text(item.get("id"), 64) or not safe_name(item["name"]):
                 return False
             if item["id"] in seen:
                 return False
             seen.add(item["id"])
     return True
+
+
+def private_catalog(reply):
+    """Older servers may return a path or account in a workflow title."""
+    items = reply.get("workflows") if isinstance(reply, dict) else None
+    if not isinstance(items, list) or len(items) > 256:
+        return None
+    rows = []
+    for row in items:
+        if not isinstance(row, dict) or not model._text(row.get("name")):
+            return None
+        rows.append(row if safe_name(row["name"]) else dict(row, name="•••"))
+    return dict(reply, workflows=rows)
 
 
 def history(reply):
@@ -120,6 +133,18 @@ def variables(package):
             if value is None or field in ("role", "target"):
                 fields[prefix + "." + field] = (i, field, value)
     return fields
+
+
+def _devices(package, bindings, device):
+    required = {"server", device}
+    if "role" in package["trigger"]:
+        required.add(bindings.get("trigger.role") or package["trigger"]["role"])
+    for step in package["steps"]:
+        key = step["id"]
+        required.add(bindings.get(key + ".role") or step["role"])
+        if "target" in step["params"]:
+            required.add(bindings.get(key + ".target") or step["params"]["target"])
+    return required
 
 
 def preview(reply, package, bindings, device):
@@ -159,10 +184,13 @@ def preview(reply, package, bindings, device):
     if fields:
         return False
     if not all(isinstance(d, dict) and d.get("role") in ("server", "windows", "mac")
-               and type(d.get("registered")) is bool and type(d.get("available")) is bool for d in deps):
+               and type(d.get("registered")) is bool and type(d.get("available")) is bool
+               and (not d["available"] or d["registered"]) for d in deps):
         return False
     hosts = {d["role"]: d for d in deps}
-    if len(hosts) != len(deps) or not {"server", device} <= hosts.keys():
+    required = _devices(package, bindings, device)
+    if (len(hosts) != len(deps) or not required - {"auto"} <= hosts.keys()
+            or any("auto" not in required or not hosts[key]["registered"] for key in hosts.keys() - required)):
         return False
     if not reply["ready"]:
         return reply.get("token") == ""
@@ -190,11 +218,7 @@ def preview(reply, package, bindings, device):
         if field in ("at", "offset"):
             value = int(value)
         obj[field] = value
-    required = {expected["trigger"].get("role", "server")}
-    for step in expected["steps"]:
-        required.update((step["role"], step["params"].get("target", "server")))
-    required.discard("auto")
-    return required <= hosts.keys() and complete(expected) and matches(expected, checked)
+    return complete(expected) and matches(expected, checked)
 
 
 def overview(package, review, name, devices=None):
@@ -241,7 +265,7 @@ def overview(package, review, name, devices=None):
     for step in plan["steps"]:
         if step["action"] == "verify" and step["params"].get("sha256", "") is None:
             step = dict(step, params=dict(step["params"], sha256=tr("待设置")))
-        detail, *params = step_summary(step).split("\n")
+        detail, *params = step_summary(step, github=trigger["kind"] == "github").split("\n")
         blocks.append(_block(join(step["id"], detail), heading=True))
         if params:
             blocks.append(_block("\n".join(params), "sideText"))
