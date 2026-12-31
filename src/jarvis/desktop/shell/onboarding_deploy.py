@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QApplication, QCheckBox, QHBoxLayout, QSizePolicy,
 from ..i18n import bind, labeled, tr
 from ..design import color, icon
 from ..services import credentials, provision
-from .onboarding_network import Job, button, heading, label
+from .onboarding_network import ActionRow, Job, button, heading, label
 
 _CHECK_HOST = "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"
 _PAIR_FAILURE = {
@@ -103,7 +103,7 @@ class Permissions(QWidget):
         self.details = label()
         self.note = label(muted=True)
         self.desktop_note = label(muted=True)
-        bind(self.desktop_note, "text", "同一服务器上已配对的电脑可直接查看本机主屏幕并控制键盘和鼠标。可在“设备与权限”中关闭。")
+        bind(self.desktop_note, "text", "同一服务器上已配对的电脑可查看和切换本机的各个屏幕，并控制键盘和鼠标。可在“设备与权限”中关闭。")
         self.permission = _Consent(tr("我信任这台服务器，同意使用上述权限"))
         self.permission.toggled.connect(self._updated)
         self.copy_button = labeled(button, "复制核对命令", self._copy_command)
@@ -116,7 +116,10 @@ class Permissions(QWidget):
         self.trust.hide()
         for item in (self.title, self.device, self.details, self.note, self.desktop_note, self.permission):
             layout.addWidget(item)
-        layout.addWidget(self.copy_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        copy_row = ActionRow()
+        copy_row.addWidget(self.copy_button)
+        copy_row.addStretch()
+        layout.addLayout(copy_row)
         layout.addWidget(self.fingerprint)
         layout.addWidget(self.trust)
         self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -148,14 +151,18 @@ class Permissions(QWidget):
         bind(self.trust, 'text', "已核对服务器指纹，确认一致")
         self._controls()
         self._updated()
-        self.permission.setFocus()
+        self._focus_consent(self.permission)
+
+    def _focus_consent(self, check):
+        check.setFocus()
         QTimer.singleShot(0, self, self._check_focus)
 
     def _check_focus(self):
         # On short displays start at the server identity. Tab then reveals the
         # consent box, without leaving an off-screen approval focused on Space.
-        if self.permission.hasFocus() and not self.permission.visibleRegion().contains(self.permission.rect().bottomLeft()):
-            self.device.setFocus()
+        check = self.trust if self._fingerprint else self.permission
+        if check.hasFocus() and not check.visibleRegion().contains(check.rect().bottomLeft()):
+            self.dialog.focus_action(self.device)
 
     def _controls(self, busy=False):
         self.dialog.progress.busy(busy)
@@ -255,6 +262,6 @@ class Permissions(QWidget):
             self.trust.setChecked(False)
             self._controls()
             self._updated()
-            self.dialog.focus_action(self.trust)
+            self._focus_consent(self.trust)
             return
         self.dialog.connection_error(event.message if event else tr("部署没有完成，请核对连接与权限后重试。"))

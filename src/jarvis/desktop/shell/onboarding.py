@@ -117,7 +117,8 @@ class SetupDialog(QDialog):
         self.step = 0
         self.api = None
         self._serial = 0
-        self._active = self._ready = self._cancelling = self._opened = False
+        self._active = self._ready = self._opened = False
+        self._after_cancel = None
         self._deadline = 0
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -410,7 +411,11 @@ class SetupDialog(QDialog):
         super().done(result)
 
     def reject(self):
-        if self._active:
+        if self._cancelling:
+            # A close request outranks returning to the previous page. Let
+            # the original cancellation finish without sending another one.
+            self._after_cancel = super().reject
+        elif self._active:
             self._cancel_then(super().reject)
         else:
             super().reject()
@@ -700,10 +705,16 @@ class SetupDialog(QDialog):
     def _countdown(self):
         remaining = int(self._deadline - time.monotonic() + .999)
         if remaining <= 0:
+            # A scheduled poll may already have started. Keep its response
+            # valid instead of replacing it with a second concurrent request.
+            scheduled = self._timer.isActive()
             self._clear_code()
             self.cancel_login.setVisible(self._active and not self._cancelling)
             bind(self.account, 'text', "设备码已过期，正在确认登录状态…")
-            self._poll()
+            if scheduled:
+                self._poll()
+            else:
+                self.progress.busy(True)
         else:
             self.countdown.setText(tr("剩余 {}:{}", remaining // 60, f'{remaining % 60:02d}'))
 
@@ -714,10 +725,14 @@ class SetupDialog(QDialog):
     def _cancel(self):
         self._cancel_then(lambda: self._signed_out(tr("已停止本机等待。如果连接中断，服务器可能仍在等待授权，请重新检查。")))
 
+    @property
+    def _cancelling(self):
+        return self._after_cancel is not None
+
     def _cancel_then(self, finished):
         if self._cancelling:
             return
-        self._cancelling = True
+        self._after_cancel = finished
         self._clear_code()
         self.back_button.setEnabled(False)
         bind(self.account, 'text', "正在取消登录…")
@@ -726,9 +741,10 @@ class SetupDialog(QDialog):
         def finish(_):
             self._serial += 1
             self.progress.busy(False)
-            self._cancelling = self._active = False
+            callback, self._after_cancel = self._after_cancel, None
+            self._active = False
             self.back_button.setEnabled(True)
-            finished()
+            callback()
 
         self._request("login", finish, finish, {"action": "cancel"})
         ticket = self._serial

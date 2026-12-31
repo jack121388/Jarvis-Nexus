@@ -5,7 +5,7 @@ from pathlib import Path
 import threading
 
 from PySide6.QtCore import QObject, QRegularExpression, QSize, Qt, Signal, Slot
-from PySide6.QtGui import QRegularExpressionValidator
+from PySide6.QtGui import QRegularExpressionValidator, QTextLayout, QTextOption
 from PySide6.QtWidgets import (
     QBoxLayout, QButtonGroup, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QSizePolicy, QVBoxLayout, QWidget,
@@ -66,12 +66,19 @@ class _Action(QPushButton):
         metrics = self.fontMetrics()
         text = self._caption
         if available > 0 and metrics.horizontalAdvance(text) > available:
+            # A translated word can exceed the entire viewport. Use Qt's line
+            # breaks so even unspaced scripts and long words remain readable.
+            layout = QTextLayout(text, self.font())
+            option = QTextOption()
+            option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+            layout.setTextOption(option)
             lines = []
-            for word in text.split():
-                if lines and metrics.horizontalAdvance(lines[-1] + " " + word) <= available:
-                    lines[-1] += " " + word
-                else:
-                    lines.append(word)
+            layout.beginLayout()
+            while (line := layout.createLine()).isValid():
+                line.setLineWidth(available)
+                start = line.textStart()
+                lines.append(text[start:start + line.textLength()].strip())
+            layout.endLayout()
             text = "\n".join(lines)
         if text != super().text():
             super().setText(text)
