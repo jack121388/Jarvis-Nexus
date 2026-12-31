@@ -1,14 +1,17 @@
 """Authenticated desktop updates from one fixed release feed.
 
-The server supplies connectivity and bounds downloads. The desktop verifies the
-publisher signature over the original manifest before trusting an installer.
+The relay verifies the feed before staging. The desktop independently verifies
+the publisher signature over the original manifest and the complete installer.
 """
 from __future__ import annotations
 
 import base64
+from email.utils import format_datetime, parsedate_to_datetime
+import errno
 import hashlib
 import http.client
 import json
+import math
 import re
 import socket
 import ssl
@@ -18,6 +21,7 @@ import time
 from urllib.request import getproxies_environment, proxy_bypass_environment
 
 from .. import __version__ as VERSION
+from . import _update_signature
 
 
 MIN_DESKTOP = "1.1.0"
@@ -31,7 +35,71 @@ _MAX_SIZE = 160 << 20
 _NOTES_LIMIT = 128 << 10
 _CHUNK = 64 << 10
 _INSTALLER_TTL = 600
+_STAGE_SECONDS = 150
+_RETRY_DELAYS = (0.5, 2.0)
+_RANGE = re.compile(r"bytes=(0|[1-9][0-9]{0,8})-(0|[1-9][0-9]{0,8})?")
 _SLOTS = threading.BoundedSemaphore(4)
+
+
+# The desktop and relay are installed independently. Restrict retries to
+# actual transport failures, including Winsock and temporary resolver errors.
+_NETWORK_ERRORS = {
+    errno.ENETDOWN, errno.ENETUNREACH, errno.ENETRESET, errno.EHOSTUNREACH,
+    errno.EHOSTDOWN, errno.EADDRNOTAVAIL, errno.ETIMEDOUT, errno.ECONNRESET,
+    errno.ECONNABORTED, errno.ECONNREFUSED, errno.EPIPE,
+    10049, 10050, 10051, 10052, 10053, 10054, 10060, 10061, 10064, 10065, 11002,
+}
+_RETRY_STATUS = (408, 429, 500, 502, 503, 504)
+
+
+def _transient(error):
+    if isinstance(error, ssl.SSLError):
+        return isinstance(error, ssl.SSLEOFError)
+    if isinstance(error, socket.gaierror):
+        return error.errno in (socket.EAI_AGAIN, 11002) or getattr(error, "winerror", None) == 11002
+    return (isinstance(error, (ConnectionError, TimeoutError, http.client.IncompleteRead))
+            or isinstance(error, OSError) and (error.errno in _NETWORK_ERRORS
+                                               or getattr(error, "winerror", None) in _NETWORK_ERRORS))
+
+
+def _retry_after(headers):
+    values = headers.get_all("Retry-After", [])
+    if not values:
+        return 0
+    if len(values) != 1:
+        raise ValueError
+    value = values[0]
+    if re.fullmatch("[0-9]{1,10}", value):
+        return int(value)
+    # Accept one canonical HTTP date. Convert to an interval just once so
+    # retries and the overall budget still use the monotonic clock.
+    if len(value) != 29:
+        raise ValueError
+    try:
+        when = parsedate_to_datetime(value)
+        if format_datetime(when, usegmt=True) != value:
+            raise ValueError
+        return max(0, when.timestamp() - time.time())
+    except (OSError, OverflowError, TypeError, ValueError):
+        raise ValueError from None
+
+
+class _Interrupted(ConnectionError):
+    """Only a transport interruption can extend a partially staged installer."""
+
+    def __init__(self, retry_after=0):
+        super().__init__("Release transfer interrupted")
+        self.retry_after = retry_after
+
+
+def _network(call, *args, **kwargs):
+    # Keep local file operations and protocol validation outside this scope.
+    try:
+        return call(*args, **kwargs)
+    except (OSError, http.client.IncompleteRead) as error:
+        if _transient(error):
+            raise _Interrupted from None
+        raise
 
 
 def _connection():
@@ -52,9 +120,12 @@ def _connection():
     return conn
 
 
-def _fetch(path, limit, seconds, write):
+def _fetch(path, limit, seconds, write, *, offset=0, restart=None):
     deadline = time.monotonic() + seconds
-    conn = _connection()
+    if seconds <= 0 or offset and (restart is None or not 0 < offset < limit):
+        raise ValueError
+    conn = _network(_connection)
+    conn.timeout = min(10, seconds)
     transport = None
 
     def interrupt():
@@ -71,31 +142,52 @@ def _fetch(path, limit, seconds, write):
     watchdog.daemon = True
     watchdog.start()
     try:
-        conn.request("GET", _ROOT + path, headers={"User-Agent": "Jarvis", "Accept-Encoding": "identity"})
+        request = {"User-Agent": "Jarvis", "Accept-Encoding": "identity"}
+        if offset:
+            request["Range"] = f"bytes={offset}-"
+        _network(conn.request, "GET", _ROOT + path, headers=request)
         transport = conn.sock
-        with conn.getresponse() as response:
-            # HTTPConnection never follows redirects. Accept only a complete,
-            # unencoded response, framed by a length, chunks or connection EOF.
+        response = _network(conn.getresponse)
+        with response:
             headers = response.headers
             length = response.getheader("Content-Length")
             transfer = response.getheader("Transfer-Encoding")
-            if (response.status != 200 or headers.defects or "Content-Range" in headers
+            if (headers.defects
                     or response.getheader("Content-Encoding", "identity").lower() != "identity"
+                    or any(value.lower().startswith("multipart/") for value in headers.get_all("Content-Type", []))
                     or transfer is not None and (transfer.lower() != "chunked" or length is not None)
                     or length is not None and (not re.fullmatch("[0-9]{1,9}", length) or int(length) > limit)):
                 raise ValueError
-            size = 0
+            if restart is not None and response.status in _RETRY_STATUS:
+                if "Content-Range" in headers:
+                    raise ValueError
+                raise _Interrupted(_retry_after(headers))
+            if response.status == 206:
+                if (not offset or length != str(limit - offset)
+                        or headers.get_all("Content-Range") != [f"bytes {offset}-{limit-1}/{limit}"]):
+                    raise ValueError
+            elif response.status == 200 and "Content-Range" not in headers:
+                if restart is not None and length is not None and int(length) != limit:
+                    raise ValueError
+                if offset:
+                    restart()
+                    offset = 0
+            else:
+                raise ValueError
+            size = offset
             while True:
                 if time.monotonic() >= deadline:
                     raise TimeoutError
-                chunk = response.read1(min(_CHUNK, limit - size + 1))
+                chunk = _network(response.read1, min(_CHUNK, limit - size + 1))
                 if not chunk:
                     break
                 size += len(chunk)
                 if size > limit:
                     raise ValueError
                 write(chunk)
-            if not size or length is not None and int(length) != size or time.monotonic() >= deadline:
+            if restart is not None and size < limit:
+                raise _Interrupted
+            if not size or length is not None and int(length) != size - offset or time.monotonic() >= deadline:
                 raise ValueError
             return size
     finally:
@@ -121,11 +213,15 @@ def _decode(data):
 
 
 def _parse(raw):
-    envelope = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
-    if (not isinstance(envelope, dict) or envelope.keys() != {"payload", "signature"}
-            or len(_decode(envelope["signature"])) != 64):
+    if not 0 < len(raw) <= 16384:
         raise ValueError
-    data = json.loads(_decode(envelope["payload"]).decode("utf-8"), object_pairs_hook=_unique)
+    envelope = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+    if not isinstance(envelope, dict) or envelope.keys() != {"payload", "signature"}:
+        raise ValueError
+    payload = _decode(envelope["payload"])
+    if not _update_signature.verify(payload, _decode(envelope["signature"])):
+        raise ValueError
+    data = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique)
     if (not isinstance(data, dict) or data.keys() != {"schema", "version", "revision", *_FILES}
             or type(data["schema"]) is not int or data["schema"] != 1
             or not isinstance(data["version"], str) or not _VERSION.fullmatch(data["version"])
@@ -158,6 +254,11 @@ class _Feed:
                 return cached[1]
             return None
 
+    def expires(self, entry):
+        with self.lock:
+            cached = self.known.get(entry["revision"])
+            return cached[0] if cached and cached[1] == entry else 0
+
     def read(self, revision=None):
         # A slow feed refresh must not stall notes or downloads for a revision
         # we already know. Only refreshes and cache misses wait for the origin.
@@ -174,11 +275,14 @@ class _Feed:
                 try:
                     _fetch("main/packaging/update.json", 16384, 18, body.extend)
                     entry = _parse(body)
+                    key = entry["revision"]
+                    previous = self._lookup(key)
+                    if previous is not None and previous != entry:
+                        raise ValueError
                 except Exception:
                     self.retry = time.monotonic() + 15
                     raise
                 now = time.monotonic()
-                key = entry["revision"]
                 with self.lock:
                     self.known = {k: v for k, v in self.known.items() if v[0] > now and k != key}
                     self.known[key] = (now + 86400, entry)
@@ -198,6 +302,7 @@ class _Installer:
         self.key = None
         self.timer = None
         self.expires = 0
+        self.throttled = None
 
     def _expire(self, handle):
         with self.lock:
@@ -218,17 +323,49 @@ class _Installer:
             self.file.close()
             self.file = self.key = self.timer = None
             self.expires = 0
+        if self.throttled is not None:
+            blocked_key, until = self.throttled
+            left = until - time.monotonic()
+            if blocked_key == key and left > 0:
+                raise _Interrupted(left)
+            self.throttled = None
         handle = tempfile.TemporaryFile()
         digest = hashlib.sha256()
 
         def write(chunk):
-            handle.write(chunk)
+            if handle.write(chunk) != len(chunk):
+                raise OSError("Incomplete update write")
             digest.update(chunk)
 
+        def restart():
+            nonlocal digest
+            handle.seek(0)
+            handle.truncate()
+            digest = hashlib.sha256()
+
         try:
-            count = _fetch(entry["revision"] + "/" + _FILES[name], item["size"], 150, write)
-            if count != item["size"] or digest.hexdigest() != item["sha256"]:
+            path = entry["revision"] + "/" + _FILES[name]
+            deadline = time.monotonic() + _STAGE_SECONDS
+            for attempt in range(len(_RETRY_DELAYS) + 1):
+                try:
+                    count = _fetch(path, item["size"], deadline - time.monotonic(), write,
+                                   offset=handle.tell(), restart=restart)
+                    break
+                except _Interrupted as error:
+                    if error.retry_after:
+                        # Preserve the origin's minimum across concurrent or
+                        # repeated clicks. Never keep the unverified file.
+                        self.throttled = key, time.monotonic() + error.retry_after
+                    if attempt == len(_RETRY_DELAYS) or handle.tell() >= item["size"]:
+                        raise
+                    delay = max(_RETRY_DELAYS[attempt], error.retry_after)
+                    if time.monotonic() + delay >= deadline:
+                        raise
+                    time.sleep(delay)
+            if (count != item["size"] or digest.hexdigest() != item["sha256"]
+                    or time.monotonic() >= deadline):
                 raise ValueError
+            self.throttled = None
             handle.seek(0)
             expires = time.monotonic() + _INSTALLER_TTL
             timer = threading.Timer(_INSTALLER_TTL, self._expire, args=(handle,))
@@ -245,32 +382,88 @@ _FEED = _Feed()
 _INSTALLERS = {name: _Installer() for name in _FILES}
 
 
-def _send(handler, handle, size):
+def _requested(handler, installer):
+    """Only a single explicit start, optionally followed by an inclusive end."""
+    headers = handler.headers
+    if (headers.defects or "Transfer-Encoding" in headers or "Content-Range" in headers
+            or "If-Range" in headers or headers.get_all("Content-Length", []) not in ([], ["0"])
+            or handler.requestline.split() != ["GET", handler.path, handler.request_version]):
+        raise ValueError
+    ranges = headers.get_all("Range", [])
+    validators = headers.get_all("If-Match", [])
+    if not ranges and not validators:
+        return None
+    if (not installer or len(ranges) != 1 or len(validators) > 1
+            or validators and not re.fullmatch(r'"[0-9a-f]{64}"', validators[0])):
+        raise ValueError
+    match = _RANGE.fullmatch(ranges[0])
+    if not match:
+        raise ValueError
+    first = int(match[1])
+    last = int(match[2]) if match[2] else None
+    if last is not None and last < first:
+        raise ValueError
+    return first, last, validators[0] if validators else None
+
+
+def _send(handler, handle, item, interval, expires=0):
+    size = item["size"]
+    first, last = interval or (0, size - 1)
+    remaining = last - first + 1 if handle is not None else 0
+    if handle is not None:
+        handle.seek(first)
     handler._responding = True
-    handler.send_response(200)
+    handler.send_response(416 if handle is None else 206 if interval else 200)
     handler.send_header("Content-Type", "application/octet-stream")
-    handler.send_header("Content-Length", str(size))
+    handler.send_header("Content-Length", str(remaining))
+    handler.send_header("Accept-Ranges", "bytes")
+    handler.send_header("ETag", f'"{item["sha256"]}"')
+    if interval:
+        span = f"{first}-{last}" if remaining else "*"
+        handler.send_header("Content-Range", f"bytes {span}/{size}")
     handler.send_header("Connection", "close")
     handler.send_header("Cache-Control", "no-store")
     handler.send_header("X-Content-Type-Options", "nosniff")
     handler.end_headers()
     # Leave room for staging inside the desktop's 15-minute overall budget.
-    deadline = time.monotonic() + 720
-    while time.monotonic() < deadline:
-        chunk = handle.read(_CHUNK)
+    deadline = min(time.monotonic() + 720, expires)
+    while remaining and time.monotonic() < deadline:
+        chunk = handle.read(min(_CHUNK, remaining))
         if not chunk:
             return
         handler.wfile.write(chunk)
+        remaining -= len(chunk)
+
+
+def _package_error(handler, error):
+    """Propagate backoff without exposing origin headers or diagnostics."""
+    transient = isinstance(error, _Interrupted)
+    if transient and not error.retry_after:
+        return handler.respond({"error": "服务暂不可用，请稍后重试"}, code=502)
+    body = json.dumps({"error": "服务暂不可用，请稍后重试"}, ensure_ascii=False).encode()
+    handler._responding = True
+    handler.send_response(503 if transient else 502)
+    if transient:
+        handler.send_header("Retry-After", str(math.ceil(error.retry_after)))
+    else:
+        handler.send_header("X-Jarvis-Update-Failed", "1")
+    handler.send_header("Content-Type", "application/json; charset=utf-8")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.send_header("Connection", "close")
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.end_headers()
+    handler.wfile.write(body)
 
 
 def serve(handler, path, query):
     """Called only after normal device authentication and GET validation."""
     handler.close_connection = True
     revision = None
+    name = path.rsplit("/", 1)[-1]
     if path == "/api/update/manifest":
         valid = not query and handler.path == path
     else:
-        name = path.rsplit("/", 1)[-1]
         if (name != "notes" and name not in _FILES) or path != "/api/update/" + name:
             return handler.respond({"error": "找不到内容"}, code=404)
         values = query.get("revision", [])
@@ -278,6 +471,10 @@ def serve(handler, path, query):
         valid = (len(query) == 1 and _REVISION.fullmatch(revision)
                  and handler.path == path + "?revision=" + revision)
     if not valid:
+        return handler.respond({"error": "请求内容有误"}, code=400)
+    try:
+        requested = _requested(handler, name in _FILES)
+    except ValueError:
         return handler.respond({"error": "请求内容有误"}, code=400)
     if not _SLOTS.acquire(blocking=False):
         return handler.respond({"error": "服务暂不可用，请稍后重试"}, code=429)
@@ -298,17 +495,33 @@ def serve(handler, path, query):
                     or notes["version"] != result["version"] or not isinstance(notes["notes"], dict)):
                 raise ValueError
             return handler.respond(bytes(body))
+        item = result[name]
+        interval = None
+        if requested is not None:
+            first, last, validator = requested
+            if validator is not None and validator != f'"{item["sha256"]}"':
+                return handler.respond({"error": "请求内容有误"}, code=412)
+            interval = first, item["size"] - 1 if last is None else last
+            if first >= item["size"] or interval[1] >= item["size"]:
+                return _send(handler, None, item, interval)
         cache = _INSTALLERS[name]
         if not cache.lock.acquire(blocking=False):
             return handler.respond({"error": "服务暂不可用，请稍后重试"}, code=429)
         try:
             handle = cache.stage(name, result)
-            _send(handler, handle, result[name]["size"])
+            # A cold fetch can outlive the revision window or a feed update.
+            # Never expose even a prefix based only on the installer cache.
+            expires = _FEED.expires(result)
+            if expires <= time.monotonic():
+                return handler.respond({"error": "找不到内容"}, code=404)
+            _send(handler, handle, item, interval, expires)
         finally:
             cache.lock.release()
-    except (OSError, http.client.HTTPException, ValueError, RecursionError):
+    except (OSError, http.client.HTTPException, ValueError, RecursionError) as error:
         # A failed or truncated response must not be followed by a second status line.
         if not handler._responding:
+            if name in _FILES:
+                return _package_error(handler, error)
             handler.respond({"error": "服务暂不可用，请稍后重试"}, code=502)
     finally:
         _SLOTS.release()

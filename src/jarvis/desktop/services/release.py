@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import base64
-from contextlib import closing, contextmanager, suppress
+from contextlib import ExitStack, closing, contextmanager, suppress
 from dataclasses import dataclass, field
+from email.utils import format_datetime, parsedate_to_datetime
+import errno
 import hashlib
 import http.client
+import io
 import json
 import os
 from pathlib import Path
@@ -15,6 +18,7 @@ import ssl
 import sys
 import tempfile
 import threading
+import time
 from time import monotonic
 from urllib.parse import urlsplit
 
@@ -28,6 +32,54 @@ _FILES = {"windows": "Jarvis-Setup-Windows-x64.exe", "macos": "Jarvis-macOS-arm6
 _MANIFEST_LIMIT = 16 << 10
 _NOTES_LIMIT = 128 << 10
 _PACKAGE_LIMIT = 160 << 20
+_DOWNLOAD_SECONDS = 900
+_CHECK_TTL = 24 * 60 * 60
+# A half-open relay write can hold its installer lock for 30 seconds. Give
+# an existing prefix time to recover, without delaying initial source fallback.
+_RETRY_DELAYS = (0.5, 2.0, 8.0, 20.0)
+
+
+# The desktop and relay are installed independently. Restrict retries to
+# actual transport failures, including Winsock and temporary resolver errors.
+_NETWORK_ERRORS = {
+    errno.ENETDOWN, errno.ENETUNREACH, errno.ENETRESET, errno.EHOSTUNREACH,
+    errno.EHOSTDOWN, errno.EADDRNOTAVAIL, errno.ETIMEDOUT, errno.ECONNRESET,
+    errno.ECONNABORTED, errno.ECONNREFUSED, errno.EPIPE,
+    10049, 10050, 10051, 10052, 10053, 10054, 10060, 10061, 10064, 10065, 11002,
+}
+_RETRY_STATUS = (408, 429, 500, 502, 503, 504)
+
+
+def _transient(error):
+    if isinstance(error, ssl.SSLError):
+        return isinstance(error, ssl.SSLEOFError)
+    if isinstance(error, socket.gaierror):
+        return error.errno in (socket.EAI_AGAIN, 11002) or getattr(error, "winerror", None) == 11002
+    return (isinstance(error, (ConnectionError, TimeoutError, http.client.IncompleteRead))
+            or isinstance(error, OSError) and (error.errno in _NETWORK_ERRORS
+                                               or getattr(error, "winerror", None) in _NETWORK_ERRORS))
+
+
+def _retry_after(headers):
+    values = headers.get_all("Retry-After", [])
+    if not values:
+        return 0
+    if len(values) != 1:
+        raise ValueError
+    value = values[0]
+    if re.fullmatch("[0-9]{1,10}", value):
+        return int(value)
+    # Accept one canonical HTTP date. Convert to an interval just once so
+    # retries and the overall budget still use the monotonic clock.
+    if len(value) != 29:
+        raise ValueError
+    try:
+        when = parsedate_to_datetime(value)
+        if format_datetime(when, usegmt=True) != value:
+            raise ValueError
+        return max(0, when.timestamp() - time.time())
+    except (OSError, OverflowError, TypeError, ValueError):
+        raise ValueError from None
 
 
 @dataclass(frozen=True)
@@ -38,10 +90,19 @@ class Release:
     size: int
     sha256: str
     _proof: bytes = field(default=b"", repr=False, compare=False)
+    _checked: float = field(default_factory=lambda: monotonic(), repr=False, compare=False)
 
 
 class _Unavailable(OSError):
     """This source failed. Local disk errors and cancellation must never retry."""
+
+
+class _Interrupted(_Unavailable):
+    """A transient failure, as distinct from invalid headers, credentials or proof."""
+
+    def __init__(self, retry_after=0):
+        super().__init__("Release transfer interrupted")
+        self.retry_after = retry_after
 
 
 def _require(ok):
@@ -100,6 +161,50 @@ def _active(cancel):
         raise InterruptedError("Update cancelled")
 
 
+class _Reader(io.RawIOBase):
+    """Keep http.client's parser, but make each TLS receive interruptible.
+
+    On Windows shutdown() alone does not reliably wake a blocked TLS read.
+    SocketIO won't resume after a timeout. Poll the socket on its owning
+    thread and expose only a final timeout to the buffered HTTP reader.
+    """
+
+    def __init__(self, sock, cancel, deadline, idle):
+        self.sock, self.cancel, self.deadline, self.idle = sock, cancel, deadline, idle
+        self.owner = None
+
+    def response(self, sock, *args, **kwargs):
+        _require(sock is self.sock)
+        return http.client.HTTPResponse(self, *args, **kwargs)
+
+    def makefile(self, mode):
+        # Hold the usual file reference through HTTPConnection.close() when
+        # the response announces Connection: close before we read its body.
+        self.owner = self.sock.makefile(mode, buffering=0)
+        return io.BufferedReader(self)
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        until = min(self.deadline, monotonic() + self.idle)
+        while True:
+            _active(self.cancel)
+            left = until - monotonic()
+            if left <= 0:
+                raise TimeoutError
+            self.sock.settimeout(min(0.25, left))
+            try:
+                return self.sock.recv_into(buffer)
+            except TimeoutError:
+                continue
+
+    def close(self):
+        if self.owner is not None:
+            self.owner.close()
+        super().close()
+
+
 @contextmanager
 def _watch(sock, cancel, deadline):
     # The server may be fetching the package before it can send headers.
@@ -122,24 +227,38 @@ def _watch(sock, cancel, deadline):
         worker.join()
 
 
-def _framing(response, limit, exact):
+def _framing(response, limit, exact, offset=0):
     headers = response.headers
-    _require(response.status == 200 and not headers.defects and "Content-Range" not in headers)
+    _require(not headers.defects)
     _require(response.getheader("Content-Encoding", "identity").lower() == "identity")
+    _require(not any(value.lower().startswith("multipart/") for value in headers.get_all("Content-Type", [])))
     transfer = headers.get_all("Transfer-Encoding", [])
     lengths = headers.get_all("Content-Length", [])
     if transfer:
         _require(len(transfer) == 1 and transfer[0].lower() == "chunked" and not lengths)
     if lengths:
         _require(len(lengths) == 1 and re.fullmatch(r"[0-9]{1,9}", lengths[0]))
+    if exact and response.status in _RETRY_STATUS:
+        # The authenticated relay marks terminal verification, protocol and
+        # staging errors so a generic 502 cannot trigger another origin fetch.
+        _require("Content-Range" not in headers and "X-Jarvis-Update-Failed" not in headers)
+        raise _Interrupted(_retry_after(headers))
+    if response.status == 206:
+        _require(exact and 0 < offset < limit)
+        _require(headers.get_all("Content-Range") == [f"bytes {offset}-{limit-1}/{limit}"])
+        _require(not transfer and lengths == [str(limit - offset)])
+        return limit - offset
+    # An older relay may ignore Range. Only accept a complete 200 from byte zero.
+    _require(response.status == 200 and "Content-Range" not in headers)
+    if lengths:
         size = int(lengths[0])
         _require(0 < size <= limit and (not exact or size == limit))
         return size
     return None
 
 
-def _chunks(base, package, cancel, *, notes=False):
-    """An authenticated relay or a fresh, cookie-free connection to the fixed origin."""
+def _chunks(base, package, cancel, *, notes=False, offset=0, deadline=None):
+    """Yield bytes, or one None before a validated full response to a range request."""
     _active(cancel)
     installer = package is not None and not notes
     if notes:
@@ -149,41 +268,63 @@ def _chunks(base, package, cancel, *, notes=False):
     elif installer:
         relay = f"{package.platform}?revision={package.revision}"
         origin = f"{package.revision}/{_FILES[package.platform]}"
-        limit, seconds = package.size, 900
+        limit, seconds = package.size, _DOWNLOAD_SECONDS
     else:
         relay, origin = "manifest", "main/packaging/update.json"
         limit, seconds = _MANIFEST_LIMIT, 35
-    deadline = monotonic() + seconds
+    _require(not offset or installer and 0 < offset < limit)
+    local_deadline = monotonic() + seconds
+    deadline = local_deadline if deadline is None else min(deadline, local_deadline)
+    timeout = min(8, deadline - monotonic())
+    _require(timeout > 0)
     try:
         if base:
             base = credentials.normalize_base(base)
             _require(base.startswith("https://"))
             host = urlsplit(base).netloc
             target = "/api/update/" + relay
-            connection = http.client.HTTPConnection(host, timeout=8)
+            connection = http.client.HTTPConnection(host, timeout=timeout)
         else:
             target = _PROJECT + origin
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.load_default_certs()
-            connection = http.client.HTTPSConnection(_ORIGIN, timeout=8, context=context)
+            connection = http.client.HTTPSConnection(_ORIGIN, timeout=timeout, context=context)
         with closing(connection):
             if base:
-                connection.sock = credentials.connect(base, timeout=8)
+                try:
+                    connection.sock = credentials.connect(base, timeout=timeout)
+                except OSError as error:
+                    # credentials._open collapses failed TCP addresses to one
+                    # error without errno. Never include credential/TLS errors.
+                    if type(error) is OSError and error.args == ("Server unavailable",):
+                        raise _Interrupted from None
+                    raise
             else:
                 connection.connect()
             # No implicit reconnect, redirect, auth forwarding or protocol downgrade.
             connection.auto_open = False
             sock = connection.sock
-            sock.settimeout(180 if installer and base else 25)
+            reader = _Reader(sock, cancel, deadline, 180 if installer and base else 25)
+            connection.response_class = reader.response
             with _watch(sock, cancel, deadline):
                 _active(cancel)
+                _require(monotonic() < deadline)
                 headers = {"Connection": "close", "Accept-Encoding": "identity", "User-Agent": "Jarvis"}
+                if offset:
+                    headers["Range"] = f"bytes={offset}-"
+                    if base:
+                        headers["If-Match"] = f'"{package.sha256}"'
                 connection.request("GET", target, headers=headers)
                 with connection.getresponse() as response:
-                    length = _framing(response, limit, installer)
-                    sock.settimeout(25)
-                    total = 0
+                    length = _framing(response, limit, installer, offset)
+                    if installer and base and "ETag" in response.headers:
+                        _require(response.headers.get_all("ETag") == [f'"{package.sha256}"'])
+                    if offset and response.status == 200:
+                        offset = 0
+                        yield None
+                    reader.idle = 25
+                    total = offset
                     while True:
                         _active(cancel)
                         _require(monotonic() < deadline)
@@ -197,24 +338,32 @@ def _chunks(base, package, cancel, *, notes=False):
                         total += len(data)
                         _require(total <= limit)
                         yield data
-                    _require(length is None or total == length)
-                    _require(not installer or total == limit)
-    except (OSError, http.client.HTTPException, ValueError, OverflowError):
+                    if installer and total < limit:
+                        raise _Interrupted
+                    _require(length is None or total - offset == length)
+    except _Interrupted:
         _active(cancel)
+        raise
+    except (OSError, http.client.HTTPException, ValueError, OverflowError) as error:
+        _active(cancel)
+        if _transient(error):
+            raise _Interrupted from None
         raise _Unavailable("Release source unavailable") from None
 
 
-def check(base: str, cancel: threading.Event) -> Release | None:
+def check(base: str, cancel: threading.Event, *, deadline=None) -> Release | None:
     """Return only a verified, strictly newer stable version for this system."""
     for source in ((base, None) if base else (None,)):
         _active(cancel)
         try:
-            release = _parse(b"".join(_chunks(source, None, cancel)))
+            release = _parse(b"".join(_chunks(source, None, cancel, deadline=deadline)))
             _active(cancel)
             return release
         except _Unavailable:
             pass
     _active(cancel)
+    if deadline is not None:
+        _running(cancel, deadline)
     raise OSError("Unable to check for updates")
 
 
@@ -259,45 +408,97 @@ def notes(base: str, release: Release, cancel: threading.Event) -> dict:
     return {}
 
 
+def _running(cancel, deadline):
+    _active(cancel)
+    if monotonic() >= deadline:
+        raise TimeoutError("Update timed out")
+
+
+def _transfer(source, release, output, cancel, progress, deadline):
+    """Only this source may extend its own prefix, and only during this call."""
+    def reset():
+        output.seek(0)
+        output.truncate()
+        progress(0, release.size)
+        return hashlib.sha256(), 0
+
+    digest, received = reset()
+    last = 0.0
+    for attempt in range(len(_RETRY_DELAYS) + 1):
+        _running(cancel, deadline)
+        try:
+            with closing(_chunks(source, release, cancel, offset=received, deadline=deadline)) as stream:
+                for block in stream:
+                    _running(cancel, deadline)
+                    if block is None:
+                        digest, received = reset()
+                        continue
+                    if output.write(block) != len(block):
+                        raise OSError("Incomplete update write")
+                    digest.update(block)
+                    received += len(block)
+                    now = monotonic()
+                    if now - last >= 0.1 and received < release.size:
+                        progress(received, release.size)
+                        last = now
+            _require(received == release.size and digest.hexdigest() == release.sha256)
+            return
+        except _Interrupted as error:
+            _running(cancel, deadline)
+            if attempt == len(_RETRY_DELAYS) or received >= release.size or (not received and attempt >= 2):
+                raise
+            left = deadline - monotonic()
+            if error.retry_after >= left:
+                raise  # Do not shorten a server-imposed minimum to fit the budget.
+            cancel.wait(min(max(_RETRY_DELAYS[attempt], error.retry_after), left))
+
+
 def download(base: str, release: Release, directory: Path, cancel: threading.Event, progress) -> Path:
     """Stage in a private directory. Only verified bytes get an installer filename."""
     _active(cancel)
-    release = _verified(release)
-    target = directory / _FILES[release.platform]
-    temporary = tempfile.NamedTemporaryFile(dir=directory, suffix=".part", delete=False)
-    try:
-        with temporary as output:
-            for source in ((base, None) if base else (None,)):
-                _active(cancel)
-                output.seek(0)
-                output.truncate()
-                digest = hashlib.sha256()
-                received = 0
-                last = 0.0
-                progress(0, release.size)
-                try:
-                    with closing(_chunks(source, release, cancel)) as stream:
-                        for block in stream:
-                            output.write(block)
-                            digest.update(block)
-                            received += len(block)
-                            now = monotonic()
-                            if now - last >= 0.1 and received < release.size:
-                                progress(received, release.size)
-                                last = now
-                    _require(received == release.size and digest.hexdigest() == release.sha256)
-                    break
-                except _Unavailable:
-                    continue
-            else:
-                _active(cancel)
-                raise OSError("Unable to verify update package")
-            output.flush()
-            os.fsync(output.fileno())
-        _active(cancel)
-        progress(release.size, release.size)
-        _active(cancel)
-        os.link(temporary.name, target)  # Publish atomically without replacing an existing file.
-        return target
-    finally:
-        Path(temporary.name).unlink(missing_ok=True)
+    deadline = monotonic() + _DOWNLOAD_SECONDS
+    package = _verified(release)
+    # Schema 1 has no signed timestamp. Match the relay's 24h revision window.
+    # Refresh a long-idle offer without silently switching the clicked target.
+    if not 0 <= monotonic() - release._checked < _CHECK_TTL - _DOWNLOAD_SECONDS:
+        _require(check(base, cancel, deadline=deadline) == package)
+    _running(cancel, deadline)
+    target = directory / _FILES[package.platform]
+    with ExitStack() as stack:
+        # POSIX unlinks immediately. Windows deletes the staging name on last
+        # handle close, including process termination. Never search for old parts.
+        output = stack.enter_context(tempfile.TemporaryFile(dir=directory, suffix=".part"))
+        for source in ((base, None) if base else (None,)):
+            _running(cancel, deadline)
+            try:
+                _transfer(source, package, output, cancel, progress, deadline)
+                break
+            except _Unavailable:
+                continue
+        else:
+            _running(cancel, deadline)
+            raise OSError("Unable to verify update package")
+
+        _running(cancel, deadline)
+        if os.name != "nt":
+            # An unnamed POSIX file cannot be hard-linked portably. Only copy
+            # after verifying the complete package, retaining no failed prefix.
+            output.seek(0)
+            copy = stack.enter_context(tempfile.NamedTemporaryFile(dir=directory, suffix=".part"))
+            digest = hashlib.sha256()
+            while block := output.read(128 << 10):
+                _running(cancel, deadline)
+                if copy.write(block) != len(block):
+                    raise OSError("Incomplete update write")
+                digest.update(block)
+            _require(digest.hexdigest() == package.sha256)
+            output = copy
+        output.flush()
+        os.fsync(output.fileno())
+        _require(os.fstat(output.fileno()).st_size == package.size)
+        _verified(package)
+        _running(cancel, deadline)
+        progress(package.size, package.size)
+        _running(cancel, deadline)
+        os.link(output.name, target)  # Atomic publication, never replace a prior file.
+    return target
