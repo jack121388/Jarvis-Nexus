@@ -447,6 +447,7 @@ class Updates(QObject):
         return (w._closed or w._locked or w.local_drafts.closing or w.local_drafts._pending()
                 or w.local_drafts.answers.blocking_reason() or w.workspace.review.git.busy
                 or w.workspace.files.saving()
+                or (getattr(w, "resource_hub", None) and w.resource_hub.files.busy())
                 or w.remote._stream or w.remote._opening_offer or getattr(w, "_transfer", None)
                 or w.compose.input.composing or w.compose._choosing_files is not None
                 or QApplication.activePopupWidget() or w._active_overlay

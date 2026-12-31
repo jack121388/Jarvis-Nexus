@@ -381,6 +381,7 @@ class Window(QMainWindow):
         self._find_revision = 0
         self._closed = False
         self._active_overlay = None
+        self.resource_hub = self._resource_failed = None
         self._sheet = self._sheet_scope = self._sheet_return = None
         self._sheet_wait = False
         self._repeat_owners = {}
@@ -711,11 +712,25 @@ class Window(QMainWindow):
     def run(self, action, *args):
         if self._locked and action != "connection":
             return
+        if action == "resources":
+            return self.open_resources()
         if action in ("new", "recall", "plan", "default", "find", "outline"):
             self.reveal_chat()
         if action in ("find", "outline") and self.s.cid:
             self.set_office(False)
         return actions.dispatch(self, action, *args)
+
+    def open_resources(self, kind="files", target=""):
+        if self._closed or self._locked:
+            return
+        if not self.resource_hub:
+            from ..resources.hub import sync
+            self._resource_failed = None
+            sync(self)
+        if self.resource_hub:
+            self.resource_hub.open(kind, target)
+        elif not self._resource_failed:
+            self.notify(tr("请确认已连接支持设备资源的服务器"))
 
     def reveal_chat(self):
         """Expose a requested conversation without closing a side-by-side workspace."""
@@ -1025,6 +1040,8 @@ class Window(QMainWindow):
         self.submit_change(record, "archived", False, done, failed)
 
     def refresh_language(self):
+        if self.resource_hub:
+            self.resource_hub.refresh_language()
         """Apply the same language change from Settings or the connection wizard."""
         from ..chat.gallery import Gallery
 
@@ -1039,6 +1056,8 @@ class Window(QMainWindow):
         self.sidebar.refresh_shortcuts()
 
     def refresh_theme(self):
+        if self.resource_hub:
+            self.resource_hub.refresh_theme()
         self._motion.finish()
         self._departure.finish()
         if self._locked:
@@ -1059,6 +1078,8 @@ class Window(QMainWindow):
         self.workspace.review.git.refresh_dialog()
         if self._locked != lost:
             self._set_locked(lost)
+        from ..resources.hub import sync
+        sync(self)
         if self._locked:
             self.presence.refresh()
             return
@@ -1932,6 +1953,9 @@ class Window(QMainWindow):
             prefs.setValue("window/layoutVersion", 1)
         self._closed = True
         self.updates.stop()
+        if self.resource_hub:
+            self.resource_hub.shutdown()
+            self.resource_hub = None
         self.remote.close()
         if overlay and overlay is self._active_overlay:
             overlay.reject()

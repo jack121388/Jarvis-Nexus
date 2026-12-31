@@ -37,6 +37,11 @@ def _encoded(name, data):
     return {"name": _name(name), "data": base64.b64encode(data).decode("ascii")}
 
 
+def prepare_attachment(name, data):
+    """Encoding and thumbnail decoding are safe off-thread. QPixmap stays on the UI thread."""
+    return _encoded(name, data), len(data), _raster(data, thumb=True)
+
+
 def _thumbnail(data):
     image = _raster(data, thumb=True)
     return None if image is None else QIcon(QPixmap.fromImage(image))
@@ -578,6 +583,9 @@ class AttachmentBar(QScrollArea):
     def files(self):
         return [dict(item) for item in self._files]
 
+    def capacity(self):
+        return 8 - len(self._files), _LIMIT - sum(size for size, _ in self._info)
+
     def refresh_language(self):
         # Keep the current draft, scroll and keyboard focus intact.
         for name, preview, remove in self._buttons:
@@ -693,10 +701,10 @@ class AttachmentBar(QScrollArea):
         return True
 
     def _paths(self, paths):
-        if len(paths) + len(self._files) > 8:
+        slots, remaining = self.capacity()
+        if len(paths) > slots:
             self._reject(tr(_LIMIT_MSG))
             return
-        remaining = _LIMIT - sum(size for size, _ in self._info)
         batch = []
         try:
             for path in paths:
@@ -721,20 +729,32 @@ class AttachmentBar(QScrollArea):
     def _add(self, batch, *, thumbnail=None):
         if self._read_only:
             return False
-        size = sum(len(data) for _, data in batch) + sum(n for n, _ in self._info)
-        if len(batch) + len(self._files) > 8 or size > _LIMIT:
+        slots, remaining = self.capacity()
+        if len(batch) > slots or sum(len(data) for _, data in batch) > remaining:
             self._reject(tr(_LIMIT_MSG))
             return False
         try:
-            items = [_encoded(name, data) for name, data in batch]
+            if thumbnail is not None and len(batch) == 1:
+                name, data = batch[0]
+                prepared = [(_encoded(name, data), len(data), thumbnail)]
+            else:
+                prepared = [prepare_attachment(name, data) for name, data in batch]
         except ValueError as exc:
             self._reject(str(exc))
             return False
-        if thumbnail is not None and len(batch) == 1:
-            info = [(len(batch[0][1]), thumbnail)]
-        else:
-            info = [(len(data), _thumbnail(data)) for _, data in batch]
-        self._files.extend(items)
+        return self.add_prepared(prepared)
+
+    def add_prepared(self, prepared):
+        # A local paste can consume space while a device read is in flight.
+        if self._read_only or not prepared:
+            return False
+        slots, remaining = self.capacity()
+        if len(prepared) > slots or sum(size for _, size, _ in prepared) > remaining:
+            self._reject(tr(_LIMIT_MSG))
+            return False
+        info = [(size, QIcon(QPixmap.fromImage(thumb)) if isinstance(thumb, QImage) else thumb)
+                for _, size, thumb in prepared]
+        self._files.extend(item for item, _, _ in prepared)
         self._info.extend(info)
         self._render()
         self.changed.emit()

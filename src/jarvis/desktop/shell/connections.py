@@ -182,6 +182,10 @@ class Devices(_Connections):
         self.permissions = self.row("权限", settings, symbol="gear", divider=False)
         self.permissions.note.show()
         self.permissions.hide()
+        self.resource_note = caption("已启用共享，已配对设备可以管理这里的文件、查看资源和发起电源操作。", secondary=True)
+        self.resource_note.hide()
+        self.content.addWidget(self.resource_note)
+        self.content.addWidget(caption("剪贴板和文件索引需单独开启。", secondary=True))
         QApplication.instance().applicationStateChanged.connect(self._app_state)
         self.content.addWidget(rule())
         self.content.addSpacing(18)
@@ -212,6 +216,8 @@ class Devices(_Connections):
     def _set_sharing(self, enabled):
         if self.sharing.isVisible() and self.w.remote.sharing_supported:
             self._save_failed = not self.w.remote.set_sharing_enabled(enabled)
+            if getattr(self.w, "resource_hub", None):
+                self.w.resource_hub.refresh()
         self._refresh_sharing(check=True)
 
     def _refresh_sharing(self, *, check=False):
@@ -219,6 +225,8 @@ class Devices(_Connections):
             return
         remote = getattr(self.w, "remote", None)
         supported = getattr(remote, "sharing_supported", False)
+        self.resource_note.setVisible(bool(supported and remote.sharing_requested and
+                                           not remote.revocation_pending and self.s.data.get("resources")))
         legacy = (not supported and self.s.online and self.s.data.get("device") in ("windows", "mac")
                   and not self.s.data.get("desktopScope"))
         self._sharing_rule.setVisible(supported or legacy)
@@ -236,6 +244,7 @@ class Devices(_Connections):
                 self.sharing.note.setText(note)
             return
         self.sharing.control.setChecked(remote.sharing_requested)
+        self.sharing.control.setToolTip(tr("共享文件和设备资源"))
         self.sharing.control.setEnabled(remote.can_enable_sharing or remote.sharing_requested)
         if self._asking:
             return

@@ -1,6 +1,7 @@
 """Native prompt editor with a separate local input for each conversation."""
 from copy import deepcopy
 from os.path import commonprefix
+from threading import Event
 import json
 import re
 import time
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from ..i18n import bind, project_name, labels, tr
+from ..resources.browser_data import MIME as _RESOURCE_MIME
 from .attachments import AttachmentBar
 from .code_origin import CodeOrigin
 from .delivery import Delivery, supports_fast
@@ -190,6 +192,17 @@ def _window_shortcut(key, mods):
 
 def _copy_drop(owner, event, commit=False):
     mime = event.mimeData()
+    if mime.hasFormat(_RESOURCE_MIME):
+        # A browser drag can also offer native URLs. Never fall through to
+        # text insertion or direct local reads when authentication fails.
+        from ..resources.attachments import resource_drop
+        if event.possibleActions() & Qt.DropAction.CopyAction and resource_drop(owner, event, commit):
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+        else:
+            event.setDropAction(Qt.DropAction.IgnoreAction)
+            event.ignore()
+        return True
     if not owner.attachments.can_accept(mime):
         return False
     if owner.input.isReadOnly() or not event.possibleActions() & Qt.DropAction.CopyAction:
@@ -480,6 +493,8 @@ class _Prompt(QPlainTextEdit):
         return mime
 
     def canInsertFromMimeData(self, mime):
+        if mime.hasFormat(_RESOURCE_MIME):
+            return False  # Clipboard MIME has no authenticated drag source.
         return not self.isReadOnly() and (self.owner.attachments.can_accept(mime)
                                           or super().canInsertFromMimeData(mime))
 
@@ -505,6 +520,9 @@ class _Prompt(QPlainTextEdit):
             super().dragLeaveEvent(QDragLeaveEvent())
             event.setDropAction(Qt.DropAction.IgnoreAction)
             event.ignore()
+            return
+        if event.mimeData().hasFormat(_RESOURCE_MIME):
+            _copy_drop(self.owner, event, True)
             return
         point = event.position().toPoint()
         pos = self._preview_position(point) if self._ime_selection else None
@@ -550,6 +568,8 @@ class _Prompt(QPlainTextEdit):
             self.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def insertFromMimeData(self, mime):
+        if mime.hasFormat(_RESOURCE_MIME):
+            return
         self._interrupt_preview()
         if self.isReadOnly() or self.owner.attachments.add_mime(mime):
             return
@@ -724,6 +744,7 @@ class Composer(QWidget):
         self._draft_update = QTimer(self, singleShot=True, interval=0)
         self._draft_update.timeout.connect(self._announce_drafts)
         self._choosing_files = None
+        self._resource_read = None
         self._drop_target = None
         self._popup = None
         self._presses = {}
@@ -1314,7 +1335,8 @@ class Composer(QWidget):
         key = pid, cid
         pending = self.delivery._outbox.get(key)
         return not (self._local_changes(key) or (pending and not pending.accepted)
-                    or key == self._choosing_files or (key == self._key and self.input.composing))
+                    or key == self._choosing_files
+                    or (key == self._key and (self.input.composing or self._resource_read)))
 
     def _has_input(self):
         return self._key and self._key[0] and (
@@ -1826,6 +1848,8 @@ class Composer(QWidget):
         self.profile_notice.show()
 
     def _status(self):
+        if self._resource_read and self._resource_read[0] != self.attachment_context():
+            self._clear_attachment_read().set()
         self._profile_status()
         c = self.s.chat()
         uncertain = self.delivery.uncertain
@@ -1833,7 +1857,7 @@ class Composer(QWidget):
         account_issue = "" if picking else self.delivery.account_issue
         # A local suggestion can be accepted even on an empty draft. While
         # loading, neither a click nor Return may send the underlying draft.
-        ready = self._send_ready and not account_issue
+        ready = self._send_ready and not account_issue and not self._resource_read
         if picking:
             ready = (not self.input.composing and not self.input.isReadOnly() and not self.s.loading
                      and not self._archived() and (not self.suggestions.isHidden() or bool(self._lookup_issue)))
@@ -1894,6 +1918,9 @@ class Composer(QWidget):
                 passive = True
             else:
                 note = self._model_notice()
+        if self._resource_read:
+            note = tr("正在读取附件") + tr(" · Esc 取消") + (" · " + note if note else "")
+            passive = False
         stopping = c.get("stopping")
         inline = passive and not stopping
         self.progress.show_status(note if inline else "")
@@ -2005,6 +2032,41 @@ class Composer(QWidget):
             self.attachments.choose()
         finally:
             self._choosing_files = None
+
+    def attachment_context(self):
+        """Only the committed editor for the current project can receive a remote read."""
+        s, hub = self.s, self.w.resource_hub
+        if (hub is None or not isValid(hub) or getattr(hub, "_closed", False)
+                or not s.pid or self._key != (s.pid, s.cid) or s.loading or s.switching_editor
+                or s.authorization_lost or s._closed or self.w._closed or self.w._locked
+                or s.missing_project or self._archived() or self._restoring or self._cancelling
+                or not self.input.isEnabled() or self.input.isReadOnly() or not self.attachments.isEnabled()):
+            return None
+        return hub, self.attachments.draft_context(), self.input.document()
+
+    def begin_attachment_read(self):
+        context = self.attachment_context()
+        if not context or self._resource_read:
+            return None
+        # Shutdown drops outstanding hub callbacks. Release the send guard
+        # even if the new connection reuses the same editor and document.
+        stop = Event()
+        self._resource_read = context, stop, self.w.resource_hub.destroyed.connect(self._status)
+        self._status()
+        return (context, stop) if self._resource_read else None
+
+    def _clear_attachment_read(self):
+        _, stop, connection = self._resource_read
+        self._resource_read = None
+        self.disconnect(connection)
+        return stop
+
+    def end_attachment_read(self, stop):
+        if not self._resource_read or self._resource_read[1] is not stop:
+            return False
+        self._clear_attachment_read()
+        self._status()
+        return True
 
     def dragEnterEvent(self, event):
         self._drop_target = self.attachments.draft_context()
@@ -2413,6 +2475,11 @@ class Composer(QWidget):
             return False
         picking = self.suggestions.isVisible()
         if key == Qt.Key.Key_Escape:
+            if self._resource_read and not self._picking():
+                if not probe:
+                    self._clear_attachment_read().set()
+                    self._status()
+                return True
             if not (picking or self._picking() or self._paste_issue):
                 return False
             if not probe:

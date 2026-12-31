@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from . import setup, updates
 from .ice import Ice
 from .links import DeviceLinks
+from ..resources.host import Host, supported
 from .channels.enrollment import Enrollment
 from .desktop_relay import DesktopHub
 from .codex.engine import Engine, EngineError
@@ -43,8 +44,9 @@ def _build_id():
     files = [(path.relative_to(root).as_posix(), path) for path in root.rglob("*.py")]
     for shared in ("agent_names.py", "remote.py", "crossdesk.py"):
         files.append(("../" + shared, root.parent / shared))
-    files.extend(("../" + p.relative_to(root.parent).as_posix(), p)
-                 for p in (root.parent / "link").rglob("*.py"))
+    for package in ("link", "resources"):
+        files.extend(("../" + p.relative_to(root.parent).as_posix(), p)
+                     for p in (root.parent / package).rglob("*.py"))
     digest = hashlib.sha256()
     for name, path in sorted(files):
         digest.update(name.encode("utf-8") + b"\0" + hashlib.sha256(path.read_bytes()).digest())
@@ -207,8 +209,15 @@ class Server(ThreadingHTTPServer):
                 _claim(root, self._lease)
             self.store = Store(root, self.engine)
             self.channels = Enrollment(None, self.store.root)
-            self.links = DeviceLinks(self, watch_enrollment)
+            self.links = DeviceLinks(self, watch_enrollment, server_pin=config.get("server"))
             self._cleanup.callback(self.links.close)
+            self.store.online = self.gate.online
+            self.store.resources = Host(self.store.root / "resources", "server", self.links.resources)
+            self._cleanup.callback(self.store.resources.close)
+            if self.links.resources.binding("server"):
+                self.links.resources.set_host(self.store.resources)
+                self._cleanup.callback(self.links.resources.set_host, None)
+                self.store.resources.set_enabled(True)
             self.desktops = DesktopHub(self.gate)
             self._cleanup.callback(self.desktops.close)
             prepare_search(self.store)
@@ -601,6 +610,8 @@ class Handler(BaseHTTPRequestHandler):
                                          serverVersion=updates.VERSION, api=API_VERSION,
                                          minDesktopVersion=updates.MIN_DESKTOP,
                                          remoteDesktop=1 if device in ("mac", "windows") else 0,
+                                         resources={role: supported(role) for role in ("server", "windows", "mac")}
+                                         if self.server.store.resources.enabled else {},
                                          desktopScope=gate.desktop_scope(device, self.client_address),
                                          channels=self.server.channels.status()), build=True)
             if path == "/api/change-receipt":

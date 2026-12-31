@@ -5,6 +5,7 @@ from time import monotonic
 
 from ... import remote
 from ...link.session import UPGRADE
+from ...resources import protocol as resources
 
 
 def _require(condition):
@@ -18,11 +19,13 @@ def upgrade(sock, origin, token, body, stopped, *, link=False):
     _require(origin.scheme == "https" and re.fullmatch(r"[a-zA-Z0-9_-]{1,256}", token))
     # The pinned TLS peer is already authenticated. Keep the original HTTPS
     # authority even when a hostname resolves to a numeric socket address.
+    optional = f"{resources.HEADER}: {resources.VERSION}\r\n" if link else ""
     headers = (
         f"POST /api/{kind}/stream HTTP/1.1\r\n"
         f"Host: {origin.netloc}\r\nOrigin: {origin.geturl()}\r\n"
         f"X-Jarvis-Token: {token}\r\n"
         f"{remote.DIRECT_HEADER}: {remote.DIRECT_CAPABILITY}\r\n"
+        f"{optional}"
         f"Connection: Upgrade\r\nUpgrade: {protocol}\r\n"
         "Content-Type: application/json\r\n"
         f"Content-Length: {len(body)}\r\n\r\n"
