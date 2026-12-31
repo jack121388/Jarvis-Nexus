@@ -23,6 +23,11 @@ CREATE TABLE IF NOT EXISTS entries (
     old_mode INTEGER NOT NULL, new_mode INTEGER NOT NULL, parent TEXT NOT NULL,
     stamp TEXT NOT NULL, reported INTEGER NOT NULL, restored INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (task,id), UNIQUE(task,path));
+CREATE TABLE IF NOT EXISTS pending_restore (
+    task TEXT NOT NULL, id TEXT NOT NULL, nonce TEXT NOT NULL,
+    original TEXT NOT NULL, original_mtime TEXT NOT NULL, staged TEXT NOT NULL,
+    staged_mtime TEXT NOT NULL DEFAULT '', backup_stamp TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY(task,id), FOREIGN KEY(task,id) REFERENCES entries(task,id) ON DELETE CASCADE);
 CREATE INDEX IF NOT EXISTS entry_counts ON entries(task,restored);
 CREATE INDEX IF NOT EXISTS recent_snapshots ON records(created DESC,id DESC);
 CREATE INDEX IF NOT EXISTS project_snapshots ON records(project,created DESC,id DESC);
@@ -71,9 +76,64 @@ class Database:
                         # infer ownership from whatever happens to be on disk.
                         db.execute("DELETE FROM entries WHERE task IN (SELECT id FROM records WHERE state='active')")
                         db.execute("UPDATE records SET state='interrupted' WHERE state='active'")
-                        db.execute("UPDATE records SET state='uncertain' WHERE state='applying'")
+                        db.execute("UPDATE records SET state='uncertain' WHERE state='applying' "
+                                   "AND NOT EXISTS (SELECT 1 FROM pending_restore WHERE task=records.id)")
                     self.identity = identity
                 yield db
+
+
+class Journal:
+    """Keep the file identities and the receipt in the same durable database."""
+
+    def __init__(self, db, task):
+        self.db, self.task = db, task["id"]
+        self.version = task["version"]
+        self.tracked = self.started = self.committed = False
+        self.settled = self.compensated = False
+
+    def stage(self, items):
+        with self.db as db:
+            db.executemany("INSERT INTO pending_restore(task,id,nonce,original,original_mtime,staged) "
+                           "VALUES(?,?,?,?,?,?)", ((self.task, item.row["id"], item.nonce,
+                           item.original, item.original_mtime, item.staged) for item in items))
+        self.tracked = True
+
+    def begin(self, items):
+        with self.db as db:
+            fs.require(db.execute("UPDATE records SET state='applying',version=? "
+                                  "WHERE id=? AND version=? AND state='ready'",
+                                  (uid(), self.task, self.version)).rowcount == 1, "changed")
+            db.executemany("UPDATE pending_restore SET staged_mtime=? WHERE task=? AND id=?",
+                           ((item.staged_mtime, self.task, item.row["id"]) for item in items))
+        self.started = True
+
+    def commit(self, items):
+        with self.db as db:
+            db.executemany("UPDATE pending_restore SET backup_stamp=? WHERE task=? AND id=?",
+                           ((item.saved, self.task, item.row["id"]) for item in items))
+            db.executemany("UPDATE entries SET restored=1 WHERE task=? AND id=?",
+                           ((self.task, item.row["id"]) for item in items))
+            fs.require(db.execute("UPDATE records SET state='ready' WHERE id=? AND state='applying'",
+                                  (self.task,)).rowcount == 1, "changed")
+        self.committed = True
+
+    def finish(self, stamps, uncertain):
+        settle(self.db, self.task, stamps, uncertain)
+        self.settled = True
+        self.compensated = self.started and not self.committed and not uncertain
+
+
+def settle(db, tid, stamps, uncertain=False):
+    """Clear the journal only after cleanup or a conclusively failed recovery."""
+    with db:
+        db.executemany("UPDATE entries SET stamp=? WHERE task=? AND id=?",
+                       ((stamp, tid, key) for key, stamp in stamps.items()))
+        db.execute("UPDATE records SET state=? WHERE id=? AND state='applying'",
+                   ("uncertain" if uncertain else "ready", tid))
+        # Preserve the exact mapping of ambiguous backups for inspection
+        # until this snapshot expires. They must never be retried on startup.
+        db.execute("DELETE FROM pending_restore WHERE task=? AND NOT EXISTS "
+                   "(SELECT 1 FROM records WHERE id=? AND state='uncertain')", (tid, tid))
 
 
 def policy(db):
@@ -94,23 +154,31 @@ def prune(db, projects=None):
             db.executemany("DELETE FROM records WHERE project=?", removed)
         db.execute("DELETE FROM records WHERE created<?", (cutoff,))
     # FULL auto-vacuum releases pages only at commit. Retire complete tasks,
-    # oldest first, keeping in-flight captures while there is room.
-    limit = options["mib"] << 20
-    while space(db) > limit:
-        excess, victims = space(db) - limit, []
-        # Shrinking a multi-gigabyte budget may retire thousands of tasks.
-        # Batch by stored bytes and remeasure the real file after each commit.
-        for row in db.execute("SELECT id FROM records ORDER BY state='active',created,id LIMIT 256"):
-            victims.append(row)
-            used = db.execute("SELECT COALESCE(SUM(COALESCE(length(before),0)+COALESCE(length(after),0)),0) "
-                              "FROM entries WHERE task=?", row).fetchone()[0]
-            excess -= used + 128
-            if excess <= 0:
-                break
+    # oldest first. An older in-flight capture must not evict the latest
+    # completed result when a second image pushes the database over budget.
+    page_size = db.execute("PRAGMA page_size").fetchone()[0]
+    limit = (options["mib"] << 20) // page_size
+    if (db.execute("PRAGMA page_count").fetchone()[0] > limit
+            and db.execute("PRAGMA auto_vacuum").fetchone()[0] != 1):
+        # Setting auto_vacuum on a populated legacy database only takes
+        # effect after VACUUM. Without it the file never shrinks and a
+        # page-count loop could otherwise delete every remaining snapshot.
+        db.execute("PRAGMA auto_vacuum=FULL")
+        db.execute("VACUUM")
+        fs.require(db.execute("PRAGMA auto_vacuum").fetchone()[0] == 1, "io")
+    while db.execute("PRAGMA page_count").fetchone()[0] > limit:
+        victims = db.execute("SELECT id FROM records ORDER BY created,id LIMIT 256").fetchall()
         if not victims:
             break
         with db:
-            db.executemany("DELETE FROM records WHERE id=?", victims)
+            for row in victims:
+                db.execute("DELETE FROM records WHERE id=?", row)
+                # Include the space occupied by long names and indexes. A
+                # byte estimate can discard a whole additional snapshot.
+                pages = db.execute("PRAGMA page_count").fetchone()[0]
+                free = db.execute("PRAGMA freelist_count").fetchone()[0]
+                if pages - free <= limit:
+                    break
 
 
 def start(db, tid, pid, root_id, created, state, files):

@@ -9,10 +9,9 @@ import threading
 import time
 
 from ...resources import files_paths as fs
-from ...resources.protocol import ROLES
 from ..values import uid
 from . import _snapshot_files as files, _snapshot_store as storage
-from ._snapshot_restore import publish
+from ._snapshot_restore import publish, recover
 
 
 _PAGE = 100
@@ -57,9 +56,12 @@ class Snapshots:
         self._wake = threading.Event()
         self._closed = False
         self._worker = None
+        self._recovered = False
 
     def start(self):
         if not self._worker and not self._closed:
+            with suppress(Exception), self._gate, self._database.open() as db:
+                self._recover(db)
             self._worker = threading.Thread(target=self._maintain, name="snapshot-retention", daemon=True)
             self._worker.start()
 
@@ -76,9 +78,31 @@ class Snapshots:
             self._wake.clear()
             with suppress(Exception):
                 with self._gate, self._database.open() as db:
+                    self._recover(db)
                     storage.prune(db, self._projects())
             if not self._closed:
                 self._wake.wait(300)
+
+    def _recover(self, db):
+        if self._recovered:
+            return
+        tasks = db.execute("SELECT * FROM records WHERE state IN ('ready','applying') "
+                           "AND id IN (SELECT task FROM pending_restore)").fetchall()
+        projects = self._projects() if tasks else {}
+        for task in tasks:
+            pid = task["project"]
+            if pid not in projects:
+                continue
+            try:
+                with self._reserve(pid) as root:
+                    recover(root, db, task)
+                    if task["state"] == "applying":
+                        self.store.files_changed(pid)
+            except Exception:
+                # Never revisit a project after a conflicting user edit or
+                # project replacement. Keep the snapshot for manual review.
+                storage.settle(db, task["id"], {}, uncertain=True)
+        self._recovered = True
 
     def _projects(self):
         with self.store.lock:
@@ -122,6 +146,7 @@ class Snapshots:
     def _budget(self):
         with self._gate, self._database.open() as db:
             _check(not self._closed, _MISSING)
+            self._recover(db)
             return min(files.SCAN_LIMIT, (storage.policy(db)["mib"] << 20) // 4)
 
     def begin(self, cid, tid, cwd):
@@ -218,32 +243,31 @@ class Snapshots:
         rows = db.execute("SELECT * FROM entries WHERE task=? AND restored=0 AND (? IS NULL OR id=?) "
                           "ORDER BY path", (task["id"], req.get("file"), req.get("file"))).fetchall()
         _check(0 < len(rows) <= files.MAX_CHANGES, _CHANGED)
-        pid, started = task["project"], False
+        pid, journal = task["project"], storage.Journal(db, task)
+        revoked = False
 
-        def mark():
-            nonlocal started
-            if authorize:
-                authorize()
-            with db:
-                _check(db.execute("UPDATE records SET state='applying',version=? WHERE id=? AND version=?",
-                                  (uid(), task["id"], req["version"])).rowcount == 1, _CHANGED)
-            started = True
+        def recheck():
+            nonlocal revoked
+            try:
+                if authorize:
+                    authorize()
+            except PermissionError:
+                revoked = True
+                raise
 
         with self._reserve(pid) as root:
             try:
-                with publish(root, task["root_id"], rows, mark):
-                    with db:
-                        db.executemany("UPDATE entries SET restored=1 WHERE task=? AND id=?",
-                                       ((task["id"], row["id"]) for row in rows))
-                        db.execute("UPDATE records SET state='ready' WHERE id=?", (task["id"],))
+                publish(root, task["root_id"], rows, journal, recheck)
             except Exception:
-                if not started:
+                if journal.tracked and not journal.settled:
+                    self._recovered = False
+                if revoked:
+                    raise PermissionError from None
+                if not journal.started or journal.compensated:
                     raise _Rejected(_CONFLICT) from None
-                with suppress(Exception), db:
-                    db.execute("UPDATE records SET state='uncertain' WHERE id=?", (task["id"],))
                 raise _Rejected(_UNCERTAIN) from None
             finally:
-                if started:
+                if journal.started:
                     self.store.files_changed(pid)
         return dict(restored=len(rows))
 
@@ -296,7 +320,7 @@ class Snapshots:
         return storage.policy(db)
 
     def _handle(self, device, req, authorize):
-        _check(device in ROLES and isinstance(req, dict) and isinstance(req.get("action"), str))
+        _check(device in ("mac", "windows") and isinstance(req, dict) and isinstance(req.get("action"), str))
         action = req["action"]
         fields = {"list": set(), "detail": {"task"}, "diff": {"task", "file"},
                   "settings": {"days", "mib", "revision", "confirm"},
@@ -317,11 +341,14 @@ class Snapshots:
             _check(not self._closed, _MISSING)
             if authorize:
                 authorize()
+            self._recover(db)
             projects = self._projects()
             storage.prune(db, projects)
             if action == "list":
                 return self._list(db, projects, req)
             if action == "settings":
+                if authorize:
+                    authorize()
                 return self._configure(db, req)
             task = db.execute("SELECT * FROM records WHERE id=?", (req["task"],)).fetchone()
             _check(task and task["project"] in projects, _MISSING)

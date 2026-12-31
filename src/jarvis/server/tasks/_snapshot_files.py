@@ -142,25 +142,37 @@ def _git_names(root):
     return {name for name, flag in result.items() if flag != b"S"}
 
 
-def check_visibility(root, rows):
+def check_visibility(root, rows, *, recovering=False):
     """Include new ignore rules even for previously deleted or tracked files."""
     visible = _git_names(root)
-    rules = {}
+    rules, missing, device = {}, [], None
     for row in rows:
         name = row["path"]
         fs.require(eligible(name), "denied")
-        if visible is not None and row["after"] is not None:
-            fs.require(name in visible, "denied")
+        # During recovery an untracked file can be under its journaled backup
+        # name. Still apply every ignore rule and validate all ancestors.
+        if visible is not None and name not in visible:
+            fs.require(row["after"] is None or recovering, "denied")
+            missing.append(name.encode() + b"\0")
         directory, applicable = root, []
         for part in name.split("/"):
             if directory not in rules:
                 with fs.directory(directory) as folder:
+                    if directory == root:
+                        device = folder.info.st_dev
+                    fs.require(usable(folder.info, device), "denied")
                     if directory != root or visible is None:
                         fs.require(folder.maybe(".git") is None, "denied")
                     rules[directory] = _ignores(folder)
             applicable.extend(rules[directory])
             directory /= part
             fs.require(not workspace._ignored(directory, applicable), "denied")
+    if missing:
+        # ls-files omits deleted untracked paths regardless of ignore rules.
+        # Check them explicitly, including .git/info/exclude and Git globs.
+        ignored = workspace._git(root, 3)("check-ignore", "--no-index", "-z", "--stdin",
+                                          data=b"".join(missing), missing=True)
+        fs.require(not ignored, "denied")
 
 
 @dataclass
