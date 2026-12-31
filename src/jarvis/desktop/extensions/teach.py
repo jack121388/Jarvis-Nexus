@@ -17,6 +17,7 @@ from ..i18n import bind, tr
 from ..tasks._center_view import Button
 from ..workflows._editor_fields import label
 from ..workflows._flow_panel import control
+from . import lesson_docx
 from . import lesson_model as model
 from . import lesson_view as view
 from . import teaching
@@ -48,10 +49,27 @@ class Page(QWidget):
         bind(self.tabs, "accessibleName", "教会 Jarvis")
         self.files = FileLessonPanel(window, self)
         self.apps = AppLessons(window, self)
+        self.apps.open_documents = self._documents
         self.tabs.addTab(self.files, "")
         self.tabs.addTab(self.apps, "")
         box.addWidget(self.tabs)
         self.refresh_language()
+
+    def _documents(self, recipe):
+        panel = self.files
+        if panel.job or panel.modal:
+            return self.apps._feedback("请先停止进行中的任务")
+        if panel.mode == "demo" and (panel.source or panel.name.text()):
+            if not self.apps._dialog(confirm_action, tr("放弃未保存的更改"),
+                                     panel.name.text() or tr("文件示范"), tr("放弃"),
+                                     detail=tr("关闭后将无法恢复这份未保存的草稿。")):
+                return
+        session = self.apps._session()
+        if not session or not self.apps._ready():
+            return
+        self.tabs.setCurrentWidget(panel)
+        if session == panel._identity():
+            panel.use_documents(recipe)
 
     def refresh_language(self):
         for index, key in enumerate(("文件示范", "应用示范")):
@@ -82,7 +100,9 @@ class AppLessons(QWidget):
         self._context = self._store = self.job = self.indicator = None
         self._items, self._index = [], -1
         self._names = []
-        self._revision = 0
+        self.open_documents = None
+        self._revision = self._run_revision = self._offset = 0
+        self._retry_from = None
         self._notice = self._latest = ""
         self._tick = QTimer(self, interval=80)
         self._tick.timeout.connect(self._progress)
@@ -132,6 +152,13 @@ class AppLessons(QWidget):
         box.addLayout(setup)
         self.guide = label(muted=True)
         box.addWidget(self.guide)
+        copies = QHBoxLayout()
+        self.docx_hint = label(muted=True)
+        bind(self.docx_hint, "text", "可用同一组样式处理多个文件，也可逐行指定样式。每份 TXT 或 MD 单独导出。")
+        self.docx = Button("按文件导出 DOCX", "export")
+        copies.addWidget(self.docx_hint, 1)
+        copies.addWidget(self.docx)
+        box.addLayout(copies)
         self.editor = StepEditor()
         self.editor.changed.connect(self._edited)
         box.addWidget(self.editor, 1)
@@ -152,12 +179,14 @@ class AppLessons(QWidget):
         root.addWidget(self.notice)
         footer = QHBoxLayout()
         self.history = Button("运行历史", "history")
+        self.retry = Button("重试未完成组", "retry")
         self.save = Button("保存到本机", "save")
         self.preview = Button("预览并执行", "play", "bg")
         self.preview.setProperty("primary", True)
         self.cancel = Button("取消", "stop", "error")
         self.cancel.clicked.connect(self._cancel)
         footer.addWidget(self.history)
+        footer.addWidget(self.retry)
         footer.addStretch()
         footer.addWidget(self.save)
         footer.addWidget(self.preview)
@@ -166,7 +195,8 @@ class AppLessons(QWidget):
         for button, handler in (
             (self.reload, self._reload), (self.remove, self._delete), (self.copy, self._copy),
             (self.find, self._invoke), (self.record, self._record), (self.history, self._history),
-            (self.save, self._save), (self.preview, self._preview),
+            (self.retry, self._retry),
+            (self.save, self._save), (self.preview, self._preview), (self.docx, self._documents),
         ):
             _Click(button, self._intent, handler)
         self._connection = self.s.changed.connect(self._sync)
@@ -175,6 +205,8 @@ class AppLessons(QWidget):
 
     def _bump(self):
         self._revision += 1
+        self._retry_from = None
+        self.retry.hide()
 
     def _intent(self):
         return self._revision if self._ready() else None
@@ -276,8 +308,12 @@ class AppLessons(QWidget):
         ready = live and not active
         self.scroll.setEnabled(ready)
         self.history.setEnabled(ready and bool(self._latest or self._records()))
+        self.retry.setVisible(ready and self._retry_from is not None)
         self.save.setEnabled(ready and self._store is not None and self._dirty and bool(self.editor.steps))
         self.preview.setEnabled(ready and bool(self.editor.steps))
+        for widget in (self.docx_hint, self.docx):
+            widget.setVisible(bool(self.open_documents and self.editor.app in ("word", "libreoffice")))
+        self.docx.setEnabled(ready and bool(self.editor.steps))
         self.cancel.setVisible(active)
         self.remove.setEnabled(self._index >= 0)
         self.copy.setEnabled(self._index >= 0 and bool(self.editor.steps))
@@ -375,6 +411,7 @@ class AppLessons(QWidget):
             self.editor.load(app, [])
             self.guide.setText(view.guide(app, True))
             self._bump()
+            self._render()
         elif self._ready() and app and self._discard():
             self._load(-1, app)
         else:
@@ -415,6 +452,12 @@ class AppLessons(QWidget):
             if self.editor.app != "calculator":
                 sample += "\n" + ", ".join(example[(i + 1) % 2] for i in range(len(names)))
             self.batch.setPlaceholderText(tr(model.BAD_BATCH) + "\n" + sample)
+            named = ", ".join(key + "=" + example[i % 2] for i, key in enumerate(names))
+            self.batch.setToolTip(tr("也可每行填写一组命名参数，例如 {}。", named))
+            self.phrase.setToolTip(tr("多组参数用分号分隔，例如 {}。", named + "; " + named))
+        else:
+            self.batch.setToolTip("")
+            self.phrase.setToolTip("")
 
     def _save(self):
         if not self._ready() or not self._store:
@@ -422,6 +465,7 @@ class AppLessons(QWidget):
         item = dict(name=self.name.text().strip(), app=self.editor.app, steps=deepcopy(self.editor.steps), history=[])
         try:
             model.checked(item)
+            model.safe_labels(item["name"], item["steps"])
         except TeachingError as error:
             return self._feedback(error.key)
         index = self._index
@@ -464,25 +508,53 @@ class AppLessons(QWidget):
             self.batch.setPlainText(values)
             self._preview()
 
-    def _preview(self):
+    def _documents(self):
+        if not self._ready() or not self.open_documents:
+            return
+        try:
+            recipe = lesson_docx.recipe(self.editor.app, self.name.text().strip(), self.editor.steps,
+                                        self.batch.toPlainText(), saved=self._index >= 0 and not self._dirty)
+        except model.RowError as error:
+            return self._feedback(tr("第 {} 组 · {}", error.row, tr(error.key)))
+        except TeachingError as error:
+            return self._feedback(error.key)
+        self.open_documents(recipe)
+
+    def _retry(self):
+        if self._retry_from is not None:
+            self._preview(self._retry_from)
+
+    def _preview(self, offset=None):
         if not self._ready():
             return
         app, steps = self.editor.app, self.editor.steps
         try:
+            model.safe_labels(self.name.text())
             rows = model.prepare(app, steps, self.batch.toPlainText())
         except model.RowError as error:
             return self._feedback(tr("第 {} 组 · {}", error.row, tr(error.key)))
         except TeachingError as error:
             return self._feedback(error.key)
+        retry = offset is not None
+        if retry:
+            if not 0 <= offset < len(rows):
+                return self._feedback(_CHANGED)
+            rows = rows[offset:]
         text = view.preview(app, self.name.text(), steps, rows)
-        if self._dialog(view.review, "预览并执行", text, run=True):
+        if retry:
+            text = tr("跳过已核对的 {} 组。下方从 1 重新编号，请先确认目标状态。", offset) + "\n\n" + text
+        if self._dialog(view.review, "重试未完成组" if retry else "预览并执行", text, run=True):
             if not self._dirty and self._index >= 0:
                 try:
                     if self._store.read() != self._items:
                         raise ValueError
                 except (ValueError, OSError):
                     return self._feedback(_CHANGED)
-            self._start(Job(app, steps, rows))
+            job = Job(app, steps, rows)
+            if retry:
+                self._start(job, offset=offset)
+            else:
+                self._start(job)
 
     def _record(self):
         app = self.editor.app
@@ -490,9 +562,12 @@ class AppLessons(QWidget):
                                 tr("开始示范"), detail=tr(_CONFIRM, MAX_SECONDS)):
             self._start(Job(app))
 
-    def _start(self, job):
+    def _start(self, job, *, offset=0):
         if not self._ready():
             return
+        self._retry_from = None
+        self._offset = offset
+        self._run_revision = self._revision
         self.job = job
         self.indicator = view.Indicator(self, job)
         self.indicator.destroyed.connect(job.cancel.set)
@@ -555,6 +630,8 @@ class AppLessons(QWidget):
             self._feedback("已识别示范步骤。请核对后保存或执行。")
             return
         total = len(job.rows)
+        if error and completed < total and self._run_revision == self._revision:
+            self._retry_from = self._offset + completed
         summary = tr("已核对 {} / {} 组", completed, total)
         if error:
             summary += "  ·  " + tr(error) + "  " + tr("已完成的操作不会撤销。")

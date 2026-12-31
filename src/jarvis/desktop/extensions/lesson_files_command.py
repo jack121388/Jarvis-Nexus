@@ -15,6 +15,7 @@ _PAIR = re.compile(r"([a-z_]+)\s*=\s*(\.?[a-z0-9]+°?)")
 _QUOTE = re.compile(r'[“「《"]([^”」》"]+)[”」》"]')
 _REPEAT = re.compile(r"上次(?:教给?你)?的(?:方法|方式|做法|操作|步骤|流程)|\blast (?:method|recipe|demonstration)\b")
 _GROUP = re.compile(r"批量|这批|文件夹|目录|\b(?:batch|folder|directory)\b")
+_MULTIPLE = re.compile(r"多选文件|选择多个文件(?!夹)|\b(?:selected|multiple) files\b")
 _SINGLE = re.compile(r"单个文件|这个文件(?!夹)|这份文件|导入文件(?!夹)|\b(?:this|single|one|import) file\b")
 _CONVERT = re.compile(
     r"(?:转(?:换)?[为成]|导出为|保存为|\b(?:to|as)\s+(?=\.?(?:json|csv|tsv|crlf|lf|bom|txt|md|mp4|mov|m4v)\b))"
@@ -105,6 +106,8 @@ def command(items, text):
     ext, *defaults = files.parameters(items[index]["steps"])
     if _GROUP.search(context) or tr("文件夹").casefold() in context:
         _set(values, "input", "folder")
+    if _MULTIPLE.search(context) or tr("多选文件").casefold() in context:
+        _set(values, "input", "files")
     if _SINGLE.search(context) or tr("导入文件").casefold() in context.replace("导入文件夹", ""):
         _set(values, "input", "file")
     if tr("视频").casefold() in context or re.search(r"\bvideos?\b", context):
@@ -118,7 +121,7 @@ def command(items, text):
         _set(values, "ext", suffix)
     mode = values.pop("input", "")
     source = "." + values.pop("ext", ext[1:])
-    if mode not in ("", "file", "folder") or source not in family(ext):
+    if mode not in ("", "file", "files", "folder") or source not in family(ext):
         raise TeachingError(_BAD)
     selected = [values.pop(action, default)
                 for (action, _), default in zip(files.options(source), defaults)]
@@ -129,7 +132,7 @@ def command(items, text):
 
 def usage(ext):
     """The language-neutral enum tokens are identical to the stored action values."""
-    lines = [f'{tr("导入文件")}   input=file     ·     {tr("选择文件夹")}   input=folder']
+    lines = [f'{tr("导入文件")}   input=file   ·   {tr("多选文件")}   input=files   ·   {tr("选择文件夹")}   input=folder']
     if ext:
         lines.append(tr("来源文件") + "   " + "   ".join("ext=" + value[1:] for value in family(ext)))
         for title, (key, values) in zip(("处理方式", "处理选项", "导出命名"), files.options(ext)):

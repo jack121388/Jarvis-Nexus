@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
@@ -15,7 +15,7 @@ import struct
 import tempfile
 import unicodedata
 
-from . import lesson_files_movie
+from . import lesson_docx, lesson_files_movie
 from .lesson_model import name_of
 from .teaching_common import CANCELLED, TeachingError
 
@@ -29,6 +29,9 @@ _BLOCK = 1024 * 1024
 _BAD = "操作参数无效"
 _PATH = "请选择本机普通文件或文件夹。不能使用链接、隐藏文件或特殊路径。"
 _CHANGED = "文件已变化，请重新预览。"
+_SEPARATE = "请另选导出文件夹，避免与来源文件混在一起。"
+_OUTPUT_CHANGED = "已导出的文件已变化或不在原位置。为保护修改，已停止操作。"
+_RECOVERY = "撤销期间文件发生变化，请检查导出目录中的 Jarvis Undo 文件夹。"
 _FORMAT = "请选择 UTF-8 文本、CSV、TSV 或非分片的 MP4、MOV、M4V 文件。"
 _COUNT = "每批最多 100 个同扩展名文件。请选择较小的文件夹。"
 _SIZE = "单个文档限 4 MB，视频限 16 GB。每批文档限 128 MB，视频限 64 GB。"
@@ -100,6 +103,8 @@ class Row:
     stamp: tuple
     size: int
     digest: bytes
+    source_digest: bytes
+    styles: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -107,6 +112,12 @@ class Plan:
     values: tuple
     folder: tuple
     rows: tuple
+
+
+@dataclass(frozen=True)
+class Receipt:
+    stamp: tuple
+    digest: bytes
 
 
 def _abort(cancel):
@@ -119,6 +130,20 @@ def _stat(path, folder=False):
             or any(unicodedata.category(ch) in ("Cc", "Cf", "Cs") for ch in str(path))
             or os.name == "nt" and ":" in str(path)[2:]):
         raise TeachingError(_PATH)
+    if os.name == "nt":
+        import ctypes
+        # UNC paths are already blocked. Reject mapped drives before probing a file.
+        if (ctypes.windll.kernel32.GetDriveTypeW(path.anchor) not in (2, 3, 5, 6)
+                or any(part.rstrip(" .") != part or re.fullmatch(
+                    r"(?i)(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\..*)?", part)
+                       for part in path.parts[1:])):
+            raise TeachingError(_PATH)
+    # Stop at the first link or junction, before following it to a child.
+    for parent in reversed(path.parents):
+        info = parent.lstat()
+        if (not stat.S_ISDIR(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise TeachingError(_PATH)
     info = path.lstat()
     if (not (stat.S_ISDIR if folder else stat.S_ISREG)(info.st_mode)
             or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
@@ -157,6 +182,14 @@ def _sources(source, ext, batch, cancel):
         if source.suffix.lower() != ext:
             raise TeachingError(_FORMAT)
         return [source]
+    if isinstance(source, tuple):
+        if not 1 <= len(source) <= MAX_FILES:
+            raise TeachingError(_COUNT)
+        paths = [Path(item) for item in source]
+        if (any(path.suffix.lower() != ext or path.parent != paths[0].parent for path in paths)
+                or len({_key(path.name) for path in paths}) != len(paths)):
+            raise TeachingError(_FORMAT)
+        return sorted(paths, key=lambda p: (_key(p.name), p.name))
     _folder(source)
     result = []
     with os.scandir(source) as children:
@@ -176,7 +209,7 @@ def _sources(source, ext, batch, cancel):
 
 def _name(path, values, index):
     ext, first, _, naming = values
-    suffix = "." + first if ext in TABLE else path.suffix
+    suffix = "." + first if ext in TABLE or first == "docx" else path.suffix
     stem = path.stem
     name = {"done": stem + "-done", "index": f"{index:03}-{stem}",
             "tail": f"{stem}-{index:03}", "keep": stem}[naming] + suffix
@@ -227,7 +260,7 @@ def _table(text, ext, target, trim, cancel):
     return output.getvalue().encode("utf-8" if as_json else "utf-8-sig")
 
 
-def _document(source, values, cancel):
+def _document(source, values, cancel, styles=()):
     ext, first, second, _ = values
     raw = source.read(4 * _BLOCK + 1)
     if len(raw) > 4 * _BLOCK:
@@ -243,6 +276,8 @@ def _document(source, values, cancel):
     except csv.Error:
         raise TeachingError(_CSV) from None
     text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if first == "docx":
+        return lesson_docx.render(text, styles, second, lambda: _abort(cancel))
     if second != "keep":
         output = StringIO()
         previous_blank = False
@@ -284,13 +319,42 @@ def _unchanged(source, file, stamp):
 
 def prepare(actions, source, destination, batch, cancel, progress):
     """Probe every input and resolve every target without creating anything."""
-    values = parameters(actions)
+    return _prepare(parameters(actions), source, destination, batch, cancel, progress)
+
+
+def prepare_documents(recipe, ext, scope, naming, source, destination, batch, cancel, progress):
+    if (not isinstance(recipe, lesson_docx.Recipe) or ext not in TEXT
+            or scope not in lesson_docx._SCOPE or naming not in _NAMING):
+        raise TeachingError(_BAD)
+    return _prepare((ext, "docx", scope, naming), source, destination, batch, cancel, progress, recipe)
+
+
+def _hash(stream, size, cancel):
+    digest = sha256()
+    stream.seek(0)
+    while size:
+        _abort(cancel)
+        part = stream.read(min(size, _BLOCK))
+        if not part:
+            raise TeachingError(_CHANGED)
+        size -= len(part)
+        digest.update(part)
+    if stream.read(1):
+        raise TeachingError(_CHANGED)
+    return digest.digest()
+
+
+def _prepare(values, source, destination, batch, cancel, progress, recipe=None):
     ext = values[0]
     video = ext in MOVIE
     _abort(cancel)
     destination = Path(destination)
     folder = _folder(destination)
-    sources = _sources(Path(source), ext, batch, cancel)
+    paths = source if batch and isinstance(source, tuple) else Path(source)
+    sources = _sources(paths, ext, batch, cancel)
+    if _folder(sources[0].parent) == folder:
+        raise TeachingError(_SEPARATE)
+    styles = recipe.for_files(len(sources)) if recipe else [()] * len(sources)
     rows = []
     names = set()
     total = 0
@@ -313,11 +377,16 @@ def prepare(actions, source, destination, batch, cancel, progress):
             if video:
                 _movie(stream, size, values, cancel)
                 digest = b""
+                source_digest = _hash(stream, size, cancel)
             else:
-                content = _document(stream, values, cancel)
+                raw = stream.read(size + 1)
+                if len(raw) != size:
+                    raise TeachingError(_CHANGED)
+                source_digest = sha256(raw).digest()
+                content = _document(BytesIO(raw), values, cancel, styles[i - 1])
                 size, digest = len(content), sha256(content).digest()
             _unchanged(path, stream, stamp)
-        rows.append(Row(path, target, stamp, size, digest))
+        rows.append(Row(path, target, stamp, size, digest, source_digest, styles[i - 1]))
     if sum(row.size for row in rows) > shutil.disk_usage(destination).free:
         raise TeachingError(_FAILED)
     _abort(cancel)
@@ -326,7 +395,10 @@ def prepare(actions, source, destination, batch, cancel, progress):
 
 def _parts(file, row, values, cancel):
     if values[0] not in MOVIE:
-        yield _document(file, values, cancel)
+        raw = file.read(row.stamp[2] + 1)
+        if sha256(raw).digest() != row.source_digest:
+            raise TeachingError(_CHANGED)
+        yield _document(BytesIO(raw), values, cancel, row.styles)
         return
     for part in _movie(file, row.size, values, cancel):
         _abort(cancel)
@@ -390,7 +462,8 @@ def _write(row, plan, cancel, stage):
                 raise TeachingError(_VERIFY)
             if plan.values[0] in MOVIE:
                 _movie(result, row.size, plan.values, cancel, verify=True)
-        _preflight(row, plan.folder)
+        # Detect same-size edits with restored mtimes even during output validation.
+        _verify_source(row, plan.folder, cancel)
         if _stamp(_stat(path)) != verified:
             raise TeachingError(_CHANGED)
         _abort(cancel)
@@ -400,8 +473,10 @@ def _write(row, plan, cancel, stage):
             os.link(path, row.target, follow_symlinks=False)
             path.unlink()
         path = None
-        if _stamp(_stat(row.target))[:4] != verified[:4]:
+        published = _stamp(_stat(row.target))
+        if published[:4] != verified[:4]:
             raise TeachingError(_VERIFY)
+        return Receipt(published, actual.digest())
     finally:
         if path is not None:
             try:
@@ -411,12 +486,124 @@ def _write(row, plan, cancel, stage):
                 pass
 
 
+def _verify_source(row, folder, cancel):
+    try:
+        _preflight(row, folder)
+        with _read(row.source) as stream:
+            _unchanged(row.source, stream, row.stamp)
+            if _hash(stream, row.stamp[2], cancel) != row.source_digest:
+                raise TeachingError(_CHANGED)
+            _unchanged(row.source, stream, row.stamp)
+    except FileNotFoundError:
+        raise TeachingError(_CHANGED) from None
+
+
+def _check_receipt(row, receipt, folder, cancel):
+    try:
+        if _folder(row.target.parent) != folder or _stamp(_stat(row.target)) != receipt.stamp:
+            raise TeachingError(_OUTPUT_CHANGED)
+        with _read(row.target) as stream:
+            _unchanged(row.target, stream, receipt.stamp)
+            if _hash(stream, receipt.stamp[2], cancel) != receipt.digest:
+                raise TeachingError(_OUTPUT_CHANGED)
+            _unchanged(row.target, stream, receipt.stamp)
+    except (TeachingError, OSError) as error:
+        if isinstance(error, TeachingError) and error.key == CANCELLED:
+            raise
+        raise TeachingError(_OUTPUT_CHANGED) from None
+
+
+def _move_copy(row, receipt, folder, archive, archive_id, cancel):
+    """Withdraw a verified copy without deleting or replacing any user data."""
+    target = archive / row.target.name
+    _check_receipt(row, receipt, folder, cancel)
+    if (_folder(archive) != archive_id or _folder(row.target.parent) != folder
+            or _stamp(_stat(row.target)) != receipt.stamp):
+        raise TeachingError(_OUTPUT_CHANGED)
+    _vacant(target)
+    _abort(cancel)
+    if os.name == "nt":
+        os.rename(row.target, target)  # Windows rename is no-clobber.
+    else:
+        # link creates the second name exclusively. Check both names before
+        # dropping the old one. A failed check leaves the extra copy intact.
+        os.link(row.target, target, follow_symlinks=False)
+        source_info = row.target.lstat()
+        if (not os.path.samestat(source_info, target.lstat()) or source_info.st_nlink != 2
+                or _stamp(source_info)[:4] != receipt.stamp[:4]):
+            raise TeachingError(_RECOVERY)
+        row.target.unlink()
+    if _stamp(_stat(target))[:4] != receipt.stamp[:4]:
+        raise TeachingError(_RECOVERY)
+
+
+@dataclass
+class Batch:
+    """A session-only receipt for an immutable plan and a contiguous verified prefix.
+
+    The GUI owns this object between worker jobs. A stopped or failed worker
+    keeps its verified prefix so retry can never act on guessed successes.
+    """
+    plan: Plan
+    receipts: list = field(default_factory=list, init=False)
+    archive: Path | None = field(default=None, init=False)
+    archive_id: tuple | None = field(default=None, init=False)
+
+    @property
+    def done(self):
+        return len(self.receipts)
+
+    @property
+    def retryable(self):
+        return self.archive is None and self.done < len(self.plan.rows)
+
+    def run(self, cancel, progress):
+        if not self.retryable:
+            raise TeachingError(_BAD)
+        rows = self.plan.rows
+        # Do not re-enumerate a folder on retry. Rebinding a different file
+        # to the same row number would change its parameters and destination.
+        for index, row in enumerate(rows):
+            _abort(cancel)
+            progress(index + 1, len(rows), "recheck")
+            if index < self.done:
+                _check_receipt(row, self.receipts[index], self.plan.folder, cancel)
+            else:
+                _verify_source(row, self.plan.folder, cancel)
+        if sum(row.size for row in rows[self.done:]) > shutil.disk_usage(rows[0].target.parent).free:
+            raise TeachingError(_FAILED)
+        for i, row in enumerate(rows[self.done:], self.done + 1):
+            _abort(cancel)
+            receipt = _write(row, self.plan, cancel, lambda state: progress(i, len(rows), state))
+            self.receipts.append(receipt)
+            progress(i, len(rows), "verified")
+
+    def undo(self, cancel, progress):
+        if not self.done:
+            raise TeachingError(_BAD)
+        rows = self.plan.rows
+        total = self.done
+        for i, receipt in enumerate(self.receipts):
+            _abort(cancel)
+            progress(i + 1, total, "recheck")
+            _check_receipt(rows[i], receipt, self.plan.folder, cancel)
+        _abort(cancel)
+        if self.archive is None:
+            folder = rows[0].target.parent
+            if _folder(folder) != self.plan.folder:
+                raise TeachingError(_OUTPUT_CHANGED)
+            self.archive = Path(tempfile.mkdtemp(prefix="Jarvis Undo-", dir=folder))
+            self.archive_id = _folder(self.archive)
+        # Reverse order preserves a consistent prefix even if interrupted.
+        for i in range(total, 0, -1):
+            _abort(cancel)
+            progress(total - i + 1, total, "undo")
+            _move_copy(rows[i - 1], self.receipts[-1], self.plan.folder,
+                       self.archive, self.archive_id, cancel)
+            self.receipts.pop()
+            progress(total - i + 1, total, "withdrawn")
+
+
 def run(plan, cancel, progress):
-    """Stop on the first error. Completed files remain available and are counted."""
-    for i, row in enumerate(plan.rows, 1):
-        _abort(cancel)
-        _preflight(row, plan.folder)
-    for i, row in enumerate(plan.rows, 1):
-        _abort(cancel)
-        _write(row, plan, cancel, lambda state: progress(i, len(plan.rows), state))
-        progress(i, len(plan.rows), "verified")
+    """One-shot compatibility entry point. For retry or undo, retain a Batch."""
+    Batch(plan).run(cancel, progress)

@@ -15,6 +15,12 @@ BAD_BATCH = "请按参数顺序填写，每行一组，用逗号分隔，最多 
 NO_MATCH = "请指明一个已保存的示范名称，或输入“上次教你的方法”。"
 BAD_ARGUMENTS = "请用 参数名=值 指定每个参数，或在下方逐行填写。"
 _INVALID = "操作参数无效"
+SENSITIVE = "示范名称和参数不能包含密码、密钥或验证码。"
+_SECRET = re.compile(
+    r"密码|密钥|口令|验证码|配对码|私钥|安全码|passw(?:or)?d|passphrase|passcode|"
+    r"(?:private|api)[ _-]?key|(?:access|refresh)[ _-]?token|one[ _-]?time[ _-]?code|"
+    r"(?:^|[ _-])(?:otp|totp|mfa|2fa|pin|pwd|secret|token|cvv|credential)(?=$|[ _-]|\d)", re.I,
+)
 _ASSIGN = re.compile(r"([a-zA-Z_][a-zA-Z_0-9]{0,31})\s*=\s*([0-9]{1,8}|on|off)\b")
 
 
@@ -47,6 +53,12 @@ def parameters(steps):
     return result
 
 
+def safe_labels(name, steps=()):
+    # Check deliberately entered labels, never inspect an external text field.
+    if any(_SECRET.search(_key(label)) for label in (name, *parameters(steps))):
+        raise TeachingError(SENSITIVE)
+
+
 def checked(item):
     from . import teaching
 
@@ -66,13 +78,26 @@ def checked(item):
     return item
 
 
+def _bindings(line, names):
+    values = {}
+    for pair in re.split(r"\s*,\s*|\s+(?=[a-zA-Z_]\w*\s*=)", line.strip()):
+        match = _ASSIGN.fullmatch(pair)
+        if not match or match[1] in values or match[1] not in names:
+            raise TeachingError(BAD_ARGUMENTS)
+        values[match[1]] = match[2]
+    if set(values) != set(names):
+        raise TeachingError(BAD_ARGUMENTS)
+    return [values[name] for name in names]
+
+
 def prepare(app, steps, text):
     """Resolve every row before proposing any interaction with another application."""
     from . import teaching
 
     valid = teaching.validate(app, steps)
+    safe_labels("", valid)
     names = parameters(valid)
-    if len(text) > 8192:
+    if len(text) > 8192 or not names and text.strip():
         raise TeachingError(BAD_BATCH)
     lines = text.strip().splitlines() if names else [""]
     if not 1 <= len(lines) <= MAX_ROWS:
@@ -80,7 +105,13 @@ def prepare(app, steps, text):
     switches = {tr("开启"): "on", tr("关闭"): "off", "on": "on", "off": "off"}
     rows = []
     for number, line in enumerate(lines, start=1):
-        values = [v.strip() for v in re.split("[,，\t]", line)] if names else []
+        if "=" in line or "＝" in line:
+            try:
+                values = _bindings(unicodedata.normalize("NFKC", line), names)
+            except TeachingError as exc:
+                raise RowError(exc.key, number) from None
+        else:
+            values = [v.strip() for v in re.split("[,，\t]", line)] if names else []
         if len(values) != len(names) or not all(values):
             raise RowError(BAD_BATCH, number)
         if app != "calculator":
@@ -100,31 +131,42 @@ def resolve(items, text):
     if not items or not phrase or len(phrase) > 512 or not phrase.isprintable():
         raise TeachingError(NO_MATCH)
     command = phrase
-    values = {}
+    groups = []
     if "=" in phrase:
         first = _ASSIGN.search(phrase)
         if not first:
             raise TeachingError(BAD_ARGUMENTS)
         command = phrase[:first.start()].rstrip(" ,")
-        tail = phrase[first.start():]
-        for pair in re.split(r"\s*,\s*|\s+(?=[a-zA-Z_]\w*\s*=)", tail):
-            match = _ASSIGN.fullmatch(pair)
-            if not match or match[1] in values:
-                raise TeachingError(BAD_ARGUMENTS)
-            values[match[1]] = match[2]
+        groups = phrase[first.start():].split(";")
+        if len(groups) > MAX_ROWS:
+            raise TeachingError(BAD_BATCH)
+    if any(c in command for c in "/\\;|$\x60<>") or "&&" in command:
+        raise TeachingError(BAD_ARGUMENTS)
     folded = command.casefold()
     localized = _key(tr("上次教你的方法")).strip()
     if "=" in command:
         raise TeachingError(BAD_ARGUMENTS)
+    quotes = re.compile(r'[“「《"]([^”」》"]+)[”」》"]')
+    quoted = quotes.findall(folded)
+    if len(quoted) > 1 or any(c in quotes.sub("", folded) for c in '“「《"”」》'):
+        raise TeachingError(NO_MATCH)
     exact = [i for i, item in enumerate(items) if folded == _key(item["name"])]
     if exact:
         candidates = exact
     elif (localized and localized in folded or "上次教你的方法" in folded
           or "上次示范" in folded or folded in ("上次", "last")
           or re.search(r"\blast lesson\b", folded)):
+        # A last-taught alias cannot silently win over a different named lesson.
+        if quoted and quoted[0] not in (localized, "上次教你的方法", "上次示范", "last lesson", _key(items[0]["name"])):
+            raise TeachingError(NO_MATCH)
+        remaining = folded.replace("上次教你的方法", " ").replace("上次示范", " ").replace("last lesson", " ")
+        if localized:
+            remaining = remaining.replace(localized, " ")
+        if any(re.search(r"(?<![a-z0-9_])" + re.escape(_key(row["name"])) + r"(?![a-z0-9_])", remaining)
+               for row in items[1:]):
+            raise TeachingError(NO_MATCH)
         candidates = [0]
     else:
-        quoted = re.findall(r'[“「《"]([^”」》"]+)[”」》"]', folded)
         candidates = []
         for i, item in enumerate(items):
             key = _key(item["name"])
@@ -134,7 +176,6 @@ def resolve(items, text):
     if len(candidates) != 1:
         raise TeachingError(NO_MATCH)
     index = candidates[0]
+    safe_labels(items[index]["name"], items[index]["steps"])
     names = parameters(items[index]["steps"])
-    if values and set(names) != set(values):
-        raise TeachingError(BAD_ARGUMENTS)
-    return index, ", ".join(values[name] for name in names) if values else ""
+    return index, "\n".join(", ".join(_bindings(line, names)) for line in groups)
