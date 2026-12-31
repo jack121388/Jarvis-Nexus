@@ -123,6 +123,19 @@ class DeviceLinks:
                 return record[3].stats.get("path", "connected")
         return "https"
 
+    def disconnect(self, device, pin):
+        """Stop this registration's streams without disturbing a new pairing."""
+        with self._lock:
+            record = self._peers.get(device)
+            if not record or record[1][2] != pin:
+                return
+            self._peers.pop(device)
+            record[0].set()
+        # Closing the multiplexer also wakes idle SSH and API relays.
+        # Its receive callback can be checking Gate, so hold no other locks.
+        if record[2] is not None:
+            record[2].close()
+
     def stream(self, handler, device, request):
         peer = handler.client_address
         require(device in ("windows", "mac") and request == {"version": 1}
@@ -168,6 +181,9 @@ class DeviceLinks:
 
         try:
             with self._lock:
+                # An older handshake must not evict a newly paired device.
+                if not active():
+                    return
                 previous = self._peers.get(device)
                 if previous:
                     previous[0].set()

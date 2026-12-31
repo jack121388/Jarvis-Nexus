@@ -37,11 +37,12 @@ def _allowed(condition):
 class _Peer:
     """Only one reader. Serialize pongs, forwards and terminal messages."""
 
-    def __init__(self, sock, device, check, *, direct, ip, ice):
+    def __init__(self, sock, device, check, *, direct, ip, ice, pin):
         self.sock = sock
         self.ip = ip
         self.ice = ice
         self.device = device
+        self.pin = pin
         self.check = check
         self.direct = direct
         self.lock = threading.Lock()
@@ -96,11 +97,12 @@ def _grants(viewer, host=None):
 
 
 class _Call:
-    def __init__(self, viewer, target, control):
+    def __init__(self, viewer, target, control, target_pin):
         self.id = None
         self.reoffer_at = 0.
         self.viewer = viewer
         self.target = target
+        self.target_pin = target_pin
         self.control = control
         self.host = None
         self.deadline = time.monotonic() + _WAIT
@@ -190,12 +192,26 @@ class _Call:
 class DesktopHub:
     """One Mac, one Windows PC and one server. A device can join one call."""
 
-    def __init__(self):
+    def __init__(self, gate):
+        self.gate = gate
         self.changed = threading.Condition()
         self.call = None
         self.closed = False
-        self.listeners = set()
+        self.listeners = {}
         self.seen = {}
+
+    def disconnect(self, device, pin):
+        """Cancel pending offers as well as joined calls for the removed certificate."""
+        with self.changed:
+            if self.listeners.get(device) == pin:
+                del self.listeners[device]
+            if device in self.seen and self.seen[device][0] == pin:
+                del self.seen[device]
+            call = self.call
+            if call and ((call.viewer.device == device and call.viewer.pin == pin)
+                         or (call.target == device and call.target_pin == pin)):
+                call.finish("denied")
+            self.changed.notify_all()
 
     def close(self):
         with self.changed:
@@ -209,21 +225,21 @@ class DesktopHub:
                 # temporary Xauthority. Wait for its cleanup before CLI exit.
                 self.changed.wait_for(lambda: self.call is not call, timeout=5)
 
-    def _pending(self, device):
+    def _pending(self, device, pin):
         c = self.call
-        return (c and c.target == device and c.host is None and not c.stop.is_set()
+        return (c and c.target == device and c.target_pin == pin and c.host is None and not c.stop.is_set()
                 and time.monotonic() < c.deadline)
 
-    def _listen(self, device, deadline):
+    def _listen(self, device, pin, deadline):
         # A restarted client can leave an old long poll behind. Issuing its
         # HTTP response does not mean a prompt was displayed. Wait for a
         # check or a decision before offering again to this same device.
-        while not self.closed:
+        while not self.closed and self.listeners.get(device) == pin:
             now = time.monotonic()
             wait = deadline - now
             if wait <= 0:
                 break
-            if self._pending(device):
+            if self._pending(device, pin):
                 call = self.call
                 if now >= call.reoffer_at:
                     remaining = int(call.deadline - now)
@@ -239,20 +255,24 @@ class DesktopHub:
             self.changed.wait(wait)
         return {}
 
-    def request(self, device, req):
+    def request(self, device, req, peer):
         require(device in _PEERS and isinstance(req, dict))
         if req == {"action": "status"}:
             with self.changed:
-                active = [key for key, last in self.seen.items() if time.monotonic() - last < 30]
+                active = [key for key, (pin, last) in self.seen.items()
+                          if time.monotonic() - last < 30 and self.gate.registration(key) == pin]
             return {"linux": desktop_linux.status(), "active": active}
         with self.changed:
+            if not self.gate.valid(peer, device):
+                raise PermissionError
+            pin = peer[2]
             if req.get("action") in ("check", "decline"):
                 require(set(req) == {"action", "id"} or
                         (req["action"] == "decline" and set(req) == {"action", "id", "reason"}
                          and req["reason"] in ("locked", "screen", "permission", "unready",
                                                "declined", "unsupported", "updated")))
                 validate_request_id(req.get("id"))
-                current = bool(self._pending(device) and self.call.id == req["id"])
+                current = bool(self._pending(device, pin) and self.call.id == req["id"])
                 if req["action"] == "check":
                     if current:
                         self.call.reoffer_at = time.monotonic() + _OFFER_LEASE
@@ -262,19 +282,23 @@ class DesktopHub:
                     self.changed.notify_all()
                 return {}
             require(req == {"action": "listen"})
-            if self.closed or device in self.listeners:
+            if self.closed or self.listeners.get(device) == pin:
                 return {}
-            self.listeners.add(device)
-            self.seen[device] = time.monotonic()
+            self.listeners[device] = pin
+            now = time.monotonic()
+            self.seen[device] = pin, now
             try:
-                return self._listen(device, self.seen[device] + 20)
+                return self._listen(device, pin, now + 20)
             finally:
-                self.listeners.discard(device)
+                if self.listeners.get(device) == pin:
+                    del self.listeners[device]
 
     def _join(self, peer, req):
         with self.changed:
             if self.closed:
                 raise _Closed("updated")
+            if not peer.check():
+                raise _Closed("denied")
             _allowed(type(req.get("control")) is bool and len(req) == 3)
             if req.get("role") == "viewer":
                 _allowed(req.get("target") in (*_PEERS, "server") and req["target"] != peer.device)
@@ -282,12 +306,17 @@ class DesktopHub:
                     raise _Closed("updated")
                 if self.call:
                     raise _Closed("busy")
-                self.call = _Call(peer, req["target"], req["control"])
+                target_pin = None
+                if req["target"] != "server":
+                    target_pin = self.gate.registration(req["target"])
+                    if target_pin is None:
+                        raise _Closed("offline")
+                self.call = _Call(peer, req["target"], req["control"], target_pin)
                 self.changed.notify_all()
             else:
                 _allowed(req.get("role") == "host")
                 validate_request_id(req.get("id"))
-                if not self._pending(peer.device) or self.call.id != req["id"]:
+                if not self._pending(peer.device, peer.pin) or self.call.id != req["id"]:
                     raise _Closed("superseded")
                 if not peer.direct:
                     # Only a current offer to this host may end the caller's
@@ -333,13 +362,11 @@ class DesktopHub:
         handler.end_headers()
         handler.wfile.flush()
         peer = _Peer(secure.bridge(handler.connection), device, authorized,
-                     direct=direct, ip=ip, ice=handler.server.ice)
+                     direct=direct, ip=ip, ice=handler.server.ice, pin=handler.client_address[2])
         call, code = None, "ended"
         try:
             peer.sock.settimeout(10)
             if direct and req.get("role") == "host" and scope is None:
-                raise _Closed("denied")
-            if scope is not None and not authorized():
                 raise _Closed("denied")
             call = self._join(peer, req)
             if call.viewer is peer:

@@ -1,11 +1,13 @@
 """Bind TLS and multiplexed requests to the live, local device inventory."""
 from __future__ import annotations
 
+from contextlib import contextmanager, suppress
 import hashlib
 import ipaddress
 import json
 import re
 import secrets
+import socket
 import struct
 import threading
 import time
@@ -52,6 +54,7 @@ class Gate:
         self._lock = threading.RLock()
         self._invitation = None
         self._peers = {}
+        self._connections = {}
         self._tokens = {}
         self._last = {}
         if dev:
@@ -69,27 +72,53 @@ class Gate:
         if self._dev:
             return
         try:
-            config = setup.checked(json.loads(setup.read_config(self._path),
-                                               object_pairs_hook=setup._unique))
+            original = setup.read_config(self._path)
+            config = setup.checked(json.loads(original, object_pairs_hook=setup._unique))
             if (config["server"] != self._server
                     or f"{config['ip']}:{config['port']}" != self._host):
                 raise ValueError
             peers = {v["fingerprint"]: v for v in config["devices"]}
         except (KeyError, TypeError, ValueError, OSError, RuntimeError, RecursionError):
-            self._peers.clear()
-            self._tokens.clear()
-            self._last.clear()
-            self._invitation = None
+            self._replace({})
             raise PermissionError from None
+        self._replace(peers)
+        return original, config
+
+    def _replace(self, peers):
         if self._peers == peers:
             return
+        for pin, device in self._peers.items():
+            if peers.get(pin) != device:
+                self._last.pop(pin, None)
+                for sock in self._connections.get(pin, ()):
+                    # Wake blocked reads/writes without taking TLS ownership
+                    # away from the HTTP handler or signaling pump.
+                    with suppress(OSError):
+                        socket.socket.shutdown(sock, socket.SHUT_RDWR)
         self._tokens = {
             pin: self._tokens[pin] if device == self._peers.get(pin) else secrets.token_urlsafe(32)
             for pin, device in peers.items()
         }
-        self._last = {pin: t for pin, t in self._last.items() if pin in peers}
         self._peers = peers
         self._invitation = None
+
+    @contextmanager
+    def connection(self, peer, sock):
+        """Track direct and multiplexed sockets until their handler exits."""
+        if self._dev:
+            yield
+            return
+        pin = peer[2]
+        with self._lock:
+            sockets = self._connections.setdefault(pin, set())
+            sockets.add(sock)
+        try:
+            yield
+        finally:
+            with self._lock:
+                sockets.discard(sock)
+                if not sockets:
+                    del self._connections[pin]
 
     def authenticate(self, sock, address):
         """Return a server-constructed request address, or handle pairing separately."""
@@ -166,12 +195,72 @@ class Gate:
                 raise PermissionError
         return device
 
+    def _online(self):
+        cutoff = time.monotonic() - 45
+        return {d["id"]: self._last.get(pin, float("-inf")) > cutoff
+                for pin, d in self._peers.items()}
+
     def online(self):
         with self._lock:
             self._refresh()
-            cutoff = time.monotonic() - 45
-            return {d["id"]: self._last.get(pin, float("-inf")) > cutoff
-                    for pin, d in self._peers.items()}
+            return self._online()
+
+    def registration(self, device):
+        """Internal certificate pin for a desktop offer, including a waiting one."""
+        with self._lock:
+            self._refresh()
+            return next((pin for pin, d in self._peers.items() if d["id"] == device), None)
+
+    def _binding(self, owner, target):
+        # A role or an installation ID can be reused after pairing again.
+        # Bind the confirmation to both exact registrations on this server.
+        fields = ["Jarvis Pair 1", self._server, owner, target]
+        return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    def paired_device(self, peer):
+        if self._dev:
+            return None
+        with self._lock:
+            self.identify(peer)
+            for pin, target in self._peers.items():
+                if pin != peer[2]:
+                    return dict(id=target["id"], binding=self._binding(self._peers[peer[2]], target))
+            return None
+
+    def presence(self, peer):
+        """Use one inventory snapshot for both presence and the confirmation binding."""
+        with self._lock:
+            paired = self.paired_device(peer)
+            return dict(online=self._online(), pairedDevice=paired)
+
+    def revoke(self, peer, request):
+        """Return the removed pin for local cleanup, or None for a stale confirmation."""
+        if (self._dev or not isinstance(request, dict) or set(request) != {"id", "binding"}
+                or request["id"] not in ("mac", "windows") or not isinstance(request["binding"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", request["binding"])):
+            raise ValueError("设备解绑请求无效")
+        with self._lock:
+            original, config = self._refresh()
+            if len(peer) < 3 or peer[2] not in self._peers:
+                raise PermissionError
+            owner = self._peers[peer[2]]
+            if request["id"] == owner["id"]:
+                raise ValueError("不能解绑当前设备")
+            devices = config["devices"]
+            target = next((d for d in devices if d["id"] == request["id"]), None)
+            if not target or not secrets.compare_digest(request["binding"], self._binding(owner, target)):
+                return None
+            config["devices"] = [d for d in devices if d != target]
+            # The setup writer compares the complete snapshot under its
+            # directory lock, including changes from local SSH enrollment.
+            try:
+                setup.save(self._path, original, config, quiet=True)
+            except RuntimeError:
+                if self._refresh()[0] != original:
+                    return None
+                raise
+            self._replace({d["fingerprint"]: d for d in config["devices"]})
+            return target["fingerprint"]
 
     def invite(self, peer, request):
         """One outstanding invitation, revocable by its issuer and lost on restart."""

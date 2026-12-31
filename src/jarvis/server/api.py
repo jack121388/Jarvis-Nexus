@@ -209,7 +209,7 @@ class Server(ThreadingHTTPServer):
             self.channels = Enrollment(None, self.store.root)
             self.links = DeviceLinks(self, watch_enrollment)
             self._cleanup.callback(self.links.close)
-            self.desktops = DesktopHub()
+            self.desktops = DesktopHub(self.gate)
             self._cleanup.callback(self.desktops.close)
             prepare_search(self.store)
             self.login = DeviceLogin(self.invalidate_profile, enabled=engine is None and not dev)
@@ -333,7 +333,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle(self):
         try:
-            super().handle()
+            with self.server.gate.connection(self.client_address, self.connection):
+                super().handle()
         except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError, ssl.SSLError):
             self.close_connection = True
 
@@ -461,16 +462,26 @@ class Handler(BaseHTTPRequestHandler):
                 require(self.headers.get_content_type() == "application/json")
                 length = int(lengths[0])
                 if path in ("/api/channels", "/api/desktop", "/api/desktop/stream",
-                            "/api/link/invite", "/api/link/stream"):
+                            "/api/link/invite", "/api/link/revoke", "/api/link/stream"):
                     require(self.path == path and length <= 1024)
                 body = self.rfile.read(length)
                 unread = False
                 require(len(body) == length, "请求体不完整，请重试")
+                if not gate.valid(self.client_address, device):
+                    return self.respond({"error": "设备未授权或连接已更新，请重新连接"}, code=403)
                 if path in ("/api/link/stream", "/api/desktop/stream"):
                     require(len(self.client_address) == 3 and isinstance(self.connection, ssl.SSLSocket))
                 if path == "/api/link/stream":
                     req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
                     return self.server.links.stream(self, device, req)
+                if path == "/api/link/revoke":
+                    req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
+                    pin = gate.revoke(self.client_address, req)
+                    if pin is None:
+                        return self.respond({"error": "设备登记已变化，请刷新后重试"}, code=409)
+                    self.server.links.disconnect(req["id"], pin)
+                    self.server.desktops.disconnect(req["id"], pin)
+                    return self.respond({"ok": True})
                 if path == "/api/link/invite":
                     req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
                     result = gate.invite(self.client_address, req)
@@ -482,7 +493,7 @@ class Handler(BaseHTTPRequestHandler):
                     req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
                     if path == "/api/desktop/stream":
                         return self.server.desktops.stream(self, device, req)
-                    return self.respond(self.server.desktops.request(device, req))
+                    return self.respond(self.server.desktops.request(device, req, self.client_address))
                 if path == "/api/channels":
                     req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
                     return self.respond(self.server.channels.request(device, req))
@@ -585,7 +596,8 @@ class Handler(BaseHTTPRequestHandler):
                     options["recent"] = int(q["recent"][0])
                     options["focus"] = q.get("focus", [None])[0]
                 data = store.snapshot(q.get("chat", [None])[0], after=q.get("after", [None])[0], **options)
-                return self.respond(dict(**data, token=gate.token(device, self.client_address), device=device, online=gate.online(),
+                return self.respond(dict(**data, token=gate.token(device, self.client_address), device=device,
+                                         **gate.presence(self.client_address),
                                          remoteDesktop=1 if device in ("mac", "windows") else 0,
                                          desktopScope=gate.desktop_scope(device, self.client_address),
                                          channels=self.server.channels.status()), build=True)
@@ -609,7 +621,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(store.read_turns(*args, outline=path == "/api/outline"))
             if path == "/api/watch":
                 rev = store.wait(int(q.get("rev", ["-1"])[0]))
-                return self.respond(dict(rev=rev, online=gate.online(), channels=self.server.channels.status()), build=True)
+                return self.respond(dict(rev=rev, **gate.presence(self.client_address),
+                                         channels=self.server.channels.status()), build=True)
             if path == "/api/agents":
                 require(not dest.fragment)
                 if q:
@@ -668,7 +681,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(b"", code=304, version=version)
                 return self.respond(content, "application/octet-stream", file=p.name, version=version)
             self.respond({"error":"找不到内容"},code=404)
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, ssl.SSLError):
             self.close_connection = True
         except TimeoutError:
             self.close_connection = True
@@ -685,6 +698,8 @@ class Handler(BaseHTTPRequestHandler):
             # A local file or service may be unavailable after that check.
             if device is None:
                 self.respond({"error":"设备未授权或连接已更新，请重新连接"}, code=403)
+            elif not gate.valid(self.client_address, device):
+                return
             else:
                 logging.error("Request failed: local permission denied")
                 self.respond({"error":"服务暂不可用，请稍后重试"}, code=503)
