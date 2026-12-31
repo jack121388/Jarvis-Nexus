@@ -25,7 +25,7 @@ def _builtin(key):
 
 
 def _definition(record):
-    spec.require(record is not None, spec.CHANGED)
+    spec.require(record is not None and not record.invalid, spec.CHANGED)
     item = spec.describe(spec.parse(record.manifest)) if record.manifest else _builtin(record.id)
     spec.require(record.id == item["id"] and record.version == item["version"]
                  and record.fingerprint == spec.fingerprint(item)
@@ -34,7 +34,7 @@ def _definition(record):
 
 
 def _unavailable(record):
-    """Keep the uninstall action when a release withdraws an adapter."""
+    """Allow removal of a withdrawn adapter or an unreadable definition."""
     action = dict(id="unavailable", name="不可用", scopes=[], fields=[])
     return dict(id=record.id, name=record.id, description=spec.CHANGED, actions=[action],
                 version="", scopes=[], installed=True, installed_version=record.version,
@@ -43,6 +43,7 @@ def _unavailable(record):
 
 
 def _status(item, record):
+    spec.require(record is None or not record.invalid, spec.CHANGED)
     custom = item["id"].startswith("local.")
     current = bool(record and record.version == item["version"]
                    and record.fingerprint == spec.fingerprint(item)
@@ -75,7 +76,7 @@ class PluginHost:
         items = []
         for item in adapters.catalog():
             record = installed.pop(item["id"], None)
-            if record and spec.version(record.version) > spec.version(item["version"]):
+            if record and (record.invalid or spec.version(record.version) > spec.version(item["version"])):
                 items.append(_unavailable(record))
             else:
                 items.append(_status(item, record))
@@ -150,7 +151,7 @@ class PluginHost:
             self._check()
             self._store.save(db, row.changed(grants=selected))
 
-    def run(self, key, action_id, values, cancel=None, *, revision=None):
+    def run(self, key, action_id, values, cancel=None, *, revision=None, save_to=None):
         self._check(cancel)
         spec.require(self._active.acquire(blocking=False), _BUSY)
         try:
@@ -161,7 +162,8 @@ class PluginHost:
             spec.require(type(values) is dict, spec.INPUT)
             values = values.copy()
             grants = list(row.grants)
-            spec.validate(item, action_id, values, grants)
+            action = spec.validate(item, action_id, values, grants)
+            spec.destination(action, save_to)
 
             def check():
                 self._check(cancel)
@@ -169,6 +171,10 @@ class PluginHost:
                 self._check(cancel)
 
             check()
+            if save_to is not None:
+                from . import plugin_workbook
+                spec.require((key, action_id) == ("office", "workbook"), spec.DENIED)
+                target = plugin_workbook.prepare(save_to, values["file"], self._store.path.parent.parent)
             if not row.manifest:
                 with _RATE_LOCK:
                     now = time.monotonic()
@@ -178,6 +184,20 @@ class PluginHost:
                            fingerprint=row.fingerprint, manifest=row.manifest or None)
             result = plugin_host_worker.invoke(request, check)
             check()
+            if save_to is not None:
+                spec.require(isinstance(result, tuple) and len(result) == 2 and type(result[0]) is str, spec.FAILED)
+                result, payload = result
+
+                def commit(publish):
+                    # A grant change cannot commit between the last revision
+                    # check and the no-replace rename. Never lock on conversion.
+                    with self._store.open(write=True) as db:
+                        spec.require(self._store.get(db, key) == row, spec.CHANGED)
+                        self._check(cancel)
+                        publish()
+
+                plugin_workbook.save(target, payload, check, commit)
+            spec.require(type(result) is str, spec.FAILED)
             return result
         finally:
             self._active.release()

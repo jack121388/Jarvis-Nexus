@@ -14,6 +14,7 @@ from .integrations_json import inspect_json
 
 _LIMITS = {
     "blender": 16 << 30, "photoshop": 16 << 30, "office": 512 << 20,
+    "workbook": 2 << 20,
     "home": 4 << 20, "bookmarks": 4 << 20, "chrome": 1 << 20, "unity": 1 << 20, "unreal": 1 << 20,
 }
 
@@ -50,6 +51,9 @@ def _volume(path, gib):
 
 def _file(key, path):
     reader = {"blender": blender, "photoshop": photoshop, "office": office, "bookmarks": bookmarks}.get(key)
+    if key == "workbook":
+        from .integrations_workbook import workbook
+        reader = workbook
     with files.directory(path.parent) as folder:
         original = folder.stat(path.name)
         files.regular(original)
@@ -69,6 +73,8 @@ def _file(key, path):
             files.verify(files.native.snapshot(fd), stamp)
         files.verify(folder.stat(path.name), stamp)
         folder.check()
+    if key == "workbook":
+        return result
     return {**result, "大小": f"{original.st_size:,} B"}
 
 
@@ -80,6 +86,8 @@ def read_local(key, action, values):
             return _volume(path, values.get("gib"))
         if action["id"] == "bookmarks":
             key = "bookmarks"
+        elif key == "office" and action["id"] == "workbook":
+            key = "workbook"
         if path.suffix.lower() not in field["filter"].split() or key not in _LIMITS:
             raise ValueError
         return _file(key, path)

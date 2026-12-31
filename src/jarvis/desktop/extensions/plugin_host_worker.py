@@ -35,7 +35,14 @@ def _execute(req):
         result = spec.render(item["template"], req["values"])
     else:
         result = adapters.run(req["id"], req["action"], req["values"])
-    spec.require(isinstance(result, str) and len(result.encode("utf-8")) <= spec.MAX_RESULT, spec.TOO_LONG)
+    if isinstance(result, tuple):
+        spec.require((req["id"], req["action"]) == ("office", "workbook")
+                     and len(result) == 2 and type(result[1]) is bytes
+                     and 0 < len(result[1]) <= spec.MAX_WORKBOOK, spec.FAILED)
+        text = result[0]
+    else:
+        text = result
+    spec.require(isinstance(text, str) and len(text.encode("utf-8")) <= spec.MAX_RESULT, spec.TOO_LONG)
     return result
 
 
@@ -66,7 +73,7 @@ def _inherited_pipe():
 
 
 def main():
-    """Called before Qt startup. Only bounded UTF-8 JSON ever crosses the pipe."""
+    """Bounded JSON, with one optional workbook frame on the private pipe."""
     try:
         pipe = _inherited_pipe()
         pipe.send_bytes(b"ready")
@@ -74,8 +81,14 @@ def main():
             return 2
         raw = pipe.recv_bytes(spec.MAX_WIRE)
         threading.Thread(target=_lease, args=(pipe,), daemon=True).start()
+        workbook = None
         try:
-            result = {"result": _execute(spec.decode(raw, spec.MAX_WIRE))}
+            output = _execute(spec.decode(raw, spec.MAX_WIRE))
+            if isinstance(output, tuple):
+                text, workbook = output
+                result = {"result": text, "workbook": len(workbook)}
+            else:
+                result = {"result": output}
         except (adapters.AdapterError, spec.PluginError) as exc:
             result = {"error": str(exc)}
         except Exception:
@@ -83,7 +96,10 @@ def main():
         wire = spec.encode(result)
         if len(wire) > spec.MAX_WIRE:
             wire = spec.encode({"error": spec.TOO_LONG})
+            workbook = None
         pipe.send_bytes(wire)
+        if workbook is not None:
+            pipe.send_bytes(workbook)
         return 0
     except Exception:
         return 2
@@ -156,17 +172,27 @@ def invoke(request, check):
                 parent.send_bytes(wire)
                 result = spec.decode(receive(spec.MAX_WIRE), spec.MAX_WIRE)
                 check()
+                spec.require(isinstance(result, dict), spec.FAILED)
+                workbook = None
+                if "workbook" in result:
+                    size = result.pop("workbook")
+                    spec.require((request["id"], request["action"]) == ("office", "workbook")
+                                 and result.keys() == {"result"} and type(size) is int
+                                 and 0 < size <= spec.MAX_WORKBOOK, spec.FAILED)
+                    workbook = receive(size)
+                    spec.require(len(workbook) == size and workbook.startswith(b"PK\x03\x04"), spec.FAILED)
+                    check()
                 # Give a successful worker a chance to release its runtime.
                 with suppress(subprocess.TimeoutExpired):
                     process.wait(timeout=.2)
-                spec.require(isinstance(result, dict) and len(result) == 1, spec.FAILED)
+                spec.require(len(result) == 1, spec.FAILED)
                 if "error" in result:
                     key = result["error"]
                     spec.require(isinstance(key, str) and 0 < len(key) <= 256 and key.isprintable(), spec.FAILED)
                     raise spec.PluginError(key)
                 text = result.get("result")
                 spec.require(isinstance(text, str) and len(text.encode("utf-8")) <= spec.MAX_RESULT, spec.FAILED)
-                return text
+                return (text, workbook) if workbook is not None else text
             finally:
                 with suppress(OSError):
                     if process.poll() is None:

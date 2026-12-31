@@ -32,18 +32,25 @@ class Record:
     enabled: bool = False
     grants: tuple = ()
     revision: str = ""
+    invalid: bool = False
 
     @classmethod
     def load(cls, row):
         uid, version, digest, raw, enabled, grants, revision = row
         spec.require(isinstance(uid, str) and re.fullmatch(r"(?:local\.)?[a-z][a-z0-9_-]{0,39}", uid)
-                     and isinstance(raw, str) and uid.startswith("local.") == bool(raw)
-                     and enabled in (0, 1) and re.fullmatch("[0-9a-f]{64}", digest)
-                     and re.fullmatch("[0-9a-f]{32}", revision), _STORAGE)
-        spec.version(version)
-        grants = spec.decode(grants, 2048)
-        spec.require(isinstance(grants, list) and all(isinstance(grant, str) for grant in grants)
-                     and len(grants) == len(set(grants)), _STORAGE)
+                     and isinstance(revision, str) and re.fullmatch("[0-9a-f]{32}", revision), _STORAGE)
+        try:
+            spec.version(version)
+            spec.require(isinstance(raw, str) and uid.startswith("local.") == bool(raw)
+                         and enabled in (0, 1) and isinstance(digest, str)
+                         and re.fullmatch("[0-9a-f]{64}", digest), _STORAGE)
+            grants = spec.decode(grants, 2048)
+            spec.require(isinstance(grants, list) and all(isinstance(grant, str) for grant in grants)
+                         and len(grants) == len(set(grants)), _STORAGE)
+        except spec.PluginError:
+            # Only a validated identity may survive. A corrupt capability list
+            # must not prevent revocation or uninstall of unrelated adapters.
+            return cls(uid, "", "", revision=revision, invalid=True)
         return cls(uid, version, digest, raw, bool(enabled), tuple(grants), revision)
 
     def changed(self, **changes):
@@ -115,6 +122,7 @@ class Store:
         return row
 
     def save(self, db, row):
+        spec.require(not row.invalid, _STORAGE)
         db.execute("INSERT OR REPLACE INTO plugins VALUES (?,?,?,?,?,?,?,?)",
                    (self.scope, row.id, row.version, row.fingerprint, row.manifest,
                     int(row.enabled), spec.encode(row.grants).decode(), os.urandom(16).hex()))

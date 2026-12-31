@@ -34,6 +34,8 @@ def state(row):
 
 
 def version(row):
+    if not row["installed_version"] and not row["version"]:
+        return "—"
     if row["update_available"] and row["installed_version"] != row["version"]:
         return f'v{row["installed_version"]}  →  v{row["version"]}'
     return "v" + (row["installed_version"] or row["version"])
@@ -102,6 +104,27 @@ def choose_path(parent, name, kind, extensions):
         if extensions:
             pattern = " ".join("*" + ext for ext in extensions.split())
             dialog.setNameFilter(name + " (" + pattern + ")")
+    accepted = dialog.exec() == QDialog.Accepted
+    if not isValid(dialog):
+        return ""
+    selection = dialog.selectedFiles() if accepted else []
+    dialog.deleteLater()
+    return selection[0] if len(selection) == 1 else ""
+
+
+def choose_workbook(parent):
+    """The destination is selected afresh for each invocation and stays in the host."""
+    title = tr("新建 Excel 工作簿")
+    dialog = QFileDialog(parent, title)
+    dialog.setAcceptMode(QFileDialog.AcceptSave)
+    dialog.setFileMode(QFileDialog.AnyFile)
+    dialog.setOption(QFileDialog.ReadOnly)
+    dialog.setOption(QFileDialog.DontResolveSymlinks)
+    # No misleading overwrite prompt. The host never replaces a file.
+    dialog.setOption(QFileDialog.DontConfirmOverwrite)
+    dialog.setNameFilter(title + " (*.xlsx)")
+    dialog.setDefaultSuffix("xlsx")
+    dialog.selectFile("Data.xlsx")
     accepted = dialog.exec() == QDialog.Accepted
     if not isValid(dialog):
         return ""

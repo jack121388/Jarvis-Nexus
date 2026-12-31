@@ -16,6 +16,7 @@ SAMPLE_MANIFEST = """{
 MAX_MANIFEST = 16 * 1024
 MAX_RESULT = 64 * 1024
 MAX_WIRE = 160 * 1024
+MAX_WORKBOOK = 4 << 20
 INVALID = "插件清单无效，请检查格式、版本和模板变量。"
 INPUT = "请检查插件参数，勿输入密码、密钥或验证码。"
 DENIED = "插件未启用或未获所需权限。"
@@ -73,10 +74,14 @@ def version(value):
     return tuple(map(int, value.split(".")))
 
 
+def reject_secrets(value):
+    require(not _SECRET.search(unicodedata.normalize("NFKC", value)), INPUT)
+
+
 def _text(value, limit, *, multiline=False, error=INVALID):
     require(isinstance(value, str) and len(value) <= limit and value.strip()
             and not _CONTROL.search(value) and (multiline or value.isprintable()), error)
-    require(not _SECRET.search(unicodedata.normalize("NFKC", value)), INPUT)
+    reject_secrets(value)
 
 
 def _fields(template):
@@ -135,6 +140,15 @@ def validate(item, action_id, values, grants):
     for value in values.values():
         _text(value, 4096, multiline=item["id"].startswith("local."), error=INPUT)
     require(len(encode(values)) <= MAX_RESULT, INPUT)
+    return action
+
+
+def destination(action, value):
+    # This separate, host-only argument never crosses the plugin pipe.
+    if action.get("save") == ".xlsx":
+        _text(value, 4096, error=INPUT)
+    else:
+        require(value is None, INPUT)
 
 
 def render(template, values):

@@ -1,7 +1,7 @@
 """Session-bound catalog, permissions and one explicitly invoked plugin action."""
 from threading import Event, Thread
 
-from PySide6.QtCore import QObject, QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtCore import QItemSelectionModel, QObject, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
@@ -16,7 +16,7 @@ from ..remote.access import scope_of
 from ..tasks._center_view import Button, Caption
 from ..workflows._flow_panel import combo, control
 from .plugin_host import PluginError, PluginHost
-from .plugin_view import Detail, scope_name, state, tip, title, version
+from .plugin_view import Detail, choose_workbook, scope_name, state, tip, title, version
 from .plugin_view_manifest import ManifestDialog
 
 
@@ -35,11 +35,14 @@ class _Run:
         self.generation = generation
         self.cancel, self.done = Event(), Event()
         self.error = self.output = ""
+        self.saved = False
 
-    def perform(self, host, plugin, revision, action, values):
+    def perform(self, host, plugin, revision, action, values, save_to=None):
         try:
             if not self.cancel.is_set():
-                self.output = host.run(plugin, action, values, revision=revision, cancel=self.cancel)
+                options = {"save_to": save_to} if save_to is not None else {}
+                self.output = host.run(plugin, action, values, revision=revision, cancel=self.cancel, **options)
+                self.saved = save_to is not None
         except PluginError as exc:
             self.error = str(exc)
         except Exception:
@@ -100,7 +103,7 @@ class Page(QWidget):
         self.rows.setSelectionMode(QAbstractItemView.SingleSelection)
         self.rows.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.rows.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.rows.currentItemChanged.connect(self._choose)
+        self.rows.itemSelectionChanged.connect(self._selection_changed)
         self.rows.itemActivated.connect(self._focus_detail)
         bind(self.rows, "accessibleName", "插件列表")
         self.left.addWidget(self.rows, 1)
@@ -299,6 +302,15 @@ class Page(QWidget):
             self.detail.deleteLater()
             self.detail = None
 
+    def _selection_changed(self):
+        # Native accessibility may select a row without moving the keyboard
+        # cursor. The highlighted plugin must own every action on the right.
+        selected = self.rows.selectedItems()
+        item = selected[0] if len(selected) == 1 else None
+        if item is not None and self.rows.currentItem() is not item:
+            self.rows.setCurrentItem(item, QItemSelectionModel.NoUpdate)
+        self._choose(item)
+
     def _choose(self, item):
         row = self._rows.get(item.data(Qt.UserRole)) if item else None
         if self.detail and row == self.detail.row:
@@ -372,6 +384,9 @@ class Page(QWidget):
         self.stop.setVisible(busy)
         self.stop.setEnabled(busy and not self._job.cancel.is_set())
         runnable = self.detail and self.detail.form and not self.detail.row.get("unavailable")
+        export = runnable and self.detail.form.action.get("save") == ".xlsx"
+        for field in ("text", "toolTip", "accessibleName"):
+            bind(self.run, field, "另存为 Excel…" if export else "运行一次")
         self.run.setVisible(bool(runnable and not busy))
         ready = False
         message, tone = self._status, self._tone
@@ -386,6 +401,8 @@ class Page(QWidget):
                     message = "安装或更新后默认停用，需要重新授权。"
                 else:
                     message = "安装后请启用插件，并授予操作所需的权限。"
+        elif not message and self.rows.count() and self._context:
+            message = "请选择一项结果"
         elif not message:
             message = "未找到匹配的插件" if self._context else "等待服务器连接"
         self.run.setEnabled(ready)
@@ -472,16 +489,26 @@ class Page(QWidget):
             self._focus_detail()
 
     def _start(self):
-        if not self._target() or not self.detail.allowed():
+        ticket = self._target()
+        if not ticket or not self.detail.allowed():
             return
         values = self.detail.form.values()
         if not all(value.strip() for value in values.values()):
             return
         if any(len(value) > 4096 for value in values.values()):
             return self._message("每项输入最多 4096 个字符。", "error")
+        save_to = None
+        if self.detail.form.action.get("save") == ".xlsx":
+            self._modal = True
+            try:
+                save_to = choose_workbook(self)
+            finally:
+                self._modal = False
+            if not isValid(self) or not save_to or ticket != self._target():
+                return
         row = self.detail.row
         job = self._job = _Run(self._generation)
-        args = (self._host, row["id"], row["revision"], self.detail.menu.currentData(), values)
+        args = (self._host, row["id"], row["revision"], self.detail.menu.currentData(), values, save_to)
         self.detail.show_result("")
         self._message("运行中", "accent")
         self.stop.setFocus(Qt.OtherFocusReason)
@@ -504,7 +531,7 @@ class Page(QWidget):
         job, self._job = self._job, None
         if self._context != self._session():
             return self._changed()
-        if job.cancel.is_set():
+        if job.cancel.is_set() and not job.saved:
             return self._message("已取消")
         if not self.detail or job.generation != self._generation:
             return self._message(_STALE, "error")

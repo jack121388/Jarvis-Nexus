@@ -6,6 +6,7 @@ SCOPE_NAMES = {
     "github.read": "向 api.github.com 查询公开仓库",
     "gitlab.read": "向 gitlab.com 查询公开项目",
     "file.read": "只读本次选择的文件",
+    "xlsx.create": "仅在另存为时新建一个 Excel 工作簿，不覆盖已有文件",
     "volume.read": "查询所选卷的容量",
     "template.render": "本机文本处理",
 }
@@ -35,6 +36,17 @@ def _entry(key, name, description, action, *, extensions="", repo="", extra=None
     return dict(id=key, version="1.0.0", name=name, description=description, scopes=[scope], actions=actions)
 
 
+def _office():
+    item = _entry("office", "Microsoft Office",
+                  "统计 Office 文档结构（512 MiB），或将 UTF-8 CSV、TSV（2 MiB）另存为 Excel 工作簿。所有单元格均按文本写入，保留前导零，不执行公式或宏。",
+                  "检查文档结构", extensions=".docx .xlsx .pptx .docm .xlsm .pptm")
+    item["version"] = "1.1.0"
+    item["scopes"].append("xlsx.create")
+    item["actions"].append(dict(id="workbook", name="将 CSV 或 TSV 另存为 Excel 工作簿",
+                                fields=[_file(".csv .tsv")], scopes=list(item["scopes"]), save=".xlsx"))
+    return item
+
+
 def catalog() -> list[dict]:
     """Return fresh manifests so caller edits cannot alter the worker's schema."""
     return [
@@ -50,8 +62,7 @@ def catalog() -> list[dict]:
                "检查项目配置", extensions=".uproject"),
         _entry("unity", "Unity", "选择 Packages/manifest.json 检查直接依赖，或选择 ProjectSettings/ProjectVersion.txt 查看编辑器版本。上限 1 MiB。",
                "检查项目配置", extensions=".json .txt"),
-        _entry("office", "Microsoft Office", "统计 Word、Excel、PowerPoint 文件中的媒体、批注及嵌入对象。上限 512 MiB，不解压或执行宏。",
-               "检查文档结构", extensions=".docx .xlsx .pptx .docm .xlsm .pptm"),
+        _office(),
         _entry("chrome", "Google Chrome", "检查扩展 manifest.json 的权限（1 MiB），或统计导出书签中的重复网址（4 MiB）。不加载扩展或访问网页。",
                "检查扩展权限", extensions=".json",
                extra=dict(id="bookmarks", name="统计重复书签", fields=[_file(".html .htm")])),
@@ -64,7 +75,7 @@ def catalog() -> list[dict]:
     ]
 
 
-def run(plugin_id: str, action_id: str, values: dict[str, str]) -> str:
+def run(plugin_id: str, action_id: str, values: dict[str, str]) -> str | tuple[str, bytes]:
     entry = next((row for row in catalog() if row["id"] == plugin_id), None)
     action = entry and next((a for a in entry["actions"] if a["id"] == action_id), None)
     if not action or type(values) is not dict:
@@ -78,6 +89,13 @@ def run(plugin_id: str, action_id: str, values: dict[str, str]) -> str:
     else:
         from .integrations import read_local
         result = read_local(plugin_id, action, values)
+    if action.get("save"):
+        summary, data = result
+        return _lines(summary), data
+    return _lines(result)
+
+
+def _lines(result):
     return "\n".join(f"{label} · {item}" for label, item in result.items())
 
 
