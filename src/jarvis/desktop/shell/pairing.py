@@ -18,6 +18,7 @@ from .actions import NewChatGuard, _button
 _CLIP_TAG = "application/x-jarvis-device-invitation"
 _OTHER = {"windows": "mac", "mac": "windows"}
 _OCCUPIED = "Windows 和 Mac 均已登记，不能替换现有设备。"
+_CHECK_PAIRING = "请核对配对状态。若设备已登记，需解除配对才能撤销授权。"
 
 
 def _identity(session):
@@ -160,7 +161,7 @@ class _Invitation(QObject):
     def _check(self):
         peers = self.s.data.get("online")
         if self.owner is None:
-            if self.message == _OCCUPIED and isinstance(peers, dict) and _OTHER.keys() <= peers.keys():
+            if self.message == _CHECK_PAIRING and isinstance(peers, dict) and _OTHER.keys() <= peers.keys():
                 self.message = ""
             return
         if (_identity(self.s) != self.owner or self.s.data.get("pairedDevice") is not None
@@ -206,7 +207,7 @@ class _Invitation(QObject):
             if ticket is not self.request:
                 return
             if getattr(error, "status", None) == 409:
-                self._finish(_OCCUPIED)
+                self._finish(_CHECK_PAIRING)
                 self.s.refresh()
             else:
                 self._finish("无法生成配对码，请重试")
@@ -242,10 +243,19 @@ class _Invitation(QObject):
             if not isinstance(result, dict) or result.get("ok") is not True:
                 return failed(None)
             if ticket is self.request:
-                self._finish("配对码已撤销")
+                confirmed = result.get("cancelled") is True
+                self._finish("配对码已撤销" if confirmed else _CHECK_PAIRING)
+                if not confirmed:
+                    self.s.refresh()
 
-        def failed(_error):
+        def failed(error):
             if self.request is ticket:
+                if getattr(error, "status", None) == 409:
+                    # A code can already be committing or paired. A fresh
+                    # binding and a separate confirmation are needed to unpair.
+                    self._finish(_CHECK_PAIRING)
+                    self.s.refresh()
+                    return
                 self.request = None
                 self.message = "未能确认撤销，请重试"
                 self.changed.emit()
@@ -393,7 +403,7 @@ class Pairing(QFrame):
         self.primary.setVisible(not paired and (not active or bool(invite._code)))
         self.primary.setEnabled(self.collapsed or (ready and not busy))
         if paired:
-            note = tr("要更换 {}，请先解除与原设备的配对。", target)
+            note = tr("已与 {} 配对。要撤销授权，请解除配对。", target)
             if self.revocation.stale:
                 note = tr("配对状态已更改，请刷新后核对。")
             elif self.revocation.request:
@@ -434,7 +444,7 @@ class Pairing(QFrame):
             elif (not isinstance(self.s.data.get("online"), dict)
                   or (not ready and "pairedDevice" in self.s.data)):
                 note = tr("暂时无法确认状态")
-            elif not ready or invite.message == _OCCUPIED:
+            elif not ready:
                 note = tr(_OCCUPIED)
             else:
                 note = tr("仅用于配对你尚未登记的 {}，有效期 5 分钟。", target)

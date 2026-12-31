@@ -22,6 +22,33 @@ _PAIR = "jarvis-pair/1"
 _LIFETIME = 300
 
 
+class PairingInProgress(Exception):
+    """The current desktop slot is being committed. No cancellation was confirmed."""
+
+
+class _Issuance:
+    """Serialize cancellation with publication, without holding Gate across signing or I/O."""
+
+    def __init__(self, owner, tag, deadline):
+        self.owner, self.tag, self.deadline = owner, tag, deadline
+        self._lock = threading.Lock()
+        self._cancelled = self._committing = False
+
+    def cancel(self):
+        with self._lock:
+            if self._committing:
+                return False
+            self._cancelled = True
+            return True
+
+    def before_commit(self):
+        # Called under the setup writer lock. Never take Gate's lock here.
+        with self._lock:
+            if self._cancelled or self._committing or time.monotonic() >= self.deadline:
+                raise PermissionError
+            self._committing = True
+
+
 def _one(headers, name):
     values = headers.get_all(name, [])
     if len(values) > 1:
@@ -54,6 +81,7 @@ class Gate:
         self._server = config.get("server")
         self._lock = threading.RLock()
         self._invitation = None
+        self._issuing = None
         self._peers = {}
         self._connections = {}
         self._tokens = {}
@@ -107,6 +135,8 @@ class Gate:
         }
         self._peers = peers
         self._invitation = None
+        if self._issuing and self._issuing.cancel():
+            self._issuing = None
 
     @contextmanager
     def connection(self, peer, sock):
@@ -345,15 +375,27 @@ class Gate:
             if owner not in setup.SYSTEMS:
                 raise PermissionError
             invite = self._invitation
+            issuing = self._issuing
+            role = "mac" if owner == "windows" else "windows"
+            occupied = any(d["id"] == role for d in self._peers.values())
             if request.get("action") == "cancel" and set(request) == {"action", "id"}:
+                if not isinstance(request["id"], str) or not re.fullmatch("[0-9a-f]{32}", request["id"]):
+                    raise ValueError("配对请求无效")
+                if occupied:
+                    return None
+                if issuing and (issuing.owner, issuing.tag) == (peer[2], request["id"]):
+                    if not issuing.cancel():
+                        raise PairingInProgress
+                    self._issuing = None
                 if invite and invite[0] == peer[2] and invite[1] == request["id"]:
                     self._invitation = None
                 return {"ok": True}
             if request != {"action": "create"}:
                 raise ValueError("配对请求无效")
-            role = "mac" if owner == "windows" else "windows"
-            if any(d["id"] == role for d in self._peers.values()):
+            if occupied:
                 return None
+            if issuing:
+                raise PairingInProgress
             # Generating a new invitation invalidates any unconsumed copy.
             tag, code = secrets.token_hex(16), secrets.token_urlsafe(32)
             self._invitation = (peer[2], tag, role, time.monotonic() + _LIFETIME,
@@ -383,7 +425,13 @@ class Gate:
                     or not secrets.compare_digest(digest, invite[4])):
                 raise PermissionError
             self._invitation = None
-        return setup.enroll(self._path, data, approver=invite[0])
+            self._issuing = claim = _Issuance(invite[0], invite[1], invite[3])
+        try:
+            return setup.enroll(self._path, data, approver=claim.owner, before_commit=claim.before_commit)
+        finally:
+            with self._lock:
+                if self._issuing is claim:
+                    self._issuing = None
 
     def _pair(self, sock):
         deadline = time.monotonic() + 5
