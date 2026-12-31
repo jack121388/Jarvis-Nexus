@@ -44,7 +44,7 @@ class _Band:
 
 def _window(draw):
     @wraps(draw)
-    def paint(p, w, h):
+    def paint(p, w, h, *details):
         p.save()
         try:
             p.setPen(Qt.NoPen)
@@ -53,7 +53,7 @@ def _window(draw):
             span = min(w, 3600)
             p.scale(w / span, 1)
             p.setClipRect(0, 0, span, h, Qt.IntersectClip)
-            draw(_Band(p), span, h)
+            draw(_Band(p), span, h, *details)
         finally:
             p.restore()
 

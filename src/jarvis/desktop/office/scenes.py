@@ -26,3 +26,31 @@ SCENES = (
 
 def valid_scene(value):
     return type(value) is int and 0 <= value < len(SCENES)
+
+
+# SCENES also drives the server validator and random scenes for new chats.
+# Desktop-only themes are stored by stable key, never as a conversation ID.
+LOCAL_SCENES = (
+    Scene("aurora", "极光观测站", "#158c92"),
+    Scene("airship", "云端飞艇港", "#c67635"),
+    Scene("canal", "水巷灯市", "#bf4e5e"),
+)
+DISPLAY_SCENES = SCENES + LOCAL_SCENES
+
+
+def valid_display_scene(value):
+    return type(value) is int and 0 <= value < len(DISPLAY_SCENES)
+
+
+@dataclass(frozen=True)
+class Ambience:
+    theme: str = ""
+    lighting: str = "scene"
+    season: str = "scene"
+    weather: str = "scene"
+    decor: str = "scene"
+    order: tuple = ("windows", "server", "mac")
+
+    def display_index(self, base):
+        return next((i for i, s in enumerate(LOCAL_SCENES, len(SCENES)) if self.theme == s.key),
+                    base if valid_scene(base) else 0)

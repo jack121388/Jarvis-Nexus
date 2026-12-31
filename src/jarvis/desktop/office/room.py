@@ -7,9 +7,10 @@ from pathlib import Path
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPen
 
-from . import arches, canopy, horizon
+from . import arches, canopy, climate, horizon, panoramas
 from .flooring import paint_floor
-from .scenes import SCENES, valid_scene
+from .hardware import _WIDTH
+from .scenes import Ambience, DISPLAY_SCENES, valid_display_scene
 
 
 # Independent fringe seeds keep adjacent rugs unchanged as a zone resizes.
@@ -157,6 +158,9 @@ _THEMES = {
     "oasis": (arches.oasis, "#fff4c5", 14, 0),
     "library": (arches.library, "#ffdf99", 0, -3),
     "coast": (arches.coast, "#fffce6", 2, 0),
+    "aurora": (panoramas.aurora, "#ccfff6", 2, 2),
+    "airship": (panoramas.airship, "#fff3c0", 16, -2),
+    "canal": (panoramas.canal, "#ffce74", 3, -6),
 }
 
 
@@ -185,7 +189,7 @@ def _ambience(p, key, w, t):
         elif key in ("coast", "oasis"):
             y = (68 if key == "coast" else 39) + y // 4
             p.fillRect(x, y, 1 + round(light * 4), 1, ink)
-        elif key in ("forest", "library"):
+        elif key in ("forest", "library", "canal"):
             y += round(2 * cos(phase))
             glow.setAlpha(ink.alpha() // 4)
             p.fillRect(x - 2, y - 2, 5, 5, glow)
@@ -197,7 +201,7 @@ def _ambience(p, key, w, t):
             p.fillRect(x, y, 1, 1, ink)
 
 
-@lru_cache(maxsize=len(SCENES))
+@lru_cache(maxsize=len(DISPLAY_SCENES))
 def _canvas(rgb):
     # A small repeat in world coordinates, independent of the size of the view.
     tile = QImage(32, 32, QImage.Format.Format_RGB32)
@@ -215,13 +219,15 @@ class Room:
         (self._sky, self._clouds, self._floor, self._boards,
          self._furniture, self._windows, self._cat) = _studio()
         self._index = 0
+        self._options = Ambience()
         self._theme = None
         self._layout = self._tick = None
 
-    def set_scene(self, index):
-        index = index if valid_scene(index) else 0
-        if index != self._index:
+    def set_scene(self, index, ambience=Ambience()):
+        index = index if valid_display_scene(index) else 0
+        if index != self._index or ambience != self._options:
             self._index = index
+            self._options = ambience
             self._layout = self._tick = None
 
     def _build(self, w, h, boss, rugs, work_height):
@@ -234,7 +240,7 @@ class Room:
         self._frame.fill(QColor("#edc8a6"))
         with QPainter(self._shell) as p:
             p.scale(size[0] / w, size[1] / h)
-            scene = SCENES[self._index]
+            scene = DISPLAY_SCENES[self._index]
             self._theme = scene.key if self._index else None
             if self._theme:
                 paint_floor(p, scene.key, w, h)
@@ -244,7 +250,17 @@ class Room:
                 span = min(w, 3600)
                 p.save()
                 p.scale(w / span, 1)
-                paint_window(p, span, h)
+                if rugs and scene.key in ("aurora", "airship", "canal"):
+                    # The two inter-device gaps can hold the task board and
+                    # delivery jacket. Keep the landmark clear on either edge.
+                    left, right = rugs[0][0], w - rugs[-1][0]
+                    if right > left:
+                        p.translate(span, 0)
+                        p.scale(-1, 1)
+                    bay = max(24, round((max(left, right) - max(_WIDTH.values()) / 2) * span / w))
+                    paint_window(p, span, h, bay)
+                else:
+                    paint_window(p, span, h)
                 p.restore()
                 for center, width, device, _ in rugs:
                     _mat(p, scene.accent, center, width, 109, work_height - 232, device)
@@ -275,15 +291,20 @@ class Room:
             p.drawImage(w - 140, h - 100, self._furniture, 580, 328, 140, 100)
 
     def _animate(self, p, t, w, h):
+        weather = self._options.weather
         if self._theme:
             p.drawImage(0, 0, self._shell)
             p.scale(self._frame.width() / w, self._frame.height() / h)
-            _ambience(p, self._theme, w, t)
+            if weather == "scene":
+                _ambience(p, self._theme, w, t)
+            else:
+                climate.weather(p, w, t, weather)
             return
         p.scale(self._frame.width() / w, self._frame.height() / h)
         p.fillRect(0, 0, w, 95, self._sky)
         p.setBrushOrigin(floor(t * 1.7) % 720, 0)
         p.fillRect(0, 0, w, 92, self._clouds)
+        climate.weather(p, w, t, weather)
         p.resetTransform()
         p.drawImage(0, 0, self._shell)
         p.scale(self._frame.width() / w, self._frame.height() / h)
@@ -302,10 +323,15 @@ class Room:
             p.drawPoint(w - 33 + floor(dx * i / length + .5), 28 + floor(dy * i / length + .5))
         p.fillRect(w - 34, 27, 3, 3, QColor("#604456"))
 
-    def _render(self, layout, t):
-        if layout != self._layout:
+    def _render(self, layout, t, statuses=()):
+        light, season = climate.phases(self._options)
+        key = layout, statuses, light, season
+        if key != self._layout:
             self._build(*layout)
-            self._layout, self._tick = layout, None
+            with QPainter(self._shell) as p:
+                p.scale(self._shell.width() / layout[0], self._shell.height() / layout[1])
+                climate.finish_room(p, *layout, statuses, light, season, self._options.decor)
+            self._layout, self._tick = key, None
 
         # Static furnishings and rugs stay cached between animation ticks.
         tick = floor(t * 12)
@@ -325,7 +351,10 @@ class Room:
         right = zones[-1].cx + zones[-1].w / 2 if zones else world_width
         rugs = tuple((round(z.cx), min(round(z.w), max(1, 2 * floor(z.rug_width / 2 + .5))),
                       z.theme, getattr(z, "count", None) == 0) for z in zones)
-        frame = self._render((w, h, round((left + right) / 2), rugs, work_height), t)
+        statuses = tuple("offline" if not getattr(getattr(z, "device", None), "online", True)
+                         else "overloaded" if getattr(getattr(z, "device", None), "overloaded", False)
+                         else "" for z in zones)
+        frame = self._render((w, h, round((left + right) / 2), rugs, work_height), t, statuses)
         painter.save()
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
@@ -334,7 +363,7 @@ class Room:
             visible = painter.transform().inverted()[0].mapRect(QRectF(painter.viewport()))
             if not room.contains(visible):
                 # Sample clear floor left of the boss's rug, never moving objects.
-                rgb = frame.pixel(frame.width() // 4, frame.height() - 16)
+                rgb = frame.pixel(frame.width() // 4, max(0, frame.height() - 16))
                 painter.fillRect(visible, _canvas(rgb))
                 painter.fillRect(room.adjusted(-4, 0, 4, 9), QColor(28, 19, 43, 72))
                 painter.fillRect(room.adjusted(-3, -3, 3, 6), QColor(41, 27, 49, 164))
@@ -345,12 +374,13 @@ class Room:
             painter.restore()
 
 
-@lru_cache(maxsize=len(SCENES))
+@lru_cache(maxsize=len(DISPLAY_SCENES))
 def scene_preview(index):
     """A still window onto the same room, with no conversation content."""
     room = Room()
     room.set_scene(index)
     frame = room._render((720, 428, 360, (), 428), 0)
     # Centre the thumbnail on the landmark, even when it sits off the aisle.
-    center = {"orbit": 240, "reef": 432, "forest": 462, "neon": 480, "coast": 537}.get(room._theme, 360)
+    center = {"orbit": 240, "reef": 432, "forest": 462, "neon": 480, "coast": 537,
+              "aurora": 240, "airship": 480, "canal": 240}.get(room._theme, 360)
     return frame.copy(center - 104, 0, 208, 112)

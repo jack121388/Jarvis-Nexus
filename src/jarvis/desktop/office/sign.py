@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QAbstractButton, QApplication, QStyleOptionMenuIte
 from ..i18n import bind, tr
 from ..design import ComposerMenu, color, icon, motion_curve, motion_enabled, on_motion_disabled
 from .room import scene_preview
-from .scenes import SCENES, valid_scene
+from .scenes import DISPLAY_SCENES, valid_display_scene, valid_scene
 
 
 def _plank(p, x, y, w, h, tone):
@@ -28,24 +28,33 @@ class _SceneMenu(ComposerMenu):
         # second column, which can extend past the edge at high scaling.
         box = QRect(parent.mapToGlobal(QPoint()), parent.size())
         room = max(box.top() - bounds.top(), bounds.bottom() - box.bottom()) - 3
-        if room < len(SCENES) * self.fontMetrics().height() + 14:
+        count = len(DISPLAY_SCENES) + 1
+        if room < count * self.fontMetrics().height() + 24:
             room = bounds.height()
-        row = (room - 14) // len(SCENES)
+        row = (room - 24) // count
         padding = min(7, max(0, (row - self.fontMetrics().height()) // 2))
-        left, right = (32, 56) if self.isRightToLeft() else (56, 32)
+        # Qt mirrors the text inset on RTL styles. Reserve room at both
+        # ends there so a platform's mirroring never lands on the thumbnail.
+        left, right = (56, 56) if self.isRightToLeft() else (56, 32)
         self.setStyleSheet("""
             QMenu::item { padding: %dpx %dpx %dpx %dpx; }
             QMenu::indicator { width: 0; height: 0; }
         """ % (padding, right, padding, left))
         # QMenu measures the action text before initStyleOption is called.
         label_width = max(1, bounds.width() - left - right - 22)
-        for i, scene in enumerate(SCENES):
+        for i, scene in enumerate(DISPLAY_SCENES):
             name = tr(scene.name)
+            if not valid_scene(i):
+                name = tr("{} · 本机", name)
             action = self.addAction(self.fontMetrics().elidedText(name, Qt.ElideRight, label_width))
             action.setToolTip(name)
             action.setData(i)
             action.setCheckable(True)
             action.setChecked(i == parent.index)
+        self.addSeparator()
+        settings = tr("办公室环境")
+        self.settings = self.addAction(self.fontMetrics().elidedText(settings, Qt.ElideRight, label_width))
+        self.settings.setToolTip(settings)
 
     def place(self):
         sign = self.parentWidget()
@@ -107,12 +116,15 @@ class _SceneMenu(ComposerMenu):
             p.setPen(edge)
             for action in self.actions():
                 row = self.actionGeometry(action)
-                if not row.intersects(event.rect()):
+                if action.isSeparator() or not row.intersects(event.rect()):
                     continue
                 y = row.center().y()
+                x = row.right() - 28 if self.isRightToLeft() else row.left() + 28
+                if action is self.settings:
+                    icon("settings").paint(p, QRect(x - 9, y - 9, 18, 18))
+                    continue
                 h = min(22, row.height() - 4)
                 w = round(h * 40 / 22)
-                x = row.right() - 28 if self.isRightToLeft() else row.left() + 28
                 box = QRectF(x - w / 2, y - h / 2, w, h)
                 shape = QPainterPath()
                 shape.addRoundedRect(box, 4, 4)
@@ -128,6 +140,7 @@ class _SceneMenu(ComposerMenu):
 
 class SceneSign(QAbstractButton):
     selected = Signal(int)
+    ambienceRequested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -150,12 +163,12 @@ class SceneSign(QAbstractButton):
         self.set_scene(0, ())
 
     def set_scene(self, index, context):
-        index = index if valid_scene(index) else 0
+        index = index if valid_display_scene(index) else 0
         if index == self.index and self._context == context:
             return
         self.dismiss()
         self._context, self.index = context, index
-        bind(self, "text", SCENES[index].name)
+        bind(self, "text", DISPLAY_SCENES[index].name)
         self.setToolTip(tr("切换办公室场景") + " · " + self.text())
         self.setAccessibleName(tr("切换场景，当前为{}", self.text()))
         self.update()
@@ -200,7 +213,9 @@ class SceneSign(QAbstractButton):
             # A context change revokes this menu even on an A-B-A round trip.
             if self._menu is menu and self.isEnabled() and self.isVisible():
                 self.dismiss(stale=False)
-                if action.data() != self.index:
+                if action is menu.settings:
+                    self.ambienceRequested.emit()
+                elif valid_display_scene(action.data()) and action.data() != self.index:
                     self.selected.emit(action.data())
 
         def released():
@@ -233,7 +248,7 @@ class SceneSign(QAbstractButton):
         if not opened and self._highlight.state() == QVariantAnimation.Running:
             hover = self._highlight.currentValue()
         focus = self.hasFocus() and self.property("focusVisible")
-        accent = QColor(SCENES[self.index].accent)
+        accent = QColor(DISPLAY_SCENES[self.index].accent)
         edge, brass = QColor("#563337"), QColor("#ffce79")
         with QPainter(self) as p:
             if not self.isEnabled():

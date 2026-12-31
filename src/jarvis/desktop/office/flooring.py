@@ -17,6 +17,9 @@ _FLOORS = {
     "orbit": (88, 44, "#435d81", "#23304d", "#101632", "#67f5ff"),
     "reef": (54, 36, "#4ca2bc", "#246488", "#103d69", "#acffec"),
     "neon": (64, 28, "#563e75", "#2e2956", "#150d30", "#ee75ff"),
+    "aurora": (52, 34, "#377994", "#243559", "#16234b", "#71ffe1"),
+    "airship": (98, 20, "#f2c682", "#b9664e", "#70394a", "#fff3b1"),
+    "canal": (36, 36, "#914655", "#4d2749", "#311936", "#ffae74"),
 }
 
 
@@ -27,7 +30,7 @@ def _surface(p, key, w, h, tw, th, joint, light):
     highlight.setAlpha(76)
     grain = QColor(255, 246, 198, 45)
     shade = QColor(43, 20, 48, 30)
-    woods = key in ("sakura", "forest", "snow", "coast")
+    woods = key in ("sakura", "forest", "snow", "coast", "airship")
     tint = (QColor(255, 238, 182, 15), QColor(62, 29, 68, 14))
     for row, y in enumerate(range(0, h, th)):
         # Seeding by row keeps the same joints and grain during a resize.
@@ -48,13 +51,19 @@ def _surface(p, key, w, h, tw, th, joint, light):
                     else:
                         p.fillRect(x + u, y + v, length, 1, grain if i else shade)
                 p.fillRect(x + 3, y + 4, 1, 2, seam)
-            elif key == "library":
+            elif key in ("library", "canal"):
                 for offset in (9, 18, 27):
                     if (row + col) % 2:
                         p.fillRect(x + offset, y + 1, 1, 35, seam)
                     else:
                         p.fillRect(x + 1, y + offset, 35, 1, seam)
                 p.fillRect(x - 1, y - 1, 3, 3, QColor("#b6f2be70"))
+            elif key == "aurora":
+                p.fillRect(x + 3, y + 4, tw - 6, 1, highlight)
+                p.fillRect(x + 3, y + 5, 1, th - 9, highlight)
+                p.fillRect(x + tw - 5, y + 4, 2, th - 8, shade)
+                p.fillRect(x - 2, y - 2, 5, 5, seam)
+                p.fillRect(x - 1, y - 1, 3, 3, highlight)
             elif key == "orbit":
                 p.fillRect(x + 2, y + 3, tw - 3, 2, shade)
                 p.fillRect(x + 5, y + 6, 2, 2, seam)
@@ -89,6 +98,14 @@ def _light(p, key, w, h, light):
             for y in range(0, h, 9):
                 p.fillRect(x + rng.randint(-40, 12), y + rng.randrange(6), rng.randint(3, 32), 1, neon)
         p.setOpacity(1)
+    elif key in ("aurora", "canal"):
+        for x in range(0, w + 80, 122):
+            reflected = QRadialGradient(x, 0, 146)
+            ink = QColor(light)
+            ink.setAlpha(93 if key == "canal" else 65)
+            reflected.setColorAt(0, ink)
+            reflected.setColorAt(1, Qt.transparent)
+            p.fillRect(x - 146, 0, 292, 146, QBrush(reflected))
     elif key == "snow":
         fire = QRadialGradient(50, 12, 230)
         fire.setColorAt(0, QColor("#c0ff9843"))
