@@ -240,11 +240,14 @@ class Page(QWidget):
             block.addWidget(second)
             toolbar.addLayout(block, weight)
         toolbar.addSpacing(6)
-        self.process_toggle = tool("queue", "", self._toggle_processes)
+        # Native accessibility actions can toggle a control without a click.
+        self.process_toggle = tool("queue", "", None)
         self.process_toggle.setCheckable(True)
         self.process_toggle.setChecked(True)
-        self.pause = tool("pause", "", self._pause)
+        self.process_toggle.toggled.connect(self._toggle_processes)
+        self.pause = tool("pause", "", None)
         self.pause.setCheckable(True)
+        self.pause.toggled.connect(self._pause)
         self.refresh = tool("refresh", "", self._fetch)
         toolbar.addWidget(self.process_toggle)
         toolbar.addWidget(self.pause)
@@ -292,7 +295,7 @@ class Page(QWidget):
             self.group.addButton(button)
             rail.addWidget(button, 1)
         self.buttons[self.key].setChecked(True)
-        self.group.buttonClicked.connect(self._metric)
+        self.group.buttonToggled.connect(self._metric)
         card = QWidget()
         card.setMinimumWidth(166)
         card.setMaximumWidth(274)
@@ -408,7 +411,8 @@ class Page(QWidget):
             return False
         self._source = source
         self._cancel()
-        self.pause.setChecked(False)
+        with QSignalBlocker(self.pause):
+            self.pause.setChecked(False)
         self.samples = Samples()
         self.error, self.latency = blocked, None
         self._draw()
@@ -432,7 +436,9 @@ class Page(QWidget):
         if not self.pause.isChecked():
             self._fetch()
 
-    def _metric(self, button):
+    def _metric(self, button, checked):
+        if not checked or button.key == self.key:
+            return
         self.key = button.key
         self.chart.clear_cursor()
         self._chart()
