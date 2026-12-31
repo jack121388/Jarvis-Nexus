@@ -144,6 +144,14 @@ class Gateway:
             if (prior and prior["generation"] == self.generation
                     and (not polling or prior["peer"] == self.peer)):
                 self.peer = prior["peer"]
+                if not polling:
+                    # Legacy DingTalk bindings have no provider timestamp.
+                    # Cut off old callbacks once, at migration. A restart must
+                    # preserve both this boundary and any native pairing time.
+                    started = int(time.time() * 1000)
+                    db.execute("INSERT INTO seen(rid,received) SELECT ?,? WHERE NOT EXISTS "
+                               "(SELECT 1 FROM seen WHERE rid GLOB 'paired:*')",
+                               (f"paired:{started}", started // 1000))
             else:
                 db.execute("DELETE FROM pending")
                 db.execute("DELETE FROM binding")
@@ -333,7 +341,7 @@ class Gateway:
             if self.peer != (None if bind else peer):
                 return True
             count = db.execute("SELECT count(*) FROM pending").fetchone()[0]
-            db.execute("DELETE FROM seen WHERE received<?", (now - 86400,))
+            db.execute("DELETE FROM seen WHERE received<? AND rid NOT GLOB 'paired:*'", (now - 86400,))
             if created is not None and not bind:
                 # DingTalk can redeliver a message after the same user has
                 # paired again. Its new peer hash alone cannot prove freshness.
@@ -346,9 +354,8 @@ class Gateway:
             if bind:
                 db.execute("INSERT INTO binding VALUES(?,?)", (self.generation, peer))
                 if created is not None:
-                    # Same transaction and retention as other seen events.
-                    # 24 hours exceeds the 5-minute callback window. Changing
-                    # the registration clears both, including on older servers.
+                    # Keep one binding boundary past normal message expiry.
+                    # Changing the registration still clears both together.
                     db.execute("INSERT INTO seen VALUES(?,?)", (f"paired:{created}", now))
             db.commit()
             if bind:
