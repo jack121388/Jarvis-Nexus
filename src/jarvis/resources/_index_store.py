@@ -1,7 +1,7 @@
 """Private SQLite metadata and optional trigram postings for bounded substring search."""
 from __future__ import annotations
 
-from contextlib import contextmanager, closing
+from contextlib import contextmanager
 import json
 import os
 import sqlite3
@@ -37,8 +37,26 @@ class Store:
     def __init__(self, root):
         self.root = root.absolute()
         self.path = self.root / "search.sqlite3"
-        self._init = threading.Lock()
+        self._lifetime = threading.Lock()
         self.ready = self.fts = False
+
+    @contextmanager
+    def _database(self, folder):
+        # SQLite removes the WAL and shared-memory files on last close.
+        # On Windows an overlapping lstat can observe zero links or access
+        # denied during deletion. Keep the safety checks and serialize only
+        # connection lifetime transitions, never queries or scan work.
+        with self._lifetime:
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                info = folder.maybe(self.path.name + suffix)
+                if info is not None:
+                    regular(info)
+            db = sqlite3.connect(str(self.path), timeout=3)
+        try:
+            yield db
+        finally:
+            with self._lifetime:
+                db.close()
 
     @contextmanager
     def connect(self):
@@ -49,11 +67,7 @@ class Store:
                 require(folder.info.st_uid == os.geteuid(), "denied")
                 if folder.info.st_mode & 0o077:
                     os.fchmod(folder.fd, 0o700)
-            for suffix in ("", "-wal", "-shm", "-journal"):
-                info = folder.maybe(self.path.name + suffix)
-                if info is not None:
-                    regular(info)
-            with closing(sqlite3.connect(str(self.path), timeout=3)) as db:
+            with self._database(folder) as db:
                 db.row_factory = sqlite3.Row
                 db.execute("PRAGMA temp_store=MEMORY")
                 db.execute("PRAGMA secure_delete=ON")
@@ -61,7 +75,7 @@ class Store:
                 # Bound index size even on hosts with very large approved trees.
                 db.execute("PRAGMA max_page_count=262144")
                 if not self.ready:
-                    with self._init:
+                    with self._lifetime:
                         if not self.ready:
                             db.execute("PRAGMA journal_mode=WAL")
                             db.executescript(_SCHEMA)
@@ -77,6 +91,14 @@ class Store:
                                 self.fts = True
                                 if not exists:
                                     db.execute("INSERT INTO terms(terms) VALUES('rebuild')")
+                            # Old snippets predate the credential and slide
+                            # filters. Never serve them during the first rescan.
+                            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                                if self.state(db)["content"]:
+                                    self._clear(db)
+                                    db.execute("""UPDATE state SET revision=revision+1,
+                                                  last_scan=0, skipped=0, limited=0""")
+                                db.execute("PRAGMA user_version=1")
                             db.commit()
                             self.ready = True
                 yield db
@@ -93,6 +115,11 @@ class Store:
     def check(db, revision):
         require(db.execute("SELECT revision FROM state").fetchone()[0] == revision, "changed")
 
+    def _clear(self, db):
+        if self.fts:
+            db.execute("INSERT INTO terms(terms) VALUES('delete-all')")
+        db.execute("DELETE FROM documents")
+
     def configure(self, db, revision, roots, content, guard):
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -101,9 +128,7 @@ class Store:
             # A narrower grant must not leave any prior body or postings
             # available, including while the first replacement scan is running.
             if old["content"] != content or not old["roots"].items() <= roots.items():
-                if self.fts:
-                    db.execute("INSERT INTO terms(terms) VALUES('delete-all')")
-                db.execute("DELETE FROM documents")
+                self._clear(db)
             db.execute("""UPDATE state SET revision=revision+1, roots=?, content=?,
                           last_scan=0, skipped=0, limited=0""", (json.dumps(roots), content))
             guard()

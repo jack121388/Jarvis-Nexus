@@ -16,7 +16,7 @@ import time
 from . import protocol
 from ._index_query import Query, classify, normalize
 from ._index_store import Store, database_error
-from .files_native import snapshot
+from .files_native import snapshot, win_path
 from .files_paths import (
     Access, authorize, contains, directory, entry, identity, kind, number, regular, require, verify,
 )
@@ -48,6 +48,22 @@ _NO_SCAN = 0x2 | 0x4 | 0x400 | 0x1000 | 0x40000 | 0x400000
 def _usable(info):
     require(not getattr(info, "st_file_attributes", 0) & _NO_SCAN, "denied")
     require(not getattr(info, "st_flags", 0) & 0x8000, "denied")  # UF_HIDDEN
+
+
+def _visible(folder, root):
+    _usable(folder.info)
+    if folder.path == root or (os.name != "nt" and sys.platform != "darwin"):
+        return
+    # Hiding an ancestor does not change its descendants' versions. Recheck
+    # the branch while the selected directory is pinned, even between scans.
+    for parent in folder.path.parents:
+        if parent == root:
+            break
+        if os.name == "nt":
+            _usable(os.lstat(win_path(parent)))
+        else:
+            with directory(parent) as ancestor:
+                _usable(ancestor.info)
 
 
 def _safe_name(name):
@@ -94,9 +110,9 @@ def _root(access, raw, remote):
 
 
 @contextmanager
-def _approved(path, expected):
+def _approved(path, expected, root):
     with directory(path) as folder:
-        _usable(folder.info)
+        _visible(folder, root)
         require(folder.id == expected, "changed")
         if hasattr(os, "ST_LOCAL"):
             require(os.fstatvfs(folder.fd).f_flag & os.ST_LOCAL, "denied")
@@ -188,7 +204,7 @@ class _Scan:
             self._guard()
             path, ident, depth = pending.popleft()
             try:
-                with _approved(path, ident) as folder, folder.scan() as scan:
+                with _approved(path, ident, root) as folder, folder.scan() as scan:
                     for child in scan:
                         if not self._pace():
                             return False
@@ -316,8 +332,8 @@ class _Session:
         for name in path.parts[len(root.parts):]:
             _safe_name(name)
         # Never return even a snippet after an ACL, location or version change.
-        with _approved(root, expected) as base, directory(path.parent) as folder:
-            _usable(folder.info)
+        with _approved(root, expected, root) as base, directory(path.parent) as folder:
+            _visible(folder, root)
             info = verify(folder.stat(path.name), row["version"])
             _usable(info)
             regular(info)

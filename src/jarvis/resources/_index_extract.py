@@ -1,6 +1,7 @@
 """Allowlisted, size-limited text and metadata extraction from an already pinned file."""
 from __future__ import annotations
 
+import colorsys
 from contextlib import closing
 import os
 import re
@@ -21,8 +22,8 @@ _XML = re.compile(
 _LIMIT = 24_576
 _PRIVATE = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|"
-    r"(?:^|[\s\"'])(?:password|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|"
-    r"private[_-]?key|密码|密钥)[\"']?\s*[:=：]\s*\S|"
+    r"(?<![a-z0-9])(?:password|api[_-]?key|token|secret|private[_-]?key|密码|密钥|"
+    r"(?:access|refresh|api|auth|session)token|clientsecret)[\"']?\s*[:=：]\s*\S|"
     r"(?:authorization\s*:\s*)?bearer\s+[a-z0-9._-]{20,}", re.I)
 _ERRORS = (ValueError, OSError, IndexError, LookupError, OverflowError, ET.ParseError, struct.error,
            zipfile.BadZipFile, zlib.error, RuntimeError, EOFError)
@@ -78,6 +79,34 @@ def _local(name):
     return name.rsplit("}", 1)[-1]
 
 
+def _level(node, name="val"):
+    raw = node.get(name, "")
+    if not re.fullmatch(r"-?[0-9]{1,7}", raw):
+        raise ValueError
+    return int(raw) / 100000
+
+
+def _swatch(node, value):
+    # PowerPoint stores linear scRGB and luminance adjustments as thousandths
+    # of one percent. A theme's base color can differ from the rendered fill.
+    if _local(node.tag) == "scrgbClr":
+        def srgb(component):
+            x = max(0., min(1., _level(node, component)))
+            return 12.92 * x if x <= .0031308 else 1.055 * x ** (1 / 2.4) - .055
+        rgb = tuple(srgb(component) for component in "rgb")
+    elif re.fullmatch("[0-9a-fA-F]{6}", value):
+        rgb = tuple(x / 255 for x in bytes.fromhex(value))
+    else:
+        return set()
+    for effect in node:
+        operation = _local(effect.tag)
+        if operation in ("lumMod", "lumOff"):
+            h, light, s = colorsys.rgb_to_hls(*rgb)
+            light = light * _level(effect) if operation == "lumMod" else light + _level(effect)
+            rgb = colorsys.hls_to_rgb(h, max(0., min(1., light)), s)
+    return color(tuple(round(x * 255) for x in rgb))
+
+
 class _Office:
     def __init__(self, archive, desktop):
         self.archive, self.desktop = archive, desktop
@@ -87,6 +116,7 @@ class _Office:
         self.palette = {"dk1": "000000", "lt1": "FFFFFF"}
         self.aliases = {"bg1": "lt1", "tx1": "dk1"}
         self.master, self.tags = set(), set()
+        self.layouts = {}
         self.words, self.descriptions = [], []
 
     def _read(self, name, limit):
@@ -137,9 +167,35 @@ class _Office:
                 except _ERRORS:
                     return set()
             if tag == "schemeClr":
-                return color(self.palette.get(self.aliases.get(value, value), ""))
-            if tag in ("srgbClr", "sysClr"):
-                return color(item.get("lastClr", value))
+                value = self.palette.get(self.aliases.get(value, value), "")
+            elif tag == "prstClr":
+                value = {"black": "000000", "white": "FFFFFF"}.get(value, "")
+            elif tag not in ("srgbClr", "sysClr", "scrgbClr"):
+                continue
+            try:
+                return _swatch(item, item.get("lastClr", value))
+            except ValueError:
+                return set()
+        return set()
+
+    def _layout(self, member):
+        # Only the layout actually referenced by this slide contributes.
+        # Unused templates and all external relationships are ignored.
+        name = member.rsplit("/", 1)[-1]
+        try:
+            for link in self._xml("ppt/slides/_rels/" + name + ".rels"):
+                if (link.get("TargetMode", "Internal") != "Internal"
+                        or not link.get("Type", "").endswith("/slideLayout")):
+                    continue
+                match = re.fullmatch(r"(?:\.\./|/ppt/)(slideLayouts/slideLayout[0-9]{1,8}\.xml)",
+                                     link.get("Target", ""))
+                if match:
+                    path = "ppt/" + match[1]
+                    if path not in self.layouts:
+                        self.layouts[path] = self._background(path, self._xml(path))
+                    return self.layouts[path]
+        except _ERRORS:
+            pass
         return set()
 
     def _slides(self, member, root):
@@ -160,6 +216,11 @@ class _Office:
             for item in root:
                 if _local(item.tag) == "clrMap":
                     self.aliases.update(item.attrib)
+            self.master = self._background(member, root)
+        else:
+            self.tags.update(self._background(member, root) or self._layout(member) or self.master)
+
+    def _background(self, member, root):
         background = set()
         for item in root.iter():
             tag = _local(item.tag)
@@ -176,10 +237,7 @@ class _Office:
                         fill = item.find("./{*}blipFill")
                     if fill is not None:
                         background = self._fill(member, fill) or background
-        if master:
-            self.master = background
-        else:
-            self.tags.update(background or self.master)
+        return background
 
     def _content(self, root, member):
         line = []
