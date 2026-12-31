@@ -35,6 +35,10 @@ class Replacement:
         current = self.parent.maybe(self.name)
         if row["after"] is None:
             fs.require(current is None, "changed")
+            if not self.prepared and row["stamp"].startswith("absent:"):
+                # A restarted task cannot otherwise distinguish two deletions.
+                # Check before allocating our own temporary sibling.
+                fs.verify(self.parent.info, row["stamp"].removeprefix("absent:"))
         else:
             fs.require(current is not None, "changed")
             fs.verify(current, row["stamp"])
@@ -209,6 +213,7 @@ def publish(root, expected, rows, journal, authorize):
         for item in items:
             item.verify()
         authorize()
+        journal.preflight(items)
         try:
             for item in items:
                 item.allocate()

@@ -1,15 +1,18 @@
 """Private storage separate from conversations. Prune actual database pages."""
 from __future__ import annotations
 
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 import os
+import re
 import sqlite3
 import sys
+import threading
 import time
 import unicodedata
 
 from ...resources import files_paths as fs
 from ..values import uid
+from ._snapshot_files import MAX_CHANGES
 
 
 _SCHEMA = """
@@ -33,6 +36,11 @@ CREATE TABLE IF NOT EXISTS pending_restore (
 CREATE TABLE IF NOT EXISTS preimage_versions (
     task TEXT NOT NULL, id TEXT NOT NULL, stamp TEXT NOT NULL,
     PRIMARY KEY(task,id), FOREIGN KEY(task,id) REFERENCES entries(task,id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS capture_steps (
+    task TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+    path TEXT NOT NULL, tool TEXT NOT NULL, op TEXT NOT NULL, absent INTEGER NOT NULL,
+    after BLOB, new_mode INTEGER NOT NULL, parent TEXT NOT NULL, stamp TEXT NOT NULL,
+    PRIMARY KEY(task,path));
 CREATE INDEX IF NOT EXISTS entry_counts ON entries(task,restored);
 CREATE INDEX IF NOT EXISTS recent_snapshots ON records(created DESC,id DESC);
 CREATE INDEX IF NOT EXISTS project_snapshots ON records(project,created DESC,id DESC);
@@ -45,6 +53,40 @@ class Database:
         self.root = root / "snapshots"
         self.name = "history.sqlite3"
         self.identity = None
+        self._veto = threading.Event()
+        self._veto.set()
+
+    def deny(self, tid):
+        """Emergency refusal when an external writer owns the conversation DB."""
+        fs.require(self.identity and re.fullmatch("[0-9a-f]{32}", tid), "denied")
+        with fs.directory(self.root) as folder:
+            folder.check(self.identity[0])
+            name = ".capture-denied-" + tid
+            if folder.maybe(name) is None:
+                with folder.file(name, "create") as fd:
+                    os.fsync(fd)
+                folder.sync()
+            self._veto.set()
+
+    def _withdraw(self, folder, db):
+        """Only an empty, single-link service marker is eligible for cleanup."""
+        self._veto.clear()
+        try:
+            with folder.scan() as names:
+                markers = [e.name for e in names if re.fullmatch(r"\.capture-denied-[0-9a-f]{32}", e.name)]
+            for name in markers:
+                tid = name[-32:]
+                row = db.execute("SELECT state FROM records WHERE id=?", (tid,)).fetchone()
+                if row and row[0] in ("interrupted", "active"):
+                    invalidate(db, tid, "hidden")
+                with suppress(Exception):
+                    info = folder.stat(name)
+                    fs.regular(info)
+                    if not info.st_size:
+                        folder.discard(name, fs.version(info))
+        except Exception:
+            self._veto.set()
+            raise
 
     @contextmanager
     def open(self):
@@ -78,14 +120,33 @@ class Database:
                     db.executescript(_SCHEMA)
                     with db:
                         db.execute("INSERT OR IGNORE INTO policy VALUES(1,14,256,?)", (uid(),))
-                        # A server restart loses the postimage boundary. Never
-                        # infer ownership from whatever happens to be on disk.
-                        db.execute("DELETE FROM entries WHERE task IN (SELECT id FROM records WHERE state='active')")
-                        db.execute("UPDATE records SET state='interrupted' WHERE state='active'")
+                        # Keep protected originals across restarts. Prefer paths
+                        # with a sealed result and cap the rest at the maximum
+                        # number of changes supported by older desktop clients.
+                        for row in db.execute("SELECT id FROM records WHERE state='active'").fetchall():
+                            db.execute("""
+                                DELETE FROM entries WHERE task=? AND id NOT IN (
+                                    SELECT e.id FROM entries e LEFT JOIN capture_steps c
+                                    ON c.task=e.task AND c.path=e.path WHERE e.task=?
+                                    ORDER BY c.task IS NULL,e.path LIMIT ?)
+                            """, (row[0], row[0], MAX_CHANGES))
+                            db.execute("UPDATE records SET state='interrupted',limited=1,version=? WHERE id=?",
+                                       (uid(), row[0]))
                         db.execute("UPDATE records SET state='uncertain' WHERE state='applying' "
                                    "AND NOT EXISTS (SELECT 1 FROM pending_restore WHERE task=records.id)")
                     self.identity = identity
+                if self._veto.is_set():
+                    self._withdraw(folder, db)
                 yield db
+
+
+def invalidate(db, tid, state):
+    with db:
+        db.execute("DELETE FROM capture_steps WHERE task=?", (tid,))
+        # Keep ambiguous rollback receipts private for later inspection.
+        db.execute("DELETE FROM entries WHERE task=? AND NOT EXISTS "
+                   "(SELECT 1 FROM pending_restore WHERE task=?)", (tid, tid))
+        db.execute("UPDATE records SET state=?,version=? WHERE id=?", (state, uid(), tid))
 
 
 def _path_key(path):
@@ -98,6 +159,14 @@ def _predecessors(db, tid, items):
     """Only the latest outstanding change to each requested name can be undone."""
     wanted = {_path_key(item.row["path"]): item.row for item in items}
     fs.require(len(wanted) == len(items), "changed")
+    # Even before remote confirmation, a later sealed deletion can be
+    # indistinguishable from a previous deletion at the same path.
+    for row in db.execute("""
+        SELECT c.path FROM records t JOIN records r ON r.project=t.project AND r.root_id=t.root_id
+        JOIN capture_steps c ON c.task=r.id
+        WHERE t.id=? AND r.rowid>t.rowid AND r.state IN ('active','interrupted')
+    """, (tid,)):
+        fs.require(_path_key(row["path"]) not in wanted, "changed")
     previous = {}
     # Compare insertion order, not wall time. In particular, two deletions
     # cannot be distinguished by checking that the name is absent today.
@@ -127,6 +196,12 @@ class Journal:
         self.version = task["version"]
         self.tracked = self.started = self.committed = False
         self.settled = self.compensated = False
+
+    def preflight(self, items):
+        # Reject an obsolete deletion before creating a temporary sibling.
+        # Otherwise the rejected request changes the newer deletion's witness.
+        if any(item.row["after"] is None for item in items):
+            _predecessors(self.db, self.task, items)
 
     def stage(self, items):
         with self.db as db:
@@ -242,7 +317,8 @@ def start(db, tid, pid, root_id, created, state, files):
         # An interrupted *unsubmitted* worker may legally reclaim its turn ID.
         # Never replace a completed or ambiguous restore record on such a retry.
         db.execute("DELETE FROM records WHERE id=? AND project=? AND state IN "
-                   "('interrupted','empty','failed','busy')", (tid, pid))
+                   "('interrupted','empty','failed','busy') AND NOT EXISTS "
+                   "(SELECT 1 FROM capture_steps WHERE task=records.id)", (tid, pid))
         db.execute("INSERT INTO records VALUES (?,?,?,?,?,?,0)", (tid, pid, root_id, created, state, uid()))
         db.executemany("INSERT INTO entries VALUES(?,?,?,?,NULL,?,0,?,?,0,0)",
                        ((tid, uid(), name, body, mode, parent, stamp)
@@ -250,11 +326,12 @@ def start(db, tid, pid, root_id, created, state, files):
     prune(db)
 
 
-def finish(db, tid, state, entries=(), limited=False):
+def finish(db, tid, state, entries=(), limited=False, *, expected="active"):
     with db:
-        if not db.execute("UPDATE records SET state=?,version=?,limited=? WHERE id=? AND state='active'",
-                          (state, uid(), limited, tid)).rowcount:
+        if not db.execute("UPDATE records SET state=?,version=?,limited=? WHERE id=? AND state=?",
+                          (state, uid(), limited, tid, expected)).rowcount:
             return
+        db.execute("DELETE FROM capture_steps WHERE task=?", (tid,))
         stamps = dict(db.execute("SELECT path,stamp FROM entries WHERE task=?", (tid,))) if entries else {}
         db.execute("DELETE FROM entries WHERE task=?", (tid,))
         db.executemany("INSERT INTO entries VALUES(?,?,?,?,?,?,?,?,?,?,0)",

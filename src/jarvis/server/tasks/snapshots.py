@@ -2,15 +2,16 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import re
+import sqlite3
 import threading
 import time
 
 from ...resources import files_paths as fs
 from ..values import uid
-from . import _snapshot_files as files, _snapshot_store as storage
+from . import _snapshot_checkpoint as checkpoints, _snapshot_files as files, _snapshot_store as storage
 from ._snapshot_restore import publish, recover
 
 
@@ -40,6 +41,8 @@ class _Capture:
     index: files.Inventory | None = None
     overlap: bool = False
     hidden: bool = False
+    budget: int = 0
+    seen: set = field(default_factory=set)
 
 
 class Snapshots:
@@ -57,11 +60,19 @@ class Snapshots:
         self._closed = False
         self._worker = None
         self._recovered = False
+        self._pending = {}
+        self._reviews = True
+        checkpoints.install(store)
 
     def start(self):
         if not self._worker and not self._closed:
             with suppress(Exception), self._gate, self._database.open() as db:
                 self._recover(db)
+            with self.store.lock:
+                self._launch()
+
+    def _launch(self):
+        if not self._worker and not self._closed:
             self._worker = threading.Thread(target=self._maintain, name="snapshot-retention", daemon=True)
             self._worker.start()
 
@@ -74,14 +85,113 @@ class Snapshots:
             pass  # Wait for a restore to release its project reservation.
 
     def _maintain(self):
-        while not self._closed:
+        while True:
             self._wake.clear()
+            with self.store.lock:
+                pending, self._pending = self._pending, {}
+            for tid, (capture, marks) in pending.items():
+                with suppress(Exception):
+                    self._seal(tid, capture, marks)
+            if self._closed:
+                with self.store.lock:
+                    if not self._pending:
+                        return
+                continue
             with suppress(Exception):
                 with self._gate, self._database.open() as db:
                     self._recover(db)
                     storage.prune(db, self._projects())
+                    self._review(db)
             if not self._closed:
                 self._wake.wait(300)
+
+    def checkpoint(self, tid, tool):
+        """Called outside Store.lock immediately after a completed file tool."""
+        if files.redacted({"tools": [tool]}):
+            self.redact(tid)
+            return
+        with self.store.lock:
+            capture = self._active.get(tid)
+            key = tool.get("id")
+            if (self._closed or not capture or not capture.index or capture.hidden or capture.overlap
+                    or not isinstance(key, str) or not 0 < len(key) <= 256
+                    or key in capture.seen or len(capture.seen) >= 4 * files.MAX_CHANGES):
+                return
+            capture.seen.add(key)
+        marks = checkpoints.observe(capture, tool)
+        with self.store.lock:
+            if (not marks or self._closed or capture.hidden or capture.overlap
+                    or self._active.get(tid) is not capture or len(self._pending) >= 64):
+                return
+            pending = self._pending.setdefault(tid, (capture, {}))[1]
+            for name, mark in marks.items():
+                if name in pending or len(pending) < files.MAX_CHANGES:
+                    pending[name] = mark
+            self._launch()
+            self._wake.set()
+
+    def _seal(self, tid, capture, marks):
+        with self._slots:
+            with self.store.lock:
+                if self._active.get(tid) is not capture or capture.hidden or capture.overlap:
+                    return
+            rows = checkpoints.seal(capture, marks)
+        with self._gate:
+            with self.store.lock:
+                if self._active.get(tid) is not capture or capture.hidden or capture.overlap:
+                    return
+            with self._database.open() as db:
+                checkpoints.save(db, tid, capture, rows)
+
+    def inspected(self, tid, outcome):
+        """Inside the existing Store transaction, never enter the snapshot gate."""
+        checkpoints.inspected(self.store, tid, outcome)
+        self._reviews = True
+        self._wake.set()
+
+    def _deny(self, tid, capture, decision):
+        self._pending.pop(tid, None)
+        if capture.seen:
+            try:
+                with self.store._interactive_write(reject=False):
+                    checkpoints.decide(self.store, tid, decision)
+            except sqlite3.Error:
+                # A privacy correction must still reach the other services.
+                # No snapshot SQL or project data is accessed on this path.
+                with suppress(Exception):
+                    self._database.deny(tid)
+            self._reviews = True
+            self._wake.set()
+
+    def _review(self, db):
+        # A concurrent privacy correction wins even if it commits while the
+        # previous review is still materializing a large snapshot.
+        for _ in range(3):
+            with self.store.lock:
+                if not self._reviews:
+                    return
+                decisions = self.store.db.execute("SELECT task,decision FROM snapshot_reviews").fetchall()
+                self._reviews = False
+            try:
+                for tid, decision in decisions:
+                    task = db.execute("SELECT * FROM records WHERE id=?", (tid,)).fetchone()
+                    if task and not checkpoints.reconcile(self.store, db, task, decision):
+                        continue
+                    with self.store.lock, self.store._interactive_write(reject=False):
+                        self.store.db.execute("DELETE FROM snapshot_reviews WHERE task=? AND decision=?",
+                                              (tid, decision))
+            except Exception:
+                self._reviews = True
+                raise
+        _check(not self._reviews, _CHANGED)
+
+    def _visible(self, tid, result=None):
+        with self.store.lock:
+            if self._reviews:
+                _check(not self.store.db.execute("SELECT 1 FROM snapshot_reviews "
+                                                 "WHERE task=? AND decision IN ('hidden','busy')",
+                                                 (tid,)).fetchone(), _CHANGED)
+        return result
 
     def _recover(self, db):
         if self._recovered:
@@ -126,16 +236,18 @@ class Snapshots:
     def writing(self, pid):
         """Called under store.lock before reserving a project editor/Git write."""
         _check(pid not in self._restoring, _BUSY)
-        for capture in self._active.values():
-            if capture.project == pid:
+        for tid, capture in self._active.items():
+            if capture.project == pid and not capture.overlap:
                 capture.overlap = True
+                self._deny(tid, capture, "busy")
 
     def redact(self, tid):
         """Preserve a child tool restriction even after its event has flushed."""
         with self.store.lock:
             capture = self._active.get(tid)
-            if capture:
+            if capture and not capture.hidden:
                 capture.hidden = True
+                self._deny(tid, capture, "hidden")
 
     def _busy(self, pid, except_chat=""):
         if pid in self.store.writing or any(c.project == pid for c in self._active.values()):
@@ -172,7 +284,8 @@ class Snapshots:
                     with self._slots:
                         with fs.directory(root) as folder:
                             capture.identity = folder.id
-                        capture.index, before = files.scan(root, capture.identity, self._budget())
+                        capture.budget = self._budget()
+                        capture.index, before = files.scan(root, capture.identity, capture.budget)
                     state = "active"
                 except Exception:
                     state = "failed"
@@ -201,6 +314,7 @@ class Snapshots:
         entries, limited, state = (), False, "failed"
         try:
             if capture.hidden or files.redacted(turn):
+                self.redact(tid)
                 state = "hidden"
             elif capture.index and not capture.overlap and not self._closed:
                 result = self._finish(tid, capture, turn)
@@ -212,6 +326,7 @@ class Snapshots:
         finally:
             with self.store.lock:
                 self._active.pop(tid, None)
+                self._pending.pop(tid, None)
                 if capture.hidden:
                     entries, state = (), "hidden"
                 elif capture.overlap:
@@ -220,6 +335,9 @@ class Snapshots:
                 with suppress(Exception):
                     with self._gate, self._database.open() as db:
                         storage.finish(db, tid, state, entries, limited)
+                if capture.hidden or capture.overlap:
+                    self._reviews = True
+                    self._wake.set()
 
     @contextmanager
     def _reserve(self, pid):
@@ -251,6 +369,7 @@ class Snapshots:
             try:
                 if authorize:
                     authorize()
+                self._visible(task["id"])
             except PermissionError:
                 revoked = True
                 raise
@@ -287,8 +406,9 @@ class Snapshots:
         page = "SELECT * FROM records" + where + " ORDER BY created DESC,id DESC LIMIT ? OFFSET ?"
         rows = db.execute(f"""
             SELECT r.id,r.project,r.created,r.state,r.limited,r.version,
-                   CASE WHEN r.state='active' THEN 0 ELSE COUNT(e.task) END AS count,
-                   COALESCE(SUM(e.restored),0) AS restored FROM ({page}) AS r
+                   CASE WHEN r.state IN ('ready','applying','uncertain') THEN COUNT(e.task) ELSE 0 END AS count,
+                   CASE WHEN r.state IN ('ready','applying','uncertain') THEN COALESCE(SUM(e.restored),0)
+                        ELSE 0 END AS restored FROM ({page}) AS r
             LEFT JOIN entries e ON e.task=r.id GROUP BY r.id ORDER BY r.created DESC,r.id DESC
         """, (*args, _PAGE, offset))
         tasks = [dict(row, name=projects[row["project"]]) for row in rows if row["project"] in projects]
@@ -344,6 +464,7 @@ class Snapshots:
             self._recover(db)
             projects = self._projects()
             storage.prune(db, projects)
+            self._review(db)
             if action == "list":
                 return self._list(db, projects, req)
             if action == "settings":
@@ -353,13 +474,13 @@ class Snapshots:
             task = db.execute("SELECT * FROM records WHERE id=?", (req["task"],)).fetchone()
             _check(task and task["project"] in projects, _MISSING)
             if action == "detail":
-                return self._detail(db, task)
+                return self._visible(task["id"], self._detail(db, task))
             if action == "restore":
                 return self._restore(db, task, req, authorize)
             _check(task["state"] in ("ready", "uncertain", "applying"), _MISSING)
             row = db.execute("SELECT * FROM entries WHERE task=? AND id=?", (task["id"], req["file"])).fetchone()
             _check(row, _MISSING)
-            return files.patch(row)
+            return self._visible(task["id"], files.patch(row))
 
     def handle(self, device, req, *, authorize=None):
         try:
