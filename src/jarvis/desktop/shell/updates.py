@@ -23,6 +23,7 @@ from ..i18n import tr
 from ..services.release import ReleaseError, _version
 from .actions import NewChatGuard, _button, _label
 from .server_upgrade import ServerUpgrade, ServerUpgradeControl
+from .server_repair import ServerRepairControl
 
 
 _INTERVAL = 6 * 60 * 60 * 1000
@@ -669,6 +670,7 @@ class UpdateControl(QPushButton):
         self.note = row.note
         self.note.show()
         self.server_control = ServerUpgradeControl(page)
+        self.repair_control = ServerRepairControl(page)
         self.updates.changed.connect(self.refresh_ui)
         self.refresh_ui()
 

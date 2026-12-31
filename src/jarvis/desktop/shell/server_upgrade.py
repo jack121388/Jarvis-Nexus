@@ -50,7 +50,7 @@ class _Connection:
                 and not session.authorization_lost and not session._closed and not session.api._closed)
 
 
-def _connection(updates):
+def _connection(updates, *, repair=False):
     w = updates.w
     s = w.s
     if (updates._stopped or updates.closing or w._closed or w._locked or not s.online
@@ -59,7 +59,8 @@ def _connection(updates):
     base, current = s.api.base, s.data.get("serverVersion")
     try:
         if (credentials.normalize_base(base) != base or not base.startswith("https://")
-                or not _version(service.MIN_SERVER_VERSION) <= _version(current) < _version(service.BUNDLED_VERSION)):
+                or not _version(service.MIN_SERVER_VERSION) <= _version(current) <= _version(service.BUNDLED_VERSION)
+                or (not repair and current == service.BUNDLED_VERSION)):
             return None
     except (ValueError, OSError):
         return None
@@ -71,6 +72,8 @@ def _connection(updates):
 
 class _Job:
     """No Qt calls in the worker. Cancellation and entry into commit share a lock."""
+
+    repair = False
 
     def __init__(self, request):
         self._lock = threading.Lock()
@@ -123,7 +126,7 @@ class ServerUpgrade(QObject):
 
     def _sync(self):
         s = self.updates.w.s
-        if self.job and _connection(self.updates) != self.peer:
+        if self.job and _connection(self.updates, repair=self.job.repair) != self.peer:
             self.job.cancel()
         if self.after is not None and (not self.peer.same_peer(s) or s.state_applied > self.after):
             self.after = self.peer = None
@@ -133,11 +136,14 @@ class ServerUpgrade(QObject):
         return (not self.job and self.after is None and self.updates.stage not in ("downloading", "preparing")
                 and not (self.updates.server and self.updates.server.needs_desktop()))
 
-    def start(self, dialog, peer, request):
-        if not self.available() or not peer or peer != _connection(self.updates):
+    def start(self, dialog, peer, request, *, worker=None):
+        # A library check shares the same job slot, lifetime and cancellation
+        # gate. Only an upgrade requires a strictly newer desktop release.
+        worker = worker or _Job
+        if not self.available() or not peer or peer != _connection(self.updates, repair=worker.repair):
             return False
         try:
-            self.job = _Job(request)
+            self.job = worker(request)
         except RuntimeError:
             return False
         self.peer = peer
@@ -161,7 +167,8 @@ class ServerUpgrade(QObject):
         job = self.job
         if job is None or self.updates._stopped:
             return
-        if self.peer != _connection(self.updates):
+        same = self.peer == _connection(self.updates, repair=job.repair)
+        if not same:
             job.cancel()
         progress = job.snapshot()
         if not job.result.done():
@@ -174,9 +181,13 @@ class ServerUpgrade(QObject):
         self._lifetime = self.job = self.progress = None
         result = job.result.result()
         if result is None:
-            result = service.ServerUpgradeResult("uncertain", tr(_FAILURE))
-        if result.state == "trust" and (progress[2] or self.peer != _connection(self.updates)):
-            result = service.ServerUpgradeResult("cancelled", tr("已取消服务器升级。"))
+            if job.repair:
+                result = service.ServerUpgradeResult("unknown", tr("无法确认运行库状态，请重新检查。"))
+            else:
+                result = service.ServerUpgradeResult("uncertain", tr(_FAILURE))
+        if result.state in ("trust", "missing") and (progress[2] or not same):
+            message = tr("已取消运行库检查。") if job.repair else tr("已取消服务器升级。")
+            result = service.ServerUpgradeResult("cancelled", message)
         s = self.updates.w.s
         # A read issued before the restart may still carry the previous version.
         if result.state in ("ready", "current", "rollback", "recovery", "uncertain") and self.peer.same_peer(s):
@@ -208,7 +219,7 @@ class ServerUpgradeControl(SettingsButton):
         version = service.BUNDLED_VERSION
         available = False
         if self.owner.job:
-            note = tr("正在升级服务器…")
+            note = tr("正在检查服务器运行库…") if self.owner.job.repair else tr("正在升级服务器…")
         elif self.owner.after is not None:
             note = tr("正在核对服务器版本…")
         elif not server:
@@ -329,9 +340,12 @@ class _UpgradeDialog(_Panel):
         # its own line. Keep consent in view when the screen has room.
         QTimer.singleShot(0, self, self.fit)
 
+    def _instructions(self):
+        return labeled(label, "仅支持用 Jarvis 向导部署的 Ubuntu 服务器。请确认服务器没有待执行的电源或唤醒计划。请先结束任务和传输，在其他电脑上退出 Jarvis，再等待至少 45 秒。", muted=True)
+
     def _fields(self):
         layout = self.form.layout()
-        layout.addWidget(labeled(label, "仅支持用 Jarvis 向导部署的 Ubuntu 服务器。请先结束任务和传输，在其他电脑上退出 Jarvis，再等待至少 45 秒。", muted=True))
+        layout.addWidget(self._instructions())
         login = QHBoxLayout()
         for source, attr, pattern, stretch in (
             ("SSH 登录用户", "user", _USER, 3), ("SSH 端口", "port", _PORT, 2),
