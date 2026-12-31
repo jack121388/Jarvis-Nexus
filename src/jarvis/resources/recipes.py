@@ -12,7 +12,9 @@ import sqlite3
 import threading
 import time
 
+from . import _recipe_artifacts as artifacts, _recipe_artifacts_store as vault
 from . import _recipe_runner, protocol
+from ._recipe_artifacts_capture import Capture
 from ._recipe_sources import RECIPES, capture, project, system_tools, tools_for
 from .files_paths import directory, regular, require
 from .protocol import ResourceError
@@ -23,7 +25,12 @@ _RUN_SECONDS = 90
 _INSPECT_SECONDS = 20
 _ACTIONS = {"check": {"root", "recipe"}, "run": {"root", "recipe", "key"},
             "status": {"root", "recipe", "key"}, "capabilities": set()}
-_PINNED = {method + "_pinned": method for method in ("check", "run", "status")}
+_READ = ("artifacts", "artifact_read")
+_V1 = ("run_v1", *_READ)
+for _method in _V1:
+    _ACTIONS[_method] = _ACTIONS["run"] | {"context"}
+_ACTIONS["artifact_read"] |= {"id", "offset", "limit"}
+_PINNED = {method + "_pinned": method for method in ("check", "run", "status", *_V1)}
 _REVISION = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _KEY = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 _TOKEN = re.compile(r"[0-9a-f]{32}")
@@ -98,7 +105,7 @@ class Service:
         require(self._session(enabled=enabled) == session, "changed")
 
     @contextmanager
-    def _database(self, *, write=False):
+    def _database(self, *, write=False, enable_storage=False, prune=False):
         with self._lock, directory(self.root) as folder:
             try:
                 if os.name != "nt":
@@ -122,12 +129,17 @@ class Service:
                     db.row_factory = sqlite3.Row
                     db.execute("PRAGMA trusted_schema=OFF")
                     db.execute("PRAGMA synchronous=FULL")
+                    db.execute("PRAGMA secure_delete=ON")
+                    db.execute("PRAGMA temp_store=MEMORY")
                     db.execute("CREATE TABLE IF NOT EXISTS grants ("
                                "id TEXT PRIMARY KEY, owner TEXT, server TEXT, root TEXT, recipe TEXT, "
                                "digest TEXT, stamp TEXT, files INTEGER, approved INTEGER, "
                                "UNIQUE(owner,server,root,recipe))")
                     db.execute("CREATE TABLE IF NOT EXISTS receipts ("
                                "id TEXT PRIMARY KEY, scope TEXT, status TEXT, code TEXT, count INTEGER)")
+                    vault.initialize(db, enable=enable_storage)
+                    if prune:
+                        vault.prune(db)
                     if write:
                         db.execute("BEGIN IMMEDIATE")
                     yield db
@@ -140,10 +152,12 @@ class Service:
 
     @staticmethod
     def _grant(db, session, root, recipe):
-        return db.execute("SELECT id,stamp FROM grants WHERE owner=? AND server=? AND root=? "
+        return db.execute("SELECT id,stamp,digest,EXISTS(SELECT 1 FROM artifact_opt_in "
+                          "WHERE grant_id=grants.id) AS retain FROM grants "
+                          "WHERE owner=? AND server=? AND root=? "
                           "AND recipe=?", (*session[:2], root, recipe)).fetchone()
 
-    def local_state(self):
+    def local_state(self, *, retention=False):
         """Only the local page or setup CLI receives the actual workspace paths."""
         session = self._session(enabled=False)
         tools = system_tools()
@@ -152,10 +166,11 @@ class Service:
             with suppress(ResourceError):
                 tools_for(recipe, tools)
                 available.append(recipe)
-        with self._database() as db:
+        with self._database(prune=True) as db:
             rows = db.execute("SELECT id,root,recipe,digest,files,approved FROM grants "
                               "WHERE owner=? AND server=? ORDER BY approved DESC,id LIMIT 64",
                               session[:2]).fetchall()
+            usage = {r["id"]: vault.summary(db, r["id"]) for r in rows} if retention else {}
             self._live(session, enabled=False)
         items = []
         for row in rows:
@@ -164,6 +179,8 @@ class Service:
                     and str(project(self.root, row["root"])) == row["root"]
                     and 1 <= row["files"] <= 2048, "io")
             items.append(dict(row))
+            if retention:
+                items[-1]["retention"] = usage[row["id"]]
         return {"items": items, "available": available, "enabled": self._enabled}
 
     def _capture(self, session, path, recipe, previous, deadline):
@@ -203,16 +220,17 @@ class Service:
                                     time.monotonic() + _INSPECT_SECONDS)
         return proposal
 
-    def approve_local(self, proposal):
-        require(type(proposal) is Proposal)
+    def approve_local(self, proposal, *, retain=False):
+        require(type(proposal) is Proposal and type(retain) is bool)
         self._live(proposal.session)
         require(self.inspect_local(proposal.root, proposal.recipe) == proposal, "changed")
         session = proposal.session
-        with self._database(write=True) as db:
+        with self._database(write=True, enable_storage=retain, prune=True) as db:
             self._live(session)
             prior = self._grant(db, session, proposal.root, proposal.recipe)
             require((prior["id"] if prior else "") == proposal.previous, "changed")
             if prior:
+                vault.clear(db, prior["id"], revoke=True)
                 db.execute("DELETE FROM grants WHERE id=?", (prior["id"],))
             require(db.execute("SELECT count(*) FROM grants WHERE owner=? AND server=?",
                                session[:2]).fetchone()[0] < 64, "limit")
@@ -220,6 +238,8 @@ class Service:
             db.execute("INSERT INTO grants VALUES (?,?,?,?,?,?,?,?,?)",
                        (grant, *session[:2], proposal.root, proposal.recipe, proposal.digest,
                         proposal.stamp, len(proposal.files), int(time.time())))
+            if retain:
+                db.execute("INSERT INTO artifact_opt_in VALUES(?)", (grant,))
             self._live(session)
         return grant
 
@@ -232,6 +252,19 @@ class Service:
             cursor = db.execute("DELETE FROM grants WHERE id=? AND owner=? AND server=?",
                                 (grant, *session[:2]))
             require(cursor.rowcount == 1, "changed")
+            vault.clear(db, grant, revoke=True)
+
+    def clear_local(self, grant):
+        """Purge retained bytes. This cannot grant access, revoke or repeat a command."""
+        session = self._session(enabled=False)
+        require(type(grant) is str and _TOKEN.fullmatch(grant))
+        with self._database(write=True) as db:
+            self._live(session, enabled=False)
+            require(db.execute("SELECT 1 FROM grants WHERE id=? AND owner=? AND server=?",
+                               (grant, *session[:2])).fetchone(), "changed")
+            count = vault.clear(db, grant)
+            self._live(session, enabled=False)
+        return count
 
     def dispatch(self, source, action, params, data=b""):
         require(source == "server", "denied")
@@ -250,16 +283,18 @@ class Service:
             require(type(pin) is dict and pin.keys() == {"origin", "commit", "digest"}
                     and protocol.valid_binding(pin["origin"]) and protocol.valid_binding(pin["digest"])
                     and type(pin["commit"]) is str and _REVISION.fullmatch(pin["commit"]))
+        if action in _V1:
+            artifacts.validate_request(params, read=action == "artifact_read")
         try:
             result = self._handle(session, action, params)
             try:
                 self._live(session)
             except ResourceError:
-                if action == "run":
+                if action in ("run", "run_v1"):
                     raise ResourceError("uncertain") from None
                 raise
-            return result, b""
-        except (OSError, ValueError, TypeError, OverflowError):
+            return result if action in _READ else (result, b"")
+        except (OSError, ValueError, TypeError, OverflowError, RecursionError):
             raise ResourceError("io") from None
 
     def _handle(self, session, action, params):
@@ -301,13 +336,24 @@ class Service:
         key = _sha(*session[:2], params["key"])
         scope = (_sha(root, recipe, "github", pin["origin"], pin["commit"], pin["digest"])
                  if pin else _sha(root, recipe))
-        with self._database() as db:
+        ticket = artifacts.ticket(params, *session[:2]) if action in _V1 else None
+        with self._database(prune=action in _READ) as db:
             previous = self._receipt(db, key, scope)
+            if ticket and previous:
+                vault.match(db, key, ticket)
+            if action in _READ:
+                require(previous and previous["status"] == "completed", "not_found")
+                grant = self._grant(db, session, root, recipe)
+                result = vault.fetch(db, key, params, *session[:2], grant, previous["count"])
+                require(grant == self._grant(db, session, root, recipe), "denied")
+                self._live(session)
+                return result
         if previous or action == "status":
             return previous or _result("missing")
         require(self._slot.acquire(blocking=False), "busy")
         try:
-            return self._run(session, key, scope, path, recipe, pin)
+            return self._run(session, key, scope, path, recipe, pin,
+                             params=params if action == "run_v1" else None)
         except Exception:
             # Once an intent exists, even a busy commit cannot prove that the
             # worker never started. Only the durable receipt can resolve it.
@@ -331,11 +377,14 @@ class Service:
                 and (1 <= count <= 1000000 if status == "completed" else count == 0), "io")
         return _result(status, code, count)
 
-    def _run(self, session, key, scope, path, recipe, pin=None):
+    def _run(self, session, key, scope, path, recipe, pin=None, *, params=None):
         start = time.monotonic()
+        ticket = artifacts.ticket(params, *session[:2]) if params else None
         with self._database() as db:
             prior = self._receipt(db, key, scope)
             if prior:
+                if ticket:
+                    vault.match(db, key, ticket)
                 return prior
             grant = self._grant(db, session, str(path), recipe)
         require(grant, "denied")
@@ -349,11 +398,15 @@ class Service:
             self._live(session)
             prior = self._receipt(db, key, scope)
             if prior:
+                if ticket:
+                    vault.match(db, key, ticket)
                 return prior
             require(grant == self._grant(db, session, str(path), recipe), "changed")
             # Never evict an old key and silently make it runnable again.
             require(db.execute("SELECT count(*) FROM receipts").fetchone()[0] < 262144, "limit")
             db.execute("INSERT INTO receipts VALUES (?,?,'uncertain','interrupted',0)", (key, scope))
+            if ticket:
+                vault.reserve(db, key, ticket, grant)
             self._active = key
             self._live(session)
 
@@ -372,21 +425,39 @@ class Service:
             self._live(session)
             next_grant = time.monotonic() + .05
 
+        collected = manifest = None
         try:
-            result = _recipe_runner.execute(self.root, snapshot, recipe, proposal.tools, check)
-            check()
+            if ticket and grant["retain"]:
+                collected = Capture(snapshot, recipe, proposal.tools, _recipe_runner._WORKER)
+                result = _recipe_runner.execute(self.root, snapshot, recipe, proposal.tools,
+                                                 check, capture=collected)
+                check(launch=True)
+                if result["status"] == "completed" and not collected.limited:
+                    manifest = collected.finish(params, *session[:2], result["count"], int(time.time()))
+            else:
+                result = _recipe_runner.execute(self.root, snapshot, recipe, proposal.tools, check)
+                check()
         except ResourceError as exc:
             code = ("timeout" if exc.code == "timeout" else
                     "revoked" if exc.code in ("denied", "changed", "offline") else "verification")
             result = _result("uncertain", code)
         except Exception:
             result = _result("uncertain", "verification")
+
+        def committing():
+            require(time.monotonic() < start + _RUN_SECONDS, "timeout")
+            self._live(session)
+
         # A cancellation must not erase evidence of a possible side effect.
-        with self._database(write=True) as db:
+        with self._database(write=True, prune=collected is not None) as db:
             if grant != self._grant(db, session, str(path), recipe):
                 result = _result("uncertain", "revoked")
+            if result["status"] == "completed" and collected is not None:
+                vault.publish(db, key, collected, manifest, committing)
             cursor = db.execute("UPDATE receipts SET status=?,code=?,count=? "
                                 "WHERE id=? AND scope=? AND status='uncertain'",
                                 (result["status"], result["code"], result["count"], key, scope))
             require(cursor.rowcount == 1, "uncertain")
+            if result["status"] == "completed" and collected is not None:
+                committing()
         return result

@@ -10,7 +10,10 @@ import re
 import subprocess
 import tempfile
 
-from .files_paths import component, directory, regular, require
+from . import files_native
+from ._recipe_artifacts import safe_part
+from ._recipe_sources import _ordinary
+from .files_paths import component, directory, regular, require, verify, version
 from .protocol import ResourceError
 
 
@@ -216,15 +219,26 @@ def _process(work, recipe, tools, check):
 
 def _read(base, name, limit):
     with directory(base) as folder:
+        info = folder.stat(name)
+        _ordinary(info)
+        regular(info)
+        require(0 < info.st_size <= limit, "verification")
+        before = version(info)
         with folder.file(name) as fd:
+            verify(files_native.snapshot(fd), before)
             data = os.read(fd, limit + 1)
-            require(0 < len(data) <= limit, "verification")
-            return data
+            require(len(data) == info.st_size, "verification")
+            verify(files_native.snapshot(fd), before)
+        verify(folder.stat(name), before)
+        folder.check()
+        return data
 
 
-def _artifact_count(work, check):
+def _artifact_count(work, check, capture=None):
     """An empty CMake project can exit zero without building anything."""
     output = work / "output"
+    with directory(output) as folder:
+        device = folder.info.st_dev
     reply = output / ".cmake/api/v1/reply"
     with directory(reply) as folder, folder.scan() as scan:
         names = []
@@ -234,7 +248,7 @@ def _artifact_count(work, check):
                 names.append(item.name)
     require(len(names) == 1, "verification")
     model = json.loads(_read(reply, names[0], 2 << 20))
-    count = 0
+    count, seen = 0, set()
     require(len(model["configurations"]) <= 32, "verification")
     for config in model["configurations"]:
         if config.get("name") not in ("Release", ""):
@@ -252,20 +266,39 @@ def _artifact_count(work, check):
                 continue
             artifacts = info.get("artifacts", [])
             require(len(artifacts) <= 2048, "verification")
+            found = False
+            kind = info["type"].lower()
             for artifact in artifacts:
                 check()
-                path = Path(artifact["path"])
+                raw = artifact["path"]
+                require(type(raw) is str and 0 < len(raw) <= 2048, "verification")
+                path = Path(raw)
                 require(not path.anchor and path.name and len(path.parts) <= 64, "verification")
-                require(".." not in path.parts, "verification")
+                require(".." not in path.parts and path.as_posix() == raw.replace(os.sep, "/"),
+                        "verification")
                 for part in path.parts:
                     component(part)
+                    if capture:
+                        require(safe_part(part), "verification")
+                # A target can also advertise debug symbols, import libraries
+                # and other sidecars. Retain only the named binary or objects.
+                if capture and kind != "object_library" and info.get("nameOnDisk") != path.name:
+                    continue
                 with directory(output / path.parent) as folder:
+                    _ordinary(folder.info)
+                    require(folder.info.st_dev == device, "verification")
                     item = folder.maybe(path.name)
                     if item is not None:
                         regular(item)
                         require(item.st_size > 0, "verification")
-                        count += 1
-                        break
+                        if capture and not capture.limited:
+                            require(path not in seen, "verification")
+                            seen.add(path)
+                            capture.binary(folder, path.name, item, kind, check)
+                        found = True
+                        if not capture or capture.limited or kind != "object_library":
+                            break
+            count += int(found)
     require(count > 0, "verification")
     return count
 
@@ -291,7 +324,7 @@ def _test_count(work):
     return count
 
 
-def execute(private, snapshot, recipe, tools, check):
+def execute(private, snapshot, recipe, tools, check, *, capture=None):
     with directory(private), tempfile.TemporaryDirectory(prefix="run-", dir=private) as folder:
         work = Path(folder)
         source = work / "source"
@@ -326,7 +359,7 @@ def execute(private, snapshot, recipe, tools, check):
         if recipe == "python-build":
             require(count == len(snapshot.files), "verification")
         if recipe.startswith("cmake-"):
-            count = _artifact_count(work, check)
+            count = _artifact_count(work, check, capture if recipe == "cmake-build" else None)
             if recipe == "cmake-test":
                 count = _test_count(work)
         require(0 < count <= 1000000, "verification")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -26,28 +27,51 @@ def _parse():
                         help="正在使用的 Jarvis 数据目录")
     modes = parser.add_subparsers(dest="mode", required=True)
     modes.add_parser("list", help="列出本机权限和可用的构建工具")
-    approve = modes.add_parser("approve", help="核对并批准此项目当前的源码")
+    approve = modes.add_parser("approve", allow_abbrev=False, help="核对并批准此项目当前的源码")
     approve.add_argument("recipe", choices=RECIPES)
     approve.add_argument("project", type=Path)
+    approve.add_argument("--retain-artifacts", action="store_true",
+                         help="允许已登记的服务器读取本机保留的成果，最多可读取 7 天")
     revoke = modes.add_parser("revoke", help="按权限编号撤销")
     revoke.add_argument("id")
+    clear = modes.add_parser("clear-artifacts", help="清理指定权限保留的全部成果，保留授权和运行回执")
+    clear.add_argument("id")
     return parser.parse_args()
 
 
 def _manage(service, args):
     if args.mode == "list":
-        state = service.local_state()
+        state = service.local_state(retention=True)
         print("可用操作", " ".join(state["available"]) or "无")
         for row in state["items"]:
             print(row["id"], row["recipe"], row["digest"], row["root"])
+            usage = row["retention"]
+            if usage["groups"]:
+                when = datetime.fromtimestamp(usage["expires"]).strftime("%Y-%m-%d %H:%M")
+                print("  已保留", usage["groups"], "组，", usage["bytes"], "字节，最早到期时间", when)
+            else:
+                print("  已开启成果保留，暂无成果。" if usage["enabled"] else "  仅记录检查结果和数量。")
+        return 0
+    if args.mode == "clear-artifacts":
+        count = service.clear_local(args.id)
+        print("已清理", count, "组本机成果。授权和运行回执保持不变。")
         return 0
     if args.mode == "revoke":
         service.revoke_local(args.id)
-        print("已撤销。")
+        print("已撤销并清除此授权保留的本机成果。已下载的副本不受影响。")
         return 0
     proposal = service.inspect_local(str(args.project.absolute()), args.recipe)
     print("仅批准可完全信任、已审核的项目。测试与构建脚本可使用当前账户权限和网络。")
-    print("工作流可以重复运行此版本。使用临时副本，运行结束后删除产物。")
+    print("工作流可以重复运行此版本。运行结束后删除工作副本。")
+    if args.retain_artifacts:
+        print("允许已登记的服务器读取保留的成果。")
+        print("仅保留已验证的 CMake 二进制文件。" if proposal.recipe == "cmake-build"
+              else "仅保留编译检查或测试汇总报告，不含源码和日志。")
+        print("每次最多 32 项、128 MiB。7 天后不可读取，访问时清理过期数据。本机超过 64 组或 512 MiB 时会提前清理最早的成果。")
+    else:
+        print("仅记录检查结果和数量。批准时加 --retain-artifacts 可保留成果。")
+    if proposal.previous:
+        print("重新批准会清除上次授权保留的成果。已下载的副本不受影响。")
     print(proposal.recipe, proposal.root)
     for tool, _ in proposal.tools:
         print(tool)
@@ -58,7 +82,7 @@ def _manage(service, args):
     if input("输入摘要的前 12 位确认批准，按回车取消。").strip() != proposal.digest[:12]:
         print("已取消。")
         return 1
-    print("权限编号", service.approve_local(proposal))
+    print("权限编号", service.approve_local(proposal, retain=args.retain_artifacts))
     return 0
 
 

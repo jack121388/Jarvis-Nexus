@@ -74,7 +74,7 @@ class _Review(QDialog):
     def __init__(self, item, parent):
         super().__init__(parent)
         self.setWindowTitle(tr("核对本机执行权限"))
-        self.resize(600, 510)
+        self.resize(620, 620)
         layout = QVBoxLayout(self)
         title = _label()
         title.setStyleSheet("font-weight:600;font-size:16px")
@@ -108,6 +108,19 @@ class _Review(QDialog):
         layout.addWidget(warning)
         trust = QCheckBox(tr("我已审核并信任这些源码和依赖"))
         layout.addWidget(trust)
+        self.retain = QCheckBox(tr("在本机保留成果，允许已登记的服务器读取"))
+        self.retain.setChecked(False)
+        layout.addWidget(self.retain)
+        retention = _label(True)
+        what = (tr("仅保留已验证的 CMake 二进制文件。") if item.recipe == "cmake-build" else
+                tr("仅保留编译检查或测试汇总报告，不含源码和日志。"))
+        retention.setText(what + " " + tr(
+            "每次最多 32 项、128 MiB。7 天后不可读取，访问时清理过期数据。本机超过 64 组或 512 MiB 时会提前清理最早的成果。"))
+        layout.addWidget(retention)
+        if item.previous:
+            replace = _label()
+            replace.setText(tr("重新批准会清除上次授权保留的成果。已下载的副本不受影响。"))
+            layout.addWidget(replace)
         actions = QHBoxLayout()
         actions.addStretch()
         cancel = _button(self.reject)
@@ -170,11 +183,15 @@ class Page(QWidget):
         layout.addWidget(self.list, 1)
         self.path = _line("本机项目目录")
         layout.addWidget(self.path)
+        self.usage = _label(True)
+        layout.addWidget(self.usage)
         bottom = QHBoxLayout()
         self.summary = _label(True)
         bottom.addWidget(self.summary, 1)
         self.renew = _button(self._renew)
         bottom.addWidget(self.renew)
+        self.clear = _button(self._clear)
+        bottom.addWidget(self.clear)
         self.revoke = _button(self._revoke)
         bottom.addWidget(self.revoke)
         layout.addLayout(bottom)
@@ -236,7 +253,7 @@ class Page(QWidget):
             self._message = message
             self._populate()
 
-        self._submit(lambda service: service.local_state(), loaded, "正在读取本机权限…")
+        self._submit(lambda service: service.local_state(retention=True), loaded, "正在读取本机权限…")
 
     def _selected(self):
         item = selected_item(self.list)
@@ -251,6 +268,10 @@ class Page(QWidget):
         note.setText(tr("使用运行 Jarvis 的普通账户，在 Linux 服务器本机终端查看帮助。用 {} 查看权限，{} 批准项目，{} 撤销权限。",
                         "list", "approve", "revoke"))
         body.addWidget(note)
+        retention = _label(True)
+        retention.setText(tr("批准时加 {} 可保留成果。使用 {} 和权限编号可清理已有成果。",
+                             "--retain-artifacts", "clear-artifacts"))
+        body.addWidget(retention)
         commands = QPlainTextEdit()
         commands.setReadOnly(True)
         commands.setAccessibleName(tr("服务器构建授权"))
@@ -307,19 +328,32 @@ class Page(QWidget):
             if not isValid(self) or self._closed:
                 return
             self._review = None
+            retain = dialog.retain.isChecked()
             dialog.deleteLater()
             if accepted and scope == self._current():
-                self._submit(lambda service: service.approve_local(proposal),
+                self._submit(lambda service: service.approve_local(proposal, retain=retain),
                              lambda _: self._refresh("已批准当前源码版本。"), "正在复核源码…")
 
         self._submit(lambda service: service.inspect_local(root, recipe), inspect, "正在核对项目源码…")
+
+    def _clear(self):
+        row, scope = self._selected(), self._scope
+        if not row or not row.get("retention", {}).get("groups"):
+            return
+        confirmed = confirm_action(self, tr("清理本机成果"),
+                                   tr("将删除此授权在本机保留的全部成果。运行回执和后续保留设置不变。已下载的副本不受影响。"),
+                                   tr("清理成果"), detail=tr(_NAMES[row["recipe"]]) + "\n" + row["root"])
+        if (confirmed and isValid(self) and not self._closed and scope == self._current()
+                and row == self._selected()):
+            self._submit(lambda service: service.clear_local(row["id"]),
+                         lambda _: self._refresh("已清理本机成果。"), "正在清理成果…")
 
     def _revoke(self):
         scope, row = self._scope, self._selected()
         if not row:
             return
         confirmed = confirm_action(self, tr("撤销本机执行权限"),
-                                   tr("正在运行的此项操作会停止，后续运行将需要重新批准。"),
+                                   tr("此操作会停止正在运行的任务并清除本机保留的成果。已下载的副本不受影响。后续运行需要重新批准。"),
                                    tr("撤销权限"), detail=tr(_NAMES[row["recipe"]]) + "\n" + row["root"])
         if confirmed and isValid(self) and not self._closed and scope == self._current():
             self._submit(lambda service: service.revoke_local(row["id"]),
@@ -334,11 +368,23 @@ class Page(QWidget):
         self.add.setEnabled(bool(enabled and available))
         self.reload.setEnabled(ready)
         self.renew.setEnabled(bool(enabled and row and row["recipe"] in available))
+        usage = row.get("retention", {}) if row else {}
+        self.clear.setEnabled(bool(ready and usage.get("groups")))
         self.revoke.setEnabled(bool(ready and row))
         self.path.setText(row["root"] if row else "")
         self.path.setCursorPosition(0)
         self.summary.setText(tr("{} 个文件", row["files"]) + " · " + row["digest"][:12] if row else "")
         self.summary.setToolTip("SHA-256  " + row["digest"] if row else "")
+        if usage.get("groups"):
+            when = QDateTime.fromSecsSinceEpoch(usage["expires"]).toString("yyyy-MM-dd HH:mm")
+            detail = tr("已保留 {} 组成果，共 {} 字节。最早于 {} 到期。",
+                        usage["groups"], f'{usage["bytes"]:,}', when)
+        elif usage.get("enabled"):
+            detail = tr("已开启成果保留，暂无可读取的成果。")
+        else:
+            detail = tr("仅记录检查结果和数量。重新审核时可开启成果保留。") if row else ""
+        self.usage.setText(detail)
+        self.usage.setVisible(bool(detail))
         self.recipe.setToolTip(tr(_DETAILS.get(self.recipe.currentData(), "")))
         if self._error:
             text = tr(_ERRORS[self._error]) if self._error in _ERRORS else error_text(self._error)
@@ -347,7 +393,7 @@ class Page(QWidget):
         elif self._message:
             text = tr(self._message)
         elif not enabled:
-            text = tr("设备共享已关闭。仍可撤销已批准的权限。")
+            text = tr("共享已关闭。仍可清理本机成果或撤销权限。")
         elif not available:
             text = tr(_ERRORS["unsupported"])
         elif row and row["recipe"] not in available:
@@ -361,7 +407,7 @@ class Page(QWidget):
 
     def refresh_language(self):
         self.title.setText(tr("本机构建与测试权限"))
-        self.note.setText(tr("仅在执行设备上批准可信项目。工作流使用源码副本，结束后删除临时产物。服务器权限请在 Linux 本机终端管理。"))
+        self.note.setText(tr("仅在执行设备上批准可信项目。默认只保留检查结果和数量，工作副本会删除。服务器权限请在 Linux 本机终端管理。"))
         self.recipe.setAccessibleName(tr("选择本机操作"))
         self.add.setText(tr("选择项目"))
         self.server.setAccessibleName(tr("服务器构建授权"))
@@ -371,6 +417,7 @@ class Page(QWidget):
         self.list.setAccessibleName(tr("本机已批准的项目"))
         self.list.setHeaderLabels([tr("项目"), tr("允许的操作"), tr("批准时间")])
         self.renew.setText(tr("重新审核"))
+        self.clear.setText(tr("清理成果"))
         self.revoke.setText(tr("撤销权限"))
         self.path.setAccessibleName(tr("本机项目目录"))
         self.path.setPlaceholderText(tr("选择项目后显示完整目录"))
