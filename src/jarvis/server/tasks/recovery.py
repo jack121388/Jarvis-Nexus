@@ -587,17 +587,8 @@ class Recovery(Journal):
             turn = body_of(self.db.execute("SELECT content FROM turns WHERE id=?", (tid,)).fetchone())
             # The same in-memory-only guard must cover a recovered final
             # response. A changed role cannot authorize an old inspection.
-            marker = turn.get("_employeeMatch")
-            if isinstance(marker, str) and not marker.startswith("v2:"):
-                # Read-only reconciliation of an already submitted legacy
-                # turn is safe only with the exact original preferences.
-                legacy = employees.prompt(self.store, tid, turn, personalization.prompt(self.db))
-                require(row["prompt_hash"] == self.store._prompt_hash(tid, turn, legacy), _CHANGED)
-                del turn["_employeeMatch"]
-                profiles = employees.role_plan(self.store, tid, turn, activate=True)
-                require(profiles, _CHANGED)
-            else:
-                profiles = employees.role_plan(self.store, tid, turn)
+            profiles = employees.inspection_roles(self.store, tid, turn, row["prompt_hash"],
+                                                 personalization.prompt(self.db))
             if profiles:
                 options["employee_profiles"] = profiles
         return dict(cwd=self.store.project_path(chat["project"]), thread_id=chat["remote"],
