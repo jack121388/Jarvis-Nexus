@@ -146,6 +146,7 @@ def interrupted(state):
     if type(state) is dict and "pending" in state:
         state = state.copy()
         state.pop("pending")
+        state.pop("boot", None)
     return state
 
 
@@ -288,9 +289,11 @@ def _observation(store, item, state, pins, now, allowed):
         fire = fire and value == (item["state"] == "online")
     elif kind == "file" and item["mode"] == "settled":
         fire = fire and bool(value)
-        if fire and state.get("pending") != value:
-            # Require a second matching stat before admitting a changed file.
-            cursor.update(value=old, pending=value)
+        # A pending stat from a different process or a missed sampling window
+        # does not establish continuous observation. Allow one cadence of jitter.
+        fresh = state.get("boot") == _BOOT and now <= state.get("after", 0) + _DELAY[kind]
+        if fire and (state.get("pending") != value or not fresh):
+            cursor.update(value=old, pending=value, boot=_BOOT)
             fire = False
     if not fire:
         return _result(cursor, after)

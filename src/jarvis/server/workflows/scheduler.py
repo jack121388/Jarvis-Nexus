@@ -5,6 +5,7 @@ import logging
 import threading
 import time
 
+from ...resources import protocol
 from . import _workflow_state as state, triggers
 from ._workflow_jobs import ELIGIBLE, Observation, Step, live_lease, reservations
 from .store import bindings, journal_object, matches
@@ -136,6 +137,8 @@ class Scheduler:
                         self.db.execute("UPDATE workflows SET next=?,reason='trigger_invalid' WHERE id=?",
                                         (now + 60, row["id"]))
                         continue
+                    if row["trigger"] == "file":
+                        cursor = triggers.interrupted(cursor)
                     if type(cursor.get("after")) in (int, float):
                         cursor["after"] = max(now, min(due, cursor["after"] - rewind))
                     self.db.execute("UPDATE workflows SET next=?,state=? WHERE id=?",
@@ -167,27 +170,46 @@ class Scheduler:
         running = [job for job in self._jobs.values() if job.run]
         if len(running) >= 4 or any(job.exclusive for job in running):
             return
-        # A lost connection while checking a submitted recipe cannot release
-        # its workspace. An offline step that never submitted holds no scope.
-        pending = list(reservations(self))
-        if sum(job.leased for job in pending) >= 4:
+        if not self.db.execute("SELECT 1 FROM workflow_steps WHERE due<=? LIMIT 1", (now,)).fetchone():
             return
+        # Use the local roster only as a negative hint. Keep the original due
+        # time so the very next scan after reconnection can claim the step.
+        # A previously assigned health check may choose a different host.
+        offline = {role for role in protocol.ROLES if self.store.resources.status(role) == "offline"}
+        skip = ""
+        if offline:
+            marks = ",".join("?" for _ in offline)
+            skip = f"""
+                AND NOT (s.status='waiting_device' AND s.reason='offline'
+                         AND s.role IN ({marks}) AND (s.action<>'health' OR s.attempts=0))
+            """
         # Rotate the bounded scan past a page of conflicting scopes. Keep
         # live receipt checks first, irrespective of the previous page.
         rows = self.db.execute("""
             SELECT s.rowid AS position,s.* FROM workflow_steps s JOIN workflow_runs r ON s.run=r.id
             WHERE s.due<=? AND
-        """ + ELIGIBLE + """
+        """ + ELIGIBLE + skip + """
             ORDER BY (s.status='running') DESC,
                 (s.status<>'running' AND (s.due,s.rowid)<=(?,?)),s.due,s.rowid LIMIT 128
-        """, (now, *self._step_cursor))
+        """, (now, *offline, *self._step_cursor))
         self._step_cursor = (0., 0)
+        pending = None
         for index, row in enumerate(rows, 1):
             if index == 128:
                 self._step_cursor = (row["due"], row["position"])
             if row["key"] in self._jobs or row["key"] in self._retry_after:
                 continue
             job = Step(self, self.repo.run(row["run"]), row)
+            if (offline and row["status"] == "waiting_device" and row["reason"] == "offline"
+                    and job.waiting_on(offline)):
+                continue
+            # Loading reservations builds every pending recipe's definition.
+            # Delay it until a candidate can actually run. Offline submissions
+            # still reserve their original roots against that candidate.
+            if pending is None:
+                pending = list(reservations(self))
+                if sum(other.leased for other in pending) >= 4:
+                    return
             if any(job.key != other.key and job.conflicts(other) for other in (*running, *pending)):
                 continue
             self._launch(job)

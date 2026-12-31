@@ -129,6 +129,11 @@ class Observation(Lease):
                     or code not in ("", *_TRIGGER_CODES)):
                 raise ValueError
             cursor = document(result["state"], 8192)
+            if event and self.trigger["kind"] == "task":
+                source = event.removeprefix("task_")
+                if (not event.startswith("task_") or not re.fullmatch("[0-9a-f]{32}", source)
+                        or self.trigger["task"] not in ("", source)):
+                    raise ValueError
             if event and self.trigger["kind"] == "github":
                 revision = result["state"]["value"]
                 if triggers.github_event(revision) != event:
@@ -168,13 +173,15 @@ class Observation(Lease):
                         UPDATE workflows SET reason='trigger_denied',next=?,state=? WHERE id=?
                     """, (now + 30, original, self.workflow))
                     return
-                if (event and self.trigger["kind"] == "task" and "selected" in self.cursor
-                        and not triggers.selected_complete(self.db, self.trigger["task"])):
-                    # A chat can be removed between observation and admission.
-                    self.db.execute("""
-                        UPDATE workflows SET next=?,reason='trigger_expired' WHERE id=?
-                    """, (now + 60, self.workflow))
-                    return
+                if event and self.trigger["kind"] == "task" and not triggers.selected_complete(self.db, source):
+                    # The task can disappear between observation and admission.
+                    # A wildcard must still progress past this event to the next.
+                    if self.trigger["task"]:
+                        self.db.execute("""
+                            UPDATE workflows SET next=?,reason='trigger_expired' WHERE id=?
+                        """, (now + 60, self.workflow))
+                        return
+                    event, code = "", "trigger_expired"
                 if event:
                     inserted = self.db.execute("""
                         INSERT OR IGNORE INTO workflow_events(workflow,event) VALUES(?,?)
@@ -221,6 +228,14 @@ class Step(Lease):
         self.retry, self.attempt = bool(row["retry"]) and not self.draining, row["attempts"]
         self.verifying = bool(row["verify"])
         self.admitted = False
+
+    def waiting_on(self, offline):
+        """Only fixed dependencies may keep a known offline step parked."""
+        role = self.step["role"]
+        if role == "auto":
+            return False
+        return (role in offline or not offline.isdisjoint(steps.roles(self.step))
+                or self.step["action"] == "service" and self.device in offline)
 
     def conflicts(self, other):
         if self.exclusive or other.exclusive:
