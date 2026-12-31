@@ -13,6 +13,7 @@ from ... import crossdesk, remote
 from ...link import grants, secure, session
 from ..remote import access
 from . import credentials
+from .network_watch import NetworkWatch
 from .upgrade import upgrade
 
 
@@ -22,6 +23,7 @@ class Link:
     def __init__(self, base):
         self.base = base
         self._lock = threading.Lock()
+        self._thread = None
         self._binding = self._stop = self._channels = None
 
     def stop(self):
@@ -37,55 +39,94 @@ class Link:
             self.stop()
             return
         with self._lock:
-            if self._binding == (token, scope):
+            running = self._thread is not None and self._thread.is_alive()
+            if running and self._binding == (token, scope):
                 return
             if self._stop:
                 self._stop.set()
             self._channels = None
             self._binding = (token, scope)
-            self._stop = stop = threading.Event()
-        threading.Thread(target=self._worker, args=(stop, token, scope), daemon=True,
-                         name="Jarvis device link").start()
+            self._stop = threading.Event()
+            # A prior connect() may still be blocked in DNS or TLS. Let its
+            # owner pick up the latest credentials instead of racing it.
+            if not running:
+                self._thread = threading.Thread(target=self._worker, daemon=True,
+                                                name="Jarvis device link")
+                try:
+                    self._thread.start()
+                except RuntimeError:
+                    # Keep HTTPS usable. A later state refresh can try again.
+                    self._thread = None
+                    logging.info("Device link worker unavailable")
 
     def open_api(self):
         with self._lock:
-            channels = self._channels
-        if channels is not None:
+            current = self._channels
+        if current is not None:
+            channels, network = current
+            if network.changed():
+                return None
             # A failure to allocate a stream precedes any application bytes.
             with suppress(OSError):
-                return channels.open("api")
+                stream = channels.open("api")
+                if not network.changed():
+                    with self._lock:
+                        if self._channels is current:
+                            return stream
+                stream.close()
         return None
 
-    def _publish(self, stop, channels):
+    def _publish(self, stop, channels, network=None):
         with self._lock:
             if self._stop is stop:
-                self._channels = channels
+                self._channels = (channels, network) if channels is not None else None
 
-    def _worker(self, stop, token, scope):
+    def _worker(self):
+        while True:
+            with self._lock:
+                if self._stop is None:
+                    self._thread = None
+                    return
+                stop = self._stop
+                token, scope = self._binding
+            self._run(stop, token, scope)
+
+    def _run(self, stop, token, scope):
         delay = 1
+        peer = None
         while not stop.is_set():
             started = time.monotonic()
+            network = NetworkWatch(peer)
             try:
-                if crossdesk.available():
-                    self._connect(stop, token, scope)
+                if crossdesk.available() and not stop.is_set():
+                    self._connect(stop, token, scope, network)
             except (EOFError, ValueError, OSError, RuntimeError) as exc:
                 logging.info("Device link disconnected (%s)", type(exc).__name__)
             finally:
                 self._publish(stop, None)
+            peer = network.peer
             if time.monotonic() - started >= 45:
                 delay = 1
-            if stop.wait(delay):
-                return
-            delay = min(45, delay * 2)
+            delay = 1 if network.wait(stop, delay) else min(45, delay * 2)
 
-    def _connect(self, stop, token, scope):
+    def _connect(self, stop, token, scope, network):
+        def stopped():
+            return stop.is_set() or network.changed()
+
+        def check():
+            if stopped():
+                raise InterruptedError
+
         tls = credentials.connect(self.base, timeout=10)
         sock = None
         try:
-            local, public = tls.getsockname()[0], tls.getpeername()[0]
+            if stop.is_set():
+                return
+            network.follow(tls.getpeername())
+            local, public = tls.getsockname()[0], network.peer[0]
             tls.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            error = upgrade(tls, urlsplit(self.base), token, b'{"version":1}', stop.is_set, link=True)
-            if error or stop.is_set():
+            error = upgrade(tls, urlsplit(self.base), token, b'{"version":1}', stopped, link=True)
+            if error or stopped():
                 return
             sock = secure.bridge(tls)
         finally:
@@ -94,7 +135,7 @@ class Link:
         ended = threading.Event()
 
         def allowed():
-            return not (stop.is_set() or ended.is_set()) and access.enabled(self.base, scope)
+            return not (ended.is_set() or stopped()) and access.enabled(self.base, scope)
 
         def forward(stream):
             # Only the existing local OpenSSH listener is reachable. Its host key
@@ -114,12 +155,12 @@ class Link:
 
         try:
             sock.settimeout(10)
-            event = remote.parse(remote.receive(sock, deadline=time.monotonic() + 10))
-            if event.get("type") != "ready" or set(event) != {"type", "direct"} or stop.is_set():
+            event = remote.parse(remote.receive(sock, deadline=time.monotonic() + 10, check=check))
+            if event.get("type") != "ready" or set(event) != {"type", "direct"} or stopped():
                 return
             direct = grants.localize(event["direct"], local, public, data_only=True)
-            session.run(sock, direct, client=True, accept=accept, active=lambda: not stop.is_set(),
-                        publish=lambda channels, _: self._publish(stop, channels))
+            session.run(sock, direct, client=True, accept=accept, active=lambda: not stopped(),
+                        publish=lambda channels, _: self._publish(stop, channels, network))
         finally:
             ended.set()
             secure.finish(sock)
