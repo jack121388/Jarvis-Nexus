@@ -27,6 +27,7 @@ from .chat_groups import attention, project_chat
 from .devices import DeviceBar
 from .local_drafts import LocalDrafts
 from .sidebar import Sidebar
+from .updates import Updates
 from ..workspace.agents import Agents
 from ..workspace.panel import Workspace
 
@@ -507,6 +508,9 @@ class Window(QMainWindow):
         self.s.changed.connect(self.refresh)
         self.s.notice.connect(self.notify)
         self.remote = DesktopSharing(self)
+        banner = _MessageRow("updateNotice", "", "")
+        body.insertWidget(0, banner)
+        self.updates = Updates(self, banner)
         geometry = prefs.value("window/geometry")
         if isinstance(geometry, (QByteArray, bytes)):
             self.restoreGeometry(geometry)
@@ -1040,6 +1044,7 @@ class Window(QMainWindow):
         if self._locked:
             return
         self._refresh_action()
+        self.updates.refresh_ui()
         for widget in (self.sidebar, self.compose, self.conversation, self.workspace, self.agents, self.office):
             if hasattr(widget, "refresh_theme"):
                 widget.refresh_theme()
@@ -1911,7 +1916,7 @@ class Window(QMainWindow):
             event.ignore()
             return
         focus = overlay.focusWidget() if overlay else None
-        if not self._confirm_close():
+        if not self._confirm_close() or (self.updates.closing and self.updates.blocked()):
             event.ignore()
             # If settings cancelled the quit, leave focus on its unsaved edit.
             settings = getattr(self, "_settings_dialog", None)
@@ -1926,6 +1931,7 @@ class Window(QMainWindow):
         if not prefs.contains("window/layoutVersion"):
             prefs.setValue("window/layoutVersion", 1)
         self._closed = True
+        self.updates.stop()
         self.remote.close()
         if overlay and overlay is self._active_overlay:
             overlay.reject()

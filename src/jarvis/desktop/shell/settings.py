@@ -15,6 +15,7 @@ from .connections import Account, Devices, Mobile
 from .devices import device_status
 from .preferences import General
 from .setting_controls import RefreshButton, rule
+from .updates import UpdateControl
 
 
 _SECTIONS = {
@@ -146,7 +147,11 @@ class Settings(QDialog):
         if key == "shortcuts":
             from .shortcut_editor import ShortcutPage
             return ShortcutPage(self.w)
-        return {"general": General, "account": Account, "devices": Devices, "mobile": Mobile}[key](self)
+        if key == "general":
+            page = General(self)
+            page.update_control = UpdateControl(page)
+            return page
+        return {"account": Account, "devices": Devices, "mobile": Mobile}[key](self)
 
     def select(self, key):
         if key not in self.pages:

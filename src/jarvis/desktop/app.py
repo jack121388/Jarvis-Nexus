@@ -13,6 +13,7 @@ import tempfile
 from urllib.parse import urlsplit
 
 
+from . import VERSION
 from .i18n import LANGUAGES, initialize, tr
 
 
@@ -112,6 +113,7 @@ def _run(server: str, check: bool, temporary: str = "", *, install_language=None
         app.setProperty("temporarySettings", temporary)
     app.setOrganizationName("Jarvis")
     app.setApplicationName("Jarvis")
+    app.setApplicationVersion(VERSION)
     app.setApplicationDisplayName("Jarvis")
     executable = Path(sys.executable)
     if not temporary:
@@ -177,6 +179,8 @@ def _launch(app, server, check, *, settings=False, chat=""):
         return 0 if window.centralWidget() else 1
 
     window = Window(session)
+    scheduled = []
+    window.updates.install.connect(scheduled.append)
     app.aboutToQuit.connect(session.close)
     app.aboutToQuit.connect(window.deleteLater)
     app.aboutToQuit.connect(session.deleteLater)
@@ -185,7 +189,8 @@ def _launch(app, server, check, *, settings=False, chat=""):
         session.start(chat)
         if settings:
             QTimer.singleShot(0, window, lambda: window.run("settings"))
-        return app.exec()
+        code = app.exec()
+        return scheduled.pop().launch(code) if scheduled else code
     except BaseException:
         # aboutToQuit is not emitted if session startup fails.
         with suppress(Exception):
