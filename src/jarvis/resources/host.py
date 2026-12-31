@@ -5,13 +5,14 @@ import logging
 from pathlib import Path
 import threading
 
-from . import capabilities, clipboard, files, index, power, protocol, stats
+from . import capabilities, clipboard, files, index, power, protocol, recipes, stats
 from .protocol import ResourceError
 
 
 _SERVICES = {
     "files": files.Service, "stats": stats.Service, "index": index.Service,
     "power": power.Service, "capabilities": capabilities.Service, "clipboard": clipboard.Service,
+    "recipes": recipes.Service,
 }
 
 

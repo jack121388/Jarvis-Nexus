@@ -1,0 +1,373 @@
+"""Host-only source approvals and durable receipts for fixed workflow recipes."""
+from __future__ import annotations
+
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
+from hashlib import sha256
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import threading
+import time
+
+from . import _recipe_runner, protocol
+from ._recipe_sources import RECIPES, capture, project, system_tools, tools_for
+from .files_paths import directory, regular, require
+from .protocol import ResourceError
+
+
+_DB = "recipes.sqlite3"
+_RUN_SECONDS = 90
+_INSPECT_SECONDS = 20
+_ACTIONS = {"check": {"root", "recipe"}, "run": {"root", "recipe", "key"},
+            "status": {"root", "recipe", "key"}, "capabilities": set()}
+_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+_TOKEN = re.compile(r"[0-9a-f]{32}")
+_TERMINAL = {"completed": ("verified",), "failed": ("recipe_failed",),
+             "uncertain": ("interrupted", "timeout", "verification", "revoked")}
+
+
+def _sha(*items):
+    return sha256("\0".join(items).encode()).hexdigest()
+
+
+def _result(status, code="", count=0):
+    return {"status": status, "code": code, "count": count}
+
+
+@dataclass(frozen=True)
+class Proposal:
+    session: tuple
+    root: str
+    recipe: str
+    digest: str
+    stamp: str
+    files: tuple
+    size: int
+    omitted: int
+    tools: tuple
+    previous: str
+
+
+class Service:
+    """Local approval methods are intentionally absent from the RPC allowlist."""
+
+    def __init__(self, root: Path, role: str):
+        self.root, self.role = Path(root), role
+        self._identity = lambda role: ""
+        self._lock = threading.RLock()
+        self._slot = threading.Lock()
+        self._scans = threading.BoundedSemaphore(2)
+        self._enabled = self._closed = False
+        self._epoch = 0
+        self._active = ""
+
+    def set_identity(self, binding):
+        self._identity = binding
+
+    def set_enabled(self, enabled):
+        with self._lock:
+            if not self._closed and self._enabled != bool(enabled):
+                self._epoch += 1
+                self._enabled = bool(enabled)
+
+    def busy(self):
+        return self._slot.locked()
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            self._enabled = False
+            self._epoch += 1
+        if self._slot.acquire(timeout=3):
+            self._slot.release()
+
+    def _session(self, *, enabled=True):
+        require(not self._closed and (self._enabled or not enabled), "denied")
+        session = self._identity(self.role), self._identity("server"), self._epoch
+        protocol.expect(self.role, session[0])
+        protocol.expect("server", session[1])
+        require(protocol.authorized(), "denied")
+        return session
+
+    def _live(self, session, *, enabled=True):
+        require(self._session(enabled=enabled) == session, "changed")
+
+    @contextmanager
+    def _database(self, *, write=False):
+        with self._lock, directory(self.root) as folder:
+            try:
+                if os.name != "nt":
+                    require(os.geteuid() != 0 and folder.info.st_uid == os.geteuid()
+                            and not folder.info.st_mode & 0o077, "denied")
+                exists = folder.maybe(_DB) is not None
+                if not exists and write:
+                    with suppress(FileExistsError):
+                        with folder.file(_DB, "create"):
+                            pass
+                        folder.sync()
+                for suffix in ("", "-journal", "-wal", "-shm"):
+                    info = folder.maybe(_DB + suffix)
+                    if info is not None:
+                        regular(info)
+                        if os.name != "nt":
+                            require(info.st_uid == os.geteuid() and not info.st_mode & 0o077, "denied")
+                database = str(self.root / _DB) if exists or write else ":memory:"
+                db = sqlite3.connect(database, timeout=.5, isolation_level=None)
+                try:
+                    db.row_factory = sqlite3.Row
+                    db.execute("PRAGMA trusted_schema=OFF")
+                    db.execute("PRAGMA synchronous=FULL")
+                    db.execute("CREATE TABLE IF NOT EXISTS grants ("
+                               "id TEXT PRIMARY KEY, owner TEXT, server TEXT, root TEXT, recipe TEXT, "
+                               "digest TEXT, stamp TEXT, files INTEGER, approved INTEGER, "
+                               "UNIQUE(owner,server,root,recipe))")
+                    db.execute("CREATE TABLE IF NOT EXISTS receipts ("
+                               "id TEXT PRIMARY KEY, scope TEXT, status TEXT, code TEXT, count INTEGER)")
+                    if write:
+                        db.execute("BEGIN IMMEDIATE")
+                    yield db
+                    if write:
+                        db.commit()
+                finally:
+                    db.close()
+            except sqlite3.Error as exc:
+                raise ResourceError("busy" if isinstance(exc, sqlite3.OperationalError) else "io") from None
+
+    @staticmethod
+    def _grant(db, session, root, recipe):
+        return db.execute("SELECT id,stamp FROM grants WHERE owner=? AND server=? AND root=? "
+                          "AND recipe=?", (*session[:2], root, recipe)).fetchone()
+
+    def local_state(self):
+        """Only the local page or setup CLI receives the actual workspace paths."""
+        session = self._session(enabled=False)
+        tools = system_tools()
+        available = []
+        for recipe in RECIPES:
+            with suppress(ResourceError):
+                tools_for(recipe, tools)
+                available.append(recipe)
+        with self._database() as db:
+            rows = db.execute("SELECT id,root,recipe,digest,files,approved FROM grants "
+                              "WHERE owner=? AND server=? ORDER BY approved DESC,id LIMIT 64",
+                              session[:2]).fetchall()
+            self._live(session, enabled=False)
+        items = []
+        for row in rows:
+            require(row["recipe"] in RECIPES and _TOKEN.fullmatch(row["id"])
+                    and protocol.valid_binding(row["digest"])
+                    and str(project(self.root, row["root"])) == row["root"]
+                    and 1 <= row["files"] <= 2048, "io")
+            items.append(dict(row))
+        return {"items": items, "available": available, "enabled": self._enabled}
+
+    def _capture(self, session, path, recipe, previous, deadline):
+        next_live = 0.
+
+        def check():
+            nonlocal next_live
+            require(time.monotonic() < deadline, "timeout")
+            if time.monotonic() >= next_live:
+                self._live(session)
+                next_live = time.monotonic() + .05
+
+        require(self._scans.acquire(blocking=False), "busy")
+        try:
+            check()
+            tools = tools_for(recipe, system_tools())
+            snapshot = capture(path, recipe, check)
+            self._live(session)
+        finally:
+            self._scans.release()
+        # An update that changes the command program requires another local review.
+        stamp = _sha(snapshot.identity, snapshot.digest, recipe, _recipe_runner._WORKER,
+                     *(part for tool in tools for part in tool))
+        proposal = Proposal(session, str(path), recipe, snapshot.digest, stamp,
+                            tuple(name for name, _ in snapshot.files), snapshot.size,
+                            snapshot.omitted, tools, previous)
+        return proposal, snapshot
+
+    def inspect_local(self, root, recipe):
+        """Compute the exact pending scope. Do not grant on a folder selection."""
+        session = self._session()
+        path = project(self.root, root)
+        require(type(recipe) is str and recipe in RECIPES)
+        with self._database() as db:
+            prior = self._grant(db, session, str(path), recipe)
+        proposal, _ = self._capture(session, path, recipe, prior["id"] if prior else "",
+                                    time.monotonic() + _INSPECT_SECONDS)
+        return proposal
+
+    def approve_local(self, proposal):
+        require(type(proposal) is Proposal)
+        self._live(proposal.session)
+        require(self.inspect_local(proposal.root, proposal.recipe) == proposal, "changed")
+        session = proposal.session
+        with self._database(write=True) as db:
+            self._live(session)
+            prior = self._grant(db, session, proposal.root, proposal.recipe)
+            require((prior["id"] if prior else "") == proposal.previous, "changed")
+            if prior:
+                db.execute("DELETE FROM grants WHERE id=?", (prior["id"],))
+            require(db.execute("SELECT count(*) FROM grants WHERE owner=? AND server=?",
+                               session[:2]).fetchone()[0] < 64, "limit")
+            grant = secrets.token_hex(16)
+            db.execute("INSERT INTO grants VALUES (?,?,?,?,?,?,?,?,?)",
+                       (grant, *session[:2], proposal.root, proposal.recipe, proposal.digest,
+                        proposal.stamp, len(proposal.files), int(time.time())))
+            self._live(session)
+        return grant
+
+    def revoke_local(self, grant):
+        # A local user can always remove trust, even while sharing is turned off.
+        session = self._session(enabled=False)
+        require(type(grant) is str and _TOKEN.fullmatch(grant))
+        with self._database(write=True) as db:
+            self._live(session, enabled=False)
+            cursor = db.execute("DELETE FROM grants WHERE id=? AND owner=? AND server=?",
+                                (grant, *session[:2]))
+            require(cursor.rowcount == 1, "changed")
+
+    def dispatch(self, source, action, params, data=b""):
+        require(source == "server", "denied")
+        session = self._session()
+        require(protocol.registration("server") == session[1], "denied")
+        require(type(action) is str and action in _ACTIONS, "unsupported")
+        require(type(params) is dict and set(params) == _ACTIONS[action]
+                and type(data) is bytes and not data)
+        try:
+            result = self._handle(session, action, params)
+            try:
+                self._live(session)
+            except ResourceError:
+                if action == "run":
+                    raise ResourceError("uncertain") from None
+                raise
+            return result, b""
+        except (OSError, ValueError, TypeError, OverflowError):
+            raise ResourceError("io") from None
+
+    def _handle(self, session, action, params):
+        if action == "capabilities":
+            state = self.local_state()
+            available = state["available"]
+            approved = {row["recipe"] for row in state["items"]}
+            return {"available": available, "approved": [r for r in available if r in approved]}
+        recipe = params["recipe"]
+        require(type(recipe) is str and recipe in RECIPES)
+        path = project(self.root, params["root"])
+        root = str(path)
+        if action == "check":
+            with self._database() as db:
+                row = self._grant(db, session, root, recipe)
+            if not row:
+                return {"approved": False}
+            try:
+                proposal, _ = self._capture(session, path, recipe, row["id"],
+                                            time.monotonic() + _INSPECT_SECONDS)
+                with self._database() as db:
+                    current = self._grant(db, session, root, recipe)
+                return {"approved": row == current and proposal.stamp == row["stamp"]}
+            except ResourceError as exc:
+                if exc.code == "busy":
+                    raise
+                return {"approved": False}
+            except OSError:
+                return {"approved": False}
+        require(type(params["key"]) is str and _KEY.fullmatch(params["key"]))
+        key = _sha(*session[:2], params["key"])
+        scope = _sha(root, recipe)
+        with self._database() as db:
+            previous = self._receipt(db, key, scope)
+        if previous or action == "status":
+            return previous or _result("missing")
+        require(self._slot.acquire(blocking=False), "busy")
+        try:
+            return self._run(session, key, scope, path, recipe)
+        except Exception:
+            # Once an intent exists, even a busy commit cannot prove that the
+            # worker never started. Only the durable receipt can resolve it.
+            if self._active == key:
+                raise ResourceError("uncertain") from None
+            raise
+        finally:
+            with self._lock:
+                self._active = ""
+            self._slot.release()
+
+    def _receipt(self, db, key, scope):
+        row = db.execute("SELECT * FROM receipts WHERE id=?", (key,)).fetchone()
+        if row is None:
+            return None
+        require(row["scope"] == scope, "changed")
+        status, code, count = row["status"], row["code"], row["count"]
+        if status == "uncertain" and key == self._active:
+            return _result("running")
+        require(status in _TERMINAL and code in _TERMINAL[status] and type(count) is int
+                and (1 <= count <= 1000000 if status == "completed" else count == 0), "io")
+        return _result(status, code, count)
+
+    def _run(self, session, key, scope, path, recipe):
+        start = time.monotonic()
+        with self._database() as db:
+            prior = self._receipt(db, key, scope)
+            if prior:
+                return prior
+            grant = self._grant(db, session, str(path), recipe)
+        require(grant, "denied")
+        proposal, snapshot = self._capture(session, path, recipe, grant["id"], start + _INSPECT_SECONDS)
+        require(proposal.stamp == grant["stamp"], "changed")
+        with self._database(write=True) as db:
+            self._live(session)
+            prior = self._receipt(db, key, scope)
+            if prior:
+                return prior
+            require(grant == self._grant(db, session, str(path), recipe), "changed")
+            # Never evict an old key and silently make it runnable again.
+            require(db.execute("SELECT count(*) FROM receipts").fetchone()[0] < 262144, "limit")
+            db.execute("INSERT INTO receipts VALUES (?,?,'uncertain','interrupted',0)", (key, scope))
+            self._active = key
+            self._live(session)
+
+        next_grant = 0.
+
+        def check(*, launch=False):
+            nonlocal next_grant
+            require(time.monotonic() < start + _RUN_SECONDS, "timeout")
+            self._live(session)
+            if not launch and time.monotonic() < next_grant:
+                return
+            if launch:
+                require(tools_for(recipe, system_tools()) == proposal.tools, "changed")
+            with self._database() as current:
+                require(grant == self._grant(current, session, str(path), recipe), "denied")
+            self._live(session)
+            next_grant = time.monotonic() + .05
+
+        try:
+            result = _recipe_runner.execute(self.root, snapshot, recipe, proposal.tools, check)
+            check()
+        except ResourceError as exc:
+            code = ("timeout" if exc.code == "timeout" else
+                    "revoked" if exc.code in ("denied", "changed", "offline") else "verification")
+            result = _result("uncertain", code)
+        except Exception:
+            result = _result("uncertain", "verification")
+        # A cancellation must not erase evidence of a possible side effect.
+        with self._database(write=True) as db:
+            if grant != self._grant(db, session, str(path), recipe):
+                result = _result("uncertain", "revoked")
+            cursor = db.execute("UPDATE receipts SET status=?,code=?,count=? "
+                                "WHERE id=? AND scope=? AND status='uncertain'",
+                                (result["status"], result["code"], result["count"], key, scope))
+            require(cursor.rowcount == 1, "uncertain")
+        return result
+
+
+if __name__ == "__main__":
+    from ._recipe_setup import main
+
+    raise SystemExit(main(Service))

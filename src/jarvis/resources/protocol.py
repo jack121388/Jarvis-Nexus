@@ -1,6 +1,7 @@
 """One authenticated resource operation on one bounded data channel."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 import hashlib
@@ -31,6 +32,8 @@ _LONG = frozenset(("files.digest", "files.commit", "files.begin", "files.abort")
 _caller = ContextVar("resource_caller", default=None)
 _pins = ContextVar("resource_pins", default={})
 _cancel = ContextVar("resource_digest_cancel", default=None)
+_guards = ContextVar("resource_guards", default=())
+_checking = ContextVar("resource_guard_check", default=False)
 
 
 class ResourceError(Exception):
@@ -95,47 +98,101 @@ def cancel_digest(event: threading.Event):
 
 
 @contextmanager
+def guarded(allowed: Callable[[], bool]):
+    """Restrict work to a live workflow step, including any nested RPCs.
+
+    Predicates run without a protocol lock. Use local checks, never another
+    RPC. Only True grants access. A new grant cannot revive a revoked scope.
+    """
+    if not callable(allowed):
+        raise ResourceError("denied")
+    revoked = threading.Event()
+    token = _guards.set(((allowed, revoked), *_guards.get()))
+    try:
+        yield
+    finally:
+        # A copied context can outlive the worker that created it.
+        revoked.set()
+        _guards.reset(token)
+
+
+def _active(guards):
+    if not guards:
+        return not _checking.get()
+    if _checking.get() or any(revoked.is_set() for _, revoked in guards):
+        return False
+    token = _checking.set(True)
+    try:
+        # Check the innermost transport first. An outer workflow may have
+        # been cancelled during a blocking registration lookup.
+        for allowed, revoked in guards:
+            try:
+                valid = allowed() is True
+            except Exception:
+                valid = False
+            if not valid:
+                revoked.set()
+                return False
+        # A copied scope may have expired while a different guard ran.
+        return not any(revoked.is_set() for _, revoked in guards)
+    finally:
+        _checking.reset(token)
+
+
+@contextmanager
 def _monitor(action, allowed):
     event = _cancel.get() if action == "files.digest" else None
-    if event is None:
-        yield allowed
-        return
-    try:
-        yield lambda: not event.is_set() and allowed()
-    except ResourceError:
-        if event.is_set():
-            raise ResourceError("cancelled") from None
-        raise
+
+    def connected():
+        if event is None:
+            return allowed()
+        return not event.is_set() and allowed() and not event.is_set()
+
+    def live():
+        # Honor guards added inside this operation. A bare callback passed
+        # to a different worker cannot authorize work outside its context.
+        guards = _guards.get()
+        return any(check is connected for check, _ in guards) and _active(guards)
+
+    with guarded(connected):
+        try:
+            yield live
+        except ResourceError:
+            if event is not None and event.is_set():
+                raise ResourceError("cancelled") from None
+            raise
 
 
 def registration(source: str) -> str:
     """Return the authenticated caller's registration inside a dispatch."""
     context = _caller.get()
-    return context[1] if context and source == context[0] else ""
+    return context[1] if context and source == context[0] and not context[2].is_set() else ""
 
 
 def authorized() -> bool:
     """Long operations can recheck their initiating grant before mutating state."""
-    context = _caller.get()
-    return context is None or context[2]()
+    return _active(_guards.get())
 
 
 @contextmanager
-def caller(role, identity, allowed):
-    token = _caller.set((role, identity, allowed))
-    try:
-        yield
-    finally:
-        _caller.reset(token)
+def caller(role, identity, allowed, *, action=None):
+    ended = threading.Event()
+    with _monitor(action, allowed) as live:
+        token = _caller.set((role, identity, ended))
+        try:
+            yield live
+        finally:
+            ended.set()
+            _caller.reset(token)
 
 
 def dispatch(host, source, action, params, data, allowed):
     """Enter the host only with a transport-proven role and live registration."""
     role, identity = source
-    with _monitor(action, allowed) as live:
+    with caller(role, identity, allowed, action=action) as live:
         if not live():
             raise ResourceError("denied")
-        with pinned({role: identity}), caller(role, identity, live):
+        with pinned({role: identity}):
             result = host.dispatch(role, action, params, data)
         if not live():
             raise ResourceError("uncertain")
@@ -276,6 +333,7 @@ def _validate(target, identity, action, params):
 
 def request(sock, target, identity, action, params, data, allowed, *, source=None):
     """Consume an allocated channel once. Never retry an ambiguous request."""
+    initiating = _guards.get()
     with sock, _monitor(action, allowed) as live:
         expect(target, identity)
         _validate(target, identity, action, params)
@@ -290,6 +348,8 @@ def request(sock, target, identity, action, params, data, allowed, *, source=Non
             if not live():
                 raise PermissionError
         except (EOFError, OSError, ResourceError):
+            if not wire.written and not _active(initiating):
+                raise ResourceError("denied") from None
             raise ResourceError("uncertain" if wire.written else "offline") from None
         if set(reply) == {"result"} and type(reply["result"]) is dict:
             return reply["result"], block
