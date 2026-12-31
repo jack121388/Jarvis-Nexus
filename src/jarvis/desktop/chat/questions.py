@@ -442,10 +442,13 @@ class _Page(QScrollArea):
             self._show_field()
 
     def _editing(self):
-        # Qt also emits textChanged during preedit cancellation.
-        if self.field.hasFocus() and not self.field.composing:
-            if self.other:
-                self.other.setChecked(True)
+        # Accessibility clients can replace the value without keyboard focus.
+        # Ignore hidden draft restoration, disabled forms and IME preedit.
+        if not self.field.isVisible() or not self.field.isEnabled() or self.field.composing:
+            return
+        if self.other:
+            self.other.setChecked(True)
+        if self.field.hasFocus():
             self._show_field()
 
     def _show_field(self):
