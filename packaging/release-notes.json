@@ -1,336 +1,336 @@
 {
   "schema": 1,
-  "version": "1.5.0",
+  "version": "2.0.0",
   "notes": {
     "zh-CN": [
-      "办公室与员工档案",
-      "双击设备打开远程桌面，点击任务看板或桌面成果查看详情。",
-      "按岗位、专长和偏好安排员工，可切换场景、灯光和装饰。"
+      "示范、扩展和工作流共享",
+      "录制支持的操作，检查步骤后再批量运行。",
+      "按需启用插件、连接其他模型，或导入和导出工作流。"
     ],
     "en-US": [
-      "Office and employee profiles",
-      "Double-click a device to open Remote Desktop. Click the task board or files on a desk for details.",
-      "Assign employees by role, skills and preferences. Change the scene, lighting and decorations."
+      "Demonstrations, extensions and workflow sharing",
+      "Record supported actions and review the steps before running them in batches.",
+      "Enable plugins, connect other models, or import and export workflows as needed."
     ],
     "zh-TW": [
-      "辦公室與員工檔案",
-      "按兩下裝置即可開啟遠端桌面，按一下任務看板或桌上的成果即可檢視詳情。",
-      "依職務、專長和偏好安排員工，也可切換場景、燈光和裝飾。"
+      "示範、擴充功能與工作流程分享",
+      "錄製支援的操作，核對步驟後再批次執行。",
+      "視需要啟用外掛程式、連線至其他模型，或匯入和匯出工作流程。"
     ],
     "zh-HK": [
-      "辦公室與員工檔案",
-      "雙擊設備即可開啟遠端桌面，點擊任務看板或桌上的成果即可查看詳情。",
-      "按職位、專長和偏好安排員工，也可切換場景、燈光和裝飾。"
+      "示範、擴展功能與工作流程分享",
+      "錄製支援的操作，核對步驟後再批量運行。",
+      "按需要啟用插件、連接其他模型，或匯入和匯出工作流程。"
     ],
     "ja-JP": [
-      "オフィスとメンバーのプロフィール",
-      "デバイスをダブルクリックするとリモートデスクトップが開きます。タスクボードや机の上の成果物をクリックすると詳細を確認できます。",
-      "職種、専門分野、優先設定に応じてメンバーを配置し、シーンや照明、飾りを切り替えられます。"
+      "デモ、拡張機能、ワークフローの共有",
+      "対応する操作を記録し、ステップを確認してから一括実行できます。",
+      "必要に応じてプラグインを有効にしたり、ほかのモデルと連携したり、ワークフローをインポート・エクスポートしたりできます。"
     ],
     "ko-KR": [
-      "사무실 및 팀원 프로필",
-      "장치를 두 번 클릭하면 원격 데스크톱이 열립니다. 작업 보드나 책상 위의 결과물을 클릭해 세부 정보를 확인하세요.",
-      "직무, 전문 분야 및 선호도에 따라 팀원을 배치하고 장면, 조명, 장식을 바꿀 수 있습니다."
+      "시연, 확장 기능 및 워크플로 공유",
+      "지원되는 동작을 기록하고 단계를 확인한 다음 일괄 실행하세요.",
+      "필요에 따라 플러그인을 활성화하거나 다른 모델에 연결하고 워크플로를 가져오거나 내보낼 수 있습니다."
     ],
     "am": [
-      "ቢሮ እና የቡድን አባላት መገለጫዎች",
-      "የርቀት ዴስክቶፕ ለመክፈት መሣሪያውን ሁለቴ ጠቅ ያድርጉ። ዝርዝሩን ለማየት የስራ ሰሌዳውን ወይም በቢሮ ጠረጴዛዎች ላይ ያሉ ውጤቶችን ጠቅ ያድርጉ።",
-      "አባላትን በስራ ድርሻ፣ በልዩ ሙያና በምርጫ ይመድቡ። ትዕይንት፣ መብራትና ጌጦችን መቀየር ይችላሉ።"
+      "ማሳያዎች፣ ቅጥያዎች እና የስራ ፍሰቶችን ማጋራት",
+      "የሚደገፉ ተግባራትን ይቅረጹ፣ ደረጃዎቹን ይፈትሹና በቡድን ያስኪዱ።",
+      "እንደ አስፈላጊነቱ ተሰኪዎችን ያንቁ፣ ሌሎች ሞዴሎችን ያገናኙ ወይም የስራ ፍሰቶችን ያስገቡና ወደ ውጭ ይላኩ።"
     ],
     "ar": [
-      "المكتب وملفات أعضاء الفريق",
-      "انقر مرتين على جهاز لفتح سطح المكتب البعيد، أو انقر على لوحة المهام أو الأعمال المعروضة على طاولات المكتب لرؤية التفاصيل.",
-      "وزّع أعضاء الفريق حسب الدور والتخصص والتفضيلات، وبدّل المشاهد والإضاءة والزينة."
+      "العروض العملية والامتدادات ومشاركة مسارات العمل",
+      "سجّل العمليات المدعومة وراجع الخطوات قبل تنفيذها على دفعات.",
+      "فعّل المكوّنات الإضافية حسب الحاجة واربط نماذج أخرى أو استورد مسارات العمل وصدّرها."
     ],
     "bg-BG": [
-      "Офис и профили на екипа",
-      "Щракнете двукратно върху устройство, за да отворите отдалечения работен плот. За подробности щракнете върху таблото със задачи или върху готовите резултати на бюрата в офиса.",
-      "Разпределяйте членовете на екипа според длъжността, уменията и предпочитанията им. Можете да сменяте сцената, осветлението и украсата."
+      "Демонстрации, разширения и споделяне на работни процеси",
+      "Запишете поддържаните действия и проверете стъпките преди групово изпълнение.",
+      "При нужда активирайте приставки, свържете други модели или импортирайте и експортирайте работни процеси."
     ],
     "bn-BD": [
-      "অফিস ও দলের সদস্যদের প্রোফাইল",
-      "রিমোট ডেস্কটপ খুলতে ডিভাইসে ডাবল-ক্লিক করুন। বিস্তারিত জানতে কাজের বোর্ড বা ডেস্কে রাখা কাজের ফলাফলে ক্লিক করুন।",
-      "পদ, দক্ষতা ও পছন্দ অনুযায়ী সদস্যদের কাজ দিন। দৃশ্য, আলো ও সাজসজ্জা বদলান।"
+      "ডেমো, এক্সটেনশন ও ওয়ার্কফ্লো শেয়ারিং",
+      "সমর্থিত কাজ রেকর্ড করুন। ধাপগুলো যাচাই করে ব্যাচে চালান।",
+      "প্রয়োজন অনুযায়ী প্লাগইন চালু করুন, অন্য মডেল যুক্ত করুন অথবা ওয়ার্কফ্লো আমদানি ও রপ্তানি করুন।"
     ],
     "bs-BA": [
-      "Ured i profili članova tima",
-      "Dvokliknite uređaj da biste otvorili udaljenu radnu površinu. Za detalje kliknite ploču zadataka ili rezultate rada na stolovima u uredu.",
-      "Rasporedite članove tima prema ulozi, stručnosti i preferencijama. Mijenjajte scenu, rasvjetu i ukrase."
+      "Demonstracije, proširenja i dijeljenje radnih tokova",
+      "Snimite podržane radnje i provjerite korake prije grupnog izvršavanja.",
+      "Po potrebi omogućite dodatke, povežite druge modele ili uvozite i izvozite radne tokove."
     ],
     "ca-ES": [
-      "Oficina i perfils de l’equip",
-      "Feu doble clic en un dispositiu per obrir l’escriptori remot. Feu clic al tauler de tasques o als treballs lliurats sobre les taules de l’oficina per veure’n els detalls.",
-      "Organitzeu l’equip segons el càrrec, les especialitats i les preferències. Podeu canviar l’escena, la il·luminació i la decoració."
+      "Demostracions, extensions i compartició de fluxos de treball",
+      "Enregistreu les accions compatibles i reviseu-ne els passos abans d’executar-les per lots.",
+      "Activeu connectors, connecteu altres models o importeu i exporteu fluxos de treball segons les vostres necessitats."
     ],
     "cs-CZ": [
-      "Kancelář a profily členů týmu",
-      "Dvojím kliknutím na zařízení otevřete vzdálenou plochu. Kliknutím na nástěnku úkolů nebo na výsledek práce na stole člena týmu zobrazíte podrobnosti.",
-      "Přidělujte práci členům týmu podle role, odborného zaměření a předvoleb. Měňte scény, osvětlení a výzdobu."
+      "Ukázky, rozšíření a sdílení pracovních postupů",
+      "Nahrajte podporované akce, zkontrolujte kroky a potom je spusťte hromadně.",
+      "Podle potřeby zapínejte zásuvné moduly, připojujte další modely nebo importujte a exportujte pracovní postupy."
     ],
     "da-DK": [
-      "Kontor og medarbejderprofiler",
-      "Dobbeltklik på en enhed for at åbne fjernskrivebordet. Klik på opgavetavlen eller på leverancerne på skrivebordene for at se detaljer.",
-      "Fordel medarbejdere efter stilling, specialer og præferencer. Skift scene, belysning og pynt."
+      "Demonstrationer, udvidelser og deling af arbejdsgange",
+      "Optag understøttede handlinger, og gennemgå trinnene, før du kører dem i grupper.",
+      "Aktivér plugins efter behov, tilslut andre modeller, eller importer og eksporter arbejdsgange."
     ],
     "de-DE": [
-      "Büro und Teamprofile",
-      "Doppelklicke auf ein Gerät, um den Remotedesktop zu öffnen. Klicke auf die Aufgabentafel oder die Arbeitsergebnisse auf den Schreibtischen, um Details zu sehen.",
-      "Setze Teammitglieder nach Rolle, Fachgebieten und Vorlieben ein. Wechsle Szene, Beleuchtung und Dekoration."
+      "Demonstrationen, Erweiterungen und Workflow-Freigabe",
+      "Zeichne unterstützte Aktionen auf und prüfe die Schritte vor der Stapelverarbeitung.",
+      "Aktiviere bei Bedarf Plugins, verbinde weitere Modelle oder importiere und exportiere Workflows."
     ],
     "el-GR": [
-      "Γραφείο και προφίλ μελών",
-      "Κάντε διπλό κλικ σε μια συσκευή για να ανοίξετε την απομακρυσμένη επιφάνεια εργασίας. Κάντε κλικ στον πίνακα εργασιών ή στα παραδοτέα πάνω στα γραφεία για λεπτομέρειες.",
-      "Οργανώστε τα μέλη ανά ρόλο, ειδικότητες και προτιμήσεις. Μπορείτε να αλλάξετε τη σκηνή, τον φωτισμό και τη διακόσμηση."
+      "Επιδείξεις, επεκτάσεις και κοινή χρήση ροών εργασίας",
+      "Καταγράψτε υποστηριζόμενες ενέργειες, ελέγξτε τα βήματα και εκτελέστε τα μαζικά.",
+      "Ενεργοποιήστε πρόσθετα, συνδέστε άλλα μοντέλα ή εισαγάγετε και εξαγάγετε ροές εργασίας ανάλογα με τις ανάγκες σας."
     ],
     "es-ES": [
-      "Oficina y perfiles del equipo",
-      "Haz doble clic en un dispositivo para abrir el Escritorio remoto. Haz clic en el tablero de tareas o en un trabajo entregado sobre una mesa de la oficina para ver los detalles.",
-      "Organiza al equipo según los puestos, las especialidades y las preferencias de cada miembro. Cambia el escenario, la iluminación y la decoración."
+      "Demostraciones, extensiones y uso compartido de flujos de trabajo",
+      "Graba las acciones compatibles y revisa los pasos antes de ejecutarlos por lotes.",
+      "Activa complementos, conecta otros modelos o importa y exporta flujos de trabajo según lo necesites."
     ],
     "es-419": [
-      "Oficina y perfiles del equipo",
-      "Haz doble clic en un dispositivo para abrir el Escritorio remoto. Haz clic en el tablero de tareas o en una entrega sobre un escritorio de la oficina para ver los detalles.",
-      "Organiza al equipo según los puestos, las especialidades y las preferencias de cada miembro. Cambia el escenario, la iluminación y la decoración."
+      "Demostraciones, extensiones y uso compartido de flujos de trabajo",
+      "Graba las acciones compatibles y revisa los pasos antes de ejecutarlos en lote.",
+      "Activa complementos, conecta otros modelos o importa y exporta flujos de trabajo según lo necesites."
     ],
     "et-EE": [
-      "Kontor ja tiimiliikmete profiilid",
-      "Kaugtöölaua avamiseks tee seadmel topeltklõps. Üksikasjade vaatamiseks klõpsa ülesandetahvlil või kontoris laual oleval töötulemusel.",
-      "Määra tiimiliikmetele töö ameti, oskuste ja eelistuste järgi. Vaheta stseeni, valgustust ja kaunistusi."
+      "Näited, laiendused ja töövoogude jagamine",
+      "Salvesta toetatud toimingud ja kontrolli samme enne hulgi käitamist.",
+      "Luba vajaduse järgi pistikprogramme, ühenda teisi mudeleid või impordi ja ekspordi töövooge."
     ],
     "fa": [
-      "دفتر کار و نمایهٔ اعضای تیم",
-      "برای باز کردن دسکتاپ راه دور روی دستگاه دوبار کلیک کنید. برای دیدن جزئیات، روی تابلوی کارها یا خروجی‌های روی میزهای دفتر کلیک کنید.",
-      "اعضای تیم را بر اساس نقش، تخصص و ترجیحاتشان سازمان دهید. صحنه، نورپردازی و تزئینات را می‌توانید تغییر دهید."
+      "نمایش مراحل، امکانات تکمیلی و اشتراک‌گذاری گردش‌های کار",
+      "عملیات پشتیبانی‌شده را ضبط کنید و پس از بررسی مراحل، آن‌ها را دسته‌ای اجرا کنید.",
+      "در صورت نیاز افزونه‌ها را فعال کنید، مدل‌های دیگر را متصل کنید یا گردش‌های کار را وارد و صادر کنید."
     ],
     "fi-FI": [
-      "Toimisto ja tiimin jäsenten profiilit",
-      "Avaa etätyöpöytä kaksoisnapsauttamalla laitetta. Näet lisätiedot napsauttamalla tehtävätaulua tai toimiston pöydällä olevaa työn tulosta.",
-      "Jaa työt tiimin jäsenille roolien, osaamisen ja mieltymysten mukaan. Vaihda näkymää, valaistusta ja koristeita."
+      "Opetukset, laajennukset ja työnkulkujen jakaminen",
+      "Tallenna tuetut toiminnot ja tarkista vaiheet ennen eräajoa.",
+      "Ota lisäosia käyttöön, yhdistä muihin malleihin tai tuo ja vie työnkulkuja tarpeen mukaan."
     ],
     "fr-FR": [
-      "Bureau et profils des membres",
-      "Double-cliquez sur un appareil pour ouvrir le Bureau à distance. Cliquez sur le tableau des tâches ou sur un livrable posé sur un bureau pour en voir les détails.",
-      "Répartissez le travail selon les postes, les spécialités et les préférences des membres. Changez le décor, l’éclairage et les accessoires du bureau."
+      "Démonstrations, extensions et partage de flux de travail",
+      "Enregistrez les actions prises en charge, vérifiez les étapes, puis exécutez-les par lot.",
+      "Activez des modules, connectez d’autres modèles ou importez et exportez des flux de travail selon vos besoins."
     ],
     "fr-CA": [
-      "Bureau et profils des membres",
-      "Double-cliquez sur un appareil pour ouvrir le Bureau à distance. Cliquez sur le tableau des tâches ou sur un livrable déposé sur un bureau pour en voir les détails.",
-      "Répartissez le travail selon les postes, les spécialités et les préférences des membres. Changez le décor, l’éclairage et les accessoires du bureau."
+      "Démonstrations, extensions et partage de flux de travail",
+      "Enregistrez les actions prises en charge, vérifiez les étapes, puis exécutez-les par lot.",
+      "Activez des modules, connectez d’autres modèles ou importez et exportez des flux de travail au besoin."
     ],
     "gu-IN": [
-      "ઓફિસ અને ટીમના સભ્યોની પ્રોફાઇલ",
-      "રિમોટ ડેસ્કટૉપ ખોલવા ઉપકરણ પર ડબલ-ક્લિક કરો. વિગતો જોવા કાર્ય બોર્ડ અથવા ડેસ્ક પર મૂકેલા કામનાં પરિણામો પર ક્લિક કરો.",
-      "ભૂમિકા, કુશળતા અને પસંદગી પ્રમાણે સભ્યોને કામ સોંપો. દૃશ્ય, પ્રકાશ અને સજાવટ બદલો."
+      "ડેમો, એક્સ્ટેન્શન અને વર્કફ્લો શેરિંગ",
+      "સમર્થિત ક્રિયાઓ રેકૉર્ડ કરો. પગલાં તપાસ્યા પછી બૅચમાં ચલાવો.",
+      "જરૂર પ્રમાણે પ્લગઇન ચાલુ કરો, બીજાં મોડેલ જોડો અથવા વર્કફ્લોની આયાત અને નિકાસ કરો."
     ],
     "hi-IN": [
-      "कार्यालय और टीम सदस्यों की प्रोफ़ाइल",
-      "रिमोट डेस्कटॉप खोलने के लिए उपकरण पर डबल-क्लिक करें। विवरण के लिए कार्य बोर्ड या मेज़ पर रखे काम के नतीजों पर क्लिक करें।",
-      "भूमिका, विशेषज्ञता और पसंद के अनुसार टीम को काम सौंपें। दृश्य, रोशनी और सजावट बदलें।"
+      "डेमो, एक्सटेंशन और वर्कफ़्लो शेयरिंग",
+      "समर्थित कार्रवाइयाँ रिकॉर्ड करें। चरण जाँचने के बाद बैच में चलाएँ।",
+      "ज़रूरत के अनुसार प्लगइन चालू करें, दूसरे मॉडल जोड़ें या वर्कफ़्लो इम्पोर्ट और एक्सपोर्ट करें।"
     ],
     "hi-Latn": [
-      "Office aur team member ki profile",
-      "Remote desktop kholne ke liye device par double-click karein. Details ke liye task board ya desk par rakhe deliverables par click karein.",
-      "Role, hunar aur pasand ke hisaab se team ko kaam saunpein. Scene, roshni aur sajaavat badlein."
+      "Demo, extensions aur workflow sharing",
+      "Supported action record karein. Step check karne ke baad batch mein chalaayein.",
+      "Zaroorat ke hisaab se plugin chalu karein, doosre model connect karein ya workflow import aur export karein."
     ],
     "hr-HR": [
-      "Ured i profili članova tima",
-      "Dvokliknite uređaj da biste otvorili udaljenu radnu površinu. Za pojedinosti kliknite ploču zadataka ili rezultate rada na stolovima u uredu.",
-      "Rasporedite članove tima prema ulozi, stručnosti i preferencijama. Mijenjajte scenu, rasvjetu i ukrase."
+      "Demonstracije, proširenja i dijeljenje radnih tijekova",
+      "Snimite podržane radnje i provjerite korake prije skupnog izvršavanja.",
+      "Po potrebi omogućite dodatke, povežite druge modele ili uvozite i izvozite radne tijekove."
     ],
     "hu-HU": [
-      "Iroda és munkatársi profilok",
-      "A távoli asztal megnyitásához kattints duplán az eszközre. A részletekért kattints a feladattáblára vagy az irodai asztalokon látható munkákra.",
-      "Oszd be a munkatársakat munkakörük, szakterületük és preferenciáik szerint. Változtasd meg a helyszínt, a világítást és a díszítést."
+      "Bemutatók, bővítmények és a munkafolyamatok megosztása",
+      "Rögzítsd a támogatott műveleteket, és ellenőrizd a lépéseket a kötegelt futtatás előtt.",
+      "Igény szerint engedélyezhetsz beépülő modulokat, csatlakoztathatsz más modelleket, illetve importálhatsz és exportálhatsz munkafolyamatokat."
     ],
     "hy-AM": [
-      "Գրասենյակ և աշխատակիցների պրոֆիլներ",
-      "Հեռակա աշխատասեղանը բացելու համար կրկնակի սեղմեք սարքին։ Մանրամասների համար սեղմեք առաջադրանքների վահանակին կամ գրասենյակի սեղաններին դրված պատրաստի աշխատանքներին։",
-      "Աշխատանքը բաշխեք ըստ աշխատակիցների պաշտոնի, մասնագիտացման և նախապատվությունների։ Կարող եք փոխել տեսարանը, լուսավորությունն ու զարդարանքը։"
+      "Ցուցադրումներ, ընդլայնումներ և աշխատանքային հոսքերի համօգտագործում",
+      "Գրանցեք աջակցվող գործողությունները, ստուգեք քայլերը, ապա գործարկեք խմբերով։",
+      "Ըստ անհրաժեշտության միացրեք հավելումներ, կապակցեք այլ մոդելներ կամ ներմուծեք և արտահանեք աշխատանքային հոսքեր։"
     ],
     "id-ID": [
-      "Kantor dan profil anggota tim",
-      "Klik dua kali perangkat untuk membuka desktop jarak jauh. Klik papan tugas atau hasil kerja di meja kantor untuk melihat detail.",
-      "Atur anggota tim berdasarkan peran, keahlian, dan preferensi. Anda dapat mengganti latar, pencahayaan, dan dekorasi."
+      "Demonstrasi, ekstensi, dan berbagi alur kerja",
+      "Rekam tindakan yang didukung, lalu periksa langkahnya sebelum menjalankannya secara berkelompok.",
+      "Aktifkan plugin, hubungkan model lain, atau impor dan ekspor alur kerja sesuai kebutuhan."
     ],
     "is-IS": [
-      "Skrifstofa og starfsmannasnið",
-      "Tvísmelltu á tæki til að opna fjarskjáborð. Smelltu á verkatöfluna eða afraksturinn á skrifborðunum til að sjá nánari upplýsingar.",
-      "Skipuleggðu starfsfólk eftir starfi, sérsviðum og óskum. Skiptu um sviðsmynd, lýsingu og skraut."
+      "Sýnikennslur, viðbótarvirkni og deiling verkflæða",
+      "Taktu upp aðgerðir sem eru studdar og farðu yfir skrefin áður en þú keyrir þau í lotum.",
+      "Virkjaðu viðbætur eftir þörfum, tengdu önnur líkön eða flyttu verkflæði inn og út."
     ],
     "it-IT": [
-      "Ufficio e profili del team",
-      "Fai doppio clic su un dispositivo per aprire il desktop remoto. Fai clic sulla bacheca delle attività o sui lavori consegnati sulle scrivanie per vedere i dettagli.",
-      "Organizza il team in base a ruoli, competenze e preferenze. Puoi cambiare scena, illuminazione e decorazioni."
+      "Dimostrazioni, estensioni e condivisione dei flussi di lavoro",
+      "Registra le azioni supportate e verifica i passaggi prima di eseguirli in blocco.",
+      "Attiva i plugin, collega altri modelli oppure importa ed esporta flussi di lavoro secondo le tue esigenze."
     ],
     "ka-GE": [
-      "ოფისი და თანამშრომლების პროფილები",
-      "დისტანციური სამუშაო მაგიდის გასახსნელად ორჯერ დააწკაპუნეთ მოწყობილობაზე. დეტალებისთვის დააწკაპუნეთ დავალებების დაფაზე ან ოფისის მაგიდებზე განთავსებულ ნამუშევრებზე.",
-      "გაანაწილეთ თანამშრომლები თანამდებობის, სპეციალიზაციისა და სასურველი პარამეტრების მიხედვით. შეგიძლიათ შეცვალოთ სცენა, განათება და დეკორი."
+      "დემონსტრაციები, გაფართოებები და სამუშაო პროცესების გაზიარება",
+      "ჩაწერეთ მხარდაჭერილი მოქმედებები, შეამოწმეთ ნაბიჯები და შემდეგ გაუშვით ჯგუფურად.",
+      "საჭიროებისამებრ ჩართეთ დანამატები, დააკავშირეთ სხვა მოდელები ან გამოიყენეთ სამუშაო პროცესების იმპორტი და ექსპორტი."
     ],
     "kk": [
-      "Кеңсе және қызметкерлердің профильдері",
-      "Қашықтағы жұмыс үстелін ашу үшін құрылғыны екі рет басыңыз. Мәліметтерді көру үшін тапсырмалар тақтасын немесе кеңсе үстелдеріндегі дайын жұмыстарды басыңыз.",
-      "Қызметкерлерге міндеттерді лауазымы, мамандануы және қалауы бойынша бөліңіз. Көріністі, жарықты және әшекейлерді өзгерте аласыз."
+      "Көрсетілімдер, кеңейтімдер және жұмыс процестерін бөлісу",
+      "Қолдау көрсетілетін әрекеттерді жазып алыңыз. Қадамдарды тексерген соң оларды топтап орындаңыз.",
+      "Қажет болса, плагиндерді қосыңыз, басқа модельдерге қосылыңыз немесе жұмыс процестерін импорттап, экспорттаңыз."
     ],
     "kn-IN": [
-      "ಕಚೇರಿ ಮತ್ತು ತಂಡದ ಸದಸ್ಯರ ಪ್ರೊಫೈಲ್‌ಗಳು",
-      "ರಿಮೋಟ್ ಡೆಸ್ಕ್‌ಟಾಪ್ ತೆರೆಯಲು ಸಾಧನದ ಮೇಲೆ ಎರಡು ಬಾರಿ ಕ್ಲಿಕ್ ಮಾಡಿ. ವಿವರಗಳನ್ನು ನೋಡಲು ಕಾರ್ಯ ಫಲಕ ಅಥವಾ ಕಚೇರಿ ಮೇಜುಗಳ ಮೇಲಿನ ಕೆಲಸದ ಫಲಿತಾಂಶಗಳನ್ನು ಕ್ಲಿಕ್ ಮಾಡಿ.",
-      "ಪಾತ್ರ, ವಿಶೇಷ ಕೌಶಲಗಳು ಮತ್ತು ಆದ್ಯತೆಗಳ ಆಧಾರದಲ್ಲಿ ತಂಡದ ಸದಸ್ಯರಿಗೆ ಕೆಲಸ ಹಂಚಿ. ದೃಶ್ಯ, ಬೆಳಕು ಮತ್ತು ಅಲಂಕಾರಗಳನ್ನು ಬದಲಿಸಬಹುದು."
+      "ಪ್ರಾತ್ಯಕ್ಷಿಕೆಗಳು, ವಿಸ್ತರಣೆಗಳು ಮತ್ತು ವರ್ಕ್‌ಫ್ಲೋ ಹಂಚಿಕೆ",
+      "ಬೆಂಬಲಿತ ಕ್ರಿಯೆಗಳನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡಿ, ಹಂತಗಳನ್ನು ಪರಿಶೀಲಿಸಿ ನಂತರ ಒಟ್ಟಿಗೆ ರನ್ ಮಾಡಿ.",
+      "ಅಗತ್ಯಕ್ಕೆ ತಕ್ಕಂತೆ ಪ್ಲಗಿನ್‌ಗಳನ್ನು ಸಕ್ರಿಯಗೊಳಿಸಿ, ಇತರ ಮಾದರಿಗಳನ್ನು ಸಂಪರ್ಕಿಸಿ ಅಥವಾ ವರ್ಕ್‌ಫ್ಲೋಗಳನ್ನು ಆಮದು ಮತ್ತು ರಫ್ತು ಮಾಡಿ."
     ],
     "lt": [
-      "Biuras ir komandos narių profiliai",
-      "Dukart spustelėkite įrenginį, kad atidarytumėte nuotolinį darbalaukį. Išsamią informaciją rasite spustelėję užduočių lentą arba ant biuro stalų rodomus darbo rezultatus.",
-      "Paskirstykite darbus komandos nariams pagal pareigas, specializaciją ir nuostatas. Keiskite sceną, apšvietimą ir puošmenas."
+      "Demonstracijos, plėtiniai ir darbo eigų bendrinimas",
+      "Įrašykite palaikomus veiksmus ir patikrinkite žingsnius prieš vykdydami juos grupėmis.",
+      "Prireikus įjunkite papildinius, prijunkite kitus modelius arba importuokite ir eksportuokite darbo eigas."
     ],
     "lv-LV": [
-      "Birojs un komandas dalībnieku profili",
-      "Veiciet dubultklikšķi uz ierīces, lai atvērtu attālo darbvirsmu. Lai skatītu plašāku informāciju, noklikšķiniet uz uzdevumu dēļa vai uz biroja galdiem redzamajiem darba rezultātiem.",
-      "Sadaliet darbus komandas dalībniekiem pēc amata, specializācijas un vēlmēm. Mainiet ainu, apgaismojumu un rotājumus."
+      "Demonstrējumi, paplašinājumi un darbplūsmu kopīgošana",
+      "Ierakstiet atbalstītās darbības un pārbaudiet soļus, pirms izpildāt tos grupās.",
+      "Pēc vajadzības iespējojiet spraudņus, pievienojiet citus modeļus vai importējiet un eksportējiet darbplūsmas."
     ],
     "mk-MK": [
-      "Канцеларија и профили на членовите на тимот",
-      "Кликнете двапати на уред за да ја отворите оддалечената работна површина. За детали кликнете на таблата со задачи или на резултатите од работата на масите во канцеларијата.",
-      "Распоредете ги членовите на тимот според улогата, вештините и претпочитаните алатки и уреди. Може да ги менувате сцената, осветлувањето и украсите."
+      "Демонстрации, проширувања и споделување работни текови",
+      "Снимете ги поддржаните дејства и проверете ги чекорите пред групно извршување.",
+      "По потреба овозможете приклучоци, поврзете други модели или увезете и извезете работни текови."
     ],
     "ml": [
-      "ഓഫീസും ടീം അംഗങ്ങളുടെ പ്രൊഫൈലുകളും",
-      "റിമോട്ട് ഡെസ്‌ക്‌ടോപ്പ് തുറക്കാൻ ഉപകരണത്തിൽ ഇരട്ട ക്ലിക്ക് ചെയ്യുക. വിശദാംശങ്ങൾ കാണാൻ ജോലി ബോർഡിലോ ഓഫീസ് മേശകളിൽ വച്ചിരിക്കുന്ന പൂർത്തിയായ ജോലികളിലോ ക്ലിക്ക് ചെയ്യുക.",
-      "ചുമതല, വൈദഗ്ധ്യം, മുൻഗണനകൾ എന്നിവ അനുസരിച്ച് ടീം അംഗങ്ങൾക്ക് ജോലി നൽകാം. ദൃശ്യവും വെളിച്ചവും അലങ്കാരങ്ങളും മാറ്റാം."
+      "ഡെമോകൾ, എക്സ്റ്റൻഷനുകൾ, വർക്ക്ഫ്ലോ പങ്കിടൽ",
+      "പിന്തുണയുള്ള പ്രവർത്തനങ്ങൾ റെക്കോർഡ് ചെയ്ത് ഘട്ടങ്ങൾ പരിശോധിച്ച ശേഷം ബാച്ചായി പ്രവർത്തിപ്പിക്കാം.",
+      "ആവശ്യാനുസരണം പ്ലഗിനുകൾ ഓണാക്കാം, മറ്റു മോഡലുകൾ ബന്ധിപ്പിക്കാം, വർക്ക്ഫ്ലോകൾ ഇംപോർട്ടും എക്സ്പോർട്ടും ചെയ്യാം."
     ],
     "mn": [
-      "Оффис ба ажилтны танилцуулга",
-      "Төхөөрөмжийг давхар товшиж алсын ажлын ширээг нээнэ үү. Даалгаврын самбар эсвэл ажлын ширээн дээрх бэлэн ажлыг товшиж дэлгэрэнгүйг харна уу.",
-      "Ажилтнуудыг албан тушаал, мэргэшил, сонголтод нь тохируулан хуваарилж, орчин, гэрэлтүүлэг, чимэглэлийг сольж болно."
+      "Үзүүлж заах, өргөтгөлүүд ба ажлын урсгал хуваалцах",
+      "Дэмждэг үйлдлүүдийг бичиж аваад алхмуудыг шалгасны дараа багцаар ажиллуулна уу.",
+      "Хэрэгцээндээ тохируулан нэмэлтүүдийг идэвхжүүлж, өөр модель холбох эсвэл ажлын урсгал импортолж, экспортолж болно."
     ],
     "mr-IN": [
-      "कार्यालय आणि संघसदस्यांची प्रोफाइल",
-      "रिमोट डेस्कटॉप उघडण्यासाठी साधनावर डबल-क्लिक करा. तपशील पाहण्यासाठी कार्य फलकावर किंवा कार्यालयातील टेबलावर ठेवलेल्या पूर्ण कामावर क्लिक करा.",
-      "भूमिका, विशेष कौशल्ये आणि प्राधान्यांनुसार संघसदस्यांना काम द्या. दृश्य, प्रकाशयोजना आणि सजावट बदलता येते."
+      "प्रात्यक्षिके, एक्स्टेंशन आणि कार्यप्रवाह शेअरिंग",
+      "समर्थित क्रिया रेकॉर्ड करा. पायऱ्या तपासून मग त्या गटागटाने चालवा.",
+      "गरजेनुसार प्लगइन सक्रिय करा, इतर मॉडेल जोडा किंवा कार्यप्रवाह आयात आणि निर्यात करा."
     ],
     "ms-MY": [
-      "Pejabat dan profil ahli pasukan",
-      "Dwiklik peranti untuk membuka desktop jauh. Klik papan tugas atau hasil kerja di atas meja pejabat untuk melihat butiran.",
-      "Susun ahli pasukan mengikut peranan, kepakaran dan keutamaan. Anda boleh menukar latar, pencahayaan dan hiasan."
+      "Tunjuk cara, sambungan dan perkongsian aliran kerja",
+      "Rakam tindakan yang disokong dan semak langkah sebelum menjalankannya secara berkumpulan.",
+      "Dayakan pemalam, sambungkan model lain atau import dan eksport aliran kerja mengikut keperluan."
     ],
     "my-MM": [
-      "ရုံးခန်းနှင့် အဖွဲ့ဝင်ပရိုဖိုင်များ",
-      "အဝေးသုံး ဒက်စ်တော့ကို ဖွင့်ရန် ကိရိယာကို နှစ်ချက်နှိပ်ပါ။ အသေးစိတ်ကြည့်ရန် လုပ်ငန်းဘုတ် သို့မဟုတ် ရုံးစားပွဲပေါ်ရှိ အလုပ်ရလဒ်များကို နှိပ်ပါ။",
-      "ရာထူး၊ ကျွမ်းကျင်မှုနှင့် နှစ်သက်ရာများအလိုက် အဖွဲ့ဝင်များကို တာဝန်ခွဲပါ။ မြင်ကွင်း၊ အလင်းရောင်နှင့် အလှဆင်ပစ္စည်းများကို ပြောင်းနိုင်သည်။"
+      "သရုပ်ပြမှု၊ တိုးချဲ့ပရိုဂရမ်များနှင့် အလုပ်စဉ်မျှဝေမှု",
+      "ပံ့ပိုးထားသည့် လုပ်ဆောင်ချက်များကို မှတ်တမ်းတင်ပါ။ အဆင့်များကို စစ်ဆေးပြီးမှ အသုတ်လိုက် လုပ်ဆောင်ပါ။",
+      "လိုအပ်သလို ပလပ်အင်များကို ဖွင့်ပါ၊ အခြားမော်ဒယ်များကို ချိတ်ဆက်ပါ သို့မဟုတ် အလုပ်စဉ်များကို တင်သွင်း၊ ထုတ်ယူပါ။"
     ],
     "nb-NO": [
-      "Kontor og medarbeiderprofiler",
-      "Dobbeltklikk på en enhet for å åpne eksternt skrivebord. Klikk på oppgavetavlen eller leveransene på skrivebordene for å se detaljer.",
-      "Fordel medarbeidere etter stilling, fagområder og preferanser. Bytt scene, belysning og dekorasjoner."
+      "Demonstrasjoner, utvidelser og deling av arbeidsflyter",
+      "Ta opp støttede handlinger og gå gjennom trinnene før du kjører dem i grupper.",
+      "Aktiver programtillegg ved behov, koble til andre modeller eller importer og eksporter arbeidsflyter."
     ],
     "nl-NL": [
-      "Kantoor en teamprofielen",
-      "Dubbelklik op een apparaat om het externe bureaublad te openen. Klik op het taakbord of op de opgeleverde bestanden op de bureaus voor details.",
-      "Deel teamleden in op basis van functie, specialismen en voorkeuren. Pas de scène, verlichting en decoratie aan."
+      "Demonstraties, extensies en workflows delen",
+      "Neem ondersteunde acties op en controleer de stappen voordat je ze in een batch uitvoert.",
+      "Schakel naar behoefte plugins in, koppel andere modellen of importeer en exporteer workflows."
     ],
     "pa": [
-      "ਦਫ਼ਤਰ ਅਤੇ ਟੀਮ ਮੈਂਬਰਾਂ ਦੇ ਪ੍ਰੋਫ਼ਾਈਲ",
-      "ਰਿਮੋਟ ਡੈਸਕਟਾਪ ਖੋਲ੍ਹਣ ਲਈ ਜੰਤਰ ’ਤੇ ਦੋ ਵਾਰ ਕਲਿੱਕ ਕਰੋ। ਵੇਰਵੇ ਵੇਖਣ ਲਈ ਟਾਸਕ ਬੋਰਡ ਜਾਂ ਦਫ਼ਤਰੀ ਮੇਜ਼ ’ਤੇ ਰੱਖੇ ਮੁਕੰਮਲ ਕੰਮ ’ਤੇ ਕਲਿੱਕ ਕਰੋ।",
-      "ਭੂਮਿਕਾ, ਮੁਹਾਰਤਾਂ ਅਤੇ ਤਰਜੀਹਾਂ ਮੁਤਾਬਕ ਟੀਮ ਮੈਂਬਰਾਂ ਨੂੰ ਕੰਮ ਦਿਓ। ਦ੍ਰਿਸ਼, ਰੌਸ਼ਨੀ ਅਤੇ ਸਜਾਵਟ ਬਦਲ ਸਕਦੇ ਹੋ।"
+      "ਪ੍ਰਦਰਸ਼ਨ, ਐਕਸਟੈਂਸ਼ਨਾਂ ਅਤੇ ਵਰਕਫਲੋ ਸਾਂਝਾ ਕਰਨਾ",
+      "ਸਮਰਥਿਤ ਕਾਰਵਾਈਆਂ ਰਿਕਾਰਡ ਕਰੋ। ਪੜਾਅ ਜਾਂਚਣ ਤੋਂ ਬਾਅਦ ਉਨ੍ਹਾਂ ਨੂੰ ਗਰੁੱਪਾਂ ਵਿੱਚ ਚਲਾਓ।",
+      "ਲੋੜ ਮੁਤਾਬਕ ਪਲੱਗਇਨ ਯੋਗ ਕਰੋ, ਹੋਰ ਮਾਡਲਾਂ ਨਾਲ ਜੁੜੋ ਜਾਂ ਵਰਕਫਲੋ ਇੰਪੋਰਟ ਅਤੇ ਐਕਸਪੋਰਟ ਕਰੋ।"
     ],
     "pl-PL": [
-      "Biuro i profile członków zespołu",
-      "Kliknij dwukrotnie urządzenie, aby otworzyć pulpit zdalny. Kliknij tablicę zadań lub efekt pracy na biurku członka zespołu, aby zobaczyć szczegóły.",
-      "Przydzielaj pracę według ról, specjalizacji i preferencji członków zespołu. Zmieniaj scenerię, oświetlenie i dekoracje."
+      "Demonstracje, rozszerzenia i udostępnianie przepływów pracy",
+      "Nagraj obsługiwane akcje, sprawdź kroki i uruchom je zbiorczo.",
+      "Włączaj potrzebne wtyczki, podłączaj inne modele lub importuj i eksportuj przepływy pracy."
     ],
     "pt-BR": [
-      "Escritório e perfis da equipe",
-      "Clique duas vezes em um dispositivo para abrir a Área de trabalho remota. Clique no quadro de tarefas ou em uma entrega sobre uma mesa do escritório para ver os detalhes.",
-      "Organize a equipe por função, especialidades e preferências. Altere o cenário, a iluminação e a decoração."
+      "Demonstrações, extensões e compartilhamento de fluxos de trabalho",
+      "Grave as ações compatíveis e confira as etapas antes de executá-las em lote.",
+      "Ative plugins, conecte outros modelos ou importe e exporte fluxos de trabalho conforme necessário."
     ],
     "pt-PT": [
-      "Escritório e perfis da equipa",
-      "Faça duplo clique num dispositivo para abrir o Ambiente de trabalho remoto. Clique no quadro de tarefas ou numa entrega sobre uma secretária do escritório para ver os detalhes.",
-      "Organize a equipa por função, especialidades e preferências. Altere o cenário, a iluminação e a decoração."
+      "Demonstrações, extensões e partilha de fluxos de trabalho",
+      "Grave as ações compatíveis e verifique as etapas antes de executá-las em lote.",
+      "Ative plugins, ligue outros modelos ou importe e exporte fluxos de trabalho conforme necessário."
     ],
     "ro-RO": [
-      "Biroul și profilurile echipei",
-      "Fă dublu clic pe un dispozitiv pentru a deschide desktopul la distanță. Pentru detalii, fă clic pe panoul de sarcini sau pe lucrările livrate de pe mesele din birou.",
-      "Organizează echipa după roluri, specializări și preferințe. Poți schimba scena, iluminarea și decorațiunile."
+      "Demonstrații, extensii și partajarea fluxurilor de lucru",
+      "Înregistrează acțiunile acceptate și verifică pașii înainte de a-i executa în lot.",
+      "Activează module de extensie, conectează alte modele sau importă și exportă fluxuri de lucru după nevoie."
     ],
     "ru-RU": [
-      "Офис и профили сотрудников",
-      "Дважды щёлкните устройство, чтобы открыть удалённый рабочий стол. Чтобы увидеть подробности, нажмите на доску задач или на результат работы на столе сотрудника.",
-      "Распределяйте сотрудников по должностям, навыкам и предпочтениям. Меняйте сцены, освещение и украшения."
+      "Демонстрации, расширения и обмен рабочими процессами",
+      "Записывайте поддерживаемые действия, проверяйте шаги и запускайте их сразу для нескольких наборов данных.",
+      "Включайте нужные плагины, подключайте другие модели, импортируйте и экспортируйте рабочие процессы."
     ],
     "sk-SK": [
-      "Kancelária a profily členov tímu",
-      "Dvojitým kliknutím na zariadenie otvoríte vzdialenú pracovnú plochu. Kliknutím na nástenku úloh alebo výsledok práce na stole člena tímu zobrazíte podrobnosti.",
-      "Prideľujte prácu členom tímu podľa roly, odborného zamerania a preferencií. Meňte scény, osvetlenie a výzdobu."
+      "Ukážky, rozšírenia a zdieľanie pracovných postupov",
+      "Nahrajte podporované akcie, skontrolujte kroky a potom ich spustite hromadne.",
+      "Podľa potreby zapínajte doplnky, pripájajte ďalšie modely alebo importujte a exportujte pracovné postupy."
     ],
     "sl-SI": [
-      "Pisarna in profili članov ekipe",
-      "Dvokliknite napravo, da odprete oddaljeno namizje. Za podrobnosti kliknite tablo z nalogami ali izdelke na pisarniških mizah.",
-      "Razporedite člane ekipe glede na vlogo, znanje in želje. Zamenjate lahko prizor, osvetlitev in okraske."
+      "Predstavitve, razširitve in skupna raba potekov dela",
+      "Posnemite podprta dejanja in pred paketnim izvajanjem preverite korake.",
+      "Po potrebi omogočite vtičnike, povežite druge modele ali uvozite in izvozite poteke dela."
     ],
     "so-SO": [
-      "Xafiiska iyo xogta xubnaha kooxda",
-      "Laba jeer guji qalabka si aad u furto miiska shaqada ee fog. Guji looxa hawlaha ama shaqooyinka la soo gudbiyay ee saaran miisaska xafiiska si aad u aragto faahfaahinta.",
-      "Kooxda u habee iyadoo la raacayo xilalka, takhasusyada iyo doorbidyada xubnaha. Waxaad beddeli kartaa muuqaalka, iftiinka iyo qurxinta."
+      "Tusaalooyinka, kordhinnada iyo wadaagista habraacyada shaqada",
+      "Diiwaangeli tallaabooyinka la taageero oo hubi ka hor intaadan koox ahaan u fulin.",
+      "Daar kaabeyaasha aad u baahan tahay, ku xir moodeello kale ama soo geli oo dhoofi habraacyada shaqada."
     ],
     "sq-AL": [
-      "Zyra dhe profilet e ekipit",
-      "Kliko dy herë mbi një pajisje për të hapur desktopin në distancë. Kliko mbi tabelën e detyrave ose mbi punimet e dorëzuara në tryezat e zyrës për të parë hollësitë.",
-      "Organizo ekipin sipas rolit, specializimeve dhe preferencave. Mund të ndryshosh skenën, ndriçimin dhe dekorimet."
+      "Demonstrime, zgjerime dhe ndarja e rrjedhave të punës",
+      "Regjistro veprimet e mbështetura dhe kontrollo hapat para se t’i ekzekutosh në grup.",
+      "Aktivizo shtojca, lidh modele të tjera ose importo dhe eksporto rrjedha pune sipas nevojës."
     ],
     "sr-RS": [
-      "Канцеларија и профили чланова тима",
-      "Двапут кликните на уређај да бисте отворили удаљену радну површину. За детаље кликните на таблу са задацима или резултате рада на столовима у канцеларији.",
-      "Распоредите чланове тима према улози, стручности и жељеним алатима и уређајима. Мењајте сцену, осветљење и украсе."
+      "Демонстрације, проширења и дељење радних токова",
+      "Снимите подржане радње и проверите кораке пре групног извршавања.",
+      "По потреби омогућите додатке, повежите друге моделе или увозите и извозите радне токове."
     ],
     "sv-SE": [
-      "Kontor och medarbetarprofiler",
-      "Dubbelklicka på en enhet för att öppna fjärrskrivbordet. Klicka på uppgiftstavlan eller leveranserna på skrivborden för att se detaljer.",
-      "Fördela medarbetare efter yrkesroll, specialområden och önskemål. Byt scen, belysning och dekorationer."
+      "Demonstrationer, tillägg och delning av arbetsflöden",
+      "Spela in åtgärder som stöds och granska stegen innan du kör dem i grupper.",
+      "Aktivera insticksprogram efter behov, anslut andra modeller eller importera och exportera arbetsflöden."
     ],
     "sw-TZ": [
-      "Ofisi na wasifu wa wanatimu",
-      "Bofya kifaa mara mbili ili kufungua eneo-kazi la mbali. Bofya ubao wa kazi au kazi zilizowasilishwa zilizo juu ya meza za ofisi ili uone maelezo.",
-      "Wapangie wanatimu kazi kulingana na nafasi, utaalamu na mapendeleo yao. Unaweza kubadili mandhari, mwangaza na mapambo."
+      "Maonyesho, viendelezi na kushiriki mtiririko wa kazi",
+      "Rekodi vitendo vinavyotumika na ukague hatua kabla ya kuziendesha kwa makundi.",
+      "Washa programu-jalizi, unganisha modeli nyingine au ulete na uhamishe mitiririko ya kazi kulingana na mahitaji."
     ],
     "ta-IN": [
-      "அலுவலகமும் குழு உறுப்பினர்களின் சுயவிவரங்களும்",
-      "தொலைநிலை டெஸ்க்டாப்பைத் திறக்கச் சாதனத்தை இருமுறை கிளிக் செய்யவும். விவரங்களைக் காணப் பணிப் பலகையையோ அலுவலக மேசைகளில் உள்ள ஒப்படைப்புகளையோ கிளிக் செய்யவும்.",
-      "பொறுப்பு, நிபுணத்துவம் மற்றும் விருப்பங்களுக்கு ஏற்ப குழு உறுப்பினர்களுக்குப் பணிகளை ஒதுக்கலாம். காட்சி, ஒளியமைப்பு மற்றும் அலங்காரங்களை மாற்றலாம்."
+      "செயல்விளக்கங்கள், நீட்டிப்புகள் மற்றும் பணிப்பாய்வுப் பகிர்வு",
+      "ஆதரிக்கப்படும் செயல்களைப் பதிவுசெய்து, படிகளைச் சரிபார்த்த பிறகு தொகுதியாக இயக்கலாம்.",
+      "தேவைக்கேற்ப செருகுநிரல்களை இயக்கலாம், பிற மாதிரிகளை இணைக்கலாம் அல்லது பணிப்பாய்வுகளை இறக்குமதி செய்து ஏற்றுமதி செய்யலாம்."
     ],
     "te-IN": [
-      "కార్యాలయం, బృంద సభ్యుల ప్రొఫైల్‌లు",
-      "రిమోట్ డెస్క్‌టాప్ తెరవడానికి పరికరంపై రెండుసార్లు క్లిక్ చేయండి. వివరాలు చూడటానికి పని బోర్డుపై లేదా కార్యాలయ బల్లలపై ఉన్న పని ఫలితాలపై క్లిక్ చేయండి.",
-      "పాత్రలు, నైపుణ్యాలు, ప్రాధాన్యతల ప్రకారం బృంద సభ్యులకు పనులు కేటాయించండి. దృశ్యం, వెలుతురు, అలంకరణలు మార్చవచ్చు."
+      "డెమోలు, ఎక్స్‌టెన్షన్‌లు, వర్క్‌ఫ్లో షేరింగ్",
+      "మద్దతు ఉన్న చర్యలను రికార్డ్ చేసి, దశలు తనిఖీ చేశాక బ్యాచ్‌గా అమలు చేయండి.",
+      "అవసరాన్ని బట్టి ప్లగిన్‌లు ఆన్ చేయండి, ఇతర మోడళ్లను కనెక్ట్ చేయండి లేదా వర్క్‌ఫ్లోలను దిగుమతి, ఎగుమతి చేయండి."
     ],
     "th-TH": [
-      "สำนักงานและโปรไฟล์สมาชิกทีม",
-      "ดับเบิลคลิกอุปกรณ์เพื่อเปิดเดสก์ท็อประยะไกล คลิกบอร์ดงานหรือผลงานบนโต๊ะทำงานเพื่อดูรายละเอียด",
-      "จัดทีมตามตำแหน่ง ความเชี่ยวชาญ และความต้องการ พร้อมเปลี่ยนฉาก แสง และของตกแต่งได้"
+      "การสาธิต ส่วนขยาย และการแชร์เวิร์กโฟลว์",
+      "บันทึกการดำเนินการที่รองรับ ตรวจสอบขั้นตอนก่อนเรียกใช้เป็นชุด",
+      "เปิดใช้ปลั๊กอิน เชื่อมต่อโมเดลอื่น หรือนำเข้าและส่งออกเวิร์กโฟลว์ได้ตามต้องการ"
     ],
     "tl": [
-      "Opisina at mga profile ng miyembro ng team",
-      "I-double click ang device para buksan ang remote desktop. I-click ang board ng mga gawain o ang mga isinumiteng gawa sa mesa ng opisina para makita ang mga detalye.",
-      "Italaga ang mga miyembro ayon sa tungkulin, kasanayan at mga kagustuhan. Puwede mong palitan ang eksena, ilaw at mga dekorasyon."
+      "Mga demonstrasyon, mga extension at pagbabahagi ng workflow",
+      "I-record ang mga suportadong pagkilos. Suriin ang mga hakbang bago patakbuhin nang pangkatan.",
+      "I-enable ang mga plugin, kumonekta sa ibang modelo o mag-import at mag-export ng mga workflow kung kailangan."
     ],
     "tr-TR": [
-      "Ofis ve ekip üyesi profilleri",
-      "Uzak masaüstünü açmak için cihaza çift tıklayın. Ayrıntılar için görev panosuna veya ofis masalarındaki çalışmalara tıklayın.",
-      "Ekip üyelerini rollerine, uzmanlıklarına ve tercihlerine göre görevlendirin. Sahneyi, aydınlatmayı ve süsleri değiştirebilirsiniz."
+      "Gösterimler, uzantılar ve iş akışı paylaşımı",
+      "Desteklenen işlemleri kaydedin, adımları kontrol edin ve ardından toplu olarak çalıştırın.",
+      "Gerektiğinde eklentileri etkinleştirin, diğer modelleri bağlayın veya iş akışlarını içe ve dışa aktarın."
     ],
     "uk-UA": [
-      "Офіс і профілі працівників",
-      "Двічі клацніть пристрій, щоб відкрити віддалений робочий стіл. Щоб переглянути подробиці, натисніть дошку завдань або результат роботи на столі працівника.",
-      "Розподіляйте працівників за посадами, навичками й уподобаннями. Змінюйте сцени, освітлення й оздоблення."
+      "Демонстрації, розширення й обмін робочими процесами",
+      "Записуйте підтримувані дії, перевіряйте кроки й запускайте їх одразу для кількох наборів даних.",
+      "Вмикайте потрібні плагіни, підключайте інші моделі, імпортуйте й експортуйте робочі процеси."
     ],
     "ur": [
-      "دفتر اور ٹیم کے ارکان کے پروفائل",
-      "ریموٹ ڈیسک ٹاپ کھولنے کے لیے آلے پر ڈبل کلک کریں۔ تفصیلات کے لیے کاموں کے بورڈ یا دفتر کی میزوں پر رکھے ہوئے مکمل کام پر کلک کریں۔",
-      "عہدے، مہارت اور ترجیحات کے مطابق ارکان کو کام سونپیں۔ منظر، روشنی اور سجاوٹ بھی بدل سکتے ہیں۔"
+      "عملی مظاہرے، ایکسٹینشنز اور ورک فلو شیئرنگ",
+      "دستیاب کارروائیاں ریکارڈ کریں، مراحل چیک کریں اور پھر انہیں گروپ کی صورت میں چلائیں۔",
+      "ضرورت کے مطابق پلگ ان فعال کریں، دوسرے ماڈل منسلک کریں یا ورک فلو درآمد اور برآمد کریں۔"
     ],
     "vi-VN": [
-      "Văn phòng và hồ sơ thành viên",
-      "Nhấp đúp vào thiết bị để mở máy tính từ xa. Nhấp vào bảng công việc hoặc kết quả bàn giao trên bàn làm việc để xem chi tiết.",
-      "Bố trí thành viên theo vai trò, chuyên môn và tùy chọn ưu tiên. Bạn có thể thay đổi khung cảnh, ánh sáng và đồ trang trí."
+      "Làm mẫu, tiện ích mở rộng và chia sẻ quy trình làm việc",
+      "Ghi lại các thao tác được hỗ trợ, kiểm tra các bước rồi chạy hàng loạt.",
+      "Bật trình cắm, kết nối mô hình khác hoặc nhập và xuất quy trình làm việc khi cần."
     ]
   }
 }
