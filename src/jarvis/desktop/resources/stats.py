@@ -23,6 +23,7 @@ from .stats_data import (
 
 _ROUTES = {"local": "本机", "direct": "直连", "relay": "中继", "https": "HTTPS", "offline": "离线",
            "connected": "已连接", "server": "经服务器", "denied": "未授权", "unsupported": "不可用"}
+_LINK_ERRORS = {"offline", "timeout", "unavailable", "invalid", "protocol", "unsupported"}
 
 
 class _Line(QLabel):
@@ -386,7 +387,7 @@ class Page(QWidget):
         self.latency = None
         self._draw()
 
-    def _sync(self):
+    def _sync(self, *, from_reply=False):
         if self._closed:
             return False
         route = self.hub.route(self.role)
@@ -399,7 +400,8 @@ class Page(QWidget):
         else:
             blocked = ""
         route = blocked or route
-        if route != self._route:
+        switched = route != self._route
+        if switched:
             # A peer can move between relay and direct transport without a
             # new grant. Keep its history, but discard the old route's timing.
             self._route, self.latency = route, None
@@ -408,6 +410,9 @@ class Page(QWidget):
         if source == self._source:
             if self._active:
                 self._header()
+                if (switched and not from_reply and not blocked and self.error in _LINK_ERRORS
+                        and self.role not in self._jobs and not self.pause.isChecked()):
+                    self._timer.start(300)
             return False
         self._source = source
         self._cancel()
@@ -479,7 +484,7 @@ class Page(QWidget):
 
         def finish(result, code=""):
             self._jobs.discard(role)
-            if self._closed or not self._active or self.role != role or self._sync():
+            if self._closed or not self._active or self.role != role or self._sync(from_reply=True):
                 return
             if cancelled.is_set():
                 if self._pending:
@@ -492,6 +497,14 @@ class Page(QWidget):
                 self.samples.add(data, history, count)
                 self.latency = result[1] if self._route_epoch == requested_route else None
                 self.error = ""
+            elif self._route_epoch != requested_route and (code or "invalid") in _LINK_ERRORS:
+                # A late transport failure says nothing about the replacement
+                # route. Only retry for this same, still authorized source.
+                if self._pending or not self.pause.isChecked():
+                    self._fetch()
+                else:
+                    self._header()
+                return
             else:
                 self.samples = Samples()
                 self.error = code or "invalid"
