@@ -20,6 +20,8 @@ _FILES = {
 }
 _ACTIONS = {"start", "poll", "cancel", "pin", "confirm", "permission"}
 _TTL = 600
+_ACTIVITY = ("updated", "received", "sent", "sendFailed", "acknowledged", "ackFailed",
+             "lastReceivedAt", "lastSendAt", "lastSendOk", "lastAckAt", "lastAckOk")
 
 
 def _status(directory, root, channel):
@@ -37,13 +39,14 @@ def _status(directory, root, channel):
     except OSError:
         return dict(empty, configured=True, state="invalid_config")
     empty.update(configured=True, state="starting")
-    path = root / heartbeat
     try:
-        if path.lstat().st_mtime_ns >= info.st_mtime_ns:
-            data = service._status(path)
-            if data["state"] != "disabled":
-                return dict(configured=True, state="offline" if data["stale"] else data["state"],
-                            paired=data["paired"], connected=data["connected"], stale=data["stale"])
+        data = service._current_status(directory / cfg, root / heartbeat, info)
+        if data and data["state"] != "disabled":
+            result = dict(configured=True, state="offline" if data["stale"] else data["state"],
+                          paired=data["paired"], connected=data["connected"], stale=data["stale"])
+            if data["paired"] and data["connected"] and not data["stale"]:
+                result.update({key: data[key] for key in _ACTIVITY if key in data})
+            return result
     except (OSError, RecursionError):
         pass
     return empty

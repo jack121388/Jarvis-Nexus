@@ -14,7 +14,7 @@ from ..design import color, icon, tool
 from ..i18n import bind, tr
 from ..remote.sharing import platform
 from ..remote.viewer import reason
-from ..services.channels import status_kind, status_text
+from ..services.channels import status_detail, status_kind, status_text, watch_expiry
 from ..services.connection import read_server, save_server
 from ..services.session import quota_duration
 from .actions import NewChatGuard, _button, _change_connection, _channel, _login_state, _meter
@@ -411,6 +411,9 @@ class Mobile(_Connections):
         self.content.addWidget(caption("在手机上收发 Jarvis 消息，每个应用都有独立的对话。", secondary=True))
         self.content.addSpacing(16)
         self.entries = {}
+        self.details = {}
+        self._heartbeat = QTimer(self, singleShot=True)
+        self._heartbeat.timeout.connect(self.refresh_ui)
         for key, source in (("dingtalk", "钉钉"), ("weixin", "微信 ClawBot")):
             button = _button("", lambda key=key: self._activate(key))
             button.setObjectName("channel_" + key)
@@ -419,6 +422,10 @@ class Mobile(_Connections):
             row.note.setObjectName("status_" + key)
             row.note.show()
             self.entries[key] = row
+            detail = self.details[key] = caption(secondary=True)
+            detail.setObjectName("activity_" + key)
+            detail.setContentsMargins(0 if self.isRightToLeft() else 46, 0, 46 if self.isRightToLeft() else 0, 17)
+            self.content.addWidget(detail)
         self.content.addWidget(rule())
         self.s.changed.connect(self.refresh_ui)
         self.refresh_ui()
@@ -442,7 +449,21 @@ class Mobile(_Connections):
         if self.dialog.close() and self._target(key) == target:
             self.w.sidebar.open_chat({"id": cid, "project": pid})
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_details()
+
+    def _fit_details(self):
+        # QScrollArea can reuse the label height for the previous width when
+        # its scrollbar changes. Reserve every wrapped line in the new width.
+        margins = self.content.contentsMargins()
+        width = self.viewport().width() - margins.left() - margins.right()
+        if width > 0:
+            for detail in self.details.values():
+                detail.setMinimumHeight(detail.heightForWidth(width) if detail.text() else 0)
+
     def refresh_ui(self):
+        watch_expiry(self._heartbeat, self.s, *self.entries)
         for key, row in self.entries.items():
             kind, _, cid, _ = self._target(key)
             state = status_text(self.s, key)
@@ -450,6 +471,11 @@ class Mobile(_Connections):
                 state += " · " + tr("本人私聊已绑定到 Jarvis。")
             if row.note.text() != state:
                 row.note.setText(state)
+            activity = status_detail(self.s, key)
+            detail = self.details[key]
+            if detail.text() != activity:
+                detail.setText(activity)
+            detail.setVisible(bool(activity))
             fg = color(dict(online="ok", offline="error", pending="permission").get(kind, "muted"))
             if row.note.property("tone") != fg:
                 row.note.setProperty("tone", fg)
@@ -466,4 +492,5 @@ class Mobile(_Connections):
                 button.setText(action)
                 button.setIcon(icon(glyph, 16))
             button.setAccessibleName(action + " " + row.title.text())
-            button.setAccessibleDescription(state)
+            button.setAccessibleDescription(state + "\n" + activity if activity else state)
+        self._fit_details()

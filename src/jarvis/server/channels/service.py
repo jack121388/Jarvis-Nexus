@@ -160,11 +160,12 @@ def _load(path):
 
 
 class _Status:
-    """Only fixed event names, flags, counters and a heartbeat cross this boundary."""
+    """Only fixed event names, flags, counters and times cross this boundary."""
 
-    def __init__(self, state, *, weixin=False):
+    def __init__(self, state, *, weixin=False, config_changed=None):
         self.lock = threading.Lock()
         self.weixin = weixin
+        self.config_changed = config_changed
         self.transport = state
         self.data = dict.fromkeys(_COUNTERS.values(), 0)
         self.data.update(state=state, connected=False, paired=False)
@@ -181,6 +182,15 @@ class _Status:
                 return
             if event in _COUNTERS:
                 self.data[_COUNTERS[event]] += 1
+                # Record the outcome with the timestamp under the same lock.
+                # Two attempts in one second can have opposite outcomes.
+                now = int(time.time())
+                if event == "received":
+                    self.data["lastReceivedAt"] = now
+                elif event in ("acknowledged", "ack_failed"):
+                    self.data.update(lastAckAt=now, lastAckOk=event == "acknowledged")
+                else:
+                    self.data.update(lastSendAt=now, lastSendOk=event == "sent")
             elif event == "paired":
                 self.data["paired"] = True
             elif event in _STATES:
@@ -201,7 +211,11 @@ class _Status:
         if data == self.last and time.monotonic() < self.next_write:
             return
         try:
-            _write(path, dict(data, updated=int(time.time())))
+            heartbeat = dict(data, updated=int(time.time()))
+            if self.config_changed is not None:
+                # Only for checking this file locally. Never send it to clients.
+                heartbeat["configChanged"] = self.config_changed
+            _write(path, heartbeat)
         except (OSError, RuntimeError):
             return
         self.last = data
@@ -240,13 +254,19 @@ def _watch(store, directory, root, shutdown, channel):
     retry = 0
     try:
         while not shutdown.is_set():
+            # A final heartbeat from a retiring worker can be written *after*
+            # replacement of the config. Tie it to the file we actually loaded.
+            try:
+                changed = source.lstat().st_ctime_ns
+            except OSError:
+                changed = 0
             config, state = _load(source)
-            if current != (config, state):
+            if current != (config, state, changed):
                 stop.set()
                 set_peer(store, channel, None)
                 retiring = worker is not None
-                current = config, state
-                status = _Status(state, weixin=channel == "weixin")
+                current = config, state, changed
+                status = _Status(state, weixin=channel == "weixin", config_changed=changed)
                 retry = 0
             if worker is not None:
                 if not worker.is_alive():
@@ -307,36 +327,62 @@ def start(store, directory, root):
     return close
 
 
-def _status(path):
+def _status(path, *, config_changed=None):
     try:
-        data = json.loads(_read(path))
+        data = _decode(_read(path))
+        changed = data.get("configChanged", config_changed)
+        if config_changed is not None and (type(changed) is not int or changed != config_changed):
+            raise ValueError
         state, updated = data["state"], data["updated"]
         # A recent heartbeat from the previous server has no receipt counters.
         data.setdefault("acknowledged", 0)
         data.setdefault("ackFailed", 0)
         if (state not in _STATES or type(updated) is not int or type(data["paired"]) is not bool
-                or any(type(data[k]) is not int or data[k] < 0 for k in _COUNTERS.values())):
+                or any(type(data[k]) is not int or not 0 <= data[k] < 2**53 for k in _COUNTERS.values())):
             raise ValueError
         stale = not 0 <= int(time.time()) - updated <= 45
-        return dict(state=state, updated=updated, stale=stale, paired=data["paired"],
-                    connected=not stale and state == "connected", **{k: data[k] for k in _COUNTERS.values()})
+        result = dict(state=state, updated=updated, stale=stale, paired=data["paired"],
+                      connected=not stale and state == "connected", **{k: data[k] for k in _COUNTERS.values()})
+        # Older files contain counters only. A heartbeat time is not a message time.
+        received = data.get("lastReceivedAt")
+        if data["received"] and type(received) is int and 0 < received <= updated:
+            result["lastReceivedAt"] = received
+        for prefix, good, bad in (("lastSend", "sent", "sendFailed"), ("lastAck", "acknowledged", "ackFailed")):
+            when, ok = data.get(prefix + "At"), data.get(prefix + "Ok")
+            if type(when) is int and 0 < when <= updated and type(ok) is bool and data[good if ok else bad]:
+                result[prefix + "At"], result[prefix + "Ok"] = when, ok
+        return result
     except (OSError, ValueError, KeyError, TypeError, RuntimeError):
         return dict(_Status("disabled").data, updated=0, stale=True)
 
 
-def weixin_status():
-    """Ignore the previous owner's heartbeat during a new QR enrollment."""
+def _current_status(config, status, info):
+    """Read the public heartbeat only if its configuration is still current."""
+    if status.lstat().st_mtime_ns >= max(info.st_mtime_ns, info.st_ctime_ns):
+        data = _status(status, config_changed=info.st_ctime_ns)
+        latest = config.lstat()
+        if (os.path.samestat(info, latest) and latest.st_ctime_ns == info.st_ctime_ns
+                and latest.st_mtime_ns == info.st_mtime_ns):
+            return data
+    return None
+
+
+def _local_status(name, heartbeat):
     home = Path.home()
-    status = home / ".local/share/jarvis" / WEIXIN_STATUS
-    config = home / ".config/jarvis" / WEIXIN_CONFIG
+    config = home / ".config/jarvis" / name
     try:
         info = config.lstat()
         _check(info)
-        if status.lstat().st_mtime_ns >= info.st_mtime_ns:
-            return _status(status)
+        data = _current_status(config, home / ".local/share/jarvis" / heartbeat, info)
+        if data is not None:
+            return data
     except OSError:
         pass
     return dict(_Status("disabled").data, updated=0, stale=True)
+
+
+def weixin_status():
+    return _local_status(WEIXIN_CONFIG, WEIXIN_STATUS)
 
 
 def _prompt():
@@ -366,7 +412,7 @@ def main():
         parser.error("请在 Jarvis Linux 服务器上按 --help 提示操作。")
     os.umask(0o077)
     if args.status:
-        print(json.dumps(_status(Path.home()/".local/share/jarvis"/_STATUS)))
+        print(json.dumps(_local_status(_CONFIG, _STATUS)))
         return 0
     path = Path.home()/".config/jarvis"/_CONFIG
     try:

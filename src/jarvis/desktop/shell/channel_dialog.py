@@ -7,13 +7,13 @@ from uuid import uuid4
 
 from PySide6.QtCore import QRect, QRegularExpression, QTimer, Qt
 from PySide6.QtGui import QPainter, QRegularExpressionValidator
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
 from ..i18n import bind, labels, tr
 from ..design import tool
 from ..services.browser import open_chrome_private as open_chrome
-from ..services.channels import status_kind, status_text
+from ..services.channels import status_detail, status_kind, status_text, watch_expiry
 from ..services.qr import matrix
 from ._private_clip import PrivateCopy
 from .actions import _ActionRow, _button, _label
@@ -118,6 +118,8 @@ class ChannelDialog(QDialog):
         self._until = self._wall_until = 0
         self._expiry = QTimer(self, interval=250)
         self._expiry.timeout.connect(self._expire_pair)
+        self._heartbeat = QTimer(self, singleShot=True)
+        self._heartbeat.timeout.connect(self._sync)
         self.closed = self.committed = False
         self.retries = 0
         self.saved_at = None
@@ -151,6 +153,13 @@ class ChannelDialog(QDialog):
         self.heading.setStyleSheet("font-size: 17px;")
         self.detail = _Text(muted=True)
         self.detail.setObjectName("channelDetail")
+        self._details = QScrollArea()
+        self._details.setFrameShape(QFrame.NoFrame)
+        self._details.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._details.setWidgetResizable(True)
+        self._details.setWidget(self.detail)
+        self._details.viewport().setAutoFillBackground(False)
+        self.detail.setAutoFillBackground(False)
         self.qr = _Code()
         self.value = _Text(heading=True)
         self.value.setObjectName("channelValue")
@@ -164,7 +173,7 @@ class ChannelDialog(QDialog):
         self.pin.returnPressed.connect(self._submit)
         self.pin.textChanged.connect(self._validate)
         layout.addWidget(self.heading)
-        layout.addWidget(self.detail)
+        layout.addWidget(self._details)
         layout.addWidget(self.qr, 0, Qt.AlignCenter)
         layout.addWidget(self.pin)
         layout.addWidget(self.value)
@@ -221,6 +230,8 @@ class ChannelDialog(QDialog):
             self.epoch = self.s.connection_epoch
             if self.state != "connected":
                 self._connected()
+            else:
+                self._refresh_activity()
         elif self.epoch != self.s.connection_epoch or not self._online():
             self.timer.stop()
             self.pending = None
@@ -239,6 +250,7 @@ class ChannelDialog(QDialog):
                 self._show("lost", tr("服务器已恢复"), tr("请重新检查接入状态。"), tr("重新检查"))
 
     def _show(self, state, heading, detail="", action="", value="", link=""):
+        self._heartbeat.stop()
         if state != "pair" or self.value.text() != value:
             self._forget_copy()
         self.state = state
@@ -246,7 +258,8 @@ class ChannelDialog(QDialog):
         self._link_detail = detail if link else ""
         self.heading.setText(heading)
         self.detail.setText(detail)
-        self.detail.setVisible(bool(detail))
+        self._details.setVisible(bool(detail))
+        self._details.verticalScrollBar().setValue(0)
         self.value.setText(value)
         self.value.setVisible(bool(value))
         if state != "qr":
@@ -285,9 +298,14 @@ class ChannelDialog(QDialog):
                 button.setText(text[:split] + "\n" + text[split + 1:])
         widest = max((b.sizeHint().width() for b in actions), default=0)
         width = min(limit, max(456, widest + padding))
-        for label in (self.heading, self.detail, self.value):
+        for label in (self.heading, self.value):
             if not label.isHidden():
                 label.setMinimumHeight(label.heightForWidth(width - padding))
+        if not self._details.isHidden():
+            self._details.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            self.detail.setMinimumHeight(self.detail.heightForWidth(width - padding))
+            self._details.setFixedHeight(self.detail.minimumHeight())
+            self._details.setFocusPolicy(Qt.NoFocus)
         self._actions.arrange(width - padding)
         self.layout().activate()
         height = self.layout().totalHeightForWidth(width)
@@ -296,6 +314,19 @@ class ChannelDialog(QDialog):
             return
         bounds = available.adjusted(4, 4, -4, -4)
         frame = self.frameGeometry()
+        if self.state in ("connected", "occupied") and not self._details.isHidden():
+            # Keep the actions reachable on a short display, including with
+            # large fonts. Only the activity text needs to scroll.
+            overhead = frame.height() - self.height() + height - self._details.height()
+            room = max(32, bounds.height() - overhead)
+            if self._details.height() > room:
+                bar = self._details.verticalScrollBar().sizeHint().width()
+                self.detail.setMinimumHeight(self.detail.heightForWidth(width - padding - bar))
+                self._details.setFixedHeight(room)
+                self._details.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+                self._details.setFocusPolicy(Qt.StrongFocus)
+                self.layout().activate()
+                height = self.layout().totalHeightForWidth(width)
         if self.state == "qr":
             # Account for the native title bar and keep the QR modules whole.
             overhead = frame.height() - self.height() + height - self.qr.height()
@@ -325,6 +356,7 @@ class ChannelDialog(QDialog):
         detail = self._link_detail if open_chrome(self.url) else tr("无法打开 Google Chrome，请检查安装后重试。")
         if self.detail.text() != detail:
             self.detail.setText(detail)
+            self._details.setVisible(bool(detail))
             self._fit()
 
     def _forget_copy(self):
@@ -379,6 +411,8 @@ class ChannelDialog(QDialog):
         self.closed = True
         self._end(cancel=True)
         self._forget_copy()
+        self._heartbeat.stop()
+        self.detail.clear()
         self.qr.rows = ()
         self.pin.clear()
         self.value.clear()
@@ -387,16 +421,31 @@ class ChannelDialog(QDialog):
     def _connected(self):
         self._end()
         self._show("connected", tr("已连接"), tr("本人私聊已绑定到 Jarvis。"), tr("完成"))
+        self._refresh_activity()
+
+    def _refresh_activity(self):
+        # Only use the current session snapshot. An enrollment response can
+        # lose a race with an unbind or a newer watch event.
+        note = tr("本人私聊已绑定到 Jarvis。")
+        if status_kind(self.s, self.channel) == "online":
+            detail = status_detail(self.s, self.channel)
+            if detail:
+                note += "\n\n" + detail
+            watch_expiry(self._heartbeat, self.s, self.channel)
+        if self.detail.text() != note:
+            self.detail.setText(note)
+            self._fit()
 
     def _occupied(self):
         self._end()
         channels = self.s.data.get("channels")
         info = channels.get(self.channel) if isinstance(channels, dict) else None
-        if isinstance(info, dict) and info.get("state") == "auth_error":
-            self._show("occupied", status_text(self.s, self.channel),
-                       tr("原绑定已保留。服务器会自动重试。此处只能刷新连接状态。"), tr("刷新"))
-            return
-        self._show("occupied", status_text(self.s, self.channel), tr("已保留原配置。"), tr("重新检查"))
+        configured = isinstance(info, dict) and info.get("configured") is True
+        detail = status_detail(self.s, self.channel)
+        if not detail:
+            detail = tr("已保留原配置。") if configured else tr("请重新检查接入状态。")
+        refresh = configured and info.get("state") == "auth_error"
+        self._show("occupied", status_text(self.s, self.channel), detail, tr("刷新") if refresh else tr("重新检查"))
 
     def _request(self, action, **params):
         if self.closed or self.pending or not self.flow:
