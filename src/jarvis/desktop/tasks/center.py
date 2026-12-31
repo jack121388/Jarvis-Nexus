@@ -22,6 +22,7 @@ from ._center_view import (
 
 
 _LIMIT = 50
+_TARGET_FIELDS = ("version", "status", "actions", "review", "turn", "chat", "project")
 _ID = re.compile("[0-9a-f]{32}")
 _UNKNOWN = "操作结果未确认，请先核对最新状态和执行日志。"
 
@@ -575,8 +576,7 @@ class Page(QWidget):
             if item:
                 current = self.detail.task or item.data(ROLE)
                 index = positions.get(self._selected)
-                fields = ("version", "status", "actions", "review", "turn", "chat", "project")
-                if index is None or any(current.get(k) != rows[index].get(k) for k in fields):
+                if index is None or any(current.get(k) != rows[index].get(k) for k in _TARGET_FIELDS):
                     self._invalidate()
             return True
         wanted = self._anchor or self._selected
@@ -651,7 +651,8 @@ class Page(QWidget):
             self._missing = False
             self._anchor = ""
             current = self.run_detail.run or self.detail.task
-            if not current or current["version"] != row["version"]:
+            fields = ("version",) if self.run_detail.run else _TARGET_FIELDS
+            if not current or any(current.get(k) != row.get(k) for k in fields):
                 self._fresh = False
             if row["kind"] == "workflow":
                 self._read(dict(action="inspect", run=tid[4:]), lambda reply: self._inspect(reply, row))
