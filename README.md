@@ -19,7 +19,7 @@ mac（使用端/AI执行端）
 This is a concept I envisioned in May 2026, based on my own ideas about Jarvis. The idea is to create an AI-based smart ecosystem. After all, I'm not smart, so AI needs to make all my devices smart.
 I've found that there are relatively few such tools on the market. Or perhaps they don't truly understand the users, or they require payment. So I plan to open-source my own Jarvis!
 I will try my best to update during my leisure time.
-
+In the future, my approach may focus on real-world interaction, utilizing cameras for deep gesture recognition to further refine the concept of Jarvis, aiming for a truly free interactive scenario. My vision for the future is to synchronize content with holographic projection, materializing the interactive scenario. This will depend on the development of hardware. Currently, most glasses on the market rely on projection rather than holography, which is insufficient to support the capabilities I require. The existing devices are still too bulky, lacking portability and concealment. I am looking forward to the future development of the hardware market
 
 I primarily use Codex as my main tool. Therefore, currently, I have only implemented the agent distribution for Codex. If there is demand, I will supplement with relevant updates
 
