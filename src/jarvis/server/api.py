@@ -28,6 +28,10 @@ from .codex.engine import Engine, EngineError
 from .identity import Gate
 from .codex.login import DeviceLogin
 from .conversations.store import ChangeConflict, CompactConflict, Store
+from .tasks import Tasks
+from .tasks.timeline import Timeline
+from .tasks.notifications import Notifications
+from .tasks.snapshots import Snapshots
 from .conversations.history_search import prepare_search, search_history, search_messages
 from .projects.workspace import review, suggest, read_artifact
 from .projects.catalog import inventory, search_files
@@ -212,6 +216,7 @@ class Server(ThreadingHTTPServer):
             self.links = DeviceLinks(self, watch_enrollment, server_pin=config.get("server"))
             self._cleanup.callback(self.links.close)
             self.store.online = self.gate.online
+            self.store.link_status = self.links.status
             self.store.resources = Host(self.store.root / "resources", "server", self.links.resources)
             self._cleanup.callback(self.store.resources.close)
             if self.links.resources.binding("server"):
@@ -223,11 +228,27 @@ class Server(ThreadingHTTPServer):
             prepare_search(self.store)
             self.login = DeviceLogin(self.invalidate_profile, enabled=engine is None and not dev)
             self._cleanup.callback(self.login.close)
+            store = self.store
+            store.tasks = Tasks(store)
+            store.timeline = Timeline(store)
+            store.snapshots = Snapshots(store)
+            self._cleanup.callback(store.snapshots.close)
+            store.notifications = Notifications(store)
+            self._cleanup.callback(store.notifications.close)
+            self._cleanup.callback(store.tasks.close)
+            store.snapshots.start()
+            store.notifications.start()
+            store.tasks.start()
         except BaseException:
-            # No handlers have started. Release SQLite before the writer lease.
-            if hasattr(self, "store"):
-                self._cleanup.callback(self.store.db.close)
-            self.server_close()
+            # Let every registered worker leave SQLite before closing it.
+            # Retain the writer lease across both operations.
+            lease = self._lease.pop_all()
+            with lease:
+                try:
+                    self.server_close()
+                finally:
+                    if hasattr(self, "store"):
+                        self.store.db.close()
             raise
 
     def server_close(self):
@@ -412,6 +433,7 @@ class Handler(BaseHTTPRequestHandler):
         store = self.server.store
         with store.lock:
             cwd = store.project_path(pid)
+            store.snapshots.writing(pid)
             store.writing[pid] = store.writing.get(pid, 0) + 1
         try:
             with self.server.workspace_slots:
@@ -470,6 +492,9 @@ class Handler(BaseHTTPRequestHandler):
                         0 < int(lengths[0]) <= LIMIT, "请求体过大或长度错误")
                 require(self.headers.get_content_type() == "application/json")
                 length = int(lengths[0])
+                feature = path in ("/api/tasks", "/api/timeline", "/api/snapshots", "/api/notifications")
+                if feature:
+                    require(self.path == path and length <= 65536 and device in ("windows", "mac"))
                 if path in ("/api/channels", "/api/desktop", "/api/desktop/stream",
                             "/api/link/invite", "/api/link/revoke", "/api/link/stream"):
                     require(self.path == path and length <= 1024)
@@ -506,6 +531,23 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/api/channels":
                     req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
                     return self.respond(self.server.channels.request(device, req))
+                if feature:
+                    req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
+                    require(isinstance(req, dict))
+
+                    def authorize():
+                        if not gate.valid(self.client_address, device):
+                            raise PermissionError
+
+                    authorize()
+                    if path == "/api/timeline":
+                        result = store.timeline.handle(device, req)
+                    else:
+                        service = {"/api/tasks": store.tasks, "/api/snapshots": store.snapshots,
+                                   "/api/notifications": store.notifications}[path]
+                        result = service.handle(device, req, authorize=authorize)
+                    authorize()
+                    return self.respond(result)
                 if path == "/api/project/delete":
                     require(self.path == path)
                     req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
@@ -610,6 +652,7 @@ class Handler(BaseHTTPRequestHandler):
                                          serverVersion=updates.VERSION, api=API_VERSION,
                                          minDesktopVersion=updates.MIN_DESKTOP,
                                          remoteDesktop=1 if device in ("mac", "windows") else 0,
+                                         taskCenter=1 if device in ("mac", "windows") else 0,
                                          resources={role: supported(role) for role in ("server", "windows", "mac")}
                                          if self.server.store.resources.enabled else {},
                                          desktopScope=gate.desktop_scope(device, self.client_address),

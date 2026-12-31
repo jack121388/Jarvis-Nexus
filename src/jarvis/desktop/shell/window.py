@@ -382,6 +382,8 @@ class Window(QMainWindow):
         self._closed = False
         self._active_overlay = None
         self.resource_hub = self._resource_failed = None
+        self.tool_windows = {}
+        self.notifications = None
         self._sheet = self._sheet_scope = self._sheet_return = None
         self._sheet_wait = False
         self._repeat_owners = {}
@@ -714,11 +716,17 @@ class Window(QMainWindow):
             return
         if action == "resources":
             return self.open_resources()
+        if action == "taskCenter":
+            return self.open_tasks()
         if action in ("new", "recall", "plan", "default", "find", "outline"):
             self.reveal_chat()
         if action in ("find", "outline") and self.s.cid:
             self.set_office(False)
         return actions.dispatch(self, action, *args)
+
+    def open_tasks(self, kind="center", task=""):
+        from ..tasks.shell import open_tasks
+        return open_tasks(self, kind, task)
 
     def open_resources(self, kind="files", target=""):
         if self._closed or self._locked:
@@ -1040,9 +1048,11 @@ class Window(QMainWindow):
         self.submit_change(record, "archived", False, done, failed)
 
     def refresh_language(self):
+        """Apply the same language change from Settings or the connection wizard."""
+        for tool in list(self.tool_windows.values()):
+            tool.refresh_language()
         if self.resource_hub:
             self.resource_hub.refresh_language()
-        """Apply the same language change from Settings or the connection wizard."""
         from ..chat.gallery import Gallery
 
         self.scene_sign.index = -1
@@ -1056,6 +1066,8 @@ class Window(QMainWindow):
         self.sidebar.refresh_shortcuts()
 
     def refresh_theme(self):
+        for tool in list(self.tool_windows.values()):
+            tool.refresh_theme()
         if self.resource_hub:
             self.resource_hub.refresh_theme()
         self._motion.finish()
@@ -1078,6 +1090,8 @@ class Window(QMainWindow):
         self.workspace.review.git.refresh_dialog()
         if self._locked != lost:
             self._set_locked(lost)
+        from ..tasks.shell import sync as sync_tools
+        sync_tools(self)
         from ..resources.hub import sync
         sync(self)
         if self._locked:
@@ -1953,6 +1967,8 @@ class Window(QMainWindow):
             prefs.setValue("window/layoutVersion", 1)
         self._closed = True
         self.updates.stop()
+        from ..tasks.shell import sync as sync_tools
+        sync_tools(self)
         if self.resource_hub:
             self.resource_hub.shutdown()
             self.resource_hub = None
