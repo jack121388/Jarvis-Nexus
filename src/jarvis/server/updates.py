@@ -84,12 +84,23 @@ def _retry_after(headers):
         raise ValueError from None
 
 
+class _InvalidPackage(ValueError):
+    """An origin returned bytes that disagree with the authenticated feed."""
+
+
 class _Interrupted(ConnectionError):
     """Only a transport interruption can extend a partially staged installer."""
 
     def __init__(self, retry_after=0):
         super().__init__("Release transfer interrupted")
         self.retry_after = retry_after
+
+
+class _Preparing(_Interrupted):
+    """A verified copy may soon become available. Retain the client's prefix."""
+
+    def __init__(self):
+        super().__init__(retry_after=3)
 
 
 def _network(call, *args, **kwargs):
@@ -303,26 +314,55 @@ class _Installer:
         self.timer = None
         self.expires = 0
         self.throttled = None
+        self.readers = 0
+
+    def _close(self):
+        timer, handle = self.timer, self.file
+        self.file = self.key = self.timer = None
+        self.expires = 0
+        timer.cancel()
+        handle.close()
 
     def _expire(self, handle):
         with self.lock:
-            if self.file is handle:
-                self.file = self.key = self.timer = None
+            if handle is not None and self.file is handle:
                 self.expires = 0
-                handle.close()
+                if not self.readers:
+                    self._close()
+
+    def acquire(self, name, entry):
+        # The stage lock must not span network writes. A cancelled request can
+        # still be flushing TLS when the same device immediately reconnects.
+        if not self.lock.acquire(timeout=0.05):
+            raise _Preparing
+        try:
+            self.stage(name, entry)
+            self.readers += 1
+        finally:
+            self.lock.release()
+
+    def read_at(self, offset, count):
+        # Each response owns its offset, including overlapping range requests.
+        with self.lock:
+            self.file.seek(offset)
+            return self.file.read(count)
+
+    def release(self):
+        with self.lock:
+            self.readers -= 1
+            if not self.readers and self.expires <= time.monotonic():
+                self._close()
 
     def stage(self, name, entry):
         item = entry[name]
         key = (entry["revision"], item["sha256"], item["size"])
         if self.file is not None:
-            # A long response can hold the lock past the timer's deadline.
             if self.key == key and time.monotonic() < self.expires:
                 self.file.seek(0)
                 return self.file
-            self.timer.cancel()
-            self.file.close()
-            self.file = self.key = self.timer = None
-            self.expires = 0
+            if self.readers:
+                raise _Preparing
+            self._close()
         if self.throttled is not None:
             blocked_key, until = self.throttled
             left = until - time.monotonic()
@@ -362,9 +402,10 @@ class _Installer:
                     if time.monotonic() + delay >= deadline:
                         raise
                     time.sleep(delay)
-            if (count != item["size"] or digest.hexdigest() != item["sha256"]
-                    or time.monotonic() >= deadline):
-                raise ValueError
+            if count != item["size"] or digest.hexdigest() != item["sha256"]:
+                raise _InvalidPackage
+            if time.monotonic() >= deadline:
+                raise TimeoutError
             self.throttled = None
             handle.seek(0)
             expires = time.monotonic() + _INSTALLER_TTL
@@ -406,14 +447,12 @@ def _requested(handler, installer):
     return first, last, validators[0] if validators else None
 
 
-def _send(handler, handle, item, interval, expires=0):
+def _send(handler, read_at, item, interval, expires=0):
     size = item["size"]
     first, last = interval or (0, size - 1)
-    remaining = last - first + 1 if handle is not None else 0
-    if handle is not None:
-        handle.seek(first)
+    remaining = last - first + 1 if read_at is not None else 0
     handler._responding = True
-    handler.send_response(416 if handle is None else 206 if interval else 200)
+    handler.send_response(416 if read_at is None else 206 if interval else 200)
     handler.send_header("Content-Type", "application/octet-stream")
     handler.send_header("Content-Length", str(remaining))
     handler.send_header("Accept-Ranges", "bytes")
@@ -428,7 +467,7 @@ def _send(handler, handle, item, interval, expires=0):
     # Leave room for staging inside the desktop's 15-minute overall budget.
     deadline = min(time.monotonic() + 720, expires)
     while remaining and time.monotonic() < deadline:
-        chunk = handle.read(min(_CHUNK, remaining))
+        chunk = read_at(last + 1 - remaining, min(_CHUNK, remaining))
         if not chunk:
             return
         handler.wfile.write(chunk)
@@ -442,11 +481,11 @@ def _package_error(handler, error):
         return handler.respond({"error": "服务暂不可用，请稍后重试"}, code=502)
     body = json.dumps({"error": "服务暂不可用，请稍后重试"}, ensure_ascii=False).encode()
     handler._responding = True
-    handler.send_response(503 if transient else 502)
+    handler.send_response(429 if isinstance(error, _Preparing) else 503 if transient else 502)
     if transient:
         handler.send_header("Retry-After", str(math.ceil(error.retry_after)))
     else:
-        handler.send_header("X-Jarvis-Update-Failed", "1")
+        handler.send_header("X-Jarvis-Update-Failed", "verification" if isinstance(error, _InvalidPackage) else "1")
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(body)))
     handler.send_header("Connection", "close")
@@ -505,18 +544,16 @@ def serve(handler, path, query):
             if first >= item["size"] or interval[1] >= item["size"]:
                 return _send(handler, None, item, interval)
         cache = _INSTALLERS[name]
-        if not cache.lock.acquire(blocking=False):
-            return handler.respond({"error": "服务暂不可用，请稍后重试"}, code=429)
+        cache.acquire(name, result)
         try:
-            handle = cache.stage(name, result)
             # A cold fetch can outlive the revision window or a feed update.
             # Never expose even a prefix based only on the installer cache.
             expires = _FEED.expires(result)
             if expires <= time.monotonic():
                 return handler.respond({"error": "找不到内容"}, code=404)
-            _send(handler, handle, item, interval, expires)
+            _send(handler, cache.read_at, item, interval, expires)
         finally:
-            cache.lock.release()
+            cache.release()
     except (OSError, http.client.HTTPException, ValueError, RecursionError) as error:
         # A failed or truncated response must not be followed by a second status line.
         if not handler._responding:

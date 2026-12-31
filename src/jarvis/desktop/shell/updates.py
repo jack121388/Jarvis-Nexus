@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from .. import VERSION, i18n
 from ..design import motion_enabled, tool
 from ..i18n import tr
-from ..services.release import _version
+from ..services.release import ReleaseError, _version
 from .actions import NewChatGuard, _button, _label
 from .server_upgrade import ServerUpgrade, ServerUpgradeControl
 
@@ -213,6 +213,7 @@ class Updates(QObject):
         self._notes_poll = QTimer(self, interval=120)
         self._notes_poll.timeout.connect(self._finish_notes)
         self._failures = 0
+        self._failure = None
         self.closing = self._stopped = self._announced = self._started = False
         self._schedule = QTimer(self, singleShot=True)
         self._schedule.timeout.connect(self._automatic)
@@ -401,6 +402,7 @@ class Updates(QObject):
             self._announced = True
         self._schedule.stop()
         self.percent = 0
+        self._failure = None
         self.waiting = (bool(self.w.s.api.base), 0) if target else None
         try:
             self.job = _Job(self.w.s.api.base, target)
@@ -431,6 +433,12 @@ class Updates(QObject):
         self._next_check(retry=self.stage == "checking" and isinstance(error, OSError)
                          and not isinstance(error, InterruptedError))
         if error is not None:
+            if isinstance(error, ReleaseError):
+                self._failure = error.reason
+            elif isinstance(error, TimeoutError):
+                self._failure = "timeout"
+            else:
+                self._failure = "staging" if self.stage != "checking" else None
             if self.stage == "checking":
                 self._set("available" if self.target else "unavailable")
             else:
@@ -515,8 +523,20 @@ class Updates(QObject):
         if self.stage == "current":
             return tr("已是最新版本")
         if self.stage == "unavailable":
+            if self._failure == "timeout":
+                return tr("检查更新超时，请稍后重试。")
+            if self._failure == "verification":
+                return tr("更新清单校验失败，请稍后重试。")
             return tr("未能检查更新，请稍后重试。")
         if self.stage == "failed":
+            if self._failure == "timeout":
+                return tr("下载更新超时，已保留当前版本。")
+            if self._failure == "verification":
+                return tr("更新校验失败，已保留当前版本。")
+            if self._failure == "source":
+                return tr("无法获取更新包，已保留当前版本。")
+            if self._failure == "staging":
+                return tr("无法准备安装包，请检查磁盘空间和写入权限。")
             return tr("更新失败，已保留当前版本。")
         if self.target:
             return self.offer_detail(tr("发现新版本 Jarvis {}", self.target.version))

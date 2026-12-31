@@ -93,21 +93,36 @@ class Release:
     _checked: float = field(default_factory=lambda: monotonic(), repr=False, compare=False)
 
 
-class _Unavailable(OSError):
+class ReleaseError(OSError):
+    """Only the fixed reason may be shown to the user, never an exception string."""
+
+    def __init__(self, message, reason="source"):
+        super().__init__(message)
+        self.reason = reason
+
+
+def _failure(reasons):
+    # A failed fallback must not obscure a rejected manifest or installer.
+    reason = next((x for x in ("verification", "timeout") if x in reasons), "source")
+    return ReleaseError("Release unavailable", reason)
+
+
+class _Unavailable(ReleaseError):
     """This source failed. Local disk errors and cancellation must never retry."""
 
 
 class _Interrupted(_Unavailable):
     """A transient failure, as distinct from invalid headers, credentials or proof."""
 
-    def __init__(self, retry_after=0):
-        super().__init__("Release transfer interrupted")
+    def __init__(self, retry_after=0, *, timeout=False, busy=False):
+        super().__init__("Release transfer interrupted", "timeout" if timeout else "source")
         self.retry_after = retry_after
+        self.busy = busy
 
 
-def _require(ok):
+def _require(ok, reason="source"):
     if not ok:
-        raise _Unavailable("Invalid Jarvis release")
+        raise _Unavailable("Invalid Jarvis release", reason)
 
 
 def _version(value):
@@ -152,8 +167,8 @@ def _parse(raw):
         if _version(doc["version"]) <= _version(VERSION):
             return None
         return Release(doc["version"], doc["revision"], platform, **doc[platform], _proof=raw)
-    except (ValueError, RecursionError):
-        raise _Unavailable("Invalid Jarvis release") from None
+    except (_Unavailable, ValueError, RecursionError):
+        raise _Unavailable("Invalid Jarvis release", "verification") from None
 
 
 def _active(cancel):
@@ -242,8 +257,14 @@ def _framing(response, limit, exact, offset=0):
     if exact and response.status in _RETRY_STATUS:
         # The authenticated relay marks terminal verification, protocol and
         # staging errors so a generic 502 cannot trigger another origin fetch.
-        _require("Content-Range" not in headers and "X-Jarvis-Update-Failed" not in headers)
-        raise _Interrupted(_retry_after(headers))
+        _require("Content-Range" not in headers)
+        if "X-Jarvis-Update-Failed" in headers:
+            # This marker only prevents more attempts against the same source.
+            reason = ("verification" if headers.get_all("X-Jarvis-Update-Failed") == ["verification"]
+                      else "source")
+            raise _Unavailable("Release source unavailable", reason)
+        raise _Interrupted(_retry_after(headers), timeout=response.status in (408, 504),
+                           busy=response.status == 429)
     if response.status == 206:
         _require(exact and 0 < offset < limit)
         _require(headers.get_all("Content-Range") == [f"bytes {offset}-{limit-1}/{limit}"])
@@ -309,8 +330,7 @@ def _chunks(base, package, cancel, *, notes=False, offset=0, deadline=None):
             reader = _Reader(sock, cancel, deadline, 180 if installer and base else 25)
             connection.response_class = reader.response
             with _watch(sock, cancel, deadline):
-                _active(cancel)
-                _require(monotonic() < deadline)
+                _running(cancel, deadline)
                 headers = {"Connection": "close", "Accept-Encoding": "identity", "User-Agent": "Jarvis"}
                 if offset:
                     headers["Range"] = f"bytes={offset}-"
@@ -320,20 +340,18 @@ def _chunks(base, package, cancel, *, notes=False, offset=0, deadline=None):
                 with connection.getresponse() as response:
                     length = _framing(response, limit, installer, offset)
                     if installer and base and "ETag" in response.headers:
-                        _require(response.headers.get_all("ETag") == [f'"{package.sha256}"'])
+                        _require(response.headers.get_all("ETag") == [f'"{package.sha256}"'], "verification")
                     if offset and response.status == 200:
                         offset = 0
                         yield None
                     reader.idle = 25
                     total = offset
                     while True:
-                        _active(cancel)
-                        _require(monotonic() < deadline)
+                        _running(cancel, deadline)
                         data = response.read1(min(128 << 10, limit - total + 1))
                         # A blocked read can return buffered data or an apparent
                         # EOF after the watchdog shuts down the transport.
-                        _active(cancel)
-                        _require(monotonic() < deadline)
+                        _running(cancel, deadline)
                         if not data:
                             break
                         total += len(data)
@@ -342,36 +360,37 @@ def _chunks(base, package, cancel, *, notes=False, offset=0, deadline=None):
                     if installer and total < limit:
                         raise _Interrupted
                     _require(length is None or total - offset == length)
-    except _Interrupted:
+    except _Unavailable:
         _active(cancel)
         raise
     except (OSError, http.client.HTTPException, ValueError, OverflowError) as error:
         _active(cancel)
         if _transient(error):
-            raise _Interrupted from None
+            raise _Interrupted(timeout=isinstance(error, (socket.timeout, TimeoutError))) from None
         raise _Unavailable("Release source unavailable") from None
 
 
 def check(base: str, cancel: threading.Event, *, deadline=None) -> Release | None:
     """Return only a verified, strictly newer stable version for this system."""
+    reasons = set()
     for source in ((base, None) if base else (None,)):
         _active(cancel)
         try:
             release = _parse(b"".join(_chunks(source, None, cancel, deadline=deadline)))
             _active(cancel)
             return release
-        except _Unavailable:
-            pass
+        except _Unavailable as error:
+            reasons.add(error.reason)
     _active(cancel)
     if deadline is not None:
         _running(cancel, deadline)
-    raise OSError("Unable to check for updates")
+    raise _failure(reasons)
 
 
 def _verified(release):
-    _require(type(release) is Release)
+    _require(type(release) is Release, "verification")
     verified = _parse(release._proof)
-    _require(verified is not None and verified == release)
+    _require(verified is not None and verified == release, "verification")
     return verified
 
 
@@ -425,7 +444,8 @@ def _transfer(source, release, output, cancel, progress, deadline):
 
     digest, received = reset()
     last = 0.0
-    for attempt in range(len(_RETRY_DELAYS) + 1):
+    checkpoint = retries = consecutive = busy = 0
+    while True:
         _running(cancel, deadline)
         try:
             with closing(_chunks(source, release, cancel, offset=received, deadline=deadline)) as stream:
@@ -442,16 +462,33 @@ def _transfer(source, release, output, cancel, progress, deadline):
                     if now - last >= 0.1 and received < release.size:
                         progress(received, release.size)
                         last = now
-            _require(received == release.size and digest.hexdigest() == release.sha256)
+            _require(received == release.size and digest.hexdigest() == release.sha256, "verification")
             return
         except _Interrupted as error:
             _running(cancel, deadline)
-            if attempt == len(_RETRY_DELAYS) or received >= release.size or (not received and attempt >= 2):
+            if received >= release.size:
                 raise
+            if source and error.busy and error.retry_after:
+                # The authenticated relay is still preparing a verified copy.
+                # Its 150-second staging window fits within these bounded waits.
+                if busy >= 13:
+                    raise
+                delay = min(15, 3 * 2**busy)
+                busy += 1
+            else:
+                # Repeated breaks several MiB apart can still make useful
+                # progress. Never renew the budget for a replayed 200 prefix.
+                if received - checkpoint >= (1 << 20):
+                    checkpoint, consecutive = received, 0
+                if retries >= 12 or consecutive >= len(_RETRY_DELAYS) or (not received and consecutive >= 2):
+                    raise
+                delay = _RETRY_DELAYS[consecutive]
+                retries += 1
+                consecutive += 1
             left = deadline - monotonic()
             if error.retry_after >= left:
                 raise  # Do not shorten a server-imposed minimum to fit the budget.
-            cancel.wait(min(max(_RETRY_DELAYS[attempt], error.retry_after), left))
+            cancel.wait(min(max(delay, error.retry_after), left))
 
 
 def download(base: str, release: Release, directory: Path, cancel: threading.Event, progress) -> Path:
@@ -462,23 +499,24 @@ def download(base: str, release: Release, directory: Path, cancel: threading.Eve
     # Schema 1 has no signed timestamp. Match the relay's 24h revision window.
     # Refresh a long-idle offer without silently switching the clicked target.
     if not 0 <= monotonic() - release._checked < _CHECK_TTL - _DOWNLOAD_SECONDS:
-        _require(check(base, cancel, deadline=deadline) == package)
+        _require(check(base, cancel, deadline=deadline) == package, "verification")
     _running(cancel, deadline)
     target = directory / _FILES[package.platform]
     with ExitStack() as stack:
         # POSIX unlinks immediately. Windows deletes the staging name on last
         # handle close, including process termination. Never search for old parts.
         output = stack.enter_context(tempfile.TemporaryFile(dir=directory, suffix=".part"))
+        reasons = set()
         for source in ((base, None) if base else (None,)):
             _running(cancel, deadline)
             try:
                 _transfer(source, package, output, cancel, progress, deadline)
                 break
-            except _Unavailable:
-                continue
+            except _Unavailable as error:
+                reasons.add(error.reason)
         else:
             _running(cancel, deadline)
-            raise OSError("Unable to verify update package")
+            raise _failure(reasons)
 
         _running(cancel, deadline)
         if os.name != "nt":
@@ -492,7 +530,7 @@ def download(base: str, release: Release, directory: Path, cancel: threading.Eve
                 if copy.write(block) != len(block):
                     raise OSError("Incomplete update write")
                 digest.update(block)
-            _require(digest.hexdigest() == package.sha256)
+            _require(digest.hexdigest() == package.sha256, "verification")
             output = copy
         output.flush()
         os.fsync(output.fileno())
