@@ -292,8 +292,9 @@ class _Child:
 class Agents:
     """Observe notifications without changing the main turn's stream or controls."""
 
-    def __init__(self, thread_id, turn_id, emit):
+    def __init__(self, thread_id, turn_id, emit, tool_event=None):
         self.root, self.turn, self.emit = thread_id, turn_id, emit
+        self.tool_event = tool_event
         self.children = OrderedDict()
         self.seen = set()
         self.hidden = set()
@@ -410,6 +411,15 @@ class Agents:
         kind, key = item.get("type"), item.get("id")
         if not _key(key) or not isinstance(kind, str) or (parent, turn_id) in self.hidden_turns:
             return
+        if self.tool_event and kind in _TOOLS and parent in self.children and self.children[parent].verified:
+            token = parent, turn_id, key, None
+            if restricted(item) or item.get("moderation"):
+                self.hidden.add(token)
+                item = dict(item, isSecret=True)
+            if restricted(item) or (token not in self.hidden and token not in self.seen):
+                # Scope reused tool IDs to their exact verified child turn.
+                handle = hashlib.sha256((turn_id + "\0" + key).encode()).hexdigest()
+                self.tool_event(self.children[parent].record["id"], handle, item, done)
         if kind == "agentMessage" and parent in self.children:
             token = parent, turn_id, key, None
             if token in self.hidden:
@@ -585,6 +595,8 @@ class Agents:
             targets = self.children.values() if parent == self.root else (self.children[parent],)
             for child in targets:
                 child.conceal()
+                if self.tool_event:
+                    self.tool_event(child.record["id"], "", None, True)
                 child.public(self.emit)
             rows = None
         if isinstance(rows, list):

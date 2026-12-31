@@ -131,11 +131,16 @@ class ActiveTurn(threading.Event):
         self.final = None
         self.ended = None
         self.submitted = False
+        self.before_submit = None
+        self.confirmed = ""
+        self.task_tools, self.task_seen, self.hidden_workers = [], {}, set()
         self.checked_next = None
 
     def on_submitting(self):
         # This is a one-way boundary. Even an RPC failure after this point
         # cannot prove that the instruction never reached the model.
+        if self.before_submit is not None:
+            self.before_submit()
         self.submitted = True
 
     def pending_question(self):
@@ -284,7 +289,7 @@ def _record_tool(turn, patch, starts):
         item = {}
         tools.append(item)
     elif item.get("status") in {"done", "error", "stopped", "unknown"} and patch.get("status") == "running":
-        return
+        return item
     command_hidden, output_hidden = item.get("commandHidden"), item.get("outputHidden")
     if patch.get("kind") and patch.get("label") and patch.get("status") in ("done", "error", "stopped"):
         # The final event is authoritative, e.g. a now-redacted command
@@ -302,7 +307,7 @@ def _record_tool(turn, patch, starts):
         item.pop("outputTruncated", None)
         item["output"] = "含敏感信息，已隐藏"
     if not item.get("kind"):
-        return
+        return item
     key = item["id"]
     if item.get("status") == "running":
         if key not in starts:
@@ -313,6 +318,7 @@ def _record_tool(turn, patch, starts):
         if item.get("durationMs") is None:
             item["durationMs"] = max(0, round((time.monotonic() - began) * 1000))
             item["estimated"] = True
+    return item
 
 
 class Store:
@@ -332,6 +338,7 @@ class Store:
         self._agent_signals = OrderedDict()
         self._generations = {}
         self.running = {}
+        self.tasks = self.snapshots = None
         self.writing = {}  # Project ID -> active file saves and Git writes.
         self._compaction_writes = {}
         self.forking = {}  # (device, request ID) -> source conversation until CLI fork completes
@@ -408,9 +415,16 @@ class Store:
                   SELECT id FROM turns WHERE chat=c.id ORDER BY created DESC,rowid DESC LIMIT 1
                 ) WHERE c.status='running' AND json_valid(t.content)
             """).fetchall()
+            checkpoints = interrupted and self._has_table("task_center")
             for row in interrupted:
                 task = json.loads(row["content"])
                 if isinstance(task, dict) and task.get("state") == "running":
+                    # Older stores did not distinguish crash recovery from user
+                    # cancellation. Persist the difference across startup failures
+                    # until Task Center imports this non-replayable turn.
+                    if not checkpoints or not self.db.execute(
+                            "SELECT 1 FROM task_center WHERE id=?", (row["id"],)).fetchone():
+                        task["_legacyInterrupted"] = True
                     task["state"] = "stopped"
                     _finish_tools(task)
                     self.db.execute("UPDATE turns SET content=? WHERE id=?", (json.dumps(task), row["id"]))
@@ -696,7 +710,9 @@ class Store:
                     del self._agent_signals[key]
             self._agent_rev = uid()
             self.tick()
-            return {"ok": True, "version": version}
+        if self.snapshots:
+            self.snapshots.forget(pid)
+        return {"ok": True, "version": version}
 
     def project_path(self, pid):
         with self.lock:
@@ -732,7 +748,7 @@ class Store:
         body.pop("retryOriginDevice", None)
         if replay != origin:
             body["retryOriginDevice"] = replay
-        for field in ("_sourceFiles", "_originPrefix", "_queueVersion", "_localOnly"):
+        for field in ("_sourceFiles", "_originPrefix", "_queueVersion", "_localOnly", "_legacyInterrupted"):
             body.pop(field, None)
         return dict(id=row["id"], created=row["created"], device=row["device"], **body)
 
@@ -1521,6 +1537,9 @@ class Store:
         self.db.execute("UPDATE chats SET status='running',updated=?,target=?,model=?,effort=? "
                         "WHERE id=?", (now, turn["target"], turn["model"], turn["effort"], cid))
         self.db.execute("INSERT INTO turns VALUES(?,?,?,?,?)", (tid, cid, now, device, json.dumps(turn)))
+        if self.tasks:
+            digest = turn.get("_promptHash") or self._prompt_hash(tid, turn, instructions)
+            self.tasks.activated(cid, tid, device, turn, now, digest)
         return tid, turn, cwd, remote, instructions, agents.limit(self.db)["value"]
 
     def _launch(self, cid, job):
@@ -1539,8 +1558,10 @@ class Store:
             return
         self.tick()
 
-    def _pause(self, cid):
+    def _pause(self, cid, *, restarting=False):
         self.db.execute("UPDATE outbox SET paused=1,status='queued' WHERE chat=?", (cid,))
+        if self.tasks and not restarting:
+            self.tasks.queue_changed(cid)
 
     def _head_id(self, cid):
         latest = self.db.execute("SELECT id FROM turns WHERE chat=? "
@@ -1578,6 +1599,8 @@ class Store:
         self.db.execute("INSERT INTO outbox VALUES(?,?,?,?,?,?,?,?)",
                         (tid, cid, time.time(), device, json.dumps(message, ensure_ascii=False), last+1,
                          "steering" if steer else "queued", paused))
+        if self.tasks:
+            self.tasks.queue_changed(cid, tid)
         return packet
 
     _validate_request_id = staticmethod(validate_request_id)
@@ -2007,6 +2030,8 @@ class Store:
             if action == "cancel":
                 with self._queue_write(row):
                     self.db.execute("DELETE FROM outbox WHERE id=?", (tid,))
+                    if self.tasks:
+                        self.tasks.dequeue(tid)
             elif action == "edit":
                 if raw_edit:
                     message["text"] = _prompt_text(req.get("text"))
@@ -2027,6 +2052,8 @@ class Store:
                     self._stamp_pending(cid, tid, message, raw=raw_edit)
                     self.db.execute("UPDATE outbox SET content=?,device=? WHERE id=?",
                                     (json.dumps(message, ensure_ascii=False), author, tid))
+                    if self.tasks:
+                        self.tasks.queue_changed(cid, tid)
             elif action in ("up", "down"):
                 with self._queue_write(row):
                     direction = "< ? ORDER BY position DESC" if action == "up" else "> ? ORDER BY position ASC"
@@ -2055,6 +2082,8 @@ class Store:
                 with self._queue_write(row):
                     self.db.execute("UPDATE outbox SET status='steering',content=? WHERE id=?",
                                     (json.dumps(message, ensure_ascii=False), tid))
+                    if self.tasks:
+                        self.tasks.queue_changed(cid, tid)
                 active.steer(packet)
             elif action == "run":
                 self._check_compacting(cid)
@@ -2077,8 +2106,19 @@ class Store:
         with self.lock:
             active = self._check_turn(cid, expected_turn)
             if active:
-                active.set()
-                self.tick()
+                try:
+                    if self.tasks:
+                        self.tasks.stopping(active)
+                finally:
+                    # Keep the existing stop path responsive even when a
+                    # full disk prevents accepting a durable receipt.
+                    active.set()
+                    self.tick()
+
+    def _question_changed(self, active):
+        if self.tasks:
+            self.tasks.question(active)
+        self.tick()
 
     def answer(self, req, device):
         """Only the first response to the current, still-live request may win."""
@@ -2118,7 +2158,8 @@ class Store:
                                collaboration=question["collaboration"])
                 if chat["project"] == self.unscoped:
                     message["unscoped"] = True
-                with self._interactive_write():
+                with self._interactive_write(), self.db:
+                    self.db.execute("BEGIN IMMEDIATE")
                     packet = self._insert_pending(cid, uid(), device, message, True,
                                                   answer_origin=active.origin)
                 active.async_questions.popitem(last=False)
@@ -2127,7 +2168,7 @@ class Store:
                 if active.record_answer is not None:
                     active.record_answer(answers, device)
                 active.response = answers, device
-            self.tick()
+            self._question_changed(active)
 
     def _ack(self, cid, active, turn, data):
         qid = data["id"]
@@ -2153,9 +2194,13 @@ class Store:
         for qid, accepted in active.acks.items():
             if accepted:
                 self.db.execute("DELETE FROM outbox WHERE id=? AND chat=? AND status='steering'", (qid, cid))
+                if self.tasks:
+                    self.tasks.dequeue(qid, active.id)
             else:
                 self.db.execute("UPDATE outbox SET status='queued' WHERE id=? AND chat=?", (qid, cid))
                 self.db.execute("UPDATE outbox SET paused=1 WHERE chat=?", (cid,))
+                if self.tasks:
+                    self.tasks.queue_changed(cid)
 
     def _handoff(self, cid, active):
         """Select a successor in the same transaction as the terminal result."""
@@ -2164,7 +2209,9 @@ class Store:
         held = self.db.execute("SELECT 1 FROM outbox WHERE chat=? AND "
                                "(status='steering' OR paused=1)", (cid,)).fetchone()
         if state != "done" or held:
-            self._pause(cid)
+            # A shutdown before turn/start can restore the same untouched
+            # head. Retain which queue rows were already held by the user.
+            self._pause(cid, restarting=getattr(active, "restarting", False))
         else:
             row = self.db.execute("SELECT * FROM outbox WHERE chat=? ORDER BY position LIMIT 1",
                                   (cid,)).fetchone()
@@ -2190,7 +2237,7 @@ class Store:
         self.db.execute("PRAGMA busy_timeout=0")
         try:
             with self.db:
-                if final or events or active.subagents:
+                if final or events or active.subagents or self.tasks:
                     self.db.execute("BEGIN IMMEDIATE")
                 if final:
                     # Never overwrite a newer head or replay its queue if another
@@ -2210,6 +2257,8 @@ class Store:
                     if turn is not None:
                         self.db.execute("UPDATE turns SET content=? WHERE id=?",
                                         (json.dumps(turn, ensure_ascii=False), active.id))
+                    if self.tasks:
+                        self.tasks.persist(cid, active, turn, agents_changed)
                     if final:
                         job = self._handoff(cid, active)
         except sqlite3.OperationalError as exc:
@@ -2225,6 +2274,8 @@ class Store:
             return True
         active.remote = active.remote_turn = None
         active.acks.clear()
+        active.task_tools.clear()
+        active.hidden_workers.clear()
         # Publish the last snapshot only. Its ordered name changes must also
         # survive a blocked write, and are discarded with the committed batch.
         agents.publish(self._agent_signals, cid, active.id, active.subagents)
@@ -2300,7 +2351,7 @@ class Store:
                 cancel.record_answer = record
                 cancel.question = {"id": uid(), "questions": questions}
                 cancel.question_ended = ended
-                self.tick()
+                self._question_changed(cancel)
                 try:
                     while live() and not cancel.response:
                         self.changed.wait(timeout=.2)
@@ -2310,7 +2361,7 @@ class Store:
                 finally:
                     cancel.record_answer = None
                     cancel.question = cancel.response = cancel.question_ended = None
-                    self.tick()
+                    self._question_changed(cancel)
 
         def message(kind, data):
             # A provider may announce an item's phase only after its final delta.
@@ -2384,6 +2435,8 @@ class Store:
                     # Starting now, a stop cannot change the observed outcome.
                     if not cancel.is_set():
                         cancel.terminal = True
+                        if data.get("status") in ("completed", "failed", "interrupted"):
+                            cancel.confirmed = data["status"]
                         self.tick()
                     return
                 if kind == "steer":
@@ -2392,7 +2445,7 @@ class Store:
                     return
                 if kind == "withdraw_question":
                     if cancel.async_questions.pop(data["itemId"], None) is not None:
-                        self.tick()
+                        self._question_changed(cancel)
                     return
                 if kind == "rpc_question":
                     # Do not flash an async form between two RPC answers. The
@@ -2403,7 +2456,7 @@ class Store:
                     if item_id and cancel.async_questions.pop(item_id, None) is not None:
                         cancel.asked.discard(item_id)
                     if cancel.pending_question() is not before:
-                        self.tick()
+                        self._question_changed(cancel)
                     return
                 if kind == "async_question":
                     if (not cancel.is_set() and getattr(self.engine, "supports_steer", False)
@@ -2412,7 +2465,7 @@ class Store:
                         cancel.async_questions[data["itemId"]] = dict(
                             id=uid(), questions=data["questions"],
                             collaboration=turn.get("collaboration", "default"))
-                        self.tick()
+                        self._question_changed(cancel)
                     return
                 if kind in ("thread", "turn_id"):
                     if kind == "thread":
@@ -2424,12 +2477,24 @@ class Store:
                     elif not self._persist_turn(cid, cancel):
                         defer()
                     return
-                if cancel.is_set():
+                hidden = (kind == "agent_hidden" or kind == "agent_tool" and (
+                    data["tool"].get("commandHidden") or data["tool"].get("outputHidden")))
+                if hidden and self.snapshots:
+                    self.snapshots.redact(tid)
+                if cancel.is_set() and not hidden and not (
+                        kind == "tool" and (data.get("commandHidden") or data.get("outputHidden"))):
                     return
                 if kind in ('delta', 'commentary'):
                     message(kind, data)
                 elif kind == 'tool':
-                    _record_tool(turn, data, tool_starts)
+                    tool = _record_tool(turn, data, tool_starts)
+                    if self.tasks and data.get("kind"):
+                        self.tasks.tool(cancel, tool)
+                elif kind in ("agent_tool", "agent_hidden") and self.tasks:
+                    if kind == "agent_tool":
+                        self.tasks.tool(cancel, data["tool"], data["agent"])
+                    else:
+                        cancel.hidden_workers.add(data["agent"])
                 elif kind == 'subagent':
                     if not agents.record(data, seen_agents, cancel.subagents):
                         return
@@ -2442,19 +2507,28 @@ class Store:
                         # A superseded optional prompt may still be promoted to
                         # an RPC. Only answers already submitted must stay seen.
                         cancel.asked.difference_update(cancel.async_questions)
-                        cancel.async_questions.clear()
+                        if cancel.async_questions:
+                            cancel.async_questions.clear()
+                            self._question_changed(cancel)
                     turn['proposed'] = data["text"]
                 elif kind == 'diff':
                     turn['diff'] = data.get('text', '')[:180000]
                 else:
                     return
-                if kind == 'plan' or time.monotonic() >= deadline:
+                if hidden or kind == 'plan' or time.monotonic() >= deadline:
                     flush()
                 else:
                     defer()
 
         outcome, error = "error", "本轮任务未能完成，请检查 Codex 连接后重试"
+        snapshot = None
         try:
+            if self.tasks:
+                self.tasks.prepare(cid, cancel)
+                started = time.monotonic()
+                cancel.before_submit = lambda: self.tasks.submitting(cid, cancel)
+            if cancel.is_set():
+                return
             packet = self._input(tid, turn, instructions=instructions)
             options = {"steering": cancel.steering} if getattr(self.engine, "supports_steer", False) else {}
             if getattr(self.engine, "supports_agent_limit", False):
@@ -2466,11 +2540,16 @@ class Store:
                     raise RuntimeError("当前服务不支持加速，请关闭加速后重试")
                 options["fast"] = True
             if not cancel.is_set():
-                if not getattr(self.engine, "supports_submission_event", False):
-                    cancel.on_submitting()  # Uninstrumented engines may submit immediately.
-                self.engine.run(cwd=cwd, thread_id=remote, text=packet["text"], model=turn["model"] or None,
-                                effort=turn["effort"] or None, images=packet["images"], emit=emit,
-                                cancel=cancel, **options)
+                snapshot = self.snapshots
+                if snapshot:
+                    snapshot.begin(cid, tid, cwd)
+                with self.tasks.pin(cancel) if self.tasks else nullcontext():
+                    if not getattr(self.engine, "supports_submission_event", False):
+                        cancel.on_submitting()  # Uninstrumented engines may submit immediately.
+                    if not cancel.is_set():
+                        self.engine.run(cwd=cwd, thread_id=remote, text=packet["text"], model=turn["model"] or None,
+                                        effort=turn["effort"] or None, images=packet["images"], emit=emit,
+                                        cancel=cancel, **options)
             if not turn["answer"] and not turn["tools"] and not turn.get("proposed") and not cancel.is_set():
                 raise RuntimeError("没有收到模型回复，请重试")
             outcome, error = "done", ""
@@ -2486,6 +2565,12 @@ class Store:
                     detail.encode("utf-8")
                     error = detail
         finally:
+            if snapshot:
+                # Snapshotting cannot change a confirmed model outcome. Do not
+                # hold the Store lock while checking the project's filesystem.
+                with suppress(Exception):
+                    state = "stopped" if cancel.is_set() and not cancel.terminal else outcome
+                    snapshot.finish(tid, dict(turn, state=state, error=error))
             with self.changed:
                 turn["state"], turn["error"] = outcome, error
                 turn["duration"] = round(time.monotonic() - started, 2)

@@ -23,7 +23,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from typing import NamedTuple
 
-from .agents import DELEGATION_MARKERS, Agents, restricted
+from .agents import DELEGATION_MARKERS, Agents, _device, restricted
 
 if os.name == "nt":
     # Resolve the API before launching the CLI. A small executable shim can
@@ -311,9 +311,15 @@ class _Session:
         self.write({"id": self.sequence, "method": method, "params": params})
         return self.sequence
 
-    def receive(self, deadline: float, *, stopping=False, poll=None, interactive=False) -> dict:
+    def receive(self, deadline: float, *, stopping=False, poll=None, interactive=False, busy=None) -> dict:
         exited_at = None
-        while time.monotonic() < deadline:
+        while True:
+            if time.monotonic() >= deadline:
+                # Long-running tools need not emit output. Continue servicing
+                # cancellation, EOF, questions and steering during quiet work.
+                if not busy or not busy():
+                    break
+                deadline = time.monotonic() + _TURN_IDLE_SECONDS
             if not stopping and self.cancel.is_set():
                 raise _Cancelled()
             if poll:
@@ -399,6 +405,9 @@ class _Session:
                 if (event.get("method") == "turn/completed"
                         and event["params"].get("threadId") == thread_id
                         and event["params"]["turn"]["id"] == turn_id):
+                    status = event["params"]["turn"].get("status")
+                    if status in ("interrupted", "failed", "completed") and hasattr(self.cancel, "confirmed"):
+                        self.cancel.confirmed = status
                     return
         except (EngineError, KeyError):
             # Closing the process below is also the fallback for a dead server.
@@ -649,6 +658,12 @@ def _tool(item: dict, done: bool) -> dict | None:
         changes = item.get("changes")
         changes = changes if isinstance(changes, list) else []
         paths = []
+        private = any(isinstance(change, dict) and (
+            restricted(change) or isinstance(change.get("kind"), dict) and restricted(change["kind"]))
+            for change in changes)
+        if private:
+            event.update(commandHidden=True, outputHidden=True)
+            changes = []
         for change in changes[:20]:
             if not isinstance(change, dict):
                 continue
@@ -658,7 +673,7 @@ def _tool(item: dict, done: bool) -> dict | None:
                     and op in ("add", "delete", "update")):
                 paths.append({"path": path, "op": op})
         event.update(paths=paths, pathCount=len(changes))
-        label = "编辑文件" + (" " + "、".join(x["path"] for x in paths) if paths else "")
+        label = _HIDDEN if private else "编辑文件" + (" " + "、".join(x["path"] for x in paths) if paths else "")
     elif kind == "search":
         query = item.get("query")
         label = "搜索 " + query if isinstance(query, str) and query else "搜索"
@@ -1482,6 +1497,72 @@ class Engine:
     supports_agent_limit = True
     supports_submission_event = True
 
+    def inspect_turn(self, *, cwd, thread_id, turn_id, previous, prompt_hash, cancel=None):
+        """Read the current remote head without resuming, forking or submitting.
+
+        For a missing turn/start receipt, require an exact input digest and
+        a verified immediate predecessor. A coincidentally identical earlier
+        prompt is never enough evidence on its own.
+        """
+        if not thread_id or not (turn_id or prompt_hash):
+            return None
+        try:
+            with _open(cwd, cancel, experimental=True, deadline=time.monotonic() + 12) as session:
+                page = session.rpc("thread/turns/list", {
+                    "threadId": thread_id, "sortDirection": "desc", "limit": 2,
+                    "itemsView": "full", "deferImages": True,
+                })
+            rows = page.get("data")
+            if not isinstance(rows, list) or not 1 <= len(rows) <= 2 or restricted(page):
+                return None
+            head = rows[0]
+            key = head["id"]
+            if (not isinstance(key, str) or not key.strip() or len(key) > 256 or key == previous
+                    or head.get("threadId", thread_id) != thread_id):
+                return None
+            hidden = restricted(head)
+            if turn_id:
+                if key != turn_id:
+                    return None
+            else:
+                if previous is None or hidden:
+                    return None
+                if previous:
+                    if len(rows) != 2 or rows[1]["id"] != previous:
+                        return None
+                elif len(rows) != 1 or page.get("nextCursor") is not None:
+                    return None
+                prompt = _stored_turn(head).prompt
+                if not prompt or hashlib.sha256(prompt.encode()).hexdigest() != prompt_hash:
+                    return None
+            status = head["status"]
+            if status not in ("completed", "failed", "interrupted", "inProgress"):
+                return None
+            # Only terminal, public items are authoritative. Never include a
+            # user message, RPC error or hidden item in the recovered reply.
+            messages, tools, plan, concealed = [], [], "", set()
+            if not hidden and status != "inProgress":
+                concealed = {it.get("id") for it in head["items"] if restricted(it)}
+                for item in head["items"]:
+                    if item.get("id") in concealed:
+                        continue
+                    kind, text = item.get("type"), item.get("text")
+                    if (kind == "agentMessage" and isinstance(text, str)
+                            and item.get("phase") in ("final_answer", None)
+                            and item.get("delivery") != "async" and not item.get("questions")):
+                        messages.append(text)
+                    elif kind == "plan" and isinstance(text, str):
+                        plan = text
+                    elif kind != "userMessage":
+                        tool = _tool(item, True)
+                        if tool:
+                            tools.append(tool)
+            return dict(id=key, status=status, answer="\n\n".join(messages), proposed=plan,
+                        tools=tools, hidden=hidden,
+                        concealed=tuple(key for key in concealed if isinstance(key, str)))
+        except (KeyError, AttributeError, TypeError, ValueError, _Cancelled, EngineError, OSError, EOFError):
+            return None
+
     def compact(self, *, cwd: str, thread_id: str, model: str | None = None) -> dict | None:
         """Compact an existing thread in place without adding a user prompt."""
         if not isinstance(thread_id, str) or not thread_id.strip():
@@ -1740,7 +1821,28 @@ class Engine:
                     idle_deadline = time.monotonic() + _TURN_IDLE_SECONDS
                     emit(kind, data)
 
-                agents = Agents(actual, turn_id, child_update)
+                def child_tool(agent, key, item, done):
+                    if item is None:
+                        child_update("agent_hidden", {"agent": agent})
+                        return
+                    if restricted(item):
+                        tool = dict(id=key, kind="tool", status="stopped", commandHidden=True)
+                    else:
+                        projected = _tool(item, done)
+                        if not projected:
+                            return
+                        # Child tool details are event metadata only. Do not
+                        # forward text, commands, args, destinations or output.
+                        tool = {k: projected[k] for k in ("kind", "status", "action", "paths", "pathCount",
+                                                          "commandHidden", "outputHidden") if k in projected}
+                        tool["id"] = key
+                        if tool["kind"] == "image":
+                            tool["label"] = projected["label"]
+                        if tool["kind"] == "command" and not tool.get("commandHidden"):
+                            tool["device"] = _device(item) or "server"
+                    child_update("agent_tool", {"agent": agent, "tool": tool})
+
+                agents = Agents(actual, turn_id, child_update, child_tool)
                 active = _Steering(session, actual, turn_id, steering, emit)
                 questions = _Questions(session, actual, turn_id, ask, turn)
 
@@ -1749,12 +1851,16 @@ class Engine:
                     active.poll()
                     agents.poll(session)
 
+                def busy():
+                    return bool(questions.worker or questions.waiting or turn.commands
+                                or any(key not in turn.completed for key in turn.tool_kinds))
+
                 try:
                     while True:
                         if cancel.is_set():
                             raise _Cancelled()
                         event = (session.pending.popleft() if session.pending
-                                 else session.receive(idle_deadline, poll=poll, interactive=True))
+                                 else session.receive(idle_deadline, poll=poll, interactive=True, busy=busy))
                         if questions.event(event) or active.reply(event):
                             idle_deadline = time.monotonic() + _TURN_IDLE_SECONDS
                             continue
@@ -1776,7 +1882,7 @@ class Engine:
                                 raise _protocol_error()
                             # Seal the turn before final items, steer acknowledgments
                             # and subprocess cleanup give a late stop time to arrive.
-                            emit("terminal", {})
+                            emit("terminal", {"status": notice.get("status")})
                         # Repeated thread status and keepalive notifications
                         # can continue after the model or its transport hangs.
                         progress = (method.startswith(("item/", "turn/"))
