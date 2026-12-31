@@ -118,6 +118,11 @@ def read(folder, name, info, *, writable=True):
         live = native.snapshot(fd)
         check_file(live, folder.info.st_dev, writable=writable)
         fs.require(fs.identity(live) == fs.identity(info), "changed")
+        if writable:
+            # Replacing a file would discard named streams or extended
+            # attributes that the snapshot cannot reproduce. Check the
+            # same handle at capture, restore and cleanup.
+            native.require_primary_data(fd, live)
         with open(fd, "rb", closefd=False) as stream:
             data = stream.read(info.st_size + 1)
         fs.require(len(data) == info.st_size and fs.version(live) == fs.version(native.snapshot(fd)), "changed")
