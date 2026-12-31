@@ -345,7 +345,12 @@ class General(Page):
         line.note.show()
         self.limit.sync()
         self.names = AgentNames(self)
+        self.row("办公室环境", labeled(_button, "编辑", self._office))
         self.refresh_ui()
+
+    def _office(self):
+        from ..office import ambience
+        ambience.edit(self.w, self.dialog)
 
     def _theme(self, button):
         if button.mode != QApplication.instance()._jarvis_theme:

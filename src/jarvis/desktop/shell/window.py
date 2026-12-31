@@ -20,6 +20,8 @@ from ..chat.conversation import Conversation
 from ..design import icon, motion_curve, motion_enabled, on_motion_disabled, tool
 from ..office.rail import ViewRail
 from ..office.scenes import valid_scene
+from ..office import ambience
+from ..office import actions as office_actions
 from ..office.sign import SceneSign
 from ..office.view import OfficeView
 from ..remote.controller import DesktopSharing
@@ -488,9 +490,6 @@ class Window(QMainWindow):
         self.office.hide()
         self._stage.addWidget(self.office, 0, 0, 3, 1)
         self.office.lower()
-        self.office.agentRequested.connect(partial(self.show_panel, "agents"))
-        self.office.channelRequested.connect(partial(self.run, "channel"))
-        self.office.conversationRequested.connect(partial(self.set_office, False))
         self.office.replyVisibilityChanged.connect(self.conversation.office_visibility_changed)
         self.view_rail = ViewRail(self.center)
         self.view_rail.requested.connect(self.set_office)
@@ -511,6 +510,7 @@ class Window(QMainWindow):
         self.s.changed.connect(self.refresh)
         self.s.notice.connect(self.notify)
         self.remote = DesktopSharing(self)
+        self._office_actions = office_actions.connect(self)
         banner = _MessageRow("updateNotice", "", "")
         body.insertWidget(0, banner)
         self.updates = Updates(self, banner)
@@ -627,6 +627,7 @@ class Window(QMainWindow):
         self.scene_sign = SceneSign(bar)
         self.scene_sign.before_open = self._can_change_scene
         self.scene_sign.selected.connect(self._choose_scene)
+        self.scene_sign.ambienceRequested.connect(lambda: ambience.edit(self))
         line.addWidget(self.scene_sign)
         line.addLayout(right, 1)
         right.addStretch()
@@ -654,8 +655,7 @@ class Window(QMainWindow):
         if self._scene_preview and self._scene_preview[0] != context:
             self._scene_preview = None
         index = self._scene_preview[1] if self._scene_preview else self.s.current_scene()
-        self.scene_sign.set_scene(index, context)
-        self.office.set_scene(index)
+        ambience.apply(self, index, context)
 
     def _can_change_scene(self):
         if self._closed or self._locked or not self._office:
@@ -681,7 +681,9 @@ class Window(QMainWindow):
         return False
 
     def _choose_scene(self, index):
-        if not valid_scene(index) or not self._can_change_scene() or index == self.s.current_scene():
+        if not self._can_change_scene() or ambience.choose(self, index):
+            return
+        if not valid_scene(index) or index == self.s.current_scene():
             return
         if not self.s.cid:
             self.s.set_new_scene(index)
@@ -1978,6 +1980,7 @@ class Window(QMainWindow):
         if self.resource_hub:
             self.resource_hub.shutdown()
             self.resource_hub = None
+        self._office_actions.shutdown()
         self.remote.close()
         if overlay and overlay is self._active_overlay:
             overlay.reject()

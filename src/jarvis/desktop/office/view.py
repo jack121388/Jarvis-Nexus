@@ -2,21 +2,23 @@
 
 from time import monotonic
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygonF, QTransform
+from PySide6.QtCore import QEvent, QMetaMethod, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPen, QPolygonF, QTransform
 from PySide6.QtWidgets import QApplication, QSizePolicy, QWidget
 
 from ..i18n import bind, tr
 from ..design import motion_curve, motion_enabled, on_motion_disabled
 from ..services.channels import status_kind, status_text
-from ..shell.devices import DevicePopup
+from ..shell.devices import DevicePopup, device_status
 from .bubbles import Bubbles, Speech
 from .camera import Camera
 from .engine import Engine
 from .hardware import PHONES, draw_devices, draw_phones
+from .interactions import REMOTE, Objects, active_worker, context, draw_objects, draw_recipient, objects, shelf
+from .load import LoadMonitor, draw_warnings
 from .model import snapshot
 from .room import Room
-from .scenes import valid_scene
+from .scenes import Ambience, valid_display_scene
 from .sprites import draw_desk, draw_person, head_offset
 
 
@@ -194,6 +196,11 @@ class OfficeView(QWidget):
     agentRequested = Signal(str, str)
     conversationRequested = Signal()
     channelRequested = Signal(str)
+    phoneRequested = Signal(str)
+    remoteRequested = Signal(str)
+    taskRequested = Signal(str)
+    deliveryRequested = Signal(str)
+    dropRequested = Signal(str, object)
     replyVisibilityChanged = Signal()
 
     def __init__(self, session, feed, parent=None):
@@ -205,6 +212,7 @@ class OfficeView(QWidget):
         self.s, self.feed = session, feed
         self.state = self._room = None
         self._scene_index = 0
+        self._ambience = Ambience()
         self.engine = Engine()
         self.camera = Camera()
         self.bubbles = Bubbles()
@@ -213,6 +221,9 @@ class OfficeView(QWidget):
         self.device_rects = {}
         self.device_popup = DevicePopup(self, session)
         self.phone_rects = {}
+        self.object_rects = {}
+        self._objects = Objects()
+        self._context = None
         self._phones = {}
         self._hits = []
         self._receiving = False
@@ -220,6 +231,15 @@ class OfficeView(QWidget):
         self._hover = self._focus = ""
         self._device_hover = self._device_focus = ""
         self._phone_hover = self._phone_focus = ""
+        self._object_hover = self._object_focus = ""
+        self._drop_validator = self._drag = None
+        self._recipient = ""
+        self._pending = None
+        self._ignore_double_until = 0.
+        self._single = QTimer(self)
+        self._single.setSingleShot(True)
+        self._single.setTimerType(Qt.PreciseTimer)
+        self._single.timeout.connect(self._show_device)
         self._ready = self._live = False
         self._suspended = False
         self._origin = monotonic()
@@ -234,17 +254,25 @@ class OfficeView(QWidget):
         self._zoom.setDuration(150)
         self._zoom.setEasingCurve(motion_curve("ease"))
         self._zoom.valueChanged.connect(self._zoom_frame)
+        self._load = LoadMonitor(self)
         on_motion_disabled(self._finish_zoom)
         on_motion_disabled(self.refresh)
         feed.changed.connect(self.refresh)
 
-    def set_scene(self, index):
+    def set_scene(self, index, ambience=Ambience()):
         # Changing the room does not restart an arrival, report or camera move.
-        index = index if valid_scene(index) else 0
-        if index != self._scene_index:
+        index = index if valid_display_scene(index) else 0
+        if index != self._scene_index or ambience != self._ambience:
+            moved = ambience.order != self._ambience.order
             self._scene_index = index
+            self._ambience = ambience
             if self._room is not None:
-                self._room.set_scene(index)
+                self._room.set_scene(index, ambience)
+            if moved:
+                self._cancel_input()
+                self._moved()
+                if self.isVisible():
+                    self.refresh()
             self.update()
 
     def _show_reply(self, reply=None):
@@ -254,11 +282,16 @@ class OfficeView(QWidget):
 
     def _clear(self):
         self._show_reply()
+        self._cancel_input()
+        self._load.clear()
+        self._objects = Objects()
+        self._context = None
         self.timer.stop()
         self._zoom.stop()
         self.device_popup.dismiss()
         self.device_rects.clear()
         self.phone_rects.clear()
+        self.object_rects.clear()
         self._phones.clear()
         self.camera.reset()
         self._hits.clear()
@@ -266,6 +299,7 @@ class OfficeView(QWidget):
         self._focus = self._hover = ""
         self._device_hover = self._device_focus = ""
         self._phone_hover = self._phone_focus = ""
+        self._object_hover = self._object_focus = ""
         self.unsetCursor()
         self.setToolTip("")
         self.setAccessibleDescription("")
@@ -291,22 +325,41 @@ class OfficeView(QWidget):
             if self.state is not None:
                 self._clear()
             return
-        state = snapshot(self.s, self.feed, self._receiving)
-        if self.state and self.state.chat != state.chat:
+        state = snapshot(self.s, self.feed, self._receiving, order=self._ambience.order, loads=self._load.sync())
+        if self.state and (self.state.chat != state.chat or self.state.origin != state.origin):
             self._clear()
+            self._load.sync()
         elif self.state and self.state.devices != state.devices:
-            keys = {d.key for d in state.devices}
-            if keys != {d.key for d in self.state.devices}:
+            keys = [d.key for d in state.devices]
+            if keys != [d.key for d in self.state.devices]:
                 # Mouse events can precede the repaint of the new columns.
                 self.device_rects.clear()
+                self.object_rects.clear()
                 self._cancel_input()
                 self._highlight("")
                 if self.device_popup.current not in keys:
                     self.device_popup.dismiss()
-            if self._device_focus in keys:
-                self.setAccessibleDescription(self.device_popup.description(self._device_focus))
-            if self._device_hover in keys:
-                self.setToolTip(self.device_popup.description(self._device_hover))
+        scope = context(self.s)
+        if scope != self._context:
+            self._cancel_single()
+            self._end_drop()
+            self._pressed = None
+            self.object_rects.clear()
+            self.device_popup.dismiss()
+            self._context = scope
+            self.update()
+        current = objects(self.s, state) if scope else Objects()
+        if current != self._objects:
+            if current.delivery != self._objects.delivery:
+                self.object_rects.pop("delivery", None)
+            if current.task != self._objects.task:
+                self.object_rects.pop("task", None)
+            self._objects = current
+            self.update()
+        if self._device_focus or self._object_focus:
+            self.setAccessibleDescription(self._description("", self._device_focus, "", self._object_focus))
+        if self._device_hover or self._object_hover:
+            self.setToolTip(self._description("", self._device_hover, "", self._object_hover))
         self.device_popup.refresh()
         phones = {key: (status_kind(self.s, key), status_text(self.s, key)) for key in PHONES}
         if phones != self._phones:
@@ -327,9 +380,9 @@ class OfficeView(QWidget):
             self._time = monotonic() - self._origin
             self._scene()
             self.engine.sync(state, self._time, animate=live)
-            self._refresh_names()
             self._live = live
             self.state = state
+            self._refresh_names()
             self.update()
         self._ready = connected and (self._ready or self.feed.ready)
         if animate:
@@ -362,6 +415,7 @@ class OfficeView(QWidget):
         self.update()
 
     def refresh_theme(self):
+        self._refresh_names()
         self.update()
 
     def showEvent(self, event):
@@ -376,6 +430,7 @@ class OfficeView(QWidget):
         self._suspended = event.spontaneous()
         self._show_reply()
         if self._suspended:
+            self._load.clear()
             self.timer.stop()
             self._finish_zoom()
             self._cancel_input()
@@ -408,6 +463,7 @@ class OfficeView(QWidget):
         self._label_scale = None
         self.device_rects.clear()
         self.phone_rects.clear()
+        self.object_rects.clear()
         self._highlight("")
         self._scene()
         if event.oldSize().isEmpty() != event.size().isEmpty():
@@ -442,13 +498,14 @@ class OfficeView(QWidget):
         self._hits.clear()
         self.device_rects.clear()
         self.phone_rects.clear()
+        self.object_rects.clear()
         if not self.state:
             self.bubbles.clear()
             self.device_popup.dismiss()
             return
         if self._room is None:
             self._room = Room()
-            self._room.set_scene(self._scene_index)
+            self._room.set_scene(self._scene_index, self._ambience)
         area, projection, width, height, floor = self._scene()
         t = self._time if self.timer.isActive() else 0.
         with QPainter(self) as painter:
@@ -459,7 +516,13 @@ class OfficeView(QWidget):
             # The hardware belongs behind the staff. Its hit shapes and the
             # status popover share the same projection as the moving camera.
             selected = self.device_popup.current or self._device_hover or self._device_focus
-            top = draw_devices(painter, QRectF(self.rect()), projection, self.engine.zones, self.device_rects, selected, t)
+            zones = shelf(self.engine.zones)
+            top = draw_devices(painter, QRectF(self.rect()), projection, zones, self.device_rects, selected, t)
+            draw_warnings(painter, self.engine.zones, self.device_rects, t)
+            if self._context is not None:
+                draw_objects(painter, area, projection, zones, self._objects, self.object_rects,
+                             self._object_hover or self._object_focus)
+                top = max(top, max((box.bottom() for box in self.object_rects.values()), default=0.))
             right = self.engine.zones[-1].x + self.engine.zones[-1].w if self.engine.zones else width
             draw_phones(painter, QRectF(self.rect()), projection, self.engine.desks[0], self._phones,
                         self.phone_rects, self._phone_hover or self._phone_focus, right)
@@ -471,7 +534,9 @@ class OfficeView(QWidget):
             self.device_popup.sync(self.device_rects)
             if self._hover and not any(p.key == self._hover for p in self.engine.people):
                 self._highlight("")
-            if self.hasFocus() or self._focus or self._device_focus or self._phone_focus:
+            if self._object_hover and self._object_hover not in self.object_rects:
+                self._highlight("")
+            if self.hasFocus() or self._focus or self._device_focus or self._phone_focus or self._object_focus:
                 self._select(0)
             popup = QRectF(self.device_popup.geometry()) if self.device_popup.isVisible() else None
             # Shrink speech and badges with a small room. Above natural
@@ -486,11 +551,13 @@ class OfficeView(QWidget):
             if popup is not None:
                 popup = labels.mapRect(popup)
             items = self._speech(projection, area)
+            selected = self._recipient or self._hover or self._focus
             self.bubbles.draw(painter, area, items, self._time, scale=projection.m11(), obstacle=popup,
-                              phones=phones, turn_id=self.state.turn, selected=self._hover or self._focus)
+                              phones=phones, turn_id=self.state.turn, selected=selected)
+            self.engine.presented(self.bubbles.presented())
             if area.height() >= 24:
                 obstacles = phones + self.bubbles.tag_obstacles()
-                _tags(painter, area, projection, self.engine.people, self._hover or self._focus, self._hits, obstacles, items)
+                _tags(painter, area, projection, self.engine.people, selected, self._hits, obstacles, items)
         # Report only changes in what made it onto the floor. The reader's
         # dwell timer also works when animation is disabled or suspended.
         text = self.bubbles.visible_reply(area) if not self.state.busy and not self.state.receiving else ""
@@ -507,7 +574,7 @@ class OfficeView(QWidget):
             x, y, scale = round(item.x), round(item.y), item.scale
             base = painter, x, y, scale, item.direction, item.style
             if desk:
-                draw_desk(*base, desk.occupied, desk.busy, t)
+                draw_desk(*base, desk.occupied, desk.busy, t, online=desk.online, overloaded=desk.overloaded)
                 if not desk.occupied:
                     continue
                 left = -63 if not desk.style else -18 if desk.direction > 0 else -89
@@ -526,6 +593,12 @@ class OfficeView(QWidget):
             visible = visible.intersected(QRectF(self.rect()))
             if not visible.isEmpty():
                 self._hits.append((visible, item.key))
+                if person and self._recipient == item.key:
+                    painter.save()
+                    painter.resetTransform()
+                    painter.setClipRect(self.contentsRect(), Qt.IntersectClip)
+                    draw_recipient(painter, visible)
+                    painter.restore()
 
     def _speech(self, projection, area):
         items = []
@@ -564,27 +637,79 @@ class OfficeView(QWidget):
     def _phone_at(self, point):
         return next((key for key, box in self.phone_rects.items() if box.contains(point)), "")
 
+    def _object_at(self, point):
+        return next((key for key, box in self.object_rects.items() if box.contains(point)), "")
+
     def _hit(self, point):
-        if self.state is None or not self._label_scale or self._device_at(point) or self._phone_at(point):
+        if (self.state is None or not self._label_scale or not QRectF(self.contentsRect()).contains(point)
+                or self._device_at(point) or self._phone_at(point) or self._object_at(point)):
             return ""
         return self.bubbles.hit(point / self._label_scale) or next(
             (key for box, key in reversed(self._hits) if box.contains(point)), "")
 
+    def _current(self):
+        return (self._context is not None and self.isVisible() and self.isEnabled()
+                and self.state is not None and self._context == context(self.s))
+
     def _open(self, key):
-        if not self.state or not any(p.key == key for p in self.engine.people):
+        if not self._current() or not any(p.key == key for p in self.engine.people):
             return
         if key == _BOSS:
             self.conversationRequested.emit()
         else:
             self.agentRequested.emit(self.state.chat, key)
 
+    def _open_object(self, key):
+        if not self._current() or key not in self.object_rects:
+            return
+        current = objects(self.s, self.state)
+        if key == "task" and current.task == self._objects.task:
+            self.taskRequested.emit(current.task)
+        elif key == "delivery" and current.delivery and current.delivery == self._objects.delivery:
+            self.deliveryRequested.emit(current.delivery)
+
+    def _open_phone(self, key):
+        if self._current() and key in self.phone_rects:
+            if self.isSignalConnected(QMetaMethod.fromSignal(self.phoneRequested)):
+                self.phoneRequested.emit(key)
+            else:
+                self.channelRequested.emit(key)
+
+    def _open_remote(self, device):
+        if self._current() and device in REMOTE and device in self.device_rects:
+            self.device_popup.dismiss()
+            self.remoteRequested.emit(device)
+
+    def _show_device(self):
+        pending, self._pending = self._pending, None
+        if pending is None or not self.isVisible() or not self.isEnabled():
+            return
+        device, point, scope = pending
+        if ((scope is not None or not self.s.online) and scope == self._context == context(self.s)
+                and self._device_at(point) == device
+                and not getattr(self.s, "authorization_lost", False)):
+            self.device_popup.toggle(device, self.device_rects[device])
+            self.update()
+
+    def _cancel_single(self):
+        if self._pending:
+            # A layout or connection change between two presses must not
+            # redirect the double click to the newly exposed machine.
+            self._ignore_double_until = monotonic() + QApplication.doubleClickInterval() / 1000
+        self._single.stop()
+        self._pending = None
+
     def _cancel_input(self):
+        self._cancel_single()
+        self._end_drop()
         self._pressed = None
         if self.camera.dragging:
             self.camera.end()
             self.unsetCursor()
 
     def _moved(self, *, keep_hits=False):
+        self._cancel_single()
+        self._end_drop()
         self.device_popup.dismiss()
         # A wheel or pinch can reach fit while the right button is still down.
         if not self.camera.dragging:
@@ -594,6 +719,7 @@ class OfficeView(QWidget):
             self._label_scale = None
             self.device_rects.clear()
             self.phone_rects.clear()
+            self.object_rects.clear()
         self._pressed = None
         self._highlight("")
         self.update()
@@ -610,6 +736,7 @@ class OfficeView(QWidget):
 
     def mousePressEvent(self, event):
         point = event.position()
+        self._cancel_single()
         self._zoom.stop()
         self.camera.cancel_zoom()
         if event.button() == Qt.RightButton:
@@ -621,23 +748,29 @@ class OfficeView(QWidget):
                 self.setCursor(Qt.ClosedHandCursor)
             event.accept()
         elif event.button() == Qt.LeftButton and not self.camera.dragging:
-            self._pressed = self._device_at(point), self._phone_at(point), self._hit(point), point
+            self._pressed = (self._device_at(point), self._phone_at(point), self._hit(point),
+                             self._object_at(point), self._objects, point)
             event.accept()
         else:
             super().mousePressEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         point = event.position()
-        background = (event.button() == Qt.LeftButton and not self._device_at(point)
-                      and not self._phone_at(point) and not self._hit(point))
-        if event.button() == Qt.RightButton or background:
-            self._cancel_input()
-            self._zoom.stop()
+        if event.button() not in (Qt.LeftButton, Qt.RightButton):
+            return super().mouseDoubleClickEvent(event)
+        device = self._device_at(point)
+        pending, self._pending = self._pending, None
+        self._cancel_input()
+        self._zoom.stop()
+        self.camera.cancel_zoom()
+        event.accept()
+        if event.button() == Qt.RightButton or not (
+                device or self._phone_at(point) or self._object_at(point) or self._hit(point)):
             self.camera.reset()
             self._moved()
-            event.accept()
-        else:
-            super().mouseDoubleClickEvent(event)
+        elif device in REMOTE and (pending[0] == device if pending else monotonic() >= self._ignore_double_until):
+            self._open_remote(device)
+        # Staff, phones and shelf actions already fired on the first release.
 
     def mouseReleaseEvent(self, event):
         point = event.position()
@@ -648,16 +781,26 @@ class OfficeView(QWidget):
             self._highlight_at(point)
             event.accept()
         elif event.button() == Qt.LeftButton and self._pressed:
-            device, phone, key, origin = self._pressed
+            device, phone, key, obj, original, origin = self._pressed
             self._pressed = None
             event.accept()
             if (origin - point).manhattanLength() > QApplication.startDragDistance():
                 return
             if phone and phone == self._phone_at(point):
-                self.channelRequested.emit(phone)
+                self._open_phone(phone)
             elif device and device == self._device_at(point):
-                self.device_popup.toggle(device, self.device_rects[device])
-                self.update()
+                self._pending = device, QPointF(point), self._context
+                if device in REMOTE:
+                    # Wait for Qt's own double-click decision before placing
+                    # a popup that could otherwise steal the second press.
+                    self._single.start(QApplication.doubleClickInterval())
+                else:
+                    self._show_device()
+            elif obj and obj == self._object_at(point):
+                # A live status can change while the same item stays under
+                # the pointer. Only a change of destination cancels it.
+                if getattr(original, obj) == getattr(self._objects, obj):
+                    self._open_object(obj)
             elif key:
                 # A visitor may have stepped out from under the pointer.
                 self._open(key)
@@ -694,23 +837,36 @@ class OfficeView(QWidget):
         if self._hover:
             self.setToolTip(self._description(self._hover, "", ""))
 
-    def _description(self, key, device, phone):
+    def _description(self, key, device, phone, obj=""):
+        if obj:
+            return self._objects.description(obj)
         if phone:
-            return tr("{}设置，{}", PHONES[phone], self._phones[phone][1])
+            return tr("{}消息和设置，{}", PHONES[phone], self._phones[phone][1])
         if device:
-            return self.device_popup.description(device)
-        return next((p.name + p.marker for p in self.engine.people if p.key == key), "")
+            label = self.device_popup.description(device) + self._load.description(device)
+            if device in REMOTE and self.s.data.get("device") != device and device_status(self.s, device)[0]:
+                shortcut = QKeySequence("Ctrl+Return").toString(QKeySequence.NativeText)
+                label += "\n" + tr("双击或按 {} 打开远程桌面", shortcut)
+            return label
+        if key == _BOSS:
+            label = tr("打开主对话并查看进度")
+            return label + "\n" + tr("拖入文件可加入草稿") if self._drop_validator else label
+        label = next((p.name + p.marker for p in self.engine.people if p.key == key), "")
+        if (label and self._drop_validator and self.state
+                and active_worker(self.s, self.state, self.feed, key)):
+            label += "\n" + tr("拖入文件，为这名员工准备草稿")
+        return label
 
-    def _highlight(self, key, device="", phone=""):
-        if (key, device, phone) != (self._hover, self._device_hover, self._phone_hover):
-            self._hover, self._device_hover, self._phone_hover = key, device, phone
-            self.setToolTip(self._description(key, device, phone))
+    def _highlight(self, key, device="", phone="", obj=""):
+        if (key, device, phone, obj) != (self._hover, self._device_hover, self._phone_hover, self._object_hover):
+            self._hover, self._device_hover, self._phone_hover, self._object_hover = key, device, phone, obj
+            self.setToolTip(self._description(key, device, phone, obj))
             if not self.camera.dragging:
-                self.setCursor(Qt.PointingHandCursor if key or device or phone else Qt.ArrowCursor)
+                self.setCursor(Qt.PointingHandCursor if key or device or phone or obj else Qt.ArrowCursor)
             self.update()
 
     def _highlight_at(self, point):
-        self._highlight(self._hit(point), self._device_at(point), self._phone_at(point))
+        self._highlight(self._hit(point), self._device_at(point), self._phone_at(point), self._object_at(point))
 
     def mouseMoveEvent(self, event):
         if self.camera.dragging and not event.buttons() & Qt.RightButton:
@@ -726,20 +882,94 @@ class OfficeView(QWidget):
         self._highlight("")
         super().leaveEvent(event)
 
+    def set_drop_validator(self, validator):
+        self._end_drop()
+        self._drop_validator = validator
+        self.setAcceptDrops(validator is not None)
+
+    def _end_drop(self):
+        self._drag = None
+        if self._recipient:
+            self._recipient = ""
+            self.update()
+
+    def _target(self, event):
+        point = event.position()
+        if (not self._current() or not self._drag or self._drag[0] != self._context
+                or not event.possibleActions() & Qt.CopyAction or not QRectF(self.contentsRect()).contains(point)):
+            return ""
+        key = self._hit(point)
+        if key == _BOSS:
+            return key
+        if key and active_worker(self.s, self.state, self.feed, key):
+            return key
+        return ""
+
+    def dragEnterEvent(self, event):
+        self._cancel_input()
+        if not self._current() or not self._drop_validator or not event.possibleActions() & Qt.CopyAction:
+            return event.ignore()
+        scope = self._context
+        payload = self._drop_validator(event)
+        if payload is None or scope != self._context or not self._current():
+            return event.ignore()
+        self._zoom.stop()
+        self.camera.cancel_zoom()
+        self.device_popup.dismiss()
+        self._highlight("")
+        self._drag = scope, payload
+        self._recipient = self._target(event)
+        self.update()
+        # Entering over empty floor must still permit a move onto a person.
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
+
+    def dragMoveEvent(self, event):
+        target = self._target(event)
+        if self._recipient != target:
+            self._recipient = target
+            self.update()
+        if not target:
+            return event.ignore()
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
+
+    def dragLeaveEvent(self, event):
+        self._end_drop()
+        event.accept()
+
+    def dropEvent(self, event):
+        event.ignore()
+        target = self._recipient
+        try:
+            if not target or self._target(event) != target or not self._drop_validator:
+                return
+            # Never substitute a new file selection or the employee that
+            # happened to move underneath the pointer on the last frame.
+            payload = self._drop_validator(event)
+            if not self._drag or payload != self._drag[1] or self._target(event) != target:
+                return
+        finally:
+            self._end_drop()
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
+        self.dropRequested.emit("" if target == _BOSS else target, payload)
+
     def _select(self, delta):
         # After zooming, skip offscreen targets and the floor under the
         # editor. Preserve staff order, followed by the visible devices.
         area = QRectF(self.contentsRect())
         visible = {key for rect, key in self._hits if area.contains(rect.center())}
-        choices = [(p.key, "", "") for p in self.engine.people if p.key in visible]
-        choices.extend(("", key, "") for key, rect in self.device_rects.items() if area.intersects(rect))
-        choices.extend(("", "", key) for key, rect in self.phone_rects.items() if area.intersects(rect))
-        current = self._focus, self._device_focus, self._phone_focus
+        choices = [(p.key, "", "", "") for p in self.engine.people if p.key in visible]
+        choices.extend(("", key, "", "") for key, rect in self.device_rects.items() if area.intersects(rect))
+        choices.extend(("", "", key, "") for key, rect in self.phone_rects.items() if area.intersects(rect))
+        choices.extend(("", "", "", key) for key in self.object_rects)
+        current = self._focus, self._device_focus, self._phone_focus, self._object_focus
         index = choices.index(current) if current in choices else 0
-        target = choices[(index + delta) % len(choices)] if choices else ("", "", "")
+        target = choices[(index + delta) % len(choices)] if choices else ("", "", "", "")
         if target == current:
             return
-        self._focus, self._device_focus, self._phone_focus = target
+        self._focus, self._device_focus, self._phone_focus, self._object_focus = target
         self.setAccessibleDescription(self._description(*target))
         self.update()
 
@@ -748,23 +978,33 @@ class OfficeView(QWidget):
         self._select(0)
 
     def focusOutEvent(self, event):
-        self._focus = self._device_focus = self._phone_focus = ""
+        self._focus = self._device_focus = self._phone_focus = self._object_focus = ""
         self.setAccessibleDescription("")
         self.update()
         super().focusOutEvent(event)
 
     def keyPressEvent(self, event):
+        self._cancel_single()
         key = event.key()
         if key in (Qt.Key_Right, Qt.Key_Left, Qt.Key_Down, Qt.Key_Up):
             self.device_popup.dismiss()
             self._highlight("")
             self._select(1 if key in (Qt.Key_Right, Qt.Key_Down) else -1)
-        elif key in (Qt.Key_Space, Qt.Key_Enter, Qt.Key_Return) and self._device_focus in self.device_rects:
+        elif key not in (Qt.Key_Space, Qt.Key_Enter, Qt.Key_Return):
+            super().keyPressEvent(event)
+        elif event.isAutoRepeat():
+            event.accept()
+        elif (self._device_focus in REMOTE and key != Qt.Key_Space
+              and event.modifiers() in (Qt.ControlModifier, Qt.ControlModifier | Qt.KeypadModifier)):
+            self._open_remote(self._device_focus)
+        elif self._device_focus in self.device_rects and (self._current() or not self.s.online):
             self.device_popup.toggle(self._device_focus, self.device_rects[self._device_focus])
             self.update()
-        elif key in (Qt.Key_Space, Qt.Key_Enter, Qt.Key_Return) and self._phone_focus in self.phone_rects:
-            self.channelRequested.emit(self._phone_focus)
-        elif self._focus and key in (Qt.Key_Space, Qt.Key_Enter, Qt.Key_Return):
+        elif self._phone_focus in self.phone_rects:
+            self._open_phone(self._phone_focus)
+        elif self._object_focus in self.object_rects:
+            self._open_object(self._object_focus)
+        elif self._focus:
             self._open(self._focus)
         else:
             super().keyPressEvent(event)
