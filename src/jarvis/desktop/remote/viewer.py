@@ -466,9 +466,11 @@ class Viewer(QMainWindow):
         elif key == "display" and value in self._displays and value != self._selected:
             self.outgoing.emit(dict(type="display", id=value))
         elif key in ("resolution", "fps") and self._displays:
-            self._resolution = value if key == "resolution" else self._resolution
-            self._fps = value if key == "fps" else self._fps
-            self.outgoing.emit(dict(type="video", resolution=self._resolution, fps=self._fps))
+            resolution = value if key == "resolution" else self._resolution
+            fps = value if key == "fps" else self._fps
+            if (resolution, fps) != (self._resolution, self._fps):
+                self._resolution, self._fps = resolution, fps
+                self.outgoing.emit(dict(type="video", resolution=resolution, fps=fps))
 
     def _dismiss_menus(self):
         self._quality.hidePopup()

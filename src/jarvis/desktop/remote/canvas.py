@@ -466,6 +466,10 @@ class Canvas(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        # A late monitor list or a changed resource grant can reflow the
+        # toolbar. A held drag must never jump to a newly mapped point.
+        if self._buttons and event.oldSize() != event.size():
+            self.release_input()
         if self._preedit:
             self._update_ime()
 
