@@ -1,468 +1,468 @@
 {
   "schema": 1,
-  "version": "2.3.0",
+  "version": "2.4.0",
   "notes": {
     "zh-CN": [
-      "跨设备任务和文件处理改进",
-      "设备重新上线后继续等待中的任务，办公室同步显示执行状态。",
-      "修复手写回答误发旧选项和手机接力时的消息错投。",
-      "改善大文件续传、剪贴板隐私保护和多设备调度。",
-      "文件示范支持批量导出与撤销，Office 插件可将 CSV 和 TSV 另存为 Excel 工作簿。"
+      "OmniGen 图片与静音视频",
+      "服务器接入 OmniGen 后，可用文字生成图片或静音视频。生成可能收费，提交前需核价并逐次确认。",
+      "可从聊天输入或选中文字创建工作流草稿，保留原输入和附件。",
+      "远程桌面支持本机缩放。改进硬件监控，电源计划可延后 10 分钟。",
+      "改进文档搜索、长对话阅读和更新续传，加强配对信息保护。"
     ],
     "en-US": [
-      "Better cross-device tasks and file handling",
-      "Waiting tasks resume when the device reconnects. The office view shows their status as it changes.",
-      "Fixed issues that could send an earlier choice instead of a custom answer or send a message to the wrong chat during a mobile handoff.",
-      "Improved resumable transfers for large files, clipboard privacy and task scheduling across devices.",
-      "File demonstrations now support batch exports and undo. The Office plugin can save CSV and TSV files as Excel workbooks."
+      "Images and silent videos with OmniGen",
+      "Once the server is connected to OmniGen, you can create images or silent videos from text. Charges may apply. Check the price and confirm each request before submitting it.",
+      "Create a workflow draft from your chat input or selected text. Your original text and attachments stay in place.",
+      "Zoom the remote desktop locally, view improved hardware readings and postpone scheduled power actions by 10 minutes.",
+      "Improved document search, reading in long chats and resumable update downloads. Pairing information is better protected."
     ],
     "zh-TW": [
-      "跨裝置任務與檔案處理改進",
-      "裝置重新上線後，等待中的任務會繼續執行，「辦公室」也會同步顯示執行狀態。",
-      "修正自行輸入回答時誤送先前選項，以及轉到手機繼續對話時將訊息傳到其他對話的問題。",
-      "改善大型檔案的續傳功能、剪貼簿隱私保護和跨裝置任務排程。",
-      "檔案示範支援批次匯出與撤銷匯出。Office 外掛程式可將 CSV 和 TSV 檔案另存為 Excel 活頁簿。"
+      "OmniGen 圖片與無聲影片",
+      "伺服器連線至 OmniGen 後，即可用文字生成圖片或無聲影片。生成內容可能需要付費，每次提交前都必須核價並個別確認。",
+      "可用聊天中輸入或選取的文字建立工作流程草稿，原本輸入的內容和附件都會保留。",
+      "遠端桌面支援縮放，僅影響本機畫面。硬體監控功能已改善，電源排程可延後 10 分鐘。",
+      "改善文件搜尋、長篇對話的閱讀體驗和更新檔續傳功能，並加強保護配對資訊。"
     ],
     "zh-HK": [
-      "跨設備任務及文件處理改進",
-      "設備重新上線後，等候中的任務會繼續執行，「辦公室」亦會同步顯示執行狀態。",
-      "修正自行輸入回答時誤發先前選項，以及轉到手機繼續對話時將訊息誤發至其他對話的問題。",
-      "改善大型文件續傳、剪貼板私隱保護及跨設備任務排程。",
-      "文件示範支援批量匯出及撤銷匯出。Office 插件可將 CSV 和 TSV 文件另存為 Excel 工作簿。"
+      "OmniGen 圖片及無聲影片",
+      "服務器連接至 OmniGen 後，即可用文字生成圖片或無聲影片。生成內容可能會收費，每次提交前均須核價並獨立確認。",
+      "可用聊天中輸入或選取的文字建立工作流程草稿，原有輸入及附件均會保留。",
+      "遙距桌面支援縮放，只影響本機畫面。硬件監測功能已改善，電源排程可延後 10 分鐘。",
+      "改善文件搜尋、長篇對話的閱讀體驗及更新檔案續傳功能，並加強保護配對資料。"
     ],
     "ja-JP": [
-      "デバイス間のタスクとファイル処理の改善",
-      "デバイスが再びオンラインになると、待機中のタスクが再開されます。オフィス画面にも実行状況がリアルタイムで反映されます。",
-      "回答を直接入力したときに以前の選択肢が送信される問題と、スマートフォンで会話を引き継ぐ際にメッセージが別のチャットに送信される問題を修正しました。",
-      "大容量ファイルの転送再開、クリップボードのプライバシー保護、複数デバイス間のタスクのスケジューリングを改善しました。",
-      "ファイルのデモで複数のファイルを一括エクスポートし、後から元に戻せるようになりました。Office プラグインで CSV と TSV を Excel ブックとして保存できるようになりました。"
+      "OmniGen の画像と音声なしの動画",
+      "サーバーが OmniGen に接続されると、テキストから画像や音声なしの動画を生成できます。料金がかかる場合があるため、送信前に毎回、料金を確認して個別に生成を承認する必要があります。",
+      "チャットの入力内容や選択したテキストからワークフローの下書きを作成できます。元の入力内容と添付ファイルはそのまま残ります。",
+      "リモートデスクトップの表示を、このデバイス上だけで拡大・縮小できるようになりました。ハードウェア監視を改善し、予約済みの電源操作を 10 分延期できるようにしました。",
+      "ドキュメント検索、長いチャットの読みやすさ、更新ファイルのダウンロード再開を改善し、ペアリング情報の保護を強化しました。"
     ],
     "ko-KR": [
-      "장치 간 작업 및 파일 처리 개선",
-      "장치가 다시 온라인 상태가 되면 대기 중인 작업이 재개됩니다. 사무실 화면에도 실행 상태가 실시간으로 반영됩니다.",
-      "답변을 직접 입력했는데 이전에 선택한 항목이 전송되거나 휴대폰에서 대화를 이어갈 때 메시지가 다른 대화로 전송되던 문제를 수정했습니다.",
-      "대용량 파일 전송 재개, 클립보드 개인정보 보호, 여러 장치 간 작업 예약 기능을 개선했습니다.",
-      "이제 파일 시연에서 일괄 내보내기와 실행 취소를 지원합니다. Office 플러그인에서는 CSV 및 TSV 파일을 Excel 통합 문서로 저장할 수 있습니다."
+      "OmniGen 이미지 및 소리 없는 동영상",
+      "서버가 OmniGen에 연결되면 텍스트로 이미지나 소리 없는 동영상을 생성할 수 있습니다. 요금이 부과될 수 있으므로 제출하기 전에 매번 요금을 확인하고 각 요청을 개별적으로 승인해야 합니다.",
+      "채팅 입력 내용이나 선택한 텍스트로 워크플로 초안을 만들 수 있습니다. 기존 입력 내용과 첨부 파일은 그대로 유지됩니다.",
+      "원격 데스크톱을 확대하거나 축소해도 이 장치의 화면에만 적용됩니다. 하드웨어 모니터링을 개선했으며 예약된 전원 작업을 10분 연기할 수 있습니다.",
+      "문서 검색, 긴 대화 읽기, 업데이트 파일 이어받기를 개선하고 페어링 정보 보호를 강화했습니다."
     ],
     "am": [
-      "በተለያዩ መሣሪያዎች ላይ የሚሰሩ ስራዎችና የፋይል አያያዝ ማሻሻያዎች",
-      "መሣሪያው እንደገና ወደ መስመር ሲገባ በመጠባበቅ ላይ የነበሩ ስራዎች ይቀጥላሉ። የአፈጻጸም ሁኔታቸው ሲለወጥ በ«ቢሮ» ዕይታ ላይ ወዲያውኑ ይታያል።",
-      "የራስዎን መልስ ሲጽፉ የቀድሞ ምርጫ በስህተት የሚላክበትና ውይይትን በስልክ ላይ ለመቀጠል ሲያስተላልፉ መልዕክት ወደ ተሳሳተ ውይይት የሚላክበት ችግር ተስተካክሏል።",
-      "የትልልቅ ፋይሎችን ዝውውር ከቆመበት መቀጠል፣ የቅንጥብ ሰሌዳ ግላዊነት ጥበቃ እና በተለያዩ መሣሪያዎች መካከል ስራዎችን መመደብ ተሻሽለዋል።",
-      "የፋይል ማሳያ አሁን ፋይሎችን በጅምላ ወደ ውጭ መላክና ይህንን ተግባር መቀልበስ ይደግፋል። የOffice ተሰኪ የCSV እና የTSV ፋይሎችን እንደ Excel የስራ ደብተር ማስቀመጥ ይችላል።"
+      "የOmniGen ምስሎችና ድምፅ አልባ ቪዲዮዎች",
+      "ሰርቨሩ ከOmniGen ጋር ከተገናኘ በኋላ ከጽሑፍ ምስሎችን ወይም ድምፅ አልባ ቪዲዮዎችን ማመንጨት ይችላሉ። ማመንጨት ክፍያ ሊያስከትል ይችላል። እያንዳንዱን ጥያቄ ከመላክዎ በፊት ዋጋውን መፈተሽና ለየብቻ ማረጋገጥ አለብዎት።",
+      "በውይይቱ ውስጥ ከጻፉት ወይም ከመረጡት ጽሑፍ የስራ ፍሰት ረቂቅ መፍጠር ይችላሉ። ዋናው ጽሑፍና አባሪዎቹ እንዳሉ ይቆያሉ።",
+      "የርቀት ዴስክቶፕን ዕይታ በዚህ መሣሪያ ብቻ ማሳደግና ማሳነስ ይቻላል። የሃርድዌር ክትትል ተሻሽሏል። የታቀዱ የኃይል ተግባራትን በ10 ደቂቃ ማራዘም ይችላሉ።",
+      "የሰነድ ፍለጋ፣ ረጅም ውይይቶችን ማንበብ እና የዝማኔ ውርዶችን ከቆሙበት መቀጠል ተሻሽለዋል። የመሣሪያ ማጣመሪያ መረጃ ጥበቃም ተጠናክሯል።"
     ],
     "ar": [
-      "تحسينات على المهام عبر الأجهزة ومعالجة الملفات",
-      "تُستأنف المهام المنتظرة عند إعادة اتصال الجهاز، ويعرض «المكتب» حالة التنفيذ فور تغيّرها.",
-      "أصلحنا مشكلتين كانتا تتسببان في إرسال خيار سابق بدلًا من الإجابة التي كتبتها أو إرسال رسالة إلى محادثة خاطئة عند الانتقال إلى الهاتف لمتابعة المحادثة.",
-      "حسّنّا استئناف نقل الملفات الكبيرة وحماية خصوصية الحافظة وجدولة المهام عبر الأجهزة.",
-      "يدعم العرض العملي للملفات الآن تصدير الملفات على دفعات والتراجع عن التصدير. ويتيح مكوّن Office الإضافي حفظ ملفات CSV وTSV كمصنفات Excel."
+      "الصور ومقاطع الفيديو بلا صوت باستخدام OmniGen",
+      "عند توصيل الخادم بخدمة OmniGen، يمكنك توليد صور أو مقاطع فيديو بلا صوت من النص. قد تُفرض رسوم على التوليد. تحقّق من السعر وأكّد كل طلب على حدة قبل إرساله.",
+      "يمكنك إنشاء مسودة مسار عمل من النص الذي كتبته في الدردشة أو من النص المحدد. يبقى النص الأصلي والمرفقات دون تغيير.",
+      "يمكنك تكبير عرض سطح المكتب البعيد وتصغيره على هذا الجهاز فقط. تحسّنت مراقبة الأجهزة، ويمكنك تأجيل إجراءات الطاقة المجدولة لمدة 10 دقائق.",
+      "حسّنّا البحث في المستندات وقراءة المحادثات الطويلة واستئناف تنزيل التحديثات. وعزّزنا حماية معلومات إقران الأجهزة."
     ],
     "bg-BG": [
-      "Подобрения при изпълнението на задачи на различни устройства и обработката на файлове",
-      "Чакащите задачи се възобновяват, когато устройството се свърже отново. Състоянието на изпълнението им се обновява в реално време в изгледа „Офис“.",
-      "Отстранени са проблеми, при които вместо въведения от вас отговор се изпращаше предишна опция или съобщение отиваше в грешен разговор при прехвърляне на разговора към телефона.",
-      "Подобрени са възобновяването на прехвърлянето на големи файлове, защитата на поверителността на клипборда и разпределянето на задачите между устройствата.",
-      "Демонстрациите с файлове вече поддържат групово експортиране и отмяната му. Приставката за Office може да запазва файлове CSV и TSV като работни книги на Excel."
+      "Изображения и видеоклипове без звук с OmniGen",
+      "След свързване на сървъра с OmniGen можете да генерирате изображения или видеоклипове без звук от текст. Възможно е да се начисляват такси. Преди изпращане проверявайте цената и потвърждавайте всяка заявка поотделно.",
+      "Можете да създадете чернова на работен процес от въведения в чата текст или от избран текст. Първоначалният текст и прикачените файлове се запазват.",
+      "Вече можете да променяте мащаба на отдалечения работен плот само в локалния изглед. Наблюдението на хардуера е подобрено. Планираните действия по захранването могат да се отлагат с 10 минути.",
+      "Подобрени са търсенето на документи, четенето на дълги разговори и възобновяването на изтеглянията на актуализации. Данните за сдвояване са по-добре защитени."
     ],
     "bn-BD": [
-      "একাধিক ডিভাইসে কাজ ও ফাইল প্রক্রিয়াকরণে উন্নতি",
-      "ডিভাইস আবার অনলাইনে এলে অপেক্ষমাণ কাজগুলো চলতে শুরু করে। কাজের অবস্থা বদলানোর সঙ্গে সঙ্গে তা অফিসে দেখা যায়।",
-      "নিজের উত্তর লিখলে তার বদলে আগের কোনো বিকল্প পাঠানো এবং কথোপকথন মোবাইলে চালিয়ে যাওয়ার সময় ভুল চ্যাটে বার্তা পাঠানোর সমস্যা ঠিক করা হয়েছে।",
-      "বড় ফাইলের স্থানান্তর যেখানে থেমেছিল সেখান থেকে চালিয়ে যাওয়া, ক্লিপবোর্ডের গোপনীয়তা রক্ষা এবং একাধিক ডিভাইসে কাজের সময়সূচি নির্ধারণের সুবিধা উন্নত করা হয়েছে।",
-      "ফাইলের ডেমোতে এখন একসঙ্গে একাধিক ফাইল রপ্তানি করা এবং সেই রপ্তানি পূর্বাবস্থায় ফেরানো যায়। Office প্লাগইন দিয়ে CSV ও TSV ফাইল Excel ওয়ার্কবুক হিসেবে সংরক্ষণ করা যায়।"
+      "OmniGen দিয়ে ছবি ও শব্দহীন ভিডিও",
+      "সার্ভার OmniGen-এর সঙ্গে যুক্ত হলে লেখা থেকে ছবি বা শব্দহীন ভিডিও তৈরি করতে পারবেন। এতে খরচ হতে পারে। জমা দেওয়ার আগে মূল্য যাচাই করে প্রতিটি অনুরোধ আলাদাভাবে নিশ্চিত করতে হবে।",
+      "চ্যাটে আপনার লেখা বা নির্বাচিত অংশ থেকে ওয়ার্কফ্লোর খসড়া তৈরি করতে পারেন। মূল লেখা ও সংযুক্তি আগের মতোই থাকবে।",
+      "রিমোট ডেস্কটপে জুম করলে শুধু এই ডিভাইসের দৃশ্য বদলায়। হার্ডওয়্যার পর্যবেক্ষণ উন্নত হয়েছে। পাওয়ার-সংক্রান্ত নির্ধারিত কাজ 10 মিনিট পিছিয়ে দেওয়া যায়।",
+      "নথি খোঁজা, দীর্ঘ চ্যাট পড়া ও আপডেট ডাউনলোড যেখানে থেমেছিল সেখান থেকে আবার শুরু করার সুবিধা উন্নত হয়েছে। ডিভাইস পেয়ার করার তথ্যের সুরক্ষা জোরদার করা হয়েছে।"
     ],
     "bs-BA": [
-      "Poboljšanja zadataka na više uređaja i obrade datoteka",
-      "Zadaci na čekanju nastavljaju se kada se uređaj ponovo poveže. U prikazu „Ured“ odmah se vide promjene statusa izvršavanja.",
-      "Ispravljene su greške zbog kojih se umjesto upisanog odgovora slao raniji odabir ili se pri nastavku razgovora na telefonu poruka slala u pogrešan razgovor.",
-      "Poboljšani su nastavak prekinutog prijenosa velikih datoteka, zaštita privatnosti međuspremnika i raspoređivanje zadataka na više uređaja.",
-      "Demonstracije s datotekama sada podržavaju grupni izvoz i njegovo poništavanje. Dodatak Office može snimiti CSV i TSV datoteke kao Excel radne knjige."
+      "Slike i videozapisi bez zvuka uz OmniGen",
+      "Ako je server povezan s uslugom OmniGen, iz teksta možete generisati slike ili videozapise bez zvuka. Generisanje se može naplatiti. Prije slanja morate provjeriti cijenu i zasebno potvrditi svaki zahtjev.",
+      "Skicu radnog toka možete kreirati iz teksta unesenog u razgovor ili odabranog teksta. Izvorni unos i prilozi ostaju sačuvani.",
+      "Zumiranje udaljene radne površine utječe samo na lokalni prikaz. Poboljšano je praćenje hardvera, a zakazane radnje napajanja možete odgoditi za 10 minuta.",
+      "Poboljšani su pretraga dokumenata, čitanje dugih razgovora i nastavak prekinutog preuzimanja ažuriranja. Podaci o uparivanju bolje su zaštićeni."
     ],
     "ca-ES": [
-      "Millores en les tasques entre dispositius i el processament de fitxers",
-      "Les tasques en espera es reprenen quan el dispositiu es torna a connectar. La vista Oficina mostra l’estat de les tasques en temps real.",
-      "S’han corregit errors que podien fer que s’enviés una opció anterior en lloc de la resposta escrita o que un missatge arribés al xat equivocat en continuar la conversa al mòbil.",
-      "S’han millorat la represa de les transferències de fitxers grans, la privadesa del porta-retalls i la planificació de tasques entre dispositius.",
-      "Les demostracions amb fitxers ja permeten exportar per lots i desfer l’exportació. El connector de l’Office permet desar fitxers CSV i TSV com a llibres de l’Excel."
+      "Imatges i vídeos sense àudio amb OmniGen",
+      "Quan el servidor estigui connectat a OmniGen, podreu generar imatges o vídeos sense àudio a partir de text. La generació pot tenir un cost. Abans d’enviar cada sol·licitud, cal comprovar-ne el preu i confirmar-la per separat.",
+      "Podeu crear un esborrany de flux de treball amb el text escrit al xat o amb el text seleccionat. Es conserven el text original i els fitxers adjunts.",
+      "El zoom de l’escriptori remot només afecta la vista local. S’ha millorat el monitoratge del maquinari i es poden ajornar 10 minuts les accions d’energia programades.",
+      "S’han millorat la cerca de documents, la lectura de xats llargs i la represa de les baixades d’actualitzacions. S’ha reforçat la protecció de les dades d’aparellament."
     ],
     "cs-CZ": [
-      "Vylepšení úkolů napříč zařízeními a práce se soubory",
-      "Po opětovném připojení zařízení se obnoví čekající úkoly. V zobrazení Kancelář se průběžně aktualizuje stav jejich provádění.",
-      "Opravili jsme chyby, kvůli kterým se místo vlastní odpovědi mohla odeslat dříve vybraná možnost nebo se při pokračování konverzace na telefonu mohla zpráva odeslat do jiné konverzace.",
-      "Vylepšili jsme obnovení přerušených přenosů velkých souborů, ochranu soukromí při práci se schránkou a plánování úkolů na více zařízeních.",
-      "Ukázky se soubory nyní podporují dávkový export i jeho vrácení zpět. Zásuvný modul Office umožňuje uložit soubory CSV a TSV jako sešity aplikace Excel."
+      "Obrázky a videa bez zvuku se službou OmniGen",
+      "Pokud je server připojen ke službě OmniGen, můžete z textu generovat obrázky nebo videa bez zvuku. Generování může být zpoplatněno. Před odesláním každého požadavku je nutné ověřit cenu a požadavek samostatně potvrdit.",
+      "Z rozepsané zprávy v chatu nebo z vybraného textu můžete vytvořit koncept pracovního postupu. Původní text i přílohy zůstanou zachovány.",
+      "Přiblížení vzdálené plochy mění pouze místní zobrazení. Vylepšili jsme sledování hardwaru. Naplánované akce napájení lze odložit o 10 minut.",
+      "Vylepšili jsme vyhledávání v dokumentech, čtení dlouhých konverzací a obnovení přerušeného stahování aktualizací. Údaje o párování jsou lépe chráněné."
     ],
     "da-DK": [
-      "Forbedringer af opgaver på tværs af enheder og af filhåndtering",
-      "Ventende opgaver genoptages, når enheden kommer online igen. I visningen »Kontor« kan du løbende følge opgavernes status.",
-      "Vi har rettet fejl, der kunne få et tidligere valg til at blive sendt i stedet for dit eget svar eller få en besked til at ende i den forkerte chat, når du fortsatte samtalen på telefonen.",
-      "Vi har forbedret genoptagelsen af afbrudte overførsler af store filer, beskyttelsen af private data i udklipsholderen og planlægningen af opgaver på tværs af enheder.",
-      "I fildemonstrationer kan du nu eksportere flere filer på én gang og fortryde eksporten. Office-pluginet kan gemme CSV- og TSV-filer som Excel-projektmapper."
+      "Billeder og videoer uden lyd med OmniGen",
+      "Når serveren er tilsluttet OmniGen, kan du generere billeder eller videoer uden lyd ud fra tekst. Det kan koste penge. Kontrollér prisen, og bekræft hver anmodning særskilt, inden du sender den.",
+      "Opret en kladde til en arbejdsgang ud fra den tekst, du har skrevet i chatten, eller den markerede tekst. Din oprindelige tekst og dine vedhæftede filer bevares.",
+      "Zoom på fjernskrivebordet påvirker kun den lokale visning. Vi har forbedret hardwareovervågningen. Planlagte strømhandlinger kan udskydes med 10 minutter.",
+      "Vi har forbedret dokumentsøgningen, læsningen af lange chats og genoptagelsen af afbrudte downloads af opdateringer. Oplysninger om parring er nu bedre beskyttet."
     ],
     "de-DE": [
-      "Verbesserungen bei geräteübergreifenden Aufgaben und der Dateiverarbeitung",
-      "Sobald das Gerät wieder online ist, werden wartende Aufgaben fortgesetzt. In der Ansicht „Büro“ wird ihr Ausführungsstatus in Echtzeit aktualisiert.",
-      "Wir haben Fehler behoben, durch die statt deiner eigenen Antwort eine frühere Auswahl gesendet wurde oder beim Fortsetzen eines Chats auf dem Smartphone eine Nachricht im falschen Chat landete.",
-      "Wir haben das Fortsetzen der Übertragung großer Dateien, den Schutz der Daten in der Zwischenablage und die Aufgabenplanung auf mehreren Geräten verbessert.",
-      "Bei Dateidemonstrationen kannst du jetzt mehrere Dateien auf einmal exportieren und den Export rückgängig machen. Das Office-Plugin kann CSV- und TSV-Dateien als Excel-Arbeitsmappen speichern."
+      "Bilder und Videos ohne Ton mit OmniGen",
+      "Sobald der Server mit OmniGen verbunden ist, kannst du aus Text Bilder oder Videos ohne Ton generieren. Dabei können Kosten anfallen. Prüfe vor dem Absenden jeweils den Preis und bestätige jede Anfrage einzeln.",
+      "Erstelle aus deiner Chateingabe oder dem ausgewählten Text einen Workflow-Entwurf. Deine ursprüngliche Eingabe und deine Anhänge bleiben erhalten.",
+      "Der Zoom für den Remotedesktop ändert nur die lokale Ansicht. Wir haben die Hardwareüberwachung verbessert. Geplante Energieaktionen lassen sich um 10 Minuten verschieben.",
+      "Wir haben die Dokumentensuche, das Lesen langer Chats und das Fortsetzen unterbrochener Update-Downloads verbessert. Kopplungsdaten sind jetzt besser geschützt."
     ],
     "el-GR": [
-      "Βελτιώσεις στις εργασίες μεταξύ συσκευών και στη διαχείριση αρχείων",
-      "Οι εργασίες που περιμένουν συνεχίζονται μόλις επανασυνδεθεί η συσκευή. Στο Γραφείο εμφανίζεται η κατάσταση εκτέλεσής τους καθώς αλλάζει.",
-      "Διορθώθηκαν δύο σφάλματα που μπορούσαν να στείλουν μια παλιότερη επιλογή αντί για την απάντηση που πληκτρολογήσατε ή να στείλουν μήνυμα σε λάθος συνομιλία όταν συνεχίζατε στο κινητό.",
-      "Βελτιώθηκαν η συνέχιση μεταφορών μεγάλων αρχείων, η προστασία του απορρήτου του προχείρου και ο προγραμματισμός εργασιών σε πολλές συσκευές.",
-      "Οι επιδείξεις αρχείων υποστηρίζουν πλέον μαζική εξαγωγή και αναίρεση της εξαγωγής. Το πρόσθετο Office μπορεί να αποθηκεύει αρχεία CSV και TSV ως βιβλία εργασίας Excel."
+      "Εικόνες και βίντεο χωρίς ήχο με το OmniGen",
+      "Μόλις ο διακομιστής συνδεθεί στο OmniGen, θα μπορείτε να δημιουργείτε εικόνες ή βίντεο χωρίς ήχο από κείμενο. Ενδέχεται να υπάρξουν χρεώσεις. Ελέγξτε την τιμή και επιβεβαιώστε κάθε αίτημα ξεχωριστά πριν το υποβάλετε.",
+      "Δημιουργήστε προσχέδιο ροής εργασίας από το κείμενο που γράψατε στη συνομιλία ή από επιλεγμένο κείμενο. Το αρχικό κείμενο και τα συνημμένα σας παραμένουν στη θέση τους.",
+      "Το ζουμ στην απομακρυσμένη επιφάνεια εργασίας επηρεάζει μόνο την τοπική προβολή. Βελτιώθηκε η παρακολούθηση υλικού και μπορείτε να αναβάλετε προγραμματισμένες ενέργειες τροφοδοσίας για 10 λεπτά.",
+      "Βελτιώθηκαν η αναζήτηση εγγράφων, η ανάγνωση μεγάλων συνομιλιών και η συνέχιση λήψεων ενημερώσεων μετά από διακοπή. Τα στοιχεία ζεύξης προστατεύονται καλύτερα."
     ],
     "es-ES": [
-      "Mejoras en las tareas entre dispositivos y el procesamiento de archivos",
-      "Las tareas en espera se reanudan cuando el dispositivo vuelve a conectarse. La vista Oficina muestra los cambios de estado de las tareas en tiempo real.",
-      "Se han corregido dos errores que podían hacer que se enviara una opción anterior en lugar de la respuesta escrita o que un mensaje llegara al chat equivocado al continuar la conversación en el móvil.",
-      "Se han mejorado la reanudación de las transferencias de archivos grandes, la privacidad del portapapeles y la planificación de tareas entre dispositivos.",
-      "Las demostraciones con archivos ya permiten exportar por lotes y deshacer la exportación. El complemento de Office permite guardar archivos CSV y TSV como libros de Excel."
+      "Imágenes y vídeos sin audio con OmniGen",
+      "Cuando el servidor esté conectado a OmniGen, podrás generar imágenes o vídeos sin audio a partir de texto. La generación puede tener un coste. Antes de enviar cada solicitud, debes comprobar el precio y confirmarla por separado.",
+      "Puedes crear un borrador de flujo de trabajo con el texto escrito en el chat o con el texto seleccionado. Se conservan el texto original y los archivos adjuntos.",
+      "El escritorio remoto permite ajustar el zoom solo en la vista local. Se ha mejorado la supervisión del hardware y puedes posponer 10 minutos las acciones de energía programadas.",
+      "Se han mejorado la búsqueda de documentos, la lectura de chats largos y la reanudación de descargas de actualizaciones. Se ha reforzado la protección de los datos de emparejamiento."
     ],
     "es-419": [
-      "Mejoras en las tareas entre dispositivos y el procesamiento de archivos",
-      "Las tareas en espera se reanudan cuando el dispositivo vuelve a conectarse. La vista Oficina muestra el estado de las tareas en tiempo real.",
-      "Se corrigieron dos errores que podían provocar que se enviara una opción anterior en lugar de una respuesta personalizada o que un mensaje llegara al chat equivocado al continuar la conversación en el celular.",
-      "Se mejoraron la reanudación de transferencias de archivos grandes, la privacidad del portapapeles y la programación de tareas en varios dispositivos.",
-      "Las demostraciones con archivos ahora permiten exportar por lotes y deshacer la exportación. El complemento de Office permite guardar archivos CSV y TSV como libros de Excel."
+      "Imágenes y videos sin audio con OmniGen",
+      "Cuando el servidor esté conectado a OmniGen, podrás generar imágenes o videos sin audio a partir de texto. La generación puede tener un costo. Consulta el precio y confirma cada solicitud por separado antes de enviarla.",
+      "Crea un borrador de flujo de trabajo a partir del texto que escribiste en el chat o del texto seleccionado. Se conservan el texto original y los archivos adjuntos.",
+      "El zoom del escritorio remoto solo afecta la vista local. Se mejoró el monitoreo del hardware y ahora puedes posponer 10 minutos las acciones de energía programadas.",
+      "Se mejoraron la búsqueda de documentos, la lectura de chats largos y la reanudación de las descargas de actualizaciones. Se reforzó la protección de los datos de vinculación."
     ],
     "et-EE": [
-      "Seadmetevaheliste ülesannete ja failitöötluse täiustused",
-      "Kui seade on taas võrgus, jätkub ootel ülesannete täitmine. Vaates „Kontor“ kuvatakse ülesannete olek reaalajas.",
-      "Parandati vead, mille tõttu võidi enda kirjutatud vastuse asemel saata varasem valik või vestluse telefonis jätkamisel saata sõnum valesse vestlusse.",
-      "Täiustati suurte failide edastuse jätkamist, lõikelaua privaatsuskaitset ja ülesannete ajastamist eri seadmetes.",
-      "Failitöötluse näited toetavad nüüd failide hulgieksporti ja selle tagasivõtmist. Office’i pistikprogrammiga saab CSV- ja TSV-faile salvestada Exceli töövihikutena."
+      "OmniGen – pildid ja helita videod",
+      "Kui server on ühendatud teenusega OmniGen, saad tekstist luua pilte või helita videoid. Loomine võib olla tasuline. Enne iga päringu esitamist tuleb kontrollida hinda ja anda eraldi kinnitus.",
+      "Loo töövoo mustand vestlusse sisestatud või valitud tekstist. Algne tekst ja manused jäävad alles.",
+      "Kaugtöölaua suumimine mõjutab ainult kohalikku vaadet. Täiustati riistvara jälgimist. Ajastatud toitetoiminguid saab 10 minutit edasi lükata.",
+      "Täiustati dokumendiotsingut, pikkade vestluste lugemist ja katkestatud värskenduste allalaadimise jätkamist. Sidumisandmed on paremini kaitstud."
     ],
     "fa": [
-      "بهبود اجرای کارها بین دستگاه‌ها و پردازش فایل‌ها",
-      "با اتصال دوبارهٔ دستگاه، کارهای در انتظار از سر گرفته می‌شوند. وضعیت اجرای آن‌ها هم‌زمان در نمای «دفتر کار» به‌روز می‌شود.",
-      "دو مشکل برطرف شد. گاهی هنگام تایپ پاسخ دلخواه، گزینهٔ قبلی به‌جای آن ارسال می‌شد یا هنگام ادامهٔ گفت‌وگو روی گوشی، پیام به گفت‌وگوی اشتباهی می‌رفت.",
-      "ادامهٔ انتقال فایل‌های حجیم از محل توقف، حفاظت از حریم خصوصی کلیپ‌بورد و زمان‌بندی کارها بین دستگاه‌ها بهبود یافته است.",
-      "«نمایش مراحل روی فایل» اکنون از صدور دسته‌جمعی فایل‌ها و برگرداندن این عملیات پشتیبانی می‌کند. افزونهٔ Office می‌تواند فایل‌های CSV و TSV را به‌صورت کارپوشهٔ Excel ذخیره کند."
+      "تصویر و ویدیوی بدون صدا با OmniGen",
+      "پس از اتصال سرور به OmniGen می‌توانید از متن، تصویر یا ویدیوی بدون صدا تولید کنید. تولید ممکن است هزینه داشته باشد. پیش از ارسال هر درخواست باید قیمت را استعلام و آن درخواست را جداگانه تأیید کنید.",
+      "می‌توانید از متن واردشده در گفت‌وگو یا متن انتخابی، پیش‌نویس گردش کار بسازید. متن اصلی و پیوست‌ها حفظ می‌شوند.",
+      "اکنون می‌توانید نمای دسکتاپ راه دور را فقط روی این دستگاه بزرگ یا کوچک کنید. پایش سخت‌افزار بهبود یافته است و می‌توانید اجرای برنامه‌های زمان‌بندی‌شدهٔ انرژی را 10 دقیقه به تعویق بیندازید.",
+      "جست‌وجوی اسناد، خواندن گفت‌وگوهای طولانی و ادامهٔ دانلود به‌روزرسانی‌ها از محل توقف بهبود یافته است. از اطلاعات جفت‌سازی بهتر محافظت می‌شود."
     ],
     "fi-FI": [
-      "Parannuksia laitteiden välisiin tehtäviin ja tiedostojen käsittelyyn",
-      "Odottavat tehtävät jatkuvat, kun laite palaa verkkoon. Tehtävien tila päivittyy Toimisto-näkymässä reaaliajassa.",
-      "Korjattiin virheet, joiden vuoksi oman vastauksen sijaan saattoi lähteä aiempi valinta tai viesti saattoi päätyä väärään keskusteluun, kun keskustelua jatkettiin puhelimella.",
-      "Parannettiin suurten tiedostojen siirron jatkamista, leikepöydän tietosuojaa ja tehtävien ajoitusta eri laitteilla.",
-      "Tiedostojen käsittelyn opetus tukee nyt erävientiä ja sen kumoamista. Office-lisäosalla voi tallentaa CSV- ja TSV-tiedostoja Excel-työkirjoina."
+      "OmniGen-kuvat ja äänettömät videot",
+      "Kun palvelin on yhdistetty OmniGen-palveluun, voit luoda tekstistä kuvia tai äänettömiä videoita. Luominen voi olla maksullista. Tarkista hinta ja vahvista jokainen pyyntö erikseen ennen lähettämistä.",
+      "Luo työnkulun luonnos keskusteluun kirjoittamastasi tai valitsemastasi tekstistä. Alkuperäinen teksti ja liitteet säilyvät.",
+      "Etätyöpöydän zoomaus vaikuttaa vain paikalliseen näkymään. Laitteiston valvontaa on parannettu, ja ajastettuja virtatoimintoja voi siirtää 10 minuuttia myöhemmäksi.",
+      "Asiakirjahakua, pitkien keskustelujen lukemista ja keskeytyneiden päivityslatausten jatkamista on parannettu. Pariliitostiedot on suojattu entistä paremmin."
     ],
     "fr-FR": [
-      "Amélioration de la gestion des tâches sur plusieurs appareils et du traitement des fichiers",
-      "Les tâches en attente reprennent dès que l’appareil se reconnecte. La vue Bureau affiche leur état en temps réel.",
-      "Correction de deux erreurs qui pouvaient entraîner l’envoi d’un choix précédent à la place d’une réponse libre ou l’envoi d’un message dans la mauvaise conversation lors de la reprise de la discussion sur un téléphone.",
-      "Amélioration de la reprise des transferts de fichiers volumineux, de la confidentialité du presse-papiers et de la planification des tâches sur plusieurs appareils.",
-      "Les démonstrations sur des fichiers permettent désormais d’exporter des fichiers par lots et d’annuler l’exportation. Le module Office peut enregistrer des fichiers CSV et TSV sous forme de classeurs Excel."
+      "Images et vidéos sans son avec OmniGen",
+      "Une fois le serveur connecté à OmniGen, vous pouvez générer des images ou des vidéos sans son à partir de texte. Des frais peuvent s’appliquer. Vérifiez le prix et confirmez chaque demande séparément avant de l’envoyer.",
+      "Créez un brouillon de flux de travail à partir du texte saisi dans la conversation ou d’une sélection. Le texte d’origine et les pièces jointes sont conservés.",
+      "Le zoom du Bureau à distance agit uniquement sur l’affichage local. Le suivi du matériel a été amélioré. Vous pouvez reporter de 10 minutes les actions d’alimentation programmées.",
+      "La recherche dans les documents, la lecture des longues conversations et la reprise des téléchargements de mises à jour ont été améliorées. Les données d’appairage sont mieux protégées."
     ],
     "fr-CA": [
-      "Améliorations apportées aux tâches sur plusieurs appareils et au traitement des fichiers",
-      "Les tâches en attente reprennent lorsque l’appareil se reconnecte. La vue Bureau affiche leur état en temps réel.",
-      "Deux erreurs ont été corrigées. Un choix précédent pouvait être envoyé à la place d’une réponse personnalisée. Un message pouvait aussi être envoyé dans la mauvaise conversation au moment de poursuivre la discussion sur un cellulaire.",
-      "Amélioration de la reprise des transferts de gros fichiers, de la confidentialité du presse-papiers et de la planification des tâches sur plusieurs appareils.",
-      "Les démonstrations sur des fichiers permettent maintenant d’exporter des fichiers par lots et d’annuler l’exportation. Le module Office peut enregistrer des fichiers CSV et TSV comme classeurs Excel."
+      "Images et vidéos sans son avec OmniGen",
+      "Lorsque le serveur est connecté à OmniGen, vous pouvez générer des images ou des vidéos sans son à partir d’un texte. Des frais peuvent s’appliquer. Vérifiez le prix et confirmez chaque demande séparément avant de la transmettre.",
+      "Créez un brouillon de flux de travail à partir du texte entré dans la conversation ou du texte sélectionné. Le texte d’origine et les pièces jointes sont conservés.",
+      "Le zoom du Bureau à distance modifie uniquement l’affichage local. Le suivi du matériel a été amélioré. Vous pouvez reporter de 10 minutes les actions d’alimentation programmées.",
+      "La recherche dans les documents, la lecture des longues conversations et la reprise des téléchargements de mises à jour ont été améliorées. Les renseignements de jumelage sont mieux protégés."
     ],
     "gu-IN": [
-      "જુદાં જુદાં ઉપકરણો પર કાર્યો અને ફાઇલ પ્રક્રિયામાં સુધારા",
-      "ઉપકરણ ફરી ઑનલાઇન આવે ત્યારે રાહ જોઈ રહેલાં કાર્યો આગળ વધે છે. કાર્યોની સ્થિતિ બદલાય કે તરત તે ઓફિસમાં દેખાય છે.",
-      "જાતે લખેલા જવાબને બદલે જૂનો વિકલ્પ મોકલાઈ જવાની અને વાતચીત મોબાઇલ પર આગળ વધારતી વખતે ખોટી ચૅટમાં સંદેશ જવાની સમસ્યાઓ ઉકેલી છે.",
-      "મોટી ફાઇલોનું ટ્રાન્સફર જ્યાં અટક્યું હોય ત્યાંથી ફરી શરૂ કરવાની સુવિધા, ક્લિપબોર્ડની ગોપનીયતાનું રક્ષણ અને એકથી વધુ ઉપકરણો પર કાર્યોનું શેડ્યૂલિંગ સુધાર્યાં છે.",
-      "ફાઇલના ડેમોમાં હવે એકસાથે ઘણી ફાઇલોની નિકાસ કરી શકાય છે અને એ નિકાસ પૂર્વવત્ પણ કરી શકાય છે. Office પ્લગઇન વડે CSV અને TSV ફાઇલોને Excel વર્કબુક તરીકે સાચવી શકાય છે."
+      "OmniGen વડે ચિત્રો અને અવાજ વિનાના વિડિયો",
+      "સર્વર OmniGen સાથે કનેક્ટ થયા પછી તમે લખાણ પરથી ચિત્રો અથવા અવાજ વિનાના વિડિયો બનાવી શકશો. ખર્ચ થઈ શકે છે. સુપરત કરતાં પહેલાં કિંમત ચકાસવી અને દરેક વિનંતીની અલગથી પુષ્ટિ કરવી જરૂરી છે.",
+      "ચૅટમાં તમે લખેલા અથવા પસંદ કરેલા લખાણ પરથી વર્કફ્લોનો ડ્રાફ્ટ બનાવી શકો છો. મૂળ લખાણ અને જોડાણો જળવાઈ રહે છે.",
+      "રિમોટ ડેસ્કટૉપ પર ઝૂમ કરવાથી ફક્ત આ ઉપકરણ પરનું દૃશ્ય બદલાય છે. હાર્ડવેર મોનિટરિંગ સુધાર્યું છે અને પાવર સંબંધિત નક્કી કરેલી ક્રિયાઓ 10 મિનિટ પાછળ ઠેલી શકાય છે.",
+      "દસ્તાવેજો શોધવા, લાંબી ચૅટ વાંચવા અને અપડેટનું ડાઉનલોડ જ્યાં અટક્યું ત્યાંથી ફરી શરૂ કરવાની સુવિધાઓ સુધારી છે. ઉપકરણોના પેરિંગની માહિતીનું રક્ષણ વધાર્યું છે."
     ],
     "hi-IN": [
-      "अलग-अलग उपकरणों पर कार्य चलाने और फ़ाइलें सँभालने में सुधार",
-      "उपकरण के फिर से ऑनलाइन आते ही इंतज़ार कर रहे कार्य जारी हो जाते हैं। उनकी स्थिति बदलते ही कार्यालय में भी दिखती है।",
-      "अपना जवाब टाइप करने पर उसकी जगह पुराना विकल्प भेजे जाने और फ़ोन पर बातचीत जारी रखते समय संदेश ग़लत चैट में जाने की समस्याएँ ठीक की गईं।",
-      "बड़ी फ़ाइलों के रुके हुए ट्रांसफ़र को जारी रखने, क्लिपबोर्ड की गोपनीयता और कई उपकरणों पर कार्य शेड्यूल करने में सुधार किया गया।",
-      "फ़ाइल के डेमो में अब पूरे बैच को एक्सपोर्ट कर सकते हैं और एक्सपोर्ट पूर्ववत कर सकते हैं। Office प्लगइन CSV और TSV फ़ाइलों को Excel वर्कबुक के रूप में सहेज सकता है।"
+      "OmniGen से छवियाँ और बिना आवाज़ वाले वीडियो",
+      "सर्वर के OmniGen से कनेक्ट होने पर टेक्स्ट से छवियाँ या बिना आवाज़ वाले वीडियो बना सकते हैं। शुल्क लग सकता है। सबमिट करने से पहले हर अनुरोध की कीमत जाँचकर अलग से पुष्टि करनी होगी।",
+      "चैट में लिखे या चुने हुए टेक्स्ट से वर्कफ़्लो का ड्राफ़्ट बनाएँ। आपका मूल टेक्स्ट और अटैचमेंट जस के तस रहेंगे।",
+      "रिमोट डेस्कटॉप में अब सिर्फ़ इस उपकरण के व्यू को ज़ूम कर सकते हैं। हार्डवेयर की निगरानी में सुधार हुआ है। पावर की तय कार्रवाई को 10 मिनट के लिए टाल सकते हैं।",
+      "दस्तावेज़ खोजने, लंबी चैट पढ़ने और रुके हुए अपडेट डाउनलोड जारी रखने में सुधार किया गया। पेयरिंग की जानकारी अब ज़्यादा सुरक्षित है।"
     ],
     "hi-Latn": [
-      "Alag-alag devices par tasks chalaane aur files sambhaalne mein sudhaar",
-      "Device ke dobara online aate hi intezaar kar rahe tasks phir se chalne lagte hain. Unka status badalte hi Office mein bhi dikh jaata hai.",
-      "Apna jawaab type karne par uski jagah puraana option bhejne aur phone par baatcheet jaari rakhte waqt message galat chat mein bhejne ki dikkatein theek ki gayi hain.",
-      "Badi files ke ruke hue transfer ko jaari rakhne, clipboard ki privacy aur kai devices par task scheduling mein sudhaar hua hai.",
-      "File demo mein ab poore batch ko export kar sakte hain aur export undo kar sakte hain. Office plugin CSV aur TSV files ko Excel workbook ke roop mein save kar sakta hai."
+      "OmniGen se images aur bina awaaz ke videos",
+      "Server ke OmniGen se connect hone par aap text se images ya bina awaaz ke videos bana sakte hain. Charge lag sakta hai. Submit karne se pehle har request ki keemat check karke alag se confirm karna hoga.",
+      "Chat mein likhe ya chune hue text se workflow ka draft banaayein. Aapka original text aur attachments waise hi rahenge.",
+      "Remote desktop mein ab sirf is device ke view ko zoom kar sakte hain. Hardware monitoring mein sudhaar hua hai. Scheduled power action ko 10 minute ke liye taal sakte hain.",
+      "Documents dhoondhna, lambi chats padhna aur ruke hue update downloads jaari rakhna ab aasaan hai. Pairing ki jaankaari ab zyada surakshit hai."
     ],
     "hr-HR": [
-      "Poboljšanja zadataka na više uređaja i obrade datoteka",
-      "Zadaci na čekanju nastavljaju se kada se uređaj ponovno poveže s mrežom. U prikazu „Ured” odmah se vide promjene statusa izvršavanja.",
-      "Ispravljene su pogreške zbog kojih bi se umjesto upisanog odgovora poslao prijašnji odabir ili bi poruka pri nastavku razgovora na mobitelu završila u pogrešnom razgovoru.",
-      "Poboljšani su nastavak prekinutog prijenosa velikih datoteka, zaštita privatnosti međuspremnika i raspoređivanje zadataka na više uređaja.",
-      "Demonstracije s datotekama sada podržavaju skupni izvoz i njegovo poništavanje. Dodatak za Office može spremiti datoteke CSV i TSV kao radne knjige programa Excel."
+      "Slike i videozapisi bez zvuka uz OmniGen",
+      "Ako je poslužitelj povezan s uslugom OmniGen, iz teksta možete generirati slike ili videozapise bez zvuka. Generiranje se može naplatiti. Prije slanja morate provjeriti cijenu i zasebno potvrditi svaki zahtjev.",
+      "Skicu radnog tijeka možete stvoriti iz teksta unesenog u razgovor ili odabranog teksta. Izvorni unos i privitci ostaju sačuvani.",
+      "Zumiranje udaljene radne površine utječe samo na lokalni prikaz. Poboljšan je nadzor hardvera, a zakazane radnje napajanja možete odgoditi za 10 minuta.",
+      "Poboljšani su pretraživanje dokumenata, čitanje dugih razgovora i nastavak prekinutih preuzimanja ažuriranja. Podaci o uparivanju bolje su zaštićeni."
     ],
     "hu-HU": [
-      "Fejlesztések az eszközök közötti feladatvégzésben és a fájlkezelésben",
-      "A várakozó feladatok folytatódnak, amikor az eszköz újra csatlakozik. Az Iroda nézetben valós időben követhető a feladatok állapota.",
-      "Javítottuk azokat a hibákat, amelyek miatt az alkalmazás a beírt válasz helyett egy korábbi választást küldhetett el, vagy a telefonra váltáskor másik beszélgetésbe küldhette az üzenetet.",
-      "Javítottuk a nagy fájlok átvitelének folytatását, a vágólap adatvédelmét és a feladatok ütemezését több eszközön.",
-      "A fájlkezelési bemutatók már támogatják a kötegelt exportálást és annak visszavonását. Az Office beépülő modullal a CSV- és TSV-fájlok Excel-munkafüzetként is menthetők."
+      "OmniGen-képek és hang nélküli videók",
+      "Ha a szerver csatlakozik az OmniGen-szolgáltatáshoz, szövegből képeket vagy hang nélküli videókat generálhatsz. A generálás díjköteles lehet. Elküldés előtt minden kérésnél ellenőrizni kell az árat, és külön meg kell erősíteni a kérést.",
+      "A csevegésbe beírt vagy kijelölt szövegből munkafolyamat-piszkozatot hozhatsz létre. Az eredeti szöveg és a mellékletek megmaradnak.",
+      "A távoli asztal nagyítása csak a helyi nézetet érinti. Javult a hardverfigyelés, és az ütemezett energiagazdálkodási műveleteket 10 perccel elhalaszthatod.",
+      "Javult a dokumentumkeresés, a hosszú beszélgetések olvasása és a frissítések megszakadt letöltésének folytatása. A párosítási adatok erősebb védelmet kaptak."
     ],
     "hy-AM": [
-      "Տարբեր սարքերով առաջադրանքների կատարման և ֆայլերի մշակման բարելավումներ",
-      "Երբ սարքը կրկին առցանց է դառնում, սպասող առաջադրանքների կատարումը վերսկսվում է։ «Գրասենյակ» բաժնում անմիջապես արտացոլվում են կատարման վիճակի փոփոխությունները։",
-      "Շտկվել են խնդիրներ, որոնց պատճառով սեփական պատասխանը գրելիս կարող էր ուղարկվել նախկինում ընտրված տարբերակը, իսկ զրույցը հեռախոսով շարունակելիս հաղորդագրությունը կարող էր հայտնվել այլ զրույցում։",
-      "Բարելավվել են մեծ ֆայլերի փոխանցման վերսկսումը, փոխանակման բուֆերի տվյալների գաղտնիության պաշտպանությունը և առաջադրանքների բաշխումը սարքերի միջև։",
-      "Ֆայլերով ցուցադրման ժամանակ այժմ կարելի է ֆայլերը խմբաքանակով արտահանել և հետարկել արտահանումը։ Office հավելումը կարող է CSV և TSV ֆայլերը պահպանել որպես Excel աշխատանքային գրքեր։"
+      "OmniGen-ի պատկերներ և անձայն տեսանյութեր",
+      "Երբ սերվերը միացված լինի OmniGen-ին, տեքստից կարող եք ստեղծել պատկերներ կամ անձայն տեսանյութեր։ Ստեղծման համար կարող է վճար գանձվել։ Յուրաքանչյուր հարցում ուղարկելուց առաջ պետք է ստուգել գինը և առանձին հաստատել այն։",
+      "Զրույցում մուտքագրված կամ ընտրված տեքստից կարող եք ստեղծել աշխատանքային հոսքի սևագիր։ Սկզբնական տեքստն ու կցորդները պահպանվում են։",
+      "Հեռակա աշխատասեղանի պատկերը կարող եք մեծացնել կամ փոքրացնել։ Փոփոխությունն ազդում է միայն այս սարքի տեսքի վրա։ Բարելավվել է սարքավորման մոնիտորինգը։ Սնուցման պլանավորված գործողությունները կարելի է հետաձգել 10 րոպեով։",
+      "Բարելավվել են փաստաթղթերի որոնումը, երկար զրույցների ընթերցումը և թարմացումների ներբեռնման վերսկսումը։ Զուգակցման տվյալներն ավելի լավ են պաշտպանված։"
     ],
     "id-ID": [
-      "Peningkatan tugas lintas perangkat dan penanganan berkas",
-      "Tugas yang menunggu dilanjutkan saat perangkat kembali online. Tampilan Kantor menunjukkan perubahan status tugas secara langsung.",
-      "Memperbaiki masalah yang menyebabkan pilihan lama terkirim sebagai pengganti jawaban yang Anda ketik sendiri atau pesan terkirim ke obrolan yang salah saat Anda melanjutkan percakapan di ponsel.",
-      "Peningkatan pada kemampuan melanjutkan transfer berkas besar, perlindungan privasi papan klip, dan penjadwalan tugas di beberapa perangkat.",
-      "Dalam demonstrasi berkas, Anda kini dapat mengekspor beberapa berkas sekaligus dan mengurungkan ekspor tersebut. Plugin Office dapat menyimpan berkas CSV dan TSV sebagai buku kerja Excel."
+      "Gambar dan video tanpa suara dengan OmniGen",
+      "Setelah server terhubung ke OmniGen, Anda dapat membuat gambar atau video tanpa suara dari teks. Pembuatan media mungkin dikenai biaya. Periksa harga dan konfirmasikan setiap permintaan secara terpisah sebelum mengirimnya.",
+      "Buat draf alur kerja dari teks di kolom obrolan atau teks yang dipilih. Teks asli dan lampiran tetap ada.",
+      "Anda dapat memperbesar atau memperkecil tampilan desktop jarak jauh secara lokal. Pemantauan perangkat keras ditingkatkan dan tindakan daya terjadwal dapat ditunda 10 menit.",
+      "Pencarian dokumen, pengalaman membaca obrolan panjang, dan kemampuan melanjutkan unduhan pembaruan telah ditingkatkan. Informasi penyandingan perangkat kini lebih terlindungi."
     ],
     "is-IS": [
-      "Endurbætur á verkum milli tækja og meðhöndlun skráa",
-      "Verk sem bíða halda áfram þegar tækið tengist aftur. Í skjámyndinni „Skrifstofa“ uppfærist staða þeirra jafnóðum.",
-      "Lagaðar voru villur sem gátu valdið því að fyrra val var sent í stað eigin svars eða að skilaboð fóru í rangt samtal þegar haldið var áfram í síma.",
-      "Við höfum bætt stuðning við að halda áfram flutningi stórra skráa, persónuvernd á klippispjaldinu og skipulagningu verka á mörgum tækjum.",
-      "Í sýnikennslu með skrám er nú hægt að flytja út margar skrár í einu og afturkalla útflutninginn. Með Office-viðbótinni má vista CSV- og TSV-skrár sem Excel-vinnubækur."
+      "Myndir og hljóðlaus myndskeið með OmniGen",
+      "Þegar þjónninn hefur verið tengdur við OmniGen geturðu búið til myndir eða hljóðlaus myndskeið úr texta. Gjald kann að vera tekið. Athuga þarf verðið og staðfesta hverja beiðni fyrir sig áður en hún er send.",
+      "Búðu til drög að verkflæði úr textanum í innsláttarreit spjallsins eða völdum texta. Upprunalegi textinn og viðhengin haldast óbreytt.",
+      "Nú geturðu breytt aðdrætti fjarskjáborðsins á þessu tæki án þess að breyta fjarskjánum. Vöktun vélbúnaðar hefur verið bætt og hægt er að fresta tímasettum aflaðgerðum um 10 mínútur.",
+      "Leit í skjölum hefur verið bætt og auðveldara er að lesa löng samtöl og halda áfram niðurhali uppfærslna. Upplýsingar um pörun eru betur varðar."
     ],
     "it-IT": [
-      "Miglioramenti alle attività tra dispositivi e alla gestione dei file",
-      "Le attività in attesa riprendono quando il dispositivo torna online. La vista Ufficio ne mostra lo stato in tempo reale.",
-      "Risolti due problemi che potevano causare l’invio di un’opzione precedente al posto della risposta scritta dall’utente o l’invio di un messaggio alla chat sbagliata quando si continuava la conversazione sul telefono.",
-      "Migliorate la ripresa dei trasferimenti di file di grandi dimensioni, la protezione della privacy degli appunti e la pianificazione delle attività tra dispositivi.",
-      "Le dimostrazioni su file ora consentono di esportare più file in blocco e annullare l’esportazione. Il plugin Office può salvare i file CSV e TSV come cartelle di lavoro Excel."
+      "Immagini e video senza audio con OmniGen",
+      "Se il server è collegato a OmniGen, puoi generare immagini o video senza audio a partire da un testo. La generazione può comportare costi. Verifica il prezzo e conferma ogni singola richiesta prima di inviarla.",
+      "Puoi creare la bozza di un flusso di lavoro dal testo inserito nella chat o da quello selezionato. Il testo originale e gli allegati restano nella chat.",
+      "Lo zoom sul desktop remoto agisce solo sulla vista locale. Il monitoraggio hardware è migliorato e puoi posticipare di 10 minuti le azioni di alimentazione programmate.",
+      "Migliorate la ricerca nei documenti, la lettura delle chat lunghe e la ripresa dei download degli aggiornamenti. I dati di associazione sono più protetti."
     ],
     "ka-GE": [
-      "სხვადასხვა მოწყობილობაზე დავალებების შესრულებისა და ფაილების დამუშავების გაუმჯობესებები",
-      "მოწყობილობის ქსელში ხელახლა ჩართვისას მომლოდინე დავალებების შესრულება გაგრძელდება. განყოფილებაში „ოფისი“ მათი შესრულების სტატუსი რეალურ დროში განახლდება.",
-      "გამოსწორდა ხარვეზები, რის გამოც საკუთარი პასუხის აკრეფისას შესაძლოა ადრე არჩეული ვარიანტი გაგზავნილიყო, ხოლო ჩატის ტელეფონზე გაგრძელებისას შეტყობინება სხვა ჩატში მოხვედრილიყო.",
-      "გაუმჯობესდა დიდი ფაილების შეწყვეტილი გადაცემის გაგრძელება, გაცვლის ბუფერის მონაცემების კონფიდენციალურობის დაცვა და დავალებების განაწილება მოწყობილობებს შორის.",
-      "ფაილებით დემონსტრაციისას ახლა შესაძლებელია ფაილების ჯგუფურად ექსპორტი და ექსპორტის გაუქმება. Office-ის დანამატს შეუძლია CSV და TSV ფაილების Excel-ის სამუშაო წიგნებად შენახვა."
+      "OmniGen-ის გამოსახულებები და უხმო ვიდეოები",
+      "სერვერის OmniGen-თან დაკავშირების შემდეგ ტექსტიდან შეგიძლიათ შექმნათ გამოსახულებები ან უხმო ვიდეოები. გენერაცია შეიძლება ფასიანი იყოს. გაგზავნამდე თითოეული მოთხოვნის ფასი უნდა გადაამოწმოთ და მოთხოვნა ცალკე დაადასტუროთ.",
+      "ჩატში შეყვანილი ან მონიშნული ტექსტიდან შეგიძლიათ შექმნათ სამუშაო პროცესის მონახაზი. თავდაპირველი ტექსტი და დანართები შენარჩუნდება.",
+      "დისტანციური სამუშაო მაგიდის მასშტაბის შეცვლა მხოლოდ ამ მოწყობილობაზე ნაჩვენებ ხედზე მოქმედებს. გაუმჯობესდა აპარატურის მონიტორინგი. კვების დაგეგმილი მოქმედებების გადადება 10 წუთით შეგიძლიათ.",
+      "გაუმჯობესდა დოკუმენტების ძიება, გრძელი ჩატების კითხვა და განახლებების შეწყვეტილი ჩამოტვირთვის გაგრძელება. დაწყვილების ინფორმაცია უკეთ არის დაცული."
     ],
     "kk": [
-      "Құрылғылар арасында тапсырма орындау және файлдарды өңдеу жақсартылды",
-      "Құрылғы желіге қайта қосылғанда күтіп тұрған тапсырмалар жалғасады. Олардың орындалу күйі «Кеңсе» экранында бірден жаңарып отырады.",
-      "Жауапты өзіңіз жазғанда бұрын таңдалған нұсқаның жіберілуіне және әңгімені телефонда жалғастырғанда хабардың басқа чатқа кетуіне себеп болған қателер түзетілді.",
-      "Үлкен файлдарды тасымалдауды үзілген жерінен жалғастыру, алмасу буферіндегі деректердің құпиялығын қорғау және бірнеше құрылғыда тапсырмаларды жоспарлау жақсартылды.",
-      "Файлдармен жұмыс көрсетілімінде енді файлдарды топтап экспорттауға және экспортты болдырмауға болады. Office плагині CSV және TSV файлдарын Excel жұмыс кітабы ретінде сақтай алады."
+      "OmniGen кескіндері мен дыбыссыз бейнелері",
+      "Сервер OmniGen қызметіне қосылғаннан кейін мәтіннен кескін немесе дыбыссыз бейне жасауға болады. Ақы алынуы мүмкін. Әр сұрауды жібермес бұрын бағасын тексеріп, жеке растау қажет.",
+      "Чатқа енгізілген немесе таңдалған мәтіннен жұмыс процесінің нобайын жасауға болады. Бастапқы мәтін мен тіркемелер сақталады.",
+      "Қашықтағы жұмыс үстелінің масштабын өзгерту тек осы құрылғыдағы көрініске әсер етеді. Жабдықты бақылау жақсартылды. Жоспарланған қуат әрекетін 10 минутқа кейінге қалдыруға болады.",
+      "Құжаттарды іздеу, ұзақ чаттарды оқу және жаңартуларды жүктеуді үзілген жерінен жалғастыру жақсартылды. Жұптастыру деректерін қорғау күшейтілді."
     ],
     "kn-IN": [
-      "ಹಲವು ಸಾಧನಗಳಲ್ಲಿ ಕಾರ್ಯ ನಿರ್ವಹಣೆ ಮತ್ತು ಫೈಲ್ ನಿರ್ವಹಣೆಯಲ್ಲಿ ಸುಧಾರಣೆಗಳು",
-      "ಸಾಧನ ಮತ್ತೆ ಆನ್‌ಲೈನ್‌ಗೆ ಬಂದಾಗ ಕಾಯುತ್ತಿದ್ದ ಕಾರ್ಯಗಳು ಮುಂದುವರಿಯುತ್ತವೆ. ಅವುಗಳ ಸ್ಥಿತಿ ಬದಲಾದ ತಕ್ಷಣ ಕಚೇರಿಯಲ್ಲೂ ಕಾಣಿಸುತ್ತದೆ.",
-      "ನಿಮ್ಮದೇ ಉತ್ತರ ಟೈಪ್ ಮಾಡಿದಾಗ ಅದರ ಬದಲು ಹಿಂದಿನ ಆಯ್ಕೆ ಕಳುಹಿಸುತ್ತಿದ್ದ ಮತ್ತು ಫೋನ್‌ನಲ್ಲಿ ಸಂಭಾಷಣೆ ಮುಂದುವರಿಸುವಾಗ ತಪ್ಪು ಚಾಟ್‌ಗೆ ಸಂದೇಶ ಕಳುಹಿಸುತ್ತಿದ್ದ ಸಮಸ್ಯೆಗಳನ್ನು ಸರಿಪಡಿಸಲಾಗಿದೆ.",
-      "ದೊಡ್ಡ ಫೈಲ್‌ಗಳ ಸ್ಥಗಿತಗೊಂಡ ವರ್ಗಾವಣೆಯನ್ನು ಮುಂದುವರಿಸುವ ಸೌಲಭ್ಯ, ಕ್ಲಿಪ್‌ಬೋರ್ಡ್ ಗೌಪ್ಯತೆ ಮತ್ತು ಹಲವು ಸಾಧನಗಳಲ್ಲಿ ಕಾರ್ಯಗಳ ವೇಳಾಪಟ್ಟಿ ನಿರ್ವಹಣೆಯನ್ನು ಸುಧಾರಿಸಲಾಗಿದೆ.",
-      "ಫೈಲ್ ಪ್ರಾತ್ಯಕ್ಷಿಕೆಯಲ್ಲಿ ಈಗ ಒಂದು ಬ್ಯಾಚ್‌ನ ಫೈಲ್‌ಗಳನ್ನು ಒಟ್ಟಿಗೆ ರಫ್ತು ಮಾಡಬಹುದು ಮತ್ತು ಆ ರಫ್ತನ್ನು ರದ್ದುಗೊಳಿಸಬಹುದು. Office ಪ್ಲಗಿನ್ ಮೂಲಕ CSV ಮತ್ತು TSV ಫೈಲ್‌ಗಳನ್ನು Excel ವರ್ಕ್‌ಬುಕ್‌ಗಳಾಗಿ ಉಳಿಸಬಹುದು."
+      "OmniGen ಮೂಲಕ ಚಿತ್ರಗಳು ಮತ್ತು ಧ್ವನಿ ಇಲ್ಲದ ವೀಡಿಯೊಗಳು",
+      "ಸರ್ವರ್ OmniGen ಗೆ ಸಂಪರ್ಕಗೊಂಡ ನಂತರ ಪಠ್ಯದಿಂದ ಚಿತ್ರಗಳು ಅಥವಾ ಧ್ವನಿ ಇಲ್ಲದ ವೀಡಿಯೊಗಳನ್ನು ರಚಿಸಬಹುದು. ಶುಲ್ಕ ಅನ್ವಯಿಸಬಹುದು. ಸಲ್ಲಿಸುವ ಮೊದಲು ಪ್ರತಿ ವಿನಂತಿಯ ದರ ಪರಿಶೀಲಿಸಿ ಪ್ರತ್ಯೇಕವಾಗಿ ದೃಢೀಕರಿಸಬೇಕು.",
+      "ಚಾಟ್‌ನಲ್ಲಿ ಟೈಪ್ ಮಾಡಿದ ಅಥವಾ ಆಯ್ಕೆಮಾಡಿದ ಪಠ್ಯದಿಂದ ವರ್ಕ್‌ಫ್ಲೋ ಕರಡು ರಚಿಸಬಹುದು. ಮೂಲ ಪಠ್ಯ ಮತ್ತು ಲಗತ್ತುಗಳು ಹಾಗೆಯೇ ಇರುತ್ತವೆ.",
+      "ರಿಮೋಟ್ ಡೆಸ್ಕ್‌ಟಾಪ್‌ನ ವೀಕ್ಷಣೆಯನ್ನು ಈ ಸಾಧನದಲ್ಲಿ ಮಾತ್ರ ಝೂಮ್ ಮಾಡಬಹುದು. ಹಾರ್ಡ್‌ವೇರ್ ಮೇಲ್ವಿಚಾರಣೆಯನ್ನು ಸುಧಾರಿಸಲಾಗಿದೆ. ನಿಗದಿತ ವಿದ್ಯುತ್ ಸಂಬಂಧಿತ ಕ್ರಿಯೆಯನ್ನು 10 ನಿಮಿಷ ಮುಂದೂಡಬಹುದು.",
+      "ಡಾಕ್ಯುಮೆಂಟ್ ಹುಡುಕಾಟ, ದೀರ್ಘ ಚಾಟ್‌ಗಳನ್ನು ಓದುವುದು ಮತ್ತು ನಿಂತಿದ್ದ ಅಪ್‌ಡೇಟ್ ಡೌನ್‌ಲೋಡ್‌ಗಳನ್ನು ಮುಂದುವರಿಸುವ ಸೌಲಭ್ಯವನ್ನು ಸುಧಾರಿಸಲಾಗಿದೆ. ಜೋಡಣೆಯ ಮಾಹಿತಿಗೆ ಹೆಚ್ಚಿನ ರಕ್ಷಣೆ ನೀಡಲಾಗಿದೆ."
     ],
     "lt": [
-      "Užduočių vykdymo keliuose įrenginiuose ir failų apdorojimo patobulinimai",
-      "Įrenginiui vėl prisijungus, laukiančios užduotys tęsiamos. Rodinyje „Biuras“ jų vykdymo būsena atnaujinama realiuoju laiku.",
-      "Ištaisytos klaidos, dėl kurių vietoj įrašyto atsakymo galėjo būti išsiųstas ankstesnis pasirinkimas arba tęsiant pokalbį telefone žinutė galėjo patekti į kitą pokalbį.",
-      "Patobulintas didelių failų perdavimo tęsimas, mainų srities privatumo apsauga ir užduočių planavimas keliuose įrenginiuose.",
-      "Failų apdorojimo demonstracijose jau galima eksportuoti failus grupėmis ir anuliuoti eksportą. Naudojant „Office“ papildinį CSV ir TSV failus galima įrašyti kaip „Excel“ darbaknyges."
+      "„OmniGen“ paveikslėliai ir vaizdo įrašai be garso",
+      "Jei serveris prijungtas prie „OmniGen“, iš teksto galite generuoti paveikslėlius arba vaizdo įrašus be garso. Generavimas gali būti mokamas. Prieš pateikdami kiekvieną užklausą patikrinkite kainą ir atskirai patvirtinkite užklausą.",
+      "Darbo eigos juodraštį galite sukurti iš pokalbyje įvesto arba pažymėto teksto. Pradinis tekstas ir priedai išliks.",
+      "Nuotolinio darbalaukio mastelio keitimas veikia tik vietinį rodinį. Patobulinta aparatinės įrangos stebėsena. Suplanuotus maitinimo veiksmus galima atidėti 10 minučių.",
+      "Patobulinta dokumentų paieška, ilgų pokalbių skaitymas ir nutrūkusio naujinimų atsisiuntimo tęsimas. Susiejimo duomenys apsaugoti geriau."
     ],
     "lv-LV": [
-      "Uzlabota uzdevumu izpilde vairākās ierīcēs un failu apstrāde",
-      "Kad ierīce atkal ir tiešsaistē, gaidošo uzdevumu izpilde tiek atsākta. Skatā “Birojs” to statuss tiek atjaunināts reāllaikā.",
-      "Novērstas kļūdas, kuru dēļ paša rakstītas atbildes vietā tika nosūtīta agrāka izvēle vai, turpinot sarunu tālrunī, ziņa nonāca nepareizajā sarunā.",
-      "Uzlabota lielu failu pārsūtīšanas atsākšana, starpliktuves datu privātuma aizsardzība un uzdevumu plānošana vairākās ierīcēs.",
-      "Failu apstrādes demonstrējumos tagad var eksportēt vairākus failus vienlaikus un atsaukt eksportu. Office spraudnis ļauj saglabāt CSV un TSV failus kā Excel darbgrāmatas."
+      "OmniGen attēli un videoklipi bez skaņas",
+      "Kad serveris ir savienots ar OmniGen, no teksta var ģenerēt attēlus vai videoklipus bez skaņas. Par ģenerēšanu var tikt piemērota maksa. Pirms iesniegšanas pārbaudiet cenu un apstipriniet katru pieprasījumu atsevišķi.",
+      "Izveidojiet darbplūsmas melnrakstu no tērzēšanā ievadītā vai atlasītā teksta. Sākotnējais teksts un pielikumi tiek saglabāti.",
+      "Attālās darbvirsmas tālummaiņa ietekmē tikai vietējo skatu. Uzlabota aparatūras pārraudzība. Ieplānotās barošanas darbības var atlikt par 10 minūtēm.",
+      "Uzlabota dokumentu meklēšana, garu sarunu lasīšana un atjauninājumu lejupielādes atsākšana. Savienošanas pārī dati ir labāk aizsargāti."
     ],
     "mk-MK": [
-      "Подобрувања на задачите на повеќе уреди и на обработката на датотеки",
-      "Задачите на чекање продолжуваат кога уредот повторно ќе се поврзе. Во приказот „Канцеларија“ веднаш се гледаат промените на статусот на извршување.",
-      "Поправени се грешките поради кои наместо внесениот одговор се испраќаше претходно избрана опција или пораката завршуваше во погрешен разговор при продолжување на разговорот на телефон.",
-      "Подобрени се продолжувањето на прекинатите преноси на големи датотеки, заштитата на приватноста на таблата со исечоци и распоредувањето на задачите на повеќе уреди.",
-      "Демонстрациите со датотеки сега поддржуваат групен извоз и негово поништување. Приклучокот за Office може да ги зачува датотеките CSV и TSV како работни книги на Excel."
+      "Слики и видеа без звук со OmniGen",
+      "Ако серверот е поврзан со OmniGen, од текст може да генерирате слики или видеа без звук. Генерирањето може да се наплати. Пред испраќањето мора да ја проверите цената и одделно да го потврдите секое барање.",
+      "Може да создадете скица на работен тек од текстот внесен во разговорот или од избраниот текст. Првичниот внес и прилозите се задржуваат.",
+      "Зумирањето на оддалечената работна површина влијае само на локалниот приказ. Подобрено е следењето на хардверот, а закажаните дејства за напојување може да ги одложите за 10 минути.",
+      "Подобрени се пребарувањето документи, читањето долги разговори и продолжувањето на прекинатите преземања на ажурирања. Податоците за спарување се подобро заштитени."
     ],
     "ml": [
-      "വിവിധ ഉപകരണങ്ങളിലെ ജോലികളിലും ഫയൽ കൈകാര്യം ചെയ്യുന്നതിലും മെച്ചപ്പെടുത്തലുകൾ",
-      "ഉപകരണം വീണ്ടും ഓൺലൈനിൽ എത്തുമ്പോൾ കാത്തിരുന്ന ജോലികൾ തുടരും. അവയുടെ നില മാറുമ്പോൾ തന്നെ ഓഫീസിലും ആ മാറ്റം കാണാം.",
-      "സ്വന്തം ഉത്തരം ടൈപ്പ് ചെയ്യുമ്പോൾ പകരം പഴയൊരു ഓപ്ഷൻ അയയ്ക്കുന്നതും സംഭാഷണം ഫോണിൽ തുടരുമ്പോൾ തെറ്റായ ചാറ്റിലേക്ക് സന്ദേശം പോകുന്നതും പരിഹരിച്ചു.",
-      "വലിയ ഫയലുകളുടെ മുടങ്ങിയ കൈമാറ്റം തുടരാനുള്ള സൗകര്യം, ക്ലിപ്പ്ബോർഡിന്റെ സ്വകാര്യത, വിവിധ ഉപകരണങ്ങളിലെ ജോലി ഷെഡ്യൂളിങ് എന്നിവ മെച്ചപ്പെടുത്തി.",
-      "ഫയൽ ഡെമോയിൽ ഇനി ഒരു ബാച്ചിലെ ഫയലുകൾ ഒന്നിച്ച് എക്സ്പോർട്ട് ചെയ്യാനും എക്സ്പോർട്ട് പഴയപടിയാക്കാനും കഴിയും. Office പ്ലഗിൻ ഉപയോഗിച്ച് CSV, TSV ഫയലുകൾ Excel വർക്ക്‌ബുക്കുകളായി സംരക്ഷിക്കാം."
+      "OmniGen ചിത്രങ്ങളും ശബ്ദമില്ലാത്ത വീഡിയോകളും",
+      "സെർവർ OmniGen സേവനവുമായി കണക്‌റ്റ് ചെയ്താൽ ടെക്സ്റ്റിൽ നിന്ന് ചിത്രങ്ങളോ ശബ്ദമില്ലാത്ത വീഡിയോകളോ സൃഷ്ടിക്കാം. നിരക്ക് ഈടാക്കിയേക്കാം. സമർപ്പിക്കുന്നതിന് മുമ്പ് ഓരോ അഭ്യർഥനയുടെയും നിരക്ക് പരിശോധിച്ച് പ്രത്യേകം സ്ഥിരീകരിക്കണം.",
+      "ചാറ്റിൽ ടൈപ്പ് ചെയ്തതോ തിരഞ്ഞെടുത്തതോ ആയ ടെക്സ്റ്റിൽ നിന്ന് വർക്ക്ഫ്ലോ കരട് സൃഷ്ടിക്കാം. ആദ്യത്തെ ടെക്സ്റ്റും അറ്റാച്ച്മെന്റുകളും അതേപടി തുടരും.",
+      "റിമോട്ട് ഡെസ്‌ക്‌ടോപ്പിന്റെ ഈ ഉപകരണത്തിലെ കാഴ്ച മാത്രം സൂം ചെയ്യാം. ഹാർഡ്‌വെയർ നിരീക്ഷണം മെച്ചപ്പെടുത്തി. ഷെഡ്യൂൾ ചെയ്ത പവർ പ്രവർത്തനങ്ങൾ 10 മിനിറ്റ് നീട്ടിവയ്ക്കാം.",
+      "രേഖകൾ തിരയുന്നതും നീണ്ട ചാറ്റുകൾ വായിക്കുന്നതും മുടങ്ങിയ അപ്ഡേറ്റ് ഡൗൺലോഡുകൾ തുടരുന്നതും മെച്ചപ്പെടുത്തി. പെയറിങ് വിവരങ്ങളുടെ സുരക്ഷ വർധിപ്പിച്ചു."
     ],
     "mn": [
-      "Төхөөрөмж хоорондын даалгавар болон файл боловсруулалтын сайжруулалт",
-      "Төхөөрөмж дахин онлайн болоход хүлээгдэж буй даалгаврууд үргэлжилнэ. Гүйцэтгэлийн төлөв өөрчлөгдөх бүрд Оффис хэсэгт шинэчлэгдэн харагдана.",
-      "Хариултаа өөрөө бичихэд өмнөх сонголтыг илгээдэг, мөн яриаг гар утсан дээр үргэлжлүүлэхэд зурвасыг буруу чат руу илгээдэг алдааг заслаа.",
-      "Том файлын дамжуулалтыг тасарсан хэсгээс нь үргэлжлүүлэх боломж, түр санах ойн нууцлалын хамгаалалт болон олон төхөөрөмжид даалгавар хуваарилах ажиллагааг сайжрууллаа.",
-      "Файлын жишээнд файлуудыг багцаар нь экспортолж, экспортыг буцаах боломжтой боллоо. Office нэмэлтээр CSV болон TSV файлыг Excel ажлын дэвтэр болгон хадгалж болно."
+      "OmniGen зураг ба дуугүй видео",
+      "Серверийг OmniGen үйлчилгээнд холбосны дараа текстээс зураг эсвэл дуугүй видео үүсгэх боломжтой. Төлбөр гарч болзошгүй. Илгээхээсээ өмнө үнийг шалгаж, хүсэлт бүрийг тусад нь баталгаажуулна.",
+      "Чатад бичсэн эсвэл сонгосон текстээр ажлын урсгалын ноорог үүсгэх боломжтой. Анхны текст болон хавсралтууд хэвээр үлдэнэ.",
+      "Алсын ажлын ширээний харагдацыг зөвхөн энэ төхөөрөмж дээр томруулж, багасгах боломжтой боллоо. Техник хангамжийн хяналтыг сайжруулж, товлосон тэжээлийн үйлдлийг 10 минутаар хойшлуулах боломж нэмлээ.",
+      "Баримт бичгийн хайлт, урт чат унших болон шинэчлэлтийн таталтыг тасарсан хэсгээс үргэлжлүүлэх боломжийг сайжруулж, төхөөрөмж холбох мэдээллийн хамгаалалтыг чангатгалаа."
     ],
     "mr-IN": [
-      "विविध साधनांवरील कार्ये आणि फाइल प्रक्रिया यांत सुधारणा",
-      "साधन पुन्हा ऑनलाइन आल्यावर प्रतीक्षेत असलेली कार्ये पुढे सुरू होतात. त्यांच्या अंमलबजावणीची स्थिती बदलताच ती कार्यालयातही दिसते.",
-      "स्वतः लिहिलेल्या उत्तराऐवजी आधीचा पर्याय पाठवला जाण्याची आणि संभाषण फोनवर सुरू ठेवताना संदेश चुकीच्या चॅटमध्ये जाण्याची समस्या सोडवली.",
-      "मोठ्या फाइलींचे हस्तांतरण थांबलेल्या ठिकाणापासून पुन्हा सुरू करणे, क्लिपबोर्डची गोपनीयता राखणे आणि अनेक साधनांवर कार्यांचे वेळापत्रक ठरवणे यात सुधारणा केली.",
-      "फाइलच्या प्रात्यक्षिकात आता एकाच वेळी अनेक फाइली निर्यात करता येतात आणि निर्यात पूर्ववत करता येते. Office प्लगइनमधून CSV आणि TSV फाइली Excel वर्कबुक म्हणून जतन करता येतात."
+      "OmniGen प्रतिमा आणि ध्वनी नसलेले व्हिडिओ",
+      "सर्व्हर OmniGen शी जोडल्यावर मजकुरावरून प्रतिमा किंवा ध्वनी नसलेले व्हिडिओ तयार करता येतात. शुल्क लागू शकते. प्रत्येक विनंती सादर करण्यापूर्वी शुल्क तपासून स्वतंत्रपणे पुष्टी करावी लागते.",
+      "चॅटमध्ये लिहिलेल्या किंवा निवडलेल्या मजकुरावरून कार्यप्रवाहाचा मसुदा तयार करता येतो. मूळ मजकूर आणि जोडलेल्या फाइली कायम राहतात.",
+      "रिमोट डेस्कटॉपचे दृश्य फक्त या साधनावर झूम करता येते. हार्डवेअरचे निरीक्षण सुधारले आहे. वीजपुरवठ्याशी संबंधित नियोजित क्रिया 10 मिनिटांनी पुढे ढकलता येतात.",
+      "दस्तऐवज शोधणे, लांब चॅट वाचणे आणि अपडेटचे डाउनलोड थांबलेल्या ठिकाणापासून पुन्हा सुरू करणे यात सुधारणा केली आहे. साधनांच्या पेअरिंगशी संबंधित माहितीचे संरक्षण वाढवले आहे."
     ],
     "ms-MY": [
-      "Penambahbaikan tugas merentas peranti dan pengendalian fail",
-      "Tugas yang menunggu disambung semula apabila peranti kembali dalam talian. Paparan Pejabat menunjukkan perubahan status tugas secara langsung.",
-      "Kami membetulkan masalah pilihan lama yang dihantar menggantikan jawapan yang anda taip sendiri serta mesej yang dihantar ke sembang yang salah apabila anda menyambung perbualan pada telefon.",
-      "Penyambungan semula pemindahan fail besar, perlindungan privasi papan klip dan penjadualan tugas merentas peranti telah ditambah baik.",
-      "Tunjuk cara fail kini membolehkan anda mengeksport beberapa fail serentak dan membuat asal eksport tersebut. Pemalam Office boleh menyimpan fail CSV dan TSV sebagai buku kerja Excel."
+      "Imej dan video tanpa audio dengan OmniGen",
+      "Setelah pelayan disambungkan kepada OmniGen, anda boleh menjana imej atau video tanpa audio daripada teks. Caj mungkin dikenakan. Semak harga dan sahkan setiap permintaan secara berasingan sebelum menghantarnya.",
+      "Cipta draf aliran kerja daripada input sembang atau teks yang dipilih. Teks asal dan lampiran dikekalkan.",
+      "Anda boleh mengezum paparan desktop jauh secara setempat. Pemantauan perkakasan telah ditambah baik dan tindakan kuasa berjadual boleh ditangguhkan selama 10 minit.",
+      "Carian dokumen, pembacaan sembang panjang dan penyambungan semula muat turun kemas kini telah ditambah baik. Maklumat gandingan peranti kini lebih terlindung."
     ],
     "my-MM": [
-      "ကိရိယာများအကြား လုပ်ငန်းများနှင့် ဖိုင်ကိုင်တွယ်မှု ပိုမိုကောင်းမွန်လာ",
-      "ကိရိယာ အွန်လိုင်းပြန်တက်လာလျှင် စောင့်နေသော လုပ်ငန်းများကို ဆက်လုပ်သည်။ ရုံးခန်းတွင် လုပ်ဆောင်နေသည့် အခြေအနေ ပြောင်းလဲမှုများကို တစ်ပြိုင်နက် ပြသသည်။",
-      "ကိုယ်တိုင်ရိုက်ထည့်သည့် အဖြေအစား ယခင်ရွေးချယ်မှုကို မှားပို့ခြင်းနှင့် ဖုန်းပေါ်တွင် ဆက်ပြောသည့်အခါ စကားဝိုင်းမှားပြီး စာပို့မိခြင်းတို့ကို ပြင်ဆင်ထားသည်။",
-      "ဖိုင်ကြီးများကို ရပ်ခဲ့သည့်နေရာမှ ဆက်လွှဲခြင်း၊ ကလစ်ဘုတ်ရှိ အချက်အလက်များ၏ ကိုယ်ရေးလုံခြုံမှု ကာကွယ်ခြင်းနှင့် ကိရိယာများအကြား လုပ်ငန်းအချိန်ဇယား ချမှတ်ခြင်းတို့ကို ပိုမိုကောင်းမွန်အောင် ပြင်ဆင်ထားသည်။",
-      "ဖိုင်သရုပ်ပြမှုတွင် ဖိုင်များကို တစ်သုတ်တည်း ထုတ်ယူနိုင်ပြီး ထုတ်ယူမှုကို ပြန်ရုပ်သိမ်းနိုင်ပြီ။ Office ပလပ်အင်ဖြင့် CSV နှင့် TSV ဖိုင်များကို Excel အလုပ်စာအုပ်အဖြစ် သိမ်းနိုင်သည်။"
+      "OmniGen ဖြင့် ဖန်တီးသည့် ပုံများနှင့် အသံမပါသော ဗီဒီယိုများ",
+      "ဆာဗာကို OmniGen နှင့် ချိတ်ဆက်ပြီးမှ စာသားဖြင့် ပုံ သို့မဟုတ် အသံမပါသော ဗီဒီယို ဖန်တီးနိုင်သည်။ အခကြေးငွေ ကောက်ခံနိုင်သည်။ တောင်းဆိုချက်တစ်ခုစီကို မပေးပို့မီ ဈေးနှုန်းစစ်ပြီး သီးခြားအတည်ပြုရမည်။",
+      "စကားဝိုင်းတွင် ရိုက်ထားသည့်စာ သို့မဟုတ် ရွေးထားသည့်စာသားမှ အလုပ်စဉ်မူကြမ်း ဖန်တီးနိုင်သည်။ မူလစာနှင့် ပူးတွဲဖိုင်များကို ထိန်းသိမ်းထားသည်။",
+      "အဝေးသုံး ဒက်စ်တော့ကို ဒီကိရိယာပေါ်တွင်သာ ချဲ့ကြည့်၊ ချုံ့ကြည့်နိုင်သည်။ ဟာ့ဒ်ဝဲစောင့်ကြည့်မှု ပိုကောင်းလာပြီး ပါဝါအစီအစဉ်ကို 10 မိနစ် နောက်ဆုတ်နိုင်သည်။",
+      "စာရွက်စာတမ်းရှာဖွေမှု၊ စကားဝိုင်းအရှည်များ ဖတ်ရှုမှုနှင့် အပ်ဒိတ်ဒေါင်းလုဒ်ကို ရပ်ခဲ့သည့်နေရာမှ ဆက်လုပ်နိုင်မှုတို့ကို ပိုမိုကောင်းမွန်စေပြီး ကိရိယာချိတ်တွဲမှု အချက်အလက်များကို ပိုမိုကာကွယ်ထားသည်။"
     ],
     "nb-NO": [
-      "Bedre filbehandling og oppgaver på tvers av enheter",
-      "Oppgaver som venter, fortsetter når enheten er på nett igjen. Statusen oppdateres fortløpende i visningen «Kontor».",
-      "Rettet feil som kunne føre til at et tidligere valg ble sendt i stedet for et svar du skrev selv, eller at en melding havnet i feil samtale når du fortsatte på mobilen.",
-      "Det er nå enklere å gjenoppta overføringer av store filer. Personvernet for utklippstavlen og planleggingen av oppgaver på tvers av enheter er også forbedret.",
-      "Med fildemonstrasjoner kan du nå eksportere flere filer samtidig og angre eksporten. Med Office-programtillegget kan du lagre CSV- og TSV-filer som Excel-arbeidsbøker."
+      "Bilder og video uten lyd med OmniGen",
+      "Når tjeneren er koblet til OmniGen, kan du generere bilder eller videoer uten lyd fra tekst. Generering kan koste penger. Du må sjekke prisen og bekrefte hver forespørsel for seg før du sender den inn.",
+      "Lag et utkast til en arbeidsflyt fra det du har skrevet i chatten, eller fra merket tekst. Den opprinnelige teksten og vedleggene beholdes.",
+      "Du kan nå zoome lokalt på det eksterne skrivebordet. Maskinvareovervåkingen er forbedret, og planlagte strømhandlinger kan utsettes i 10 minutter.",
+      "Det er enklere å søke i dokumenter, lese lange samtaler og gjenoppta nedlasting av oppdateringer. Informasjon om sammenkobling er bedre beskyttet."
     ],
     "nl-NL": [
-      "Verbeteringen voor taken op meerdere apparaten en bestandsverwerking",
-      "Wachtende taken worden hervat zodra het apparaat weer online is. In de weergave ‘Kantoor’ zie je meteen hoe de status verandert.",
-      "We hebben fouten verholpen waardoor een eerdere keuze werd verstuurd in plaats van je eigen antwoord of een bericht in de verkeerde chat terechtkwam als je het gesprek op je telefoon voortzette.",
-      "De overdracht van grote bestanden kan nu beter worden hervat. Ook de privacybescherming van het klembord en de taakplanning op meerdere apparaten zijn verbeterd.",
-      "Bij bestandsdemonstraties kun je nu meerdere bestanden tegelijk exporteren en de export ongedaan maken. Met de Office-plugin kun je CSV- en TSV-bestanden opslaan als Excel-werkmappen."
+      "Afbeeldingen en video’s zonder geluid met OmniGen",
+      "Zodra de server verbonden is met OmniGen, kun je uit tekst afbeeldingen of video’s zonder geluid genereren. Dit kan geld kosten. Je moet de prijs controleren en elke aanvraag apart bevestigen voordat je deze indient.",
+      "Maak een workflowconcept van je chattekst of de geselecteerde tekst. Je oorspronkelijke invoer en bijlagen blijven behouden.",
+      "Je kunt nu lokaal in- en uitzoomen op het externe bureaublad. De hardwarebewaking is verbeterd en je kunt geplande energieacties 10 minuten uitstellen.",
+      "Je kunt makkelijker in documenten zoeken, lange chats lezen en het downloaden van updates hervatten. Koppelingsgegevens zijn beter beschermd."
     ],
     "pa": [
-      "ਵੱਖ-ਵੱਖ ਜੰਤਰਾਂ ਉੱਤੇ ਟਾਸਕਾਂ ਅਤੇ ਫ਼ਾਈਲਾਂ ਦੀ ਸੰਭਾਲ ਵਿੱਚ ਸੁਧਾਰ",
-      "ਜੰਤਰ ਮੁੜ ਔਨਲਾਈਨ ਆਉਣ ਉੱਤੇ ਉਡੀਕ ਵਿੱਚ ਪਏ ਟਾਸਕ ਜਾਰੀ ਹੋ ਜਾਂਦੇ ਹਨ। ਉਨ੍ਹਾਂ ਦੇ ਚੱਲਣ ਦੀ ਸਥਿਤੀ ਬਦਲਦੇ ਹੀ ਦਫ਼ਤਰ ਵਿੱਚ ਵੀ ਦਿਖਾਈ ਦਿੰਦੀ ਹੈ।",
-      "ਆਪਣੇ ਲਿਖੇ ਜਵਾਬ ਦੀ ਥਾਂ ਪੁਰਾਣੀ ਚੋਣ ਭੇਜੇ ਜਾਣ ਅਤੇ ਫ਼ੋਨ ਉੱਤੇ ਗੱਲਬਾਤ ਜਾਰੀ ਰੱਖਣ ਵੇਲੇ ਸੁਨੇਹਾ ਗ਼ਲਤ ਚੈਟ ਵਿੱਚ ਜਾਣ ਦੀਆਂ ਗੜਬੜਾਂ ਠੀਕ ਕੀਤੀਆਂ।",
-      "ਵੱਡੀਆਂ ਫ਼ਾਈਲਾਂ ਦਾ ਟ੍ਰਾਂਸਫ਼ਰ ਰੁਕਣ ਵਾਲੀ ਥਾਂ ਤੋਂ ਮੁੜ ਜਾਰੀ ਕਰਨ, ਕਲਿੱਪਬੋਰਡ ਦੀ ਨਿੱਜਤਾ ਦੀ ਰੱਖਿਆ ਕਰਨ ਅਤੇ ਕਈ ਜੰਤਰਾਂ ਉੱਤੇ ਟਾਸਕਾਂ ਦਾ ਸਮਾਂ ਤੈਅ ਕਰਨ ਵਿੱਚ ਸੁਧਾਰ ਕੀਤਾ।",
-      "ਫ਼ਾਈਲ ਦੇ ਪ੍ਰਦਰਸ਼ਨ ਵਿੱਚ ਹੁਣ ਕਈ ਫ਼ਾਈਲਾਂ ਇਕੱਠੀਆਂ ਐਕਸਪੋਰਟ ਕਰ ਸਕਦੇ ਹੋ ਅਤੇ ਐਕਸਪੋਰਟ ਵਾਪਸ ਲੈ ਸਕਦੇ ਹੋ। Office ਪਲੱਗਇਨ ਰਾਹੀਂ CSV ਅਤੇ TSV ਫ਼ਾਈਲਾਂ ਨੂੰ Excel ਵਰਕਬੁੱਕਾਂ ਵਜੋਂ ਸੰਭਾਲ ਸਕਦੇ ਹੋ।"
+      "OmniGen ਚਿੱਤਰ ਅਤੇ ਬਿਨਾਂ ਆਵਾਜ਼ ਵਾਲੀਆਂ ਵੀਡੀਓ",
+      "ਸਰਵਰ ਦੇ OmniGen ਨਾਲ ਕਨੈਕਟ ਹੋਣ ਮਗਰੋਂ ਲਿਖਤ ਤੋਂ ਚਿੱਤਰ ਜਾਂ ਬਿਨਾਂ ਆਵਾਜ਼ ਵਾਲੀਆਂ ਵੀਡੀਓ ਬਣਾ ਸਕਦੇ ਹੋ। ਫ਼ੀਸ ਲੱਗ ਸਕਦੀ ਹੈ। ਹਰ ਬੇਨਤੀ ਸਪੁਰਦ ਕਰਨ ਤੋਂ ਪਹਿਲਾਂ ਕੀਮਤ ਜਾਂਚ ਕੇ ਵੱਖਰੇ ਤੌਰ ’ਤੇ ਪੁਸ਼ਟੀ ਕਰਨੀ ਪਵੇਗੀ।",
+      "ਚੈਟ ਦੀ ਇੰਪੁੱਟ ਜਾਂ ਚੁਣੀ ਲਿਖਤ ਤੋਂ ਵਰਕਫਲੋ ਦਾ ਖਰੜਾ ਬਣਾ ਸਕਦੇ ਹੋ। ਮੂਲ ਇੰਪੁੱਟ ਅਤੇ ਨੱਥੀ ਫ਼ਾਈਲਾਂ ਬਰਕਰਾਰ ਰਹਿੰਦੀਆਂ ਹਨ।",
+      "ਰਿਮੋਟ ਡੈਸਕਟਾਪ ਦਾ ਦ੍ਰਿਸ਼ ਸਿਰਫ਼ ਇਸ ਜੰਤਰ ਉੱਤੇ ਜ਼ੂਮ ਕਰ ਸਕਦੇ ਹੋ। ਹਾਰਡਵੇਅਰ ਦੀ ਨਿਗਰਾਨੀ ਵਿੱਚ ਸੁਧਾਰ ਹੋਇਆ ਹੈ। ਤੈਅ ਕੀਤੀਆਂ ਪਾਵਰ ਕਾਰਵਾਈਆਂ 10 ਮਿੰਟ ਲਈ ਮੁਲਤਵੀ ਕਰ ਸਕਦੇ ਹੋ।",
+      "ਦਸਤਾਵੇਜ਼ ਖੋਜਣ, ਲੰਬੀਆਂ ਚੈਟਾਂ ਪੜ੍ਹਨ ਅਤੇ ਅੱਪਡੇਟਾਂ ਦੇ ਡਾਊਨਲੋਡ ਰੁਕਣ ਵਾਲੀ ਥਾਂ ਤੋਂ ਮੁੜ ਜਾਰੀ ਕਰਨ ਵਿੱਚ ਸੁਧਾਰ ਕੀਤਾ ਹੈ। ਜੰਤਰਾਂ ਦੀ ਪੇਅਰਿੰਗ ਬਾਰੇ ਜਾਣਕਾਰੀ ਦੀ ਸੁਰੱਖਿਆ ਵਧਾਈ ਹੈ।"
     ],
     "pl-PL": [
-      "Usprawnienia obsługi zadań na wielu urządzeniach i pracy z plikami",
-      "Po ponownym połączeniu urządzenia oczekujące zadania są wznawiane. Widok „Biuro” na bieżąco pokazuje stan ich realizacji.",
-      "Usunęliśmy błędy, przez które zamiast własnej odpowiedzi mogła zostać wysłana wcześniej wybrana opcja, a po przeniesieniu rozmowy na telefon wiadomość mogła trafić do niewłaściwej rozmowy.",
-      "Usprawniliśmy wznawianie przesyłania dużych plików, ochronę prywatności danych w schowku i planowanie zadań na wielu urządzeniach.",
-      "Demonstracje na plikach obsługują teraz eksport wsadowy i jego cofanie. Wtyczka Office pozwala zapisywać pliki CSV i TSV jako skoroszyty programu Excel."
+      "Obrazy i filmy bez dźwięku w usłudze OmniGen",
+      "Jeśli serwer jest połączony z usługą OmniGen, możesz generować obrazy lub filmy bez dźwięku na podstawie tekstu. Generowanie może być płatne. Przed wysłaniem każdego żądania trzeba sprawdzić cenę i osobno potwierdzić żądanie.",
+      "Z tekstu wpisanego na czacie lub z zaznaczonego fragmentu możesz utworzyć wersję roboczą przepływu pracy. Oryginalny tekst i załączniki pozostaną na czacie.",
+      "Powiększanie pulpitu zdalnego zmienia tylko widok lokalny. Usprawniliśmy monitorowanie sprzętu. Zaplanowane akcje zasilania można przesunąć o 10 minut.",
+      "Usprawniliśmy wyszukiwanie dokumentów, czytanie długich rozmów i wznawianie pobierania aktualizacji. Wzmocniliśmy ochronę danych parowania."
     ],
     "pt-BR": [
-      "Melhorias nas tarefas entre dispositivos e no processamento de arquivos",
-      "As tarefas em espera são retomadas quando o dispositivo volta a ficar online. A tela Escritório mostra o status das tarefas em tempo real.",
-      "Corrigimos falhas que podiam enviar uma opção anterior no lugar da resposta digitada ou encaminhar uma mensagem para a conversa errada ao continuar no celular.",
-      "Melhoramos a retomada de transferências de arquivos grandes, a privacidade da área de transferência e o agendamento de tarefas entre dispositivos.",
-      "As demonstrações com arquivos agora permitem exportar em lote e desfazer a exportação. O plugin do Office pode salvar arquivos CSV e TSV como pastas de trabalho do Excel."
+      "Imagens e vídeos sem áudio com o OmniGen",
+      "Quando o servidor estiver conectado ao OmniGen, você poderá gerar imagens ou vídeos sem áudio a partir de texto. A geração pode ter custo. Antes de enviar cada solicitação, confira o preço e confirme a solicitação separadamente.",
+      "Crie um rascunho de fluxo de trabalho com o texto digitado no chat ou com o texto selecionado. O texto original e os anexos são mantidos.",
+      "O zoom da área de trabalho remota afeta apenas a visualização local. Melhoramos o monitoramento do hardware e agora é possível adiar as ações de energia agendadas em 10 minutos.",
+      "Melhoramos a busca de documentos, a leitura de conversas longas e a retomada de downloads de atualizações. Reforçamos a proteção dos dados de pareamento."
     ],
     "pt-PT": [
-      "Melhorias nas tarefas entre dispositivos e no processamento de ficheiros",
-      "As tarefas em espera são retomadas quando o dispositivo volta a ficar online. A vista Escritório mostra o estado das tarefas em tempo real.",
-      "Foram corrigidos erros que podiam levar ao envio de uma opção anterior em vez da resposta escrita ou ao envio de uma mensagem para a conversa errada ao continuar no telemóvel.",
-      "Melhorámos a retoma das transferências de ficheiros grandes, a privacidade da área de transferência e o agendamento de tarefas entre dispositivos.",
-      "As demonstrações com ficheiros já permitem exportar em lote e desfazer a exportação. O plugin do Office pode guardar ficheiros CSV e TSV como livros do Excel."
+      "Imagens e vídeos sem áudio com o OmniGen",
+      "Assim que o servidor estiver ligado ao OmniGen, poderá gerar imagens ou vídeos sem áudio a partir de texto. A geração pode ter custos. Antes de submeter cada pedido, tem de verificar o preço e confirmar o pedido em separado.",
+      "Crie um rascunho de fluxo de trabalho a partir do texto introduzido na conversa ou do texto selecionado. O texto original e os anexos são mantidos.",
+      "O zoom do ambiente de trabalho remoto só afeta a vista local. A monitorização do hardware foi melhorada e já é possível adiar as ações de energia agendadas em 10 minutos.",
+      "Melhorámos a pesquisa de documentos, a leitura de conversas longas e a retoma de transferências de atualizações. Reforçámos a proteção dos dados de emparelhamento."
     ],
     "ro-RO": [
-      "Îmbunătățiri pentru sarcinile pe mai multe dispozitive și gestionarea fișierelor",
-      "Sarcinile în așteptare se reiau când dispozitivul se reconectează. În secțiunea Birou, starea lor se actualizează în timp real.",
-      "Am remediat două probleme care puteau duce la trimiterea unei opțiuni anterioare în locul răspunsului scris de tine sau la trimiterea unui mesaj în altă conversație când continuai discuția pe telefon.",
-      "Am îmbunătățit reluarea transferurilor de fișiere mari, protejarea datelor din clipboard și planificarea sarcinilor pe mai multe dispozitive.",
-      "Demonstrațiile cu fișiere permit acum exportul în lot și anularea acestuia. Modulul de extensie Office poate salva fișiere CSV și TSV ca registre de lucru Excel."
+      "Imagini și videoclipuri fără sunet cu OmniGen",
+      "Dacă serverul este conectat la OmniGen, poți genera imagini sau videoclipuri fără sunet din text. Generarea poate implica costuri. Verifică prețul și confirmă separat fiecare solicitare înainte de trimitere.",
+      "Poți crea ciorna unui flux de lucru din textul introdus în conversație sau din textul selectat. Textul inițial și atașamentele se păstrează.",
+      "Zoomul pentru desktopul la distanță afectează doar vizualizarea locală. Am îmbunătățit monitorizarea hardware și poți amâna cu 10 minute acțiunile de alimentare programate.",
+      "Am îmbunătățit căutarea în documente, citirea conversațiilor lungi și reluarea descărcării actualizărilor. Datele de asociere sunt mai bine protejate."
     ],
     "ru-RU": [
-      "Улучшения в работе с задачами на нескольких устройствах и обработке файлов",
-      "Когда устройство снова подключается к сети, выполнение ожидающих задач возобновляется. В разделе «Офис» сразу видны изменения статуса задач.",
-      "Исправлены ошибки, из-за которых вместо введённого вручную ответа мог отправиться ранее выбранный вариант, а при продолжении разговора на телефоне сообщение могло попасть не в тот чат.",
-      "Мы улучшили возобновление прерванной передачи больших файлов, защиту данных в буфере обмена и планирование задач на нескольких устройствах.",
-      "В демонстрациях на файлах теперь доступны пакетный экспорт и его отмена. Плагин Office позволяет сохранять файлы CSV и TSV как книги Excel."
+      "Изображения и видео без звука в OmniGen",
+      "Если сервер подключён к OmniGen, по тексту можно создавать изображения или видео без звука. Генерация может быть платной. Перед отправкой каждого запроса нужно проверить стоимость и отдельно подтвердить этот запрос.",
+      "Создавайте черновики рабочих процессов из текста, набранного в чате, или из выделенного фрагмента. Исходный текст и вложения останутся в чате.",
+      "Изменение масштаба удалённого рабочего стола влияет только на локальное отображение. Улучшен мониторинг оборудования. Запланированные действия с питанием можно отложить на 10 минут.",
+      "Улучшены поиск документов, чтение длинных переписок и возобновление загрузки обновлений. Усилена защита данных сопряжения."
     ],
     "sk-SK": [
-      "Vylepšenia úloh na viacerých zariadeniach a spracovania súborov",
-      "Po opätovnom pripojení zariadenia sa obnovia čakajúce úlohy. V zobrazení Kancelária sa priebežne aktualizuje stav ich vykonávania.",
-      "Opravili sme chyby, pre ktoré sa namiesto vlastnej odpovede mohla odoslať predchádzajúca voľba alebo sa pri pokračovaní v konverzácii na telefóne mohla správa odoslať do nesprávnej konverzácie.",
-      "Vylepšili sme obnovovanie prerušených prenosov veľkých súborov, ochranu súkromia pri používaní schránky a plánovanie úloh na viacerých zariadeniach.",
-      "Ukážky so súborom teraz podporujú hromadný export aj jeho vrátenie späť. Doplnok Office dokáže uložiť súbory CSV a TSV ako zošity programu Excel."
+      "Obrázky a videá bez zvuku v službe OmniGen",
+      "Po pripojení servera k službe OmniGen môžete z textu generovať obrázky alebo videá bez zvuku. Generovanie môže byť spoplatnené. Pred odoslaním každej požiadavky treba overiť cenu a požiadavku samostatne potvrdiť.",
+      "Z rozpísanej správy v čete alebo z vybraného textu môžete vytvoriť koncept pracovného postupu. Pôvodný text aj prílohy zostanú zachované.",
+      "Zmena mierky vzdialenej pracovnej plochy ovplyvní len miestne zobrazenie. Vylepšili sme monitorovanie hardvéru. Plánované akcie napájania môžete odložiť o 10 minút.",
+      "Vylepšili sme vyhľadávanie v dokumentoch, čítanie dlhých konverzácií a obnovovanie prerušeného sťahovania aktualizácií. Údaje o párovaní sú lepšie chránené."
     ],
     "sl-SI": [
-      "Izboljšave pri izvajanju nalog v več napravah in obdelavi datotek",
-      "Čakajoče naloge se nadaljujejo, ko se naprava znova poveže. V pogledu »Pisarna« se sproti prikazujejo spremembe stanja izvajanja.",
-      "Odpravili smo napaki, zaradi katerih se je namesto vnesenega odgovora poslala prejšnja izbira ali pa je bilo sporočilo ob nadaljevanju pogovora na telefonu poslano v napačen pogovor.",
-      "Izboljšali smo nadaljevanje prekinjenih prenosov velikih datotek, zaščito zasebnosti odložišča in razporejanje nalog med napravami.",
-      "Predstavitve z datotekami zdaj podpirajo paketni izvoz in njegovo razveljavitev. Vtičnik za Office lahko datoteke CSV in TSV shrani kot delovne zvezke programa Excel."
+      "Slike in videoposnetki brez zvoka s storitvijo OmniGen",
+      "Če je strežnik povezan s storitvijo OmniGen, lahko iz besedila ustvarite slike ali videoposnetke brez zvoka. Ustvarjanje je lahko plačljivo. Pred pošiljanjem morate preveriti ceno in potrditi vsako zahtevo posebej.",
+      "Osnutek poteka dela lahko ustvarite iz vnosa v klepetu ali izbranega besedila. Izvirni vnos in priloge se ohranijo.",
+      "Povečava oddaljenega namizja vpliva le na lokalni prikaz. Izboljšano je spremljanje strojne opreme, načrtovana dejanja napajanja pa lahko preložite za 10 minut.",
+      "Izboljšali smo iskanje dokumentov, branje dolgih pogovorov in nadaljevanje prekinjenih prenosov posodobitev. Podatki o seznanjanju so bolje zaščiteni."
     ],
     "so-SO": [
-      "Horumarinta hawlaha qalabyo kala duwan iyo habaynta faylasha",
-      "Hawlaha sugaya way sii socdaan marka qalabku khadka ku soo noqdo. Qaybta Xafiis waxay isla markiiba muujisaa isbeddelka xaaladda hawlaha.",
-      "Waxaa la saxay cilado keeni jiray in doorasho hore la diro halkii laga diri lahaa jawaabta aad qortay ama in farriin loo diro wada sheekaysi khaldan marka aad taleefanka ku sii wadato wada sheekaysiga.",
-      "Waxaa la hagaajiyay dib u bilaabidda wareejinta faylasha waaweyn halkii ay ka joogsatay, ilaalinta xogta gaarka ah ee sabuuradda nuqulka iyo jadwalaynta hawlaha qalabyo kala duwan.",
-      "Tusidda habaynta faylasha waxay hadda taageertaa in faylal badan hal mar la dhoofiyo lagana noqdo dhoofintaas. Kaabaha Office wuxuu faylasha CSV iyo TSV u kaydin karaa sidii buugaag shaqo oo Excel ah."
+      "Sawirro iyo muuqaallo aan cod lahayn oo laga sameeyo OmniGen",
+      "Haddii seerfarku ku xiran yahay OmniGen, waxaad qoraal ka samayn kartaa sawirro ama muuqaallo aan cod lahayn. Abuuristu kharash ayay yeelan kartaa. Hubi qiimaha oo si gaar ah u xaqiiji codsi kasta ka hor intaadan gudbin.",
+      "Waxaad qabyoqoraal habraac shaqo ka samayn kartaa qoraalka aad gelisay wada sheekaysiga ama qoraalka aad dooratay. Qoraalkii hore iyo lifaaqyadu way sii joogayaan.",
+      "Weynaynta ama yaraynta miiska shaqada ee fog waxay saamaynaysaa oo keliya muuqaalka qalabkan. La socodka qalabka waa la hagaajiyay, hawlaha korontada ee jadwalaysanna 10 daqiiqo ayaa dib loo dhigi karaa.",
+      "Waxaa la hagaajiyay raadinta dukumentiyada, akhrinta wada sheekaysiyada dhaadheer iyo ka sii wadidda soo dejinta cusboonaysiinta halkii ay ka joogsatay. Xogta isku lammaaninta si ka wanaagsan ayaa loo ilaaliyaa."
     ],
     "sq-AL": [
-      "Përmirësime në detyrat ndërmjet pajisjeve dhe në përpunimin e skedarëve",
-      "Detyrat në pritje rifillojnë kur pajisja rikthehet në linjë. Te «Zyrë», gjendja e ekzekutimit përditësohet në kohë reale.",
-      "U ndreqën dy probleme që mund të shkaktonin dërgimin e një zgjedhjeje të mëparshme në vend të përgjigjes së shkruar nga ti ose dërgimin e një mesazhi në bisedën e gabuar kur vazhdoje bisedën në telefon.",
-      "U përmirësuan rifillimi i transferimeve të skedarëve të mëdhenj, mbrojtja e privatësisë së kujtesës së fragmenteve dhe planifikimi i detyrave në disa pajisje.",
-      "Demonstrimet me skedarë tani lejojnë eksportimin e disa skedarëve njëherësh dhe anulimin e eksportit. Shtojca Office mund t’i ruajë skedarët CSV dhe TSV si libra pune Excel."
+      "Imazhe dhe video pa zë me OmniGen",
+      "Nëse serveri është lidhur me OmniGen, mund të gjenerosh imazhe ose video pa zë nga teksti. Gjenerimi mund të ketë kosto. Verifiko çmimin dhe konfirmo veçmas çdo kërkesë para se ta dërgosh.",
+      "Mund të krijosh një draft të rrjedhës së punës nga teksti i shkruar në bisedë ose nga teksti i zgjedhur. Teksti fillestar dhe bashkëngjitjet mbeten të paprekura.",
+      "Zmadhimi i desktopit në distancë ndikon vetëm te pamja lokale. Është përmirësuar monitorimi i pajisjeve dhe mund t’i shtysh me 10 minuta veprimet e planifikuara të energjisë.",
+      "Janë përmirësuar kërkimi në dokumente, leximi i bisedave të gjata dhe rifillimi i shkarkimit të përditësimeve. Të dhënat e çiftimit mbrohen më mirë."
     ],
     "sr-RS": [
-      "Побољшања задатака на више уређаја и обраде фајлова",
-      "Када се уређај поново повеже, задаци на чекању се настављају. У приказу „Канцеларија“ одмах се виде промене статуса извршавања.",
-      "Исправљене су грешке због којих се уместо унетог одговора слала раније изабрана опција или се при наставку разговора на телефону порука слала у погрешан разговор.",
-      "Побољшани су наставак прекинутог преноса великих фајлова, заштита приватности садржаја оставе и распоређивање задатака на више уређаја.",
-      "Демонстрације са фајловима сада подржавају групни извоз и његов опозив. Додатак Office може да сачува CSV и TSV фајлове као Excel радне свеске."
+      "Слике и видео-снимци без звука уз OmniGen",
+      "Ако је сервер повезан са сервисом OmniGen, на основу текста можете генерисати слике или видео-снимке без звука. Генерисање се може наплатити. Пре слања сваког захтева морате проверити цену и засебно га потврдити.",
+      "Скицу радног тока можете направити од текста унетог у разговор или од изабраног текста. Првобитни текст и прилози остају у разговору.",
+      "Увећање удаљене радне површине мења само приказ на овом уређају. Побољшан је надзор хардвера. Заказане радње напајања можете одложити за 10 минута.",
+      "Побољшани су претрага докумената, читање дугих разговора и наставак прекинутог преузимања ажурирања. Подаци о упаривању су боље заштићени."
     ],
     "sv-SE": [
-      "Förbättrad filhantering och bättre stöd för uppgifter på flera enheter",
-      "Väntande uppgifter återupptas när enheten ansluter igen. I vyn ”Kontor” uppdateras uppgifternas status löpande.",
-      "Vi har åtgärdat fel som kunde göra att ett tidigare val skickades i stället för ditt eget svar eller att ett meddelande hamnade i fel chatt när du fortsatte samtalet på mobilen.",
-      "Vi har förbättrat stödet för att återuppta överföringar av stora filer, integritetsskyddet för urklipp och schemaläggningen av uppgifter på flera enheter.",
-      "Med fildemonstrationer kan du nu exportera flera filer samtidigt och ångra exporten. Med Office-insticksprogrammet kan du spara CSV- och TSV-filer som Excel-arbetsböcker."
+      "Bilder och videor utan ljud med OmniGen",
+      "När servern är ansluten till OmniGen kan du generera bilder eller videor utan ljud från text. Det kan kosta pengar. Du måste kontrollera priset och bekräfta varje begäran separat innan du skickar den.",
+      "Skapa ett utkast till ett arbetsflöde från det du har skrivit i chatten eller från markerad text. Den ursprungliga texten och bilagorna finns kvar.",
+      "Nu kan du zooma lokalt på fjärrskrivbordet. Maskinvaruövervakningen har förbättrats och du kan skjuta upp schemalagda strömåtgärder 10 minuter.",
+      "Det är lättare att söka i dokument, läsa långa chattar och återuppta hämtning av uppdateringar. Parkopplingsinformationen har fått bättre skydd."
     ],
     "sw-TZ": [
-      "Maboresho ya kazi kwenye vifaa mbalimbali na uchakataji wa faili",
-      "Kazi zinazosubiri huendelea kifaa kinapounganishwa tena. Hali ya utekelezaji huonyeshwa katika Ofisi kila inapobadilika.",
-      "Tumerekebisha hitilafu zilizosababisha chaguo la awali kutumwa badala ya jibu uliloandika au ujumbe kutumwa kwenye mazungumzo yasiyo sahihi ulipohamia kwenye simu ili kuendelea na mazungumzo.",
-      "Tumeboresha uwezo wa kuendelea na uhamishaji wa faili kubwa, ulinzi wa faragha ya ubao wa kunakili na upangaji wa ratiba za kazi kwenye vifaa mbalimbali.",
-      "Onyesho la faili sasa linaruhusu kuhamisha faili kwa makundi na kurudisha nyuma uhamishaji. Programu-jalizi ya Office inaweza kuhifadhi faili za CSV na TSV kama vitabu vya kazi vya Excel."
+      "Picha na video zisizo na sauti kwa kutumia OmniGen",
+      "Seva ikiunganishwa na OmniGen, unaweza kutumia maandishi kuunda picha au video isiyo na sauti. Unaweza kutozwa ada. Kagua bei na uthibitishe kila ombi kivyake kabla ya kuliwasilisha.",
+      "Unaweza kuunda rasimu ya mtiririko wa kazi kutokana na maandishi uliyoingiza kwenye mazungumzo au uliyochagua. Maandishi ya awali na viambatisho vinabaki kama vilivyo.",
+      "Unaweza kukuza au kupunguza mwonekano wa eneo-kazi la mbali kwenye kifaa hiki tu. Ufuatiliaji wa maunzi umeboreshwa na unaweza kuahirisha vitendo vya nishati vilivyoratibiwa kwa dakika 10.",
+      "Tumeboresha utafutaji wa hati, usomaji wa mazungumzo marefu na uwezo wa kuendelea kupakua masasisho baada ya kukatika. Taarifa za kuoanisha vifaa zinalindwa zaidi."
     ],
     "ta-IN": [
-      "சாதனங்களுக்கிடையேயான பணிகளிலும் கோப்புச் செயலாக்கத்திலும் மேம்பாடுகள்",
-      "சாதனம் மீண்டும் ஆன்லைனுக்கு வந்ததும் காத்திருக்கும் பணிகள் தொடரும். அவற்றின் இயக்க நிலை மாறும்போதே அலுவலகக் காட்சியிலும் புதுப்பிக்கப்படும்.",
-      "நீங்களே தட்டச்சு செய்த பதிலுக்குப் பதிலாக முந்தைய தேர்வு அனுப்பப்பட்ட பிழையும், உரையாடலை மொபைலுக்கு மாற்றும்போது செய்தி தவறான உரையாடலுக்கு அனுப்பப்பட்ட பிழையும் சரிசெய்யப்பட்டன.",
-      "பெரிய கோப்புகளின் பரிமாற்றத்தை விட்ட இடத்திலிருந்து தொடரும் வசதி, கிளிப்போர்டு தனியுரிமைப் பாதுகாப்பு மற்றும் பல சாதனங்களில் பணிகளைத் திட்டமிடுதல் மேம்படுத்தப்பட்டுள்ளன.",
-      "கோப்புச் செயல்விளக்கத்தில் இப்போது தொகுதியாக ஏற்றுமதி செய்யலாம், ஏற்றுமதியைச் செயல்தவிர்க்கலாம். Office செருகுநிரலில் CSV மற்றும் TSV கோப்புகளை Excel பணிப்புத்தகங்களாகச் சேமிக்கலாம்."
+      "OmniGen படங்களும் ஒலியில்லா வீடியோக்களும்",
+      "சேவையகம் OmniGen உடன் இணைக்கப்பட்டிருந்தால், உரையிலிருந்து படங்களையோ ஒலியில்லா வீடியோக்களையோ உருவாக்கலாம். கட்டணம் விதிக்கப்படலாம். சமர்ப்பிக்கும் முன் கட்டணத்தைச் சரிபார்த்து ஒவ்வொரு கோரிக்கையையும் தனித்தனியாக உறுதிப்படுத்த வேண்டும்.",
+      "உரையாடலில் உள்ளிட்ட அல்லது தேர்ந்தெடுத்த உரையிலிருந்து பணிப்பாய்வு வரைவை உருவாக்கலாம். அசல் உள்ளீடும் இணைப்புகளும் அப்படியே இருக்கும்.",
+      "தொலைநிலை டெஸ்க்டாப் காட்சியின் அளவை இந்தச் சாதனத்தில் மட்டும் மாற்றலாம். வன்பொருள் கண்காணிப்பு மேம்படுத்தப்பட்டுள்ளது. திட்டமிட்ட மின்சாரச் செயல்களை 10 நிமிடங்கள் தள்ளிவைக்கலாம்.",
+      "ஆவணத் தேடல், நீண்ட உரையாடல்களைப் படித்தல் மற்றும் புதுப்பிப்புகளின் பதிவிறக்கத்தை விட்ட இடத்திலிருந்து தொடரும் வசதி மேம்படுத்தப்பட்டுள்ளன. சாதனங்களை இணைக்கும் தகவலுக்கான பாதுகாப்பு வலுப்படுத்தப்பட்டுள்ளது."
     ],
     "te-IN": [
-      "పరికరాల మధ్య పనులకు, ఫైల్ ప్రాసెసింగ్‌కు మెరుగులు",
-      "పరికరం మళ్లీ ఆన్‌లైన్‌కు రాగానే వేచి ఉన్న పనులు కొనసాగుతాయి. వాటి అమలు స్థితి మారిన వెంటనే కార్యాలయం వీక్షణలో కనిపిస్తుంది.",
-      "మీరు స్వయంగా టైప్ చేసిన సమాధానానికి బదులు పాత ఎంపిక వెళ్లడం, చాట్‌ను ఫోన్‌కు మార్చినప్పుడు సందేశం వేరే చాట్‌కు వెళ్లడం వంటి లోపాలను సరిచేశాం.",
-      "పెద్ద ఫైల్‌ల బదిలీని ఆగిన చోటు నుంచి కొనసాగించే సదుపాయాన్ని, క్లిప్‌బోర్డ్ గోప్యతా రక్షణను, పలు పరికరాల్లో పనుల షెడ్యూలింగ్‌ను మెరుగుపరిచాం.",
-      "ఫైల్ డెమోలో ఇప్పుడు బ్యాచ్‌లుగా ఎగుమతి చేయవచ్చు, ఎగుమతిని వెనక్కి తీసుకోవచ్చు. Office ప్లగిన్‌తో CSV, TSV ఫైల్‌లను Excel వర్క్‌బుక్‌లుగా సేవ్ చేయవచ్చు."
+      "OmniGen చిత్రాలు, ఆడియో లేని వీడియోలు",
+      "సర్వర్‌ను OmniGen కు కనెక్ట్ చేసిన తర్వాత టెక్స్ట్ నుంచి చిత్రాలు లేదా ఆడియో లేని వీడియోలు సృష్టించవచ్చు. ఛార్జీలు వర్తించవచ్చు. సమర్పించే ముందు ధరను తనిఖీ చేసి ప్రతి అభ్యర్థనను విడిగా నిర్ధారించాలి.",
+      "చాట్‌లో టైప్ చేసిన లేదా ఎంచుకున్న టెక్స్ట్ నుంచి వర్క్‌ఫ్లో డ్రాఫ్ట్‌ను సృష్టించవచ్చు. అసలు ఇన్‌పుట్, అటాచ్‌మెంట్‌లు అలాగే ఉంటాయి.",
+      "రిమోట్ డెస్క్‌టాప్‌ను ఈ పరికరంలో మాత్రమే జూమ్ చేయవచ్చు. హార్డ్‌వేర్ పర్యవేక్షణ మెరుగైంది. షెడ్యూల్ చేసిన పవర్ చర్యలను 10 నిమిషాలు వాయిదా వేయవచ్చు.",
+      "డాక్యుమెంట్‌ల శోధన, పొడవైన చాట్‌లను చదవడం, అప్‌డేట్‌ల డౌన్‌లోడ్‌ను ఆగిన చోటు నుంచి కొనసాగించే సదుపాయం మెరుగయ్యాయి. పరికరాల పెయిరింగ్ సమాచారానికి రక్షణ పెరిగింది."
     ],
     "th-TH": [
-      "ปรับปรุงงานข้ามอุปกรณ์และการจัดการไฟล์",
-      "งานที่รออยู่จะทำต่อเมื่ออุปกรณ์กลับมาออนไลน์ สถานะงานในมุมมองสำนักงานจะอัปเดตไปพร้อมกัน",
-      "แก้ไขปัญหาที่ระบบส่งตัวเลือกเก่าแทนคำตอบที่คุณพิมพ์เอง และส่งข้อความไปผิดแชทเมื่อย้ายไปสนทนาต่อบนโทรศัพท์",
-      "ปรับปรุงการถ่ายโอนไฟล์ขนาดใหญ่ต่อจากจุดเดิม การปกป้องความเป็นส่วนตัวของคลิปบอร์ด และการจัดตารางงานข้ามอุปกรณ์",
-      "การสาธิตกับไฟล์รองรับการส่งออกหลายไฟล์พร้อมกันและการเลิกทำการส่งออกแล้ว ปลั๊กอิน Office บันทึกไฟล์ CSV และ TSV เป็นเวิร์กบุ๊ก Excel ได้"
+      "ภาพและวิดีโอแบบไม่มีเสียงจาก OmniGen",
+      "เมื่อเซิร์ฟเวอร์เชื่อมต่อกับ OmniGen แล้ว คุณจะสร้างภาพหรือวิดีโอแบบไม่มีเสียงจากข้อความได้ การสร้างสื่ออาจมีค่าใช้จ่าย โปรดตรวจสอบราคาและยืนยันคำขอแต่ละครั้งแยกกันก่อนส่ง",
+      "สร้างแบบร่างเวิร์กโฟลว์จากข้อความที่พิมพ์ในแชทหรือข้อความที่เลือก โดยเก็บข้อความเดิมและไฟล์แนบไว้",
+      "ซูมเดสก์ท็อประยะไกลได้เฉพาะในมุมมองบนอุปกรณ์นี้ ปรับปรุงการตรวจสอบฮาร์ดแวร์ และเลื่อนกำหนดการด้านพลังงานออกไปได้ 10 นาที",
+      "ปรับปรุงการค้นหาเอกสาร การอ่านแชทยาว และการดาวน์โหลดอัปเดตต่อจากจุดเดิม พร้อมเพิ่มการปกป้องข้อมูลการจับคู่"
     ],
     "tl": [
-      "Mga pagpapahusay sa mga gawain sa iba’t ibang device at sa pagproseso ng file",
-      "Magpapatuloy ang mga naghihintay na gawain kapag kumonekta muli ang device. Makikita agad sa Opisina ang mga pagbabago sa status ng mga ito.",
-      "Inayos ang isyu kung saan ang dating pinili ang naipapadala sa halip na ang sagot na na-type mo. Inayos din ang pagpunta ng mensahe sa maling chat kapag lumipat ka sa telepono para ituloy ang pag-uusap.",
-      "Pinahusay ang pagpapatuloy ng paglilipat ng malalaking file, proteksyon ng privacy sa clipboard at pag-iskedyul ng mga gawain sa iba’t ibang device.",
-      "Sa demonstrasyon sa file, puwede nang mag-export ng maraming file nang sabay-sabay at i-undo ang pag-export. Puwedeng i-save ng plugin ng Office ang mga CSV at TSV file bilang mga Excel workbook."
+      "Mga larawan at video na walang tunog gamit ang OmniGen",
+      "Kapag nakakonekta na sa OmniGen ang server, puwede kang gumawa ng larawan o video na walang tunog mula sa teksto. Maaaring may singil ito. Suriin ang presyo at hiwalay na kumpirmahin ang bawat kahilingan bago ito isumite.",
+      "Gumawa ng draft ng workflow mula sa na-type mo sa chat o sa napiling teksto. Mananatili ang orihinal na input at mga attachment.",
+      "Puwede nang mag-zoom sa remote desktop sa device na ito lang. Pinahusay ang pagsubaybay sa hardware at puwede nang ipagpaliban nang 10 minuto ang mga nakaiskedyul na pagkilos sa power.",
+      "Pinahusay ang paghahanap ng dokumento, pagbabasa ng mahahabang pag-uusap at pagpapatuloy ng pag-download ng mga update. Mas protektado na ang impormasyon sa pagpapares ng mga device."
     ],
     "tr-TR": [
-      "Cihazlar arası görevlerde ve dosya işlemlerinde iyileştirmeler",
-      "Cihaz yeniden çevrimiçi olduğunda bekleyen görevler devam eder. Ofis görünümünde görevlerin durumu anlık olarak güncellenir.",
-      "Kendi yanıtınızı yazdığınızda önceki bir seçeneğin gönderilmesine ve sohbeti telefonda sürdürürken mesajın yanlış sohbete gitmesine yol açan hatalar giderildi.",
-      "Büyük dosya aktarımlarını kaldığı yerden sürdürme, pano gizliliğini koruma ve görevleri birden çok cihazda zamanlama özellikleri iyileştirildi.",
-      "Dosya gösterimleri artık toplu dışa aktarmayı ve bu işlemi geri almayı destekliyor. Office eklentisi CSV ve TSV dosyalarını Excel çalışma kitabı olarak kaydedebiliyor."
+      "OmniGen ile resimler ve sessiz videolar",
+      "Sunucu OmniGen hizmetine bağlandıktan sonra metinden resim veya sessiz video üretebilirsiniz. Ücret alınabilir. Her isteği göndermeden önce fiyatı kontrol edip ayrı ayrı onaylamanız gerekir.",
+      "Sohbete yazdığınız metinden veya seçili metinden iş akışı taslağı oluşturabilirsiniz. İlk metniniz ve ekleriniz korunur.",
+      "Uzak masaüstünde yakınlaştırma yalnızca bu cihazdaki görünümü etkiler. Donanım izleme iyileştirildi. Planlanmış güç işlemlerini 10 dakika erteleyebilirsiniz.",
+      "Belge arama, uzun sohbetlerde okuma ve güncelleme indirmelerine kaldığı yerden devam etme özellikleri iyileştirildi. Eşleştirme bilgileri artık daha iyi korunuyor."
     ],
     "uk-UA": [
-      "Покращення роботи із завданнями на різних пристроях і обробки файлів",
-      "Після повторного підключення пристрою відновлюється виконання завдань, що очікували на нього. У розділі «Офіс» стан їх виконання оновлюється в реальному часі.",
-      "Виправлено помилки, через які замість власної відповіді міг надсилатися раніше вибраний варіант, а під час продовження розмови на телефоні повідомлення могло потрапити не в той чат.",
-      "Покращено відновлення перерваного передавання великих файлів, захист конфіденційності вмісту буфера обміну та планування завдань на різних пристроях.",
-      "У демонстраціях на файлах тепер можна експортувати файли пакетно й скасовувати експорт. Плагін Office може зберігати файли CSV і TSV як книги Excel."
+      "Зображення та відео без звуку в OmniGen",
+      "Після підключення сервера до OmniGen ви зможете генерувати зображення або відео без звуку за текстовим описом. За генерування може стягуватися плата. Перед надсиланням кожного запиту потрібно перевірити ціну й окремо підтвердити запит.",
+      "З введеного в чаті або виділеного тексту можна створити чернетку робочого процесу. Початковий текст і вкладення залишаться в чаті.",
+      "Зміна масштабу віддаленого робочого стола впливає лише на його відображення на цьому пристрої. Покращено моніторинг обладнання. Заплановані дії з живленням можна відкласти на 10 хвилин.",
+      "Покращено пошук документів, читання довгих чатів і відновлення перерваного завантаження оновлень. Посилено захист даних про створення пари."
     ],
     "ur": [
-      "مختلف آلات پر کاموں اور فائلوں کی پروسیسنگ میں بہتری",
-      "آلہ دوبارہ آن لائن آنے پر انتظار میں رکے ہوئے کام جاری ہو جاتے ہیں۔ ان کے اجرا کی تازہ ترین حالت اسی وقت «دفتر» میں دکھائی دیتی ہے۔",
-      "اپنا جواب ٹائپ کرنے پر غلطی سے پچھلا انتخاب بھیجے جانے اور گفتگو فون پر جاری رکھتے وقت پیغام غلط گفتگو میں بھیجے جانے کے مسائل حل کر دیے گئے ہیں۔",
-      "بڑی فائلوں کی منتقلی وہیں سے جاری رکھنے کی سہولت بہتر بنائی گئی ہے جہاں وہ رکی تھی۔ کلپ بورڈ کی رازداری اور مختلف آلات پر کاموں کی شیڈولنگ بھی بہتر بنائی گئی ہے۔",
-      "فائل کے عملی مظاہرے میں اب کئی فائلیں ایک ساتھ برآمد کرنے اور یہ عمل واپس لینے کی سہولت ہے۔ Office پلگ ان CSV اور TSV فائلوں کو Excel ورک بک کے طور پر محفوظ کر سکتا ہے۔"
+      "OmniGen سے تصاویر اور بے آواز ویڈیوز",
+      "سرور کے OmniGen سے منسلک ہونے کے بعد آپ متن سے تصاویر یا بے آواز ویڈیوز بنا سکتے ہیں۔ اس پر فیس لگ سکتی ہے۔ ہر درخواست بھیجنے سے پہلے قیمت معلوم کرنا اور الگ سے تصدیق کرنا ضروری ہے۔",
+      "آپ چیٹ میں درج متن یا منتخب حصے سے ورک فلو کا مسودہ بنا سکتے ہیں۔ اصل متن اور منسلک فائلیں برقرار رہتی ہیں۔",
+      "ریموٹ ڈیسک ٹاپ کا منظر اب صرف اس آلے پر زوم کیا جا سکتا ہے۔ ہارڈویئر کی نگرانی بہتر بنائی گئی ہے۔ پاور کی طے شدہ کارروائی 10 منٹ کے لیے مؤخر کی جا سکتی ہے۔",
+      "دستاویزات کی تلاش، طویل گفتگو پڑھنے اور اپ ڈیٹس کا ڈاؤن لوڈ وہیں سے جاری رکھنے کی سہولت بہتر بنائی گئی ہے جہاں وہ رکا تھا۔ آلات کی پیئرنگ کی معلومات اب زیادہ محفوظ ہیں۔"
     ],
     "vi-VN": [
-      "Cải tiến công việc trên nhiều thiết bị và tính năng xử lý tệp",
-      "Các công việc đang chờ sẽ tiếp tục khi thiết bị kết nối lại. Trạng thái thực thi được cập nhật đồng thời trong Văn phòng.",
-      "Đã sửa lỗi gửi lựa chọn cũ thay cho câu trả lời tự nhập và lỗi gửi nhầm tin nhắn sang cuộc trò chuyện khác khi chuyển sang điện thoại để tiếp tục trò chuyện.",
-      "Đã cải thiện khả năng tiếp tục truyền tệp lớn, bảo vệ quyền riêng tư của bảng tạm và lập lịch công việc trên nhiều thiết bị.",
-      "Tính năng làm mẫu trên tệp đã hỗ trợ xuất hàng loạt và hoàn tác lần xuất. Trình cắm Office có thể lưu các tệp CSV và TSV dưới dạng sổ làm việc Excel."
+      "Hình ảnh và video không có âm thanh với OmniGen",
+      "Khi máy chủ đã kết nối với OmniGen, bạn có thể tạo hình ảnh hoặc video không có âm thanh từ văn bản. Việc tạo nội dung có thể mất phí. Hãy kiểm tra giá và xác nhận riêng từng yêu cầu trước khi gửi.",
+      "Bạn có thể tạo bản nháp quy trình làm việc từ nội dung đang nhập trong cuộc trò chuyện hoặc văn bản đã chọn. Nội dung gốc và tệp đính kèm vẫn được giữ nguyên.",
+      "Bạn có thể thu phóng màn hình máy tính từ xa chỉ trên thiết bị này. Tính năng giám sát phần cứng đã được cải thiện và bạn có thể lùi lịch thực hiện thao tác nguồn điện thêm 10 phút.",
+      "Đã cải thiện tính năng tìm kiếm tài liệu, trải nghiệm đọc các cuộc trò chuyện dài và khả năng tiếp tục tải bản cập nhật bị gián đoạn. Thông tin ghép đôi được bảo vệ tốt hơn."
     ]
   }
 }
