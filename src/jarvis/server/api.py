@@ -32,6 +32,8 @@ from .tasks import Tasks
 from .tasks.timeline import Timeline
 from .tasks.notifications import Notifications
 from .tasks.snapshots import Snapshots
+from .workflows import Workflows
+from .resource_bridge import ResourceBridge
 from .conversations.history_search import prepare_search, search_history, search_messages
 from .projects.workspace import review, suggest, read_artifact
 from .projects.catalog import inventory, search_files
@@ -235,10 +237,16 @@ class Server(ThreadingHTTPServer):
             self._cleanup.callback(store.snapshots.close)
             store.notifications = Notifications(store)
             self._cleanup.callback(store.notifications.close)
+            store.workflows = Workflows(store)
+            store.resource_bridge = ResourceBridge(store)
+            self._cleanup.callback(store.resource_bridge.close)
             self._cleanup.callback(store.tasks.close)
+            self._cleanup.callback(store.workflows.close)
             store.snapshots.start()
             store.notifications.start()
+            store.resource_bridge.start()
             store.tasks.start()
+            store.workflows.start()
         except BaseException:
             # Let every registered worker leave SQLite before closing it.
             # Retain the writer lease across both operations.
@@ -492,9 +500,11 @@ class Handler(BaseHTTPRequestHandler):
                         0 < int(lengths[0]) <= LIMIT, "请求体过大或长度错误")
                 require(self.headers.get_content_type() == "application/json")
                 length = int(lengths[0])
-                feature = path in ("/api/tasks", "/api/timeline", "/api/snapshots", "/api/notifications")
+                feature = path in ("/api/tasks", "/api/timeline", "/api/snapshots", "/api/notifications",
+                                   "/api/workflows")
                 if feature:
-                    require(self.path == path and length <= 65536 and device in ("windows", "mac"))
+                    limit = 262144 if path == "/api/workflows" else 65536
+                    require(self.path == path and length <= limit and device in ("windows", "mac"))
                 if path in ("/api/channels", "/api/desktop", "/api/desktop/stream",
                             "/api/link/invite", "/api/link/revoke", "/api/link/stream"):
                     require(self.path == path and length <= 1024)
@@ -544,7 +554,8 @@ class Handler(BaseHTTPRequestHandler):
                         result = store.timeline.handle(device, req)
                     else:
                         service = {"/api/tasks": store.tasks, "/api/snapshots": store.snapshots,
-                                   "/api/notifications": store.notifications}[path]
+                                   "/api/notifications": store.notifications,
+                                   "/api/workflows": store.workflows}[path]
                         result = service.handle(device, req, authorize=authorize)
                     authorize()
                     return self.respond(result)
@@ -653,6 +664,7 @@ class Handler(BaseHTTPRequestHandler):
                                          minDesktopVersion=updates.MIN_DESKTOP,
                                          remoteDesktop=1 if device in ("mac", "windows") else 0,
                                          taskCenter=1 if device in ("mac", "windows") else 0,
+                                         workflows=1 if device in ("mac", "windows") else 0,
                                          resources={role: supported(role) for role in ("server", "windows", "mac")}
                                          if self.server.store.resources.enabled else {},
                                          desktopScope=gate.desktop_scope(device, self.client_address),
