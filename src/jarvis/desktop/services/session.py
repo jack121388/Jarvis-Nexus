@@ -1,4 +1,5 @@
 """Live Jarvis session shared by the native desktop views."""
+import re
 import time
 from dataclasses import dataclass
 from random import randrange
@@ -118,6 +119,40 @@ def _empty():
 def _peers(result):
     online = result.get("online")
     return online if isinstance(online, dict) else {}
+
+
+@dataclass(frozen=True)
+class DesktopTarget:
+    """A selection survives a heartbeat, never a changed device registration."""
+
+    key: str
+    origin: tuple
+    binding: str
+    pinned: bool
+
+
+def desktop_target(session, key):
+    data = session.data
+    local = data.get("device")
+    if local not in ("mac", "windows") or key == local or key not in ("server", "mac", "windows"):
+        return None
+    api = getattr(session, "api", None)
+    origin = (id(api), getattr(api, "base", ""), getattr(session, "connection_epoch", 0),
+              local, data.get("initialProject"), data.get("desktopScope"))
+    if key == "server":
+        return DesktopTarget(key, origin, "", False)
+    pinned = "desktopTargetBinding" in data
+    version = data.get("desktopTargetBinding")
+    if pinned and (type(version) is not int or version != 1):
+        return None
+    if not pinned and "pairedDevice" not in data:
+        # An old server can predate both pair metadata and the bound wire.
+        return DesktopTarget(key, origin, "", False)
+    pair = data.get("pairedDevice")
+    if (not isinstance(pair, dict) or pair.get("id") != key or not isinstance(pair.get("binding"), str)
+            or not re.fullmatch("[0-9a-f]{64}", pair["binding"])):
+        return None
+    return DesktopTarget(key, origin, pair["binding"], pinned)
 
 
 def _clear_chat(snapshot):
@@ -542,6 +577,10 @@ class Session(QObject):
                 snapshot.pop("token", None)
                 snapshot.pop("drafts", None)  # Older servers include these in state.
                 snapshot["online"] = _peers(snapshot)
+                # Once negotiated, missing capability metadata must not turn
+                # a bound desktop request into a legacy role-only request.
+                if "desktopTargetBinding" in self.data and "desktopTargetBinding" not in snapshot:
+                    snapshot["desktopTargetBinding"] = None
                 snapshot["channels"] = channels_from(snapshot)
                 if type(snapshot["rev"]) is not int:
                     raise ValueError

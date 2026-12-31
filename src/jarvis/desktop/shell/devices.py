@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from ..i18n import labels, tr
 from ..design import color
+from ..services.session import desktop_target
 
 
 _NAMES = labels({"server": "服务器", "windows": "Windows", "mac": "Mac"})
@@ -96,6 +97,7 @@ class _Bubble(QWidget):
         self.session = session
         self._anchor = None
         self._key = ""
+        self._selection = self._desktop_press = None
         self.name = QLabel()
         self.name.setTextFormat(Qt.PlainText)
         self.name.setProperty("heading", True)
@@ -108,6 +110,7 @@ class _Bubble(QWidget):
         self.desktop.setCursor(Qt.PointingHandCursor)
         self.desktop.setFocusPolicy(Qt.StrongFocus)
         self.desktop.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.desktop.pressed.connect(self._begin_desktop)
         self.desktop.clicked.connect(self._open_desktop)
         layout = QVBoxLayout(self)
         layout.setSizeConstraint(QVBoxLayout.SetNoConstraint)
@@ -133,18 +136,25 @@ class _Bubble(QWidget):
 
     def hideEvent(self, event):
         # Reusing this button for another device must cancel a held press.
+        self._desktop_press = None
         self.desktop.setDown(False)
         super().hideEvent(event)
 
+    def _begin_desktop(self):
+        self._desktop_press = self._selection
+
     def _open_desktop(self):
         key = self._key
+        selected, self._desktop_press = self._desktop_press, None
         # A presence update may have arrived between press and release.
-        if (not self.desktop.isVisible() or not _remote_target(self.session, key)
+        if (not selected or selected != self._selection or selected != desktop_target(self.session, key)
+                or not self.desktop.isVisible() or not _remote_target(self.session, key)
                 or not device_status(self.session, key)[0]):
             return
         self._return_focus()
         self.dismissRequested.emit()
-        self.window().remote.open(key)
+        if selected == desktop_target(self.session, key):
+            self.window().remote.open(key)
 
     def handle_key(self, target, event):
         key = event.key()
@@ -169,10 +179,17 @@ class _Bubble(QWidget):
     def place_at(self, plate, key, anchor, avoid=None):
         root = self.parentWidget()
         self.ensurePolished()
+        selected = desktop_target(self.session, key)
+        if not self.isHidden() and self._key == key and self._selection != selected:
+            self.dismissRequested.emit()
+            return
+        self._selection = selected
         self._anchor, self._key = anchor, key
         title = device_name(self.session, key)
         online, message = device_status(self.session, key)
         remote = _remote_target(self.session, key)
+        if remote and online and selected is None:
+            online, message = False, tr("配对设备已变化，请核对后再连接。")
         if not (remote and online):
             self._return_focus()
         self.desktop.setVisible(remote)
@@ -330,6 +347,7 @@ class DeviceBar(QWidget):
         self.session = window.s
         self.buttons = {}
         self.current = ""
+        self._pressed = None
         self.bubble = _Bubble(window.centralWidget(), self.session)
         self.bubble.dismissRequested.connect(self.dismiss)
         layout = QHBoxLayout(self)
@@ -337,6 +355,7 @@ class DeviceBar(QWidget):
         layout.setSpacing(0)
         for key, name in _NAMES.items():
             button = self.buttons[key] = _DeviceButton(key, name)
+            button.pressed.connect(partial(self._begin, key))
             button.clicked.connect(partial(self._toggle, key))
             layout.addWidget(button, 1)
 
@@ -366,8 +385,15 @@ class DeviceBar(QWidget):
         plate.moveTopLeft(button.mapTo(self.bubble.parentWidget(), QPoint()))
         self.bubble.place_at(plate, self.current, button)
 
+    def _begin(self, key):
+        self._pressed = key, desktop_target(self.session, key)
+
     def _toggle(self, key):
+        pressed, self._pressed = self._pressed, None
         self.dismiss()
+        if pressed != (key, desktop_target(self.session, key)):
+            self.buttons[key].setChecked(False)
+            return
         if self.buttons[key].isChecked():
             self.current = key
             button = self.buttons[key]

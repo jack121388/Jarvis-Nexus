@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QSizePolicy, QWidget
 from ..i18n import bind, tr
 from ..design import motion_curve, motion_enabled, on_motion_disabled
 from ..services.channels import status_kind, status_text
+from ..services.session import desktop_target
 from ..shell.devices import DevicePopup, device_status
 from .bubbles import Bubbles, Speech
 from .camera import Camera
@@ -220,6 +221,8 @@ class OfficeView(QWidget):
         self._label_scale = None
         self.device_rects = {}
         self.device_popup = DevicePopup(self, session)
+        self._device_targets = {key: desktop_target(session, key) for key in REMOTE}
+        self._device_double_after = {}
         self.phone_rects = {}
         self.object_rects = {}
         self._objects = Objects()
@@ -341,6 +344,7 @@ class OfficeView(QWidget):
                 self._highlight("")
                 if self.device_popup.current not in keys:
                     self.device_popup.dismiss()
+        self._refresh_device_targets()
         scope = context(self.s)
         if scope != self._context:
             self._cancel_single()
@@ -689,10 +693,37 @@ class OfficeView(QWidget):
             else:
                 self.channelRequested.emit(key)
 
+    def _refresh_device_targets(self):
+        # Re-pairing can leave the same label, online flag, hit box and chat
+        # revision. Invalidate only gestures aimed at the replaced machine.
+        for key, previous in self._device_targets.items():
+            current = desktop_target(self.s, key)
+            if previous == current:
+                continue
+            self._device_targets[key] = current
+            # Qt can still deliver a double click after the single-click
+            # timer fired. Accept a fresh first release, never a late second.
+            self._device_double_after[key] = monotonic() + QApplication.doubleClickInterval() / 1000
+            if self._pending and self._pending[0] == key:
+                self._cancel_single()
+            if self._pressed and self._pressed[0] == key:
+                self._pressed = None
+            if self._device_focus == key:
+                self._device_focus = ""
+                self.setAccessibleDescription("")
+                self.update()
+            if self.device_popup.current == key:
+                self.device_popup.dismiss()
+
+    def _same_device(self, device):
+        return self._device_targets.get(device) == desktop_target(self.s, device)
+
     def _open_remote(self, device):
-        if self._current() and device in REMOTE and device in self.device_rects:
+        if self._current() and device in REMOTE and device in self.device_rects and self._same_device(device):
+            selected = self._device_targets[device]
             self.device_popup.dismiss()
-            self.remoteRequested.emit(device)
+            if self._current() and selected == desktop_target(self.s, device):
+                self.remoteRequested.emit(device)
 
     def _show_device(self):
         pending, self._pending = self._pending, None
@@ -700,7 +731,7 @@ class OfficeView(QWidget):
             return
         device, point, scope = pending
         if ((scope is not None or not self.s.online) and scope == self._context == context(self.s)
-                and self._device_at(point) == device
+                and self._device_at(point) == device and self._same_device(device)
                 and not getattr(self.s, "authorization_lost", False)):
             self.device_popup.toggle(device, self.device_rects[device])
             self.update()
@@ -782,7 +813,8 @@ class OfficeView(QWidget):
                 device or self._phone_at(point) or self._object_at(point) or self._hit(point)):
             self.camera.reset()
             self._moved()
-        elif device in REMOTE and (pending[0] == device if pending else monotonic() >= self._ignore_double_until):
+        elif device in REMOTE and (pending[0] == device if pending else monotonic() >= max(
+                self._ignore_double_until, self._device_double_after.get(device, 0.))):
             self._open_remote(device)
         # Staff, phones and shelf actions already fired on the first release.
 
@@ -803,6 +835,9 @@ class OfficeView(QWidget):
             if phone and phone == self._phone_at(point):
                 self._open_phone(phone)
             elif device and device == self._device_at(point):
+                if not self._same_device(device):
+                    self._ignore_double_until = monotonic() + QApplication.doubleClickInterval() / 1000
+                    return
                 self._pending = device, QPointF(point), self._context
                 if device in REMOTE:
                     # Wait for Qt's own double-click decision before placing
@@ -1011,7 +1046,8 @@ class OfficeView(QWidget):
         elif (self._device_focus in REMOTE and key != Qt.Key_Space
               and event.modifiers() in (Qt.ControlModifier, Qt.ControlModifier | Qt.KeypadModifier)):
             self._open_remote(self._device_focus)
-        elif self._device_focus in self.device_rects and (self._current() or not self.s.online):
+        elif (self._device_focus in self.device_rects and self._same_device(self._device_focus)
+              and (self._current() or not self.s.online)):
             self.device_popup.toggle(self._device_focus, self.device_rects[self._device_focus])
             self.update()
         elif self._phone_focus in self.phone_rects:

@@ -725,7 +725,7 @@ class Handler(BaseHTTPRequestHandler):
                     options["focus"] = q.get("focus", [None])[0]
                 data = store.snapshot(q.get("chat", [None])[0], after=q.get("after", [None])[0], **options)
                 if device in ("mac", "windows"):
-                    data = dict(data, linuxViewer=1)
+                    data = dict(data, linuxViewer=1, desktopTargetBinding=1)
                 return self.respond(dict(**data, token=gate.token(device, self.client_address), device=device,
                                          **gate.presence(self.client_address),
                                          serverVersion=updates.VERSION, api=API_VERSION,

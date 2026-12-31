@@ -6,6 +6,8 @@ presence indicator never authorizes sharing. Both sockets must pass Gate.
 from __future__ import annotations
 
 from contextlib import suppress
+from functools import partial
+import re
 import secrets
 import select
 import socket
@@ -98,12 +100,13 @@ def _grants(viewer, host=None):
 
 
 class _Call:
-    def __init__(self, viewer, target, control, target_pin):
+    def __init__(self, viewer, target, control, target_pin, target_check=None):
         self.id = None
         self.reoffer_at = 0.
         self.viewer = viewer
         self.target = target
         self.target_pin = target_pin
+        self.target_check = target_check
         self.control = control
         self.host = None
         self.deadline = time.monotonic() + _WAIT
@@ -125,12 +128,16 @@ class _Call:
         for peer in (self.viewer, self.host):
             if peer and not peer.check():
                 raise _Closed("denied")
+        if self.target_check and self.target_check() != self.target_pin:
+            raise _Closed("updated")
         if self.stop.is_set():
             raise _Closed(self.reason)
 
     def revalidate(self):
         try:
             self._authorize()
+        except _Closed as exc:
+            self.finish(exc.code)
         except Exception:
             self.finish("denied")
 
@@ -248,7 +255,7 @@ class DesktopHub:
         c = self.call
         if not c or c.target != device or c.target_pin != pin or c.host or c.stop.is_set():
             return False
-        if c.viewer.device == "linux":
+        if c.viewer.device == "linux" or c.target_check:
             c.revalidate()
         return not c.stop.is_set() and time.monotonic() < c.deadline
 
@@ -327,18 +334,33 @@ class DesktopHub:
                 raise _Closed("denied")
             _allowed(type(req.get("control")) is bool)
             if req.get("role") == "viewer":
-                _allowed(peer.device in _VIEWERS and len(req) == 3
-                         and req.get("target") in (*_PEERS, "server") and req["target"] != peer.device)
+                target = req.get("target")
+                bound = "targetBinding" in req
+                _allowed(peer.device in _VIEWERS and len(req) == (4 if bound else 3)
+                         and target in (*_PEERS, "server") and target != peer.device)
+                if bound:
+                    binding = req["targetBinding"]
+                    _allowed(peer.device in _PEERS and target in _PEERS and isinstance(binding, str)
+                             and re.fullmatch("[0-9a-f]{64}", binding))
                 if not peer.direct:
                     raise _Closed("updated")
                 if self.call:
                     raise _Closed("busy")
-                target_pin = None
-                if req["target"] != "server":
-                    target_pin = self.gate.registration(req["target"])
+                target_pin = target_check = None
+                if bound:
+                    # A fresh lookup by role after checking the binding could
+                    # select a new enrollment. Keep only the pin checked here.
+                    target_check = partial(self.gate.desktop_target, peer.pin, peer.device, target, binding)
+                    target_pin = target_check()
+                    if target_pin is None:
+                        raise _Closed("updated")
+                elif target != "server":
+                    # Legacy viewers and the separately sponsored Linux viewer
+                    # keep their original wire and exact pending-offer pin.
+                    target_pin = self.gate.registration(target)
                     if target_pin is None:
                         raise _Closed("offline")
-                self.call = _Call(peer, req["target"], req["control"], target_pin)
+                self.call = _Call(peer, target, req["control"], target_pin, target_check)
                 self.changed.notify_all()
             else:
                 _allowed(peer.device in _PEERS and req.get("role") == "host")

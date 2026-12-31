@@ -320,6 +320,22 @@ class Gate:
         fields = ["Jarvis Pair 1", self._server, owner, target]
         return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
+    def desktop_target(self, owner_pin, owner_id, target_id, binding):
+        """Resolve the selected pair and its exact target pin in a single snapshot."""
+        if (self._dev or not setup._matches(setup._PIN, owner_pin)
+                or owner_id not in ("windows", "mac") or target_id not in ("windows", "mac")
+                or owner_id == target_id or not setup._matches(setup._PIN, binding)):
+            return None
+        with self._lock:
+            self._refresh()
+            owner = self._peers.get(owner_pin)
+            if not owner or owner["id"] != owner_id:
+                return None
+            for pin, target in self._peers.items():
+                if target["id"] == target_id and secrets.compare_digest(self._binding(owner, target), binding):
+                    return pin
+            return None
+
     def paired_device(self, peer):
         if self._dev:
             return None

@@ -10,6 +10,8 @@ from PySide6.QtCore import QObject, Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
 from ... import crossdesk, remote
+from ..i18n import tr
+from ..services.session import desktop_target
 from ..shell.devices import device_status
 from . import access
 from .sharing import SharingBar, linux_available, platform
@@ -34,6 +36,7 @@ class DesktopSharing(QObject):
         self._closed = False
         self._binding = self._listening = None
         self._stream = self._viewer = self._previous = None
+        self._view_target = None
         self._opening_offer = None
         self._bar = self._engine = self._screen = None
         self._screen_links = []
@@ -48,7 +51,7 @@ class DesktopSharing(QObject):
         self._tick.timeout.connect(self._pump)
         self._enabled = self._server_ready = False
         self._local_grant = None
-        self._revocation_pending = False
+        self._consent = self._revoked = self._offer_revoked = None
         self._poll = QTimer(self)
         self._poll.setSingleShot(True)
         self._poll.timeout.connect(self._listen)
@@ -82,46 +85,57 @@ class DesktopSharing(QObject):
 
     @property
     def can_enable_sharing(self):
-        return bool(self.sharing_supported and self.s.online and self._valid()
+        return bool(self.sharing_supported and not self.revocation_pending and self.s.online and self._valid()
                     and (self._binding[1], self._binding[-1]) == self._local_grant)
 
     @property
     def sharing_requested(self):
-        return self.sharing_supported and (self._enabled or self._revocation_pending)
+        return self.sharing_supported and (self.revocation_pending
+                                           or (self._enabled and not self._revoked.is_set()))
 
     @property
     def revocation_pending(self):
-        return self._revocation_pending
+        return bool(self._consent and self._consent.revoked.is_set())
 
     @property
     def sharing_enabled(self):
-        return self.can_enable_sharing and self._enabled
+        return self.can_enable_sharing and self._enabled and not self._revoked.is_set()
 
     def reload_sharing(self, *, approved=False):
         if not self._binding or not self._binding[-1]:
             return
+        # Rechecking the connection cannot clear a failed preference removal.
         grant = (self._binding[1], self._binding[-1])
-        if grant != self._local_grant or approved:
-            self._local_grant = grant
-            self._revocation_pending = False
-        self._enabled = not self._revocation_pending and access.enabled(*grant)
+        self._enabled = False
+        try:
+            state = access.consent(*grant)
+        except (OSError, ValueError):
+            if grant != self._local_grant:
+                self._local_grant = self._consent = self._revoked = None
+            return
+        self._local_grant, self._consent = grant, state
+        self._revoked = self._consent.revoked
+        self._enabled = not self.revocation_pending and access.enabled(*grant, expected=state)
 
     def set_sharing_enabled(self, enabled):
         if not self.sharing_supported or type(enabled) is not bool:
             return False
-        if enabled and (not self.can_enable_sharing or self._revocation_pending):
+        if enabled and not self.can_enable_sharing:
             return False
-        # Stop first, including when saving a local preference is not possible.
+        grant, state = self._local_grant, self._consent
+        # Block background workers before callbacks, teardown or disk I/O.
         if not enabled:
+            state.revoked.set()
             self._enabled = False
             if self._bar or self._opening_offer:
                 self._end("ended", local=True)
         try:
-            access.save(*self._local_grant, enabled)
+            access.save(*grant, enabled, expected=state)
         except (ValueError, OSError):
-            self._revocation_pending = not enabled
             return False
-        self._revocation_pending = False
+        if self._consent is not state or self.revocation_pending:
+            return False
+        self._revoked = state.revoked
         self._enabled = enabled
         return True
 
@@ -131,13 +145,16 @@ class DesktopSharing(QObject):
             self._binding = binding
             if binding and not binding[-1]:
                 self._local_grant = None
-                self._enabled = self._revocation_pending = False
+                self._consent = self._revoked = None
+                self._enabled = False
             elif binding:
                 self.reload_sharing()
             self._poll.stop()
             self._listening = None
             self._end("updated" if binding else "network")
         elif self._bar and not self._host_allowed():
+            self._end("updated")
+        elif not self._same_target():
             self._end("updated")
         if self._viewer:
             self._viewer.set_resources(self._resource_kinds(self._peer))
@@ -183,7 +200,7 @@ class DesktopSharing(QObject):
                     and type(req.get("remaining")) is int and 0 < req["remaining"] <= 45):
                 self._again(650 if req == {} else 4000)
                 return
-            if (not self.sharing_enabled or not access.enabled(self.s.api.base, self._binding[-1])):
+            if not self.sharing_enabled or not access.enabled(*self._local_grant, expected=self._consent):
                 self._enabled = False
                 self._decline(req, "declined")
             elif not crossdesk.available():
@@ -193,6 +210,7 @@ class DesktopSharing(QObject):
                 self._decline(req, "unready")
             else:
                 self._opening_offer = req
+                self._offer_revoked = self._revoked
                 self._bar = SharingBar(self.window, req["from"])
                 self._bar.stopped.connect(self._local_end)
                 self._bar.blocked.connect(self._host_blocked)
@@ -207,7 +225,8 @@ class DesktopSharing(QObject):
 
     def _host_allowed(self):
         peer = self._opening_offer["from"] if self._opening_offer else self._peer
-        return self.sharing_enabled and (peer in _PEERS or (peer == "linux" and linux_available(self.s)))
+        return (self.sharing_enabled and self._offer_revoked is not None and not self._offer_revoked.is_set()
+                and (peer in _PEERS or (peer == "linux" and linux_available(self.s))))
 
     def _decline(self, offer, reason_code):
         if self._valid():
@@ -243,6 +262,7 @@ class DesktopSharing(QObject):
     def open(self, key):
         if self._closed or key not in (*_PEERS, "server") or key == self.s.data.get("device"):
             return
+        selected = desktop_target(self.s, key)
         for widget in (self._viewer, self._bar):
             if widget:
                 _activated(widget)
@@ -256,6 +276,9 @@ class DesktopSharing(QObject):
         if not self._valid() or not self.s.online:
             self.window.notify(reason("unavailable"))
             return
+        if selected is None:
+            self.window.notify(tr("配对设备已变化，请核对后再连接。"))
+            return
         if not crossdesk.available():
             self.window.notify(reason("unsupported"))
             return
@@ -264,14 +287,30 @@ class DesktopSharing(QObject):
             previous.destroyed.disconnect(self._forget)
             previous.close()
         viewer = self._viewer = Viewer(key, True, self.window)
-        self._peer = key
+        self._peer, self._view_target = key, selected
         viewer.stopped.connect(self._local_end)
         viewer.outgoing.connect(self._outgoing)
         viewer.resourceRequested.connect(self._open_resource)
         viewer.set_resources(self._resource_kinds(key))
         viewer.show()
         _activated(viewer)
-        self._start(key, {"role": "viewer", "target": key, "control": True})
+        # Closing a previous viewer or activating this window can dispatch
+        # nested Qt events. Never recapture a replacement target here.
+        if self._viewer is not viewer:
+            return
+        if not self._valid() or not self._same_target():
+            self._end("updated")
+            return
+        request = {"role": "viewer", "target": key, "control": True}
+        if selected.pinned:
+            request["targetBinding"] = selected.binding
+        self._start(key, request)
+
+    def _same_target(self):
+        # A managed Linux desktop remains governed by its signaling channel
+        # through a transient chat disconnect. It has no opposite desktop pin.
+        return (not self._viewer or self._peer == "server" or
+                self._view_target is not None and self._view_target == desktop_target(self.s, self._peer))
 
     def _resource_kinds(self, key):
         # Clipboard and file grants are independent of remote input.
@@ -397,7 +436,7 @@ class DesktopSharing(QObject):
         if not self._stream or not self._stream.active:
             self._stop_engine()
             return False
-        if not self._valid():
+        if not self._valid() or not self._same_target():
             self._end("updated")
             return False
         return True
@@ -470,7 +509,7 @@ class DesktopSharing(QObject):
         now = monotonic()
         if now >= self._next_grant_check:
             # UI revocation is immediate. Also honor deletion by another instance.
-            if not access.enabled(*self._local_grant):
+            if not access.enabled(*self._local_grant, expected=self._consent):
                 self._enabled = False
                 self._end("declined")
                 return False
@@ -604,8 +643,9 @@ class DesktopSharing(QObject):
         self._server_ready = False
         self._stop_engine()
         stream, self._stream = self._stream, None
-        if not stream and not self._opening_offer:
+        if not stream and not self._opening_offer and not self._viewer:
             return
+        self._view_target = None
         # Only the Mac recording preflight can decline an offer with "screen".
         # After ready, display changes and capture failures share that code.
         # Keep the more precise explanation local to each UI.

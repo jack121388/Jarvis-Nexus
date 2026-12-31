@@ -38,7 +38,12 @@ def _require(ok):
 def _body(request):
     _require(type(request.get("control")) is bool)
     if request.get("role") == "viewer":
-        _require(len(request) == 3 and request.get("target") in ("mac", "windows", "server"))
+        if "targetBinding" in request:
+            _require(len(request) == 4 and request.get("target") in ("mac", "windows")
+                     and isinstance(request["targetBinding"], str)
+                     and re.fullmatch("[0-9a-f]{64}", request["targetBinding"]))
+        else:
+            _require(len(request) == 3 and request.get("target") in ("mac", "windows", "server"))
     else:
         _require(request.get("role") == "host" and len(request) == (5 if request.get("viewer") == "linux" else 4)
                  and isinstance(request.get("scope"), str) and re.fullmatch("[a-f0-9]{64}", request["scope"])
