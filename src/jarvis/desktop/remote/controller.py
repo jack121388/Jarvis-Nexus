@@ -360,11 +360,12 @@ class DesktopSharing(QObject):
         if kind == "display":
             if remote.validate_display(event, self._displays, receipt=True) != value:
                 raise ValueError
-            self._selected = value
-            self._viewer.set_displays(self._displays, value)
         elif len(event) != 3 or event.get("value") is not value:
             raise ValueError
         self._viewer.discard_through(event["seq"])
+        if kind == "display":
+            self._selected = value
+            self._viewer.set_displays(self._displays, value)
         self._pending.popleft()
 
     def _local_end(self):
@@ -504,13 +505,9 @@ class DesktopSharing(QObject):
         elif not self._connected:
             raise ValueError
         elif kind == "displays":
-            displays = remote.validate_displays(event)
-            # Only a host can repeat this on resume. Its topology is fixed
-            # for the lifetime of the grant, as is the selected display
-            # until a matching switch receipt arrives.
-            if self._displays and (self._viewer or list(displays.items()) != list(self._displays.items())
-                                   or self._selected != event["selected"]):
+            if self._viewer and self._displays:
                 raise ValueError
+            displays = remote.validate_displays(event, self._displays, self._selected)
             self._displays, self._selected = displays, event["selected"]
             if self._viewer:
                 self._viewer.set_displays(displays, self._selected)

@@ -395,11 +395,8 @@ class _Session:
                     if reason := self.stopped(desktop):
                         return reason
                     if event["type"] == "displays":
-                        inventory = remote.validate_displays(event)
-                        if displays and (list(inventory.items()) != list(displays.items())
-                                         or selected != event["selected"]):
-                            raise ValueError
-                        displays, selected = inventory, event["selected"]
+                        displays = remote.validate_displays(event, displays, selected)
+                        selected = event["selected"]
                     else:
                         selected = remote.validate_display(event, displays)
                     continue

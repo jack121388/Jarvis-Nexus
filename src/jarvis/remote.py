@@ -256,8 +256,8 @@ def coordinate(value):
     return type(value) in (int, float) and 0 <= value <= 1 and math.isfinite(value)
 
 
-def validate_displays(event):
-    """A primary-first inventory, scoped to this native session only."""
+def validate_displays(event, previous=None, selected=None):
+    """The host may repeat the same inventory and selection on resume."""
     _check(isinstance(event, dict) and event.get("type") == "displays" and len(event) == 3)
     items = event.get("items")
     _check(isinstance(items, list) and 1 <= len(items) <= 32)
@@ -275,7 +275,11 @@ def validate_displays(event):
             _check(isinstance(name, str) and 1 <= len(name.encode("utf-8")) <= 96
                    and not any(unicodedata.category(c) == "Cc" for c in name))
         displays[key] = item
-    _check(isinstance(event.get("selected"), str) and event["selected"] in displays)
+    if previous:
+        _check(list(previous.values()) == items and selected in displays)
+    else:
+        selected = items[0]["id"]
+    _check(event.get("selected") == selected)
     return displays
 
 
