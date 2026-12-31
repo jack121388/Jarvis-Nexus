@@ -133,7 +133,7 @@ class Viewer(QMainWindow):
     resourceRequested = Signal(str)
     stopped = Signal()
 
-    def __init__(self, target: str, control: bool, parent=None, *, companion=""):
+    def __init__(self, target: str, control: bool, parent=None, *, companion="", paste_button=None):
         super().__init__(parent, Qt.Window)
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setObjectName("desktopViewer")
@@ -200,6 +200,11 @@ class Viewer(QMainWindow):
         self._video = QToolButton()
         self._video.setIcon(icon("desktop"))
         self._video.clicked.connect(self._video_settings)
+        # The standalone Linux viewer can offer a single text input. It
+        # does not acquire the full client's clipboard resource permission.
+        self._paste = paste_button if self._requested else None
+        if self._paste is not None:
+            self._paste.clicked.connect(lambda: self._focus_local(self._paste))
         self._resource_buttons = {}
         for kind, glyph in (("clipboard", "copy"), ("files", "folder")):
             button = QToolButton()
@@ -211,8 +216,10 @@ class Viewer(QMainWindow):
         self._stop = QPushButton()
         self._stop.setAutoDefault(False)
         self._stop.clicked.connect(self.close)
-        for widget in (self._mode, self._quality, self._video, *self._resource_buttons.values(),
+        for widget in (self._mode, self._quality, self._video, self._paste, *self._resource_buttons.values(),
                        self._full, self._stop):
+            if widget is None:
+                continue
             widget.setMinimumSize(32, 32)
             widget.setCursor(Qt.PointingHandCursor)
             widget.setFocusPolicy(Qt.StrongFocus)
@@ -314,6 +321,10 @@ class Viewer(QMainWindow):
         can_control = live and self._granted
         self._mode.setEnabled(can_control and self._fresh)
         self._mode.setVisible(can_control)
+        if self._paste is not None:
+            enabled = can_control and self._mode.isChecked()
+            self._paste.setEnabled(enabled and self._fresh)
+            self._paste.setVisible(enabled)
         label = action = ""
         if can_control:
             label = tr("键鼠控制") if self._mode.isChecked() else tr("恢复键鼠控制")
@@ -447,6 +458,15 @@ class Viewer(QMainWindow):
     def _focus_toolbar(self):
         self._focus_local(self._mode)
 
+    def accepts_paste(self, target, display):
+        # A modal preview owns focus. The canvas must still be armed on
+        # exactly the same displayed screen, even between two pump ticks.
+        return (self._paste is not None and self._paste.isVisible() and self._paste.isEnabled()
+                and not self._end and not self.isMinimized() and self._granted and self._mode.isChecked()
+                and self._target == target and self._selected == display and self._fresh
+                and self._canvas._control and self._canvas.isVisible() and self._canvas.isEnabled()
+                and self._canvas.fresh())
+
     def _focus_local(self, button):
         # On platforms where clicking a tool button does not give it
         # focus, dismissing a popup could send the next key to the host.
@@ -550,8 +570,8 @@ class Viewer(QMainWindow):
         self._stop.setText(self._stop.accessibleName())
         self._stop.setToolTip(self._stop.accessibleName())
         self._stop.setMinimumWidth(max(32, self._stop.sizeHint().width()))
-        buttons = [b for b in (*self._resource_buttons.values(), self._full, self._video, self._mode)
-                   if not b.isHidden()]
+        buttons = [b for b in (*self._resource_buttons.values(), self._paste, self._full, self._video, self._mode)
+                   if b is not None and not b.isHidden()]
 
         def required():
             controls = [*buttons, self._stop]
