@@ -1,13 +1,13 @@
 """Private phone enrollment on the currently connected Jarvis server."""
 
 import re
-from time import monotonic
+from time import monotonic, time
 from urllib.parse import parse_qsl, unquote, urlsplit
 from uuid import uuid4
 
-from PySide6.QtCore import QMimeData, QRect, QRegularExpression, QTimer, Qt
+from PySide6.QtCore import QRect, QRegularExpression, QTimer, Qt
 from PySide6.QtGui import QPainter, QRegularExpressionValidator
-from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
 from ..i18n import bind, labels, tr
@@ -15,6 +15,7 @@ from ..design import tool
 from ..services.browser import open_chrome_private as open_chrome
 from ..services.channels import status_kind, status_text
 from ..services.qr import matrix
+from ._private_clip import PrivateCopy
 from .actions import _ActionRow, _button, _label
 
 
@@ -112,7 +113,11 @@ class ChannelDialog(QDialog):
         self.w, self.s, self.channel = w, w.s, channel
         self.scope = self._scope()
         self.epoch = self.s.connection_epoch
-        self.state = self.flow = self.url = self.copied = ""
+        self.state = self.flow = self.url = ""
+        self._clipboard = PrivateCopy(self, _CLIP_TAG)
+        self._until = self._wall_until = 0
+        self._expiry = QTimer(self, interval=250)
+        self._expiry.timeout.connect(self._expire_pair)
         self.closed = self.committed = False
         self.retries = 0
         self.saved_at = None
@@ -234,6 +239,8 @@ class ChannelDialog(QDialog):
                 self._show("lost", tr("服务器已恢复"), tr("请重新检查接入状态。"), tr("重新检查"))
 
     def _show(self, state, heading, detail="", action="", value="", link=""):
+        if state != "pair" or self.value.text() != value:
+            self._forget_copy()
         self.state = state
         self.url = link
         self._link_detail = detail if link else ""
@@ -256,8 +263,6 @@ class ChannelDialog(QDialog):
         if state == "pin":
             self._validate()
             self.pin.setFocus()
-        if state != "pair":
-            self._forget_copy()
         self._fit()
 
     def showEvent(self, event):
@@ -323,21 +328,24 @@ class ChannelDialog(QDialog):
             self._fit()
 
     def _forget_copy(self):
-        if self.copied:
-            clipboard = QApplication.clipboard()
-            data = clipboard.mimeData()
-            if data and bytes(data.data(_CLIP_TAG)) == self.copied:
-                clipboard.clear()
-            self.copied = ""
+        self._expiry.stop()
+        self._clipboard.clear()
+
+    def _expire_pair(self):
+        # A final poll may be stalled. Hide the phrase and end this copy,
+        # but let the server still confirm an in-flight redemption.
+        if (self.state == "pair" and self.value.text()
+                and (monotonic() >= self._until or time() >= self._wall_until)):
+            self._show("pair", tr("私聊绑定 Jarvis"), tr("本次授权已过期。"))
 
     def _copy(self):
-        data = QMimeData()
-        self.copied = uuid4().bytes
-        data.setData(_CLIP_TAG, self.copied)
-        data.setData('application/x-qt-windows-mime;value="ExcludeClipboardContentFromMonitorProcessing"', b"\1")
-        data.setText(self.value.text())
-        QApplication.clipboard().setMimeData(data)
-        bind(self.primary, 'text', "已复制")
+        if not self._online() or self.epoch != self.s.connection_epoch:
+            return self._sync()
+        self._expire_pair()
+        if self.state == "pair" and self.value.text():
+            copied = self._clipboard.write(self.value.text())
+            if copied is not None:
+                bind(self.primary, 'text', "已复制" if copied else "点击重试")
 
     def _submit(self):
         if self.closed or self.primary.isHidden() or not self.primary.isEnabled():
@@ -425,14 +433,15 @@ class ChannelDialog(QDialog):
             if not isinstance(data, dict) or data.get("channel") != self.channel:
                 return self._invalid()
             self.retries = 0
-            self._render(data)
+            self._render(data, sent)
             if self.flow and self.state in _POLL:
                 self.timer.start(1500)
 
+        sent = monotonic(), time()
         self.s.api.post("channels", dict(channel=self.channel, id=self.flow, action=action, **params),
                         received, lambda _: received(None))
 
-    def _render(self, data):
+    def _render(self, data, sent=None):
         state = data.get("state")
         if state == "starting" and data.get("retryStart") is True:
             self.waiting_since = self.waiting_since or monotonic()
@@ -518,9 +527,18 @@ class ChannelDialog(QDialog):
             if state == "pair":
                 phrase, seconds = data.get("phrase"), data.get("expiresIn")
                 if (not isinstance(phrase, str) or not re.fullmatch("绑定 [A-Za-z0-9_-]{16}", phrase)
-                        or type(seconds) is not int or seconds < 0):
+                        or type(seconds) is not int or not 0 < seconds <= 600):
                     return self._invalid()
+                started, wall = sent or (monotonic(), time())
+                until, wall_until = started + seconds, wall + seconds
+                if self.state == "pair" and self.value.text() == phrase:
+                    until = min(until, self._until)
+                    wall_until = min(wall_until, self._wall_until)
+                self._until, self._wall_until = until, wall_until
+                if monotonic() >= until or time() >= wall_until:
+                    return self._show("pair", tr("私聊绑定 Jarvis"), tr("本次授权已过期。"))
                 self._show(state, tr("私聊绑定 Jarvis"), tr("在钉钉中搜索 Jarvis，仅在机器人单聊发送下面整行。绑定后可操作已连接的电脑。口令还剩 {} 秒。", seconds), tr("复制口令"), phrase)
+                self._expiry.start()
                 return
         if not isinstance(state, str) or state not in _ERROR:
             return self._invalid()

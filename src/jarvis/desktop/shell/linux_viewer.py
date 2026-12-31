@@ -4,17 +4,17 @@ from math import ceil
 import re
 import sys
 from time import monotonic, time
-from uuid import uuid4
 
-from PySide6.QtCore import QMimeData, QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import QApplication, QFrame, QMessageBox, QVBoxLayout
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtWidgets import QFrame, QMessageBox, QVBoxLayout
 
 from ..design import color
 from ..i18n import bind, tr
 from ..remote.sharing import linux_available
 from ..services.credentials import parse_linux_invite
+from ._private_clip import PrivateCopy
 from .actions import NewChatGuard, _button
-from .pairing import _CLIP_TAG, _matches
+from .pairing import _CLIP_TAG
 
 
 def _scope(session):
@@ -63,15 +63,18 @@ class _Registration(QObject):
         super().__init__(session)
         self.s = session
         self.owner = _owner(session)
-        self.status = self._ticket = self._tag = self._invite_scope = None
+        self.status = self._ticket = self._invite_scope = None
+        self._clipboard = PrivateCopy(self, _CLIP_TAG)
         self.busy = self.identifier = self._code = self.message = ""
         self.seconds = self._copied_until = 0
         self._timer = QTimer(self, interval=250)
         self._timer.timeout.connect(self._tick)
         session.changed.connect(self._sync)
         session.api.unauthorized.connect(self._sync)
-        session.destroyed.connect(self._clear_copy)
-        QApplication.instance().aboutToQuit.connect(self._clear_copy)
+
+    @property
+    def _tag(self):
+        return self._clipboard.marker
 
     def _sync(self):
         owner = _owner(self.s)
@@ -91,11 +94,7 @@ class _Registration(QObject):
 
     def _clear_copy(self):
         self._copied_until = 0
-        if self._tag:
-            tag, self._tag = self._tag, None
-            clipboard = QApplication.clipboard()
-            if _matches(clipboard, tag, self._code):
-                clipboard.clear()
+        self._clipboard.clear()
 
     def _forget(self):
         self._timer.stop()
@@ -147,19 +146,14 @@ class _Registration(QObject):
         self._tick()
         if not self._code or self.busy or self.status is None or self.status["registered"]:
             return
-        data = QMimeData()
-        marker = uuid4().bytes
-        # The clipboard bridge excludes this MIME type even for manual sends.
-        data.setData(_CLIP_TAG, marker)
-        data.setData('application/x-qt-windows-mime;value="ExcludeClipboardContentFromMonitorProcessing"', b"\1")
-        data.setText(self._code)
-        clipboard = QApplication.clipboard()
-        clipboard.setMimeData(data)
-        if _matches(clipboard, marker, self._code):
-            self._tag = marker
+        copied = self._clipboard.write(self._code)
+        if copied is None:
+            return
+        if copied:
             self._copied_until = monotonic() + 1.6
             self.message = ""
         else:
+            self._copied_until = 0
             self.message = "点击重试"
         self.changed.emit()
 

@@ -3,15 +3,15 @@
 from math import ceil
 import re
 from time import monotonic, time
-from uuid import uuid4
 
-from PySide6.QtCore import QEvent, QMimeData, QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import QApplication, QBoxLayout, QFrame, QHBoxLayout, QMessageBox
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
+from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QMessageBox
 
 from ..design import color
 from ..i18n import bind, tr
 from ..remote.access import scope_of
 from ..services.credentials import parse_invite
+from ._private_clip import PrivateCopy
 from .actions import NewChatGuard, _button
 
 
@@ -123,12 +123,6 @@ def _validated(data, base, role):
     return identifier, code, ttl
 
 
-def _matches(clipboard, marker, code):
-    data = clipboard.mimeData()
-    return (data and data.hasFormat(_CLIP_TAG)
-            and bytes(data.data(_CLIP_TAG)) == marker and data.text() == code)
-
-
 class _Invitation(QObject):
     """The expiry and clipboard guard outlive a settings window, never the session."""
 
@@ -139,21 +133,20 @@ class _Invitation(QObject):
         self.s = session
         self.owner = self.request = None
         self.identifier = self._code = self.message = ""
-        self._tag = None
+        self._clipboard = PrivateCopy(self, _CLIP_TAG)
         self.copied_until = 0
         self.seconds = 0
         self._timer = QTimer(self, interval=250)
         self._timer.timeout.connect(self._check)
         session.changed.connect(self._check)
-        session.destroyed.connect(self._clear_copy)
-        QApplication.instance().aboutToQuit.connect(self._clear_copy)
+
+    @property
+    def _tag(self):
+        return self._clipboard.marker
 
     def _clear_copy(self):
-        if self._tag:
-            marker, self._tag = self._tag, None
-            clipboard = QApplication.clipboard()
-            if _matches(clipboard, marker, self._code):
-                clipboard.clear()
+        self.copied_until = 0
+        self._clipboard.clear()
 
     def _finish(self, message=""):
         self._timer.stop()
@@ -224,18 +217,14 @@ class _Invitation(QObject):
         self._check()
         if not self._code or self.request or not _available(self.s):
             return
-        data = QMimeData()
-        marker = uuid4().bytes
-        data.setData(_CLIP_TAG, marker)
-        data.setData('application/x-qt-windows-mime;value="ExcludeClipboardContentFromMonitorProcessing"', b"\1")
-        data.setText(self._code)
-        clipboard = QApplication.clipboard()
-        clipboard.setMimeData(data)
-        if _matches(clipboard, marker, self._code):
-            self._tag = marker
+        copied = self._clipboard.write(self._code)
+        if copied is None:
+            return
+        if copied:
             self.copied_until = monotonic() + 1.6
             self.message = ""
         else:
+            self.copied_until = 0
             self.message = "点击重试"
         self.changed.emit()
 
