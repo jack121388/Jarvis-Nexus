@@ -24,13 +24,15 @@ _ECHO_TEXT = str.maketrans({"\r": "\n", "\u2028": "\n", "\u2029": "\n", "\u00a0"
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 # Native privacy marks take precedence. Text heuristics are an extra guard, never
 # a guarantee that an application did not put an unmarked secret on the clipboard.
+_PRIVATE_LABEL = (r"密[码碼钥鑰]|金鑰|[验驗][证證][码碼]|口令|安全[码碼]|配[对對][码碼]|"
+                  r"私[钥鑰]|登[录錄入][码碼]|[动動][态態][码碼]|[凭憑][据據]")
 _SECRET = re.compile(
     r"(?:jarvis|otpauth)://|-----BEGIN [A-Z0-9 ]*PRIVATE KEY|"
     r"(?:password|passwd|passphrase|passcode|pin\s*code|one[- ]time (?:code|password)|"
-    r"verification code|密码|密钥|验证码|口令|安全码|配对码|私钥|密码箱)|"
+    rf"verification code|{_PRIVATE_LABEL})|"
     r"(?:\b(?:pwd|pin|otp|secret|cookie|authorization|session(?:id)?|token)|"
-    r"(?:auth|access|refresh|api|session|secret|private)[_. -]?(?:token|key|secret))['\" ]{0,4}[:=]|"
-    r"\b(?:2fa|otp|pin|code)\b[\s:=.-]{0,12}(?:is\s+)?\d{4,10}\b|"
+    r"(?:auth|access|refresh|api|session|secret|private)[_. -]?(?:token|key|secret))['\"\s]{0,12}[:=]|"
+    r"\b(?:2fa|otp|pin|code)\b[\s:=.-]{0,12}(?:is\s+)?\d(?:[ \u2010-]?\d){3,9}\b|"
     r"(?:^|[/\\])(?:\.ssh[/\\]|\.env\b|id_(?:rsa|dsa|ed25519)\b)|"
     r"\bbearer\s+\S+|[a-z][a-z0-9+.-]{0,15}://[^/\s:@]+:[^/\s@]+@|"
     r"(?:sk-(?:proj-)?|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|ASIA)[a-z0-9_-]{12,}|"
@@ -39,7 +41,7 @@ _SECRET = re.compile(
 _CODE = re.compile(r"(?:\d[ -]?){4,12}")
 _TOKEN = re.compile(r"[a-zA-Z0-9+/_=-]{24,}")
 _PRIVATE = re.compile(r"(?:.*(?:passw(?:or)?d|1password|keychain|bitwarden|lastpass|secret|"
-                      r"凭据|口令|密码|密钥).*|login data|cookies|wallet\.dat|"
+                      rf"{_PRIVATE_LABEL}).*|login data|cookies|wallet\.dat|"
                       r".*\.(?:ovpn|kdb|p8|age|keytab))", re.I)
 
 
@@ -262,21 +264,26 @@ def verify_files(role, clip, call, cancelled):
                and entry.get("size") == size and entry.get("path") == path, "changed")
 
 
+def _check_alternates(text, html):
+    """Inspect alternate representations of the same copy, without exporting them."""
+    if text or html:
+        try:
+            text_clip(text, html)
+        except ResourceError as exc:
+            if exc.code != "empty":
+                raise
+
+
 def prepare(role, snapshot, call):
     """Encode the immutable GUI snapshot and pin file references on a worker."""
-    kind, value = snapshot
+    kind, value, *alternate = snapshot
     if kind == "image":
         image, text, html = value
-        if text or html:
-            # A picture and a password/OTP can be alternate representations of one copy.
-            # Inspect the text on this worker but never attach it to the image.
-            try:
-                text_clip(text, html)
-            except ResourceError as exc:
-                if exc.code != "empty":
-                    raise
+        _check_alternates(text, html)
         return image_clip(image)
     if kind == "files":
+        if alternate:
+            _check_alternates(*alternate[0])
         rows = []
         for path in value:
             file_name(role, path)

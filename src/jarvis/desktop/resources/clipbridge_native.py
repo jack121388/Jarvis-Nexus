@@ -6,7 +6,7 @@ from functools import lru_cache
 import sys
 from uuid import uuid4
 
-from PySide6.QtCore import QMimeData, QUrl
+from PySide6.QtCore import QDir, QMimeData, QUrl
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QApplication, QLineEdit
 
@@ -109,9 +109,47 @@ def _public(mime):
         raise ResourceError("sensitive")
 
 
+def _text_formats(mime):
+    return [name for name in mime.formats()
+            if name.partition(";")[0].strip().lower() in ("text/plain", "text/html")]
+
+
 def _text(mime):
     text = mime.text() if mime.hasText() else ""
     html = mime.html() if mime.hasHtml() else ""
+    # Qt can report only a synthesized URI list even when an explicit text
+    # flavor with a charset is present. Never silently ignore a conflicting one.
+    flavors = _text_formats(mime)
+    aliases = {name.partition(";")[0].strip().lower() for name in flavors
+               if name not in ("text/plain", "text/html")}
+    explicit = {}
+    budget = LIMITS["text"]
+    for name in flavors:
+        kind, *options = name.lower().split(";")
+        kind = kind.strip()
+        if kind not in aliases:
+            continue
+        encoding = "utf-8"
+        for option in options:
+            key, _, value = option.partition("=")
+            if key.strip() == "charset":
+                encoding = value.strip().strip('"')
+        if encoding not in ("utf-8", "utf8", "utf-16", "utf-16le", "utf-16be", "us-ascii"):
+            raise ResourceError("unsupported")
+        raw = bytes(mime.data(name))
+        budget -= len(raw)
+        if budget < 0:
+            raise ResourceError("too_large")
+        try:
+            candidate = raw.decode(encoding)
+        except UnicodeError:
+            raise ResourceError("invalid") from None
+        # mime.text() can itself prefer the UTF-8 alias. Compare each explicit
+        # flavor directly, allowing the platform's normal line-end conversion.
+        first = explicit.setdefault(kind, candidate)
+        if first != candidate and first.replace("\r\n", "\n") != candidate.replace("\r\n", "\n"):
+            raise ResourceError("unsupported")
+    text, html = explicit.get("text/plain", text), explicit.get("text/html", html)
     if len(text) + len(html) > LIMITS["text"]:
         raise ResourceError("too_large")
     return text, html
@@ -131,7 +169,20 @@ def snapshot(clipboard):
         if not all(url.isLocalFile() and not url.host() and not url.hasQuery() and not url.hasFragment()
                    for url in urls):
             raise ResourceError("unsupported")
-        value = "files", [url.toLocalFile() for url in urls]
+        paths = [url.toLocalFile() for url in urls]
+        value = "files", paths
+        # Qt synthesizes a plain-text URI list from URLs. Avoid treating ordinary
+        # numbered filenames as passwords, but inspect independent text/HTML flavors.
+        if mime.hasHtml() or _text_formats(mime):
+            text, html = _text(mime)
+            lines = text.splitlines()
+            if len(lines) == len(paths) and all(
+                line in (path, QDir.toNativeSeparators(path), url.toString(), url.toString(QUrl.FullyEncoded))
+                for line, path, url in zip(lines, paths, urls)
+            ):
+                text = ""
+            if text or html:
+                value = "files", paths, (text, html)
     elif mime.hasFormat("application/x-jarvis-paths+json"):
         raise ResourceError("unsupported")
     elif mime.hasImage():
@@ -142,7 +193,7 @@ def snapshot(clipboard):
             raise ResourceError("invalid")
         dimensions(image.width(), image.height())
         value = "image", (QImage(image), *_text(mime))
-    elif mime.hasHtml() or mime.hasText():
+    elif mime.hasHtml() or mime.hasText() or _text_formats(mime):
         value = "text", _text(mime)
     else:
         raise ResourceError("empty")

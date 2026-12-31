@@ -22,6 +22,7 @@ from .clipbridge_content import Clip, echo_key, file_name, image_of, incoming, p
 
 _RETENTION = 30 * 60
 _BYTES = 32 * 1024 * 1024
+_UNKNOWN = object()
 _ROUTES = ("direct", "relay", "server", "connected")
 _FAILURE = {
     "sensitive": "已跳过可能含有敏感信息的内容。",
@@ -225,21 +226,29 @@ class Bridge(QObject):
     @staticmethod
     def _sequence():
         try:
-            return native.sequence()
+            serial = native.sequence()
         except ResourceError:
-            return None
+            return _UNKNOWN
+        if serial is None and QApplication.platformName() in ("windows", "cocoa"):
+            return _UNKNOWN
+        return serial
+
+    def _unchanged(self, serial):
+        return serial is not _UNKNOWN and serial == self._sequence()
 
     def _new_copy(self):
         if self._writing or not self._watching:
             return
-        serial = self._sequence()
-        if serial is not None and serial == self._serial:
+        previous, serial = self._serial, self._sequence()
+        if serial is not None and serial == previous:
             return
         self._serial = serial
         self._revision += 1
         # A transport outage may begin and end between two periodic Hub.refresh calls.
         # Content copied while offline must never be picked up by the delayed reader.
-        if not self._active(self._grant):
+        # A failed pasteboard read is not a copy event. Re-establish the
+        # baseline after recovery before observing any further changes.
+        if serial is _UNKNOWN or previous is _UNKNOWN or not self._active(self._grant):
             self._queued = False
             self._debounce.stop()
             return
@@ -284,7 +293,9 @@ class Bridge(QObject):
     def _capture(self, role, automatic):
         if self._closed or self._paused or self.busy():
             return
-        grant, revision = self._grant, self._revision
+        grant, revision, serial = self._grant, self._revision, self._serial
+        if automatic and not self._unchanged(serial):
+            return
         if role and (role != self._peer or not self._active(grant)):
             if not automatic:
                 self._error("denied")
@@ -309,11 +320,13 @@ class Bridge(QObject):
                     return clip
 
         def prepared(clip):
-            if clip is None or (automatic and revision != self._revision):
+            if clip is None or (automatic and (revision != self._revision or not self._unchanged(serial))):
                 return
             if role and not self._active(grant):
                 return
-            record, repeat = self._remember(self.hub.role, clip)
+            # A deliberate local read should select the captured item even
+            # when the same value is already first and hidden by a search.
+            record, repeat = self._remember(self.hub.role, clip, renew=not role)
             # A failed attempt must not suppress the next deliberate copy of the same value.
             if role and not (automatic and repeat and time.monotonic() < record.synced_until):
                 self._send(record, grant, automatic)
@@ -376,14 +389,14 @@ class Bridge(QObject):
         finally:
             request.ready.set()
         if (grant.automatic and clip.kind != "files" and record.applied_revision != self._revision
-                and request.revision == self._revision and not self.busy() and self._sequence() == self._serial
+                and request.revision == self._revision and not self.busy() and self._unchanged(self._serial)
                 and not self._debounce.isActive() and not self._queued):
             self._write(record, image=image, automatic=True)
         elif not repeat:
             self._notify("收到新的剪贴板内容。")
         self.changed.emit()
 
-    def _remember(self, source, clip):
+    def _remember(self, source, clip, *, renew=False):
         self._trim()
         digest = clip.pixels_digest or sha256(clip.data).digest()
         first = next(iter(self._history), None)
@@ -392,7 +405,7 @@ class Bridge(QObject):
         for key, old in self._history.items():
             if old.digest == digest and old.clip.kind == clip.kind:
                 repeat = first == key
-                if repeat and old.source == source:
+                if repeat and old.source == source and not renew:
                     return old, True
                 if repeat:
                     record.synced_until = old.synced_until
@@ -468,7 +481,7 @@ class Bridge(QObject):
                 verify_files(record.source, clip, self.hub.call, cancelled)
 
             def decoded(image):
-                if self._record(key) is record and self._sequence() == serial:
+                if self._record(key) is record and self._unchanged(serial):
                     self._write(record, image=image)
                 else:
                     self._error("changed")
@@ -548,7 +561,7 @@ class Bridge(QObject):
         if not record or not self._active(grant):
             return
         try:
-            if (not paths or len(paths) != len(record.clip.paths) or serial != self._sequence()
+            if (not paths or len(paths) != len(record.clip.paths) or not self._unchanged(serial)
                     or revision != self._revision):
                 raise ResourceError("changed")
             for path in paths:
