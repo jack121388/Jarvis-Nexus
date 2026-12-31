@@ -634,7 +634,9 @@ class Pane(QWidget):
         items = {"refresh", "filter"}
         editable = not self.page.mutating
         if self.path:
-            items.update(("pin", "native_folder"))
+            items.add("pin")
+            if self.role != "server":
+                items.add("native_folder")
             if editable:
                 items.update(("mkdir", "create", "paste"))
         if self.view.items.rowCount():
@@ -645,7 +647,9 @@ class Pane(QWidget):
             kind = entries[0]["kind"]
             items.add("properties")
             if kind in ("dir", "file"):
-                items.update(("open", "reveal"))
+                items.add("open")
+                if self.role != "server":
+                    items.add("reveal")
                 if self.path and editable:
                     items.add("rename")
             if kind == "dir":
@@ -720,8 +724,9 @@ class Pane(QWidget):
                 add("open_other", "在另一栏打开", "panel")
             else:
                 add("open", "预览", "file", "Space")
-            add("reveal", "在设备的文件管理器中显示", "external")
-        elif self.path and not selected:
+            if self.role != "server":
+                add("reveal", "在设备的文件管理器中显示", "external")
+        elif self.path and not selected and self.role != "server":
             add("native_folder", "在设备的文件管理器中打开", "external")
         if selected and self.path:
             add("attach", "添加到对话", "attach")

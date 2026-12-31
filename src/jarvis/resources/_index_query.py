@@ -30,7 +30,7 @@ _KINDS = {
                      r"presentations?|(?:(?:pitch|slide)[ -]*)?decks?|slides?"),
     "spreadsheet": r"电子表格|表格|excel|xlsx?|spreadsheets?",
     "document": r"文档|文稿|word|docx?|documents?",
-    "pdf": r"pdf", "image": r"图片|照片|图像|相片|images?|photos?|pictures?",
+    "pdf": r"pdf(?:\s*文档|\s+documents?)?", "image": r"图片|照片|图像|相片|images?|photos?|pictures?",
     "audio": r"音乐|音频|录音|audio|music", "video": r"视频|影片|录像|videos?",
     "archive": r"压缩包|压缩文件|archives?", "text": r"文本文件|纯文本|txt",
     "code": r"源代码|代码文件|源文件|source code",
@@ -38,14 +38,17 @@ _KINDS = {
 # Avoid eating a suffix or an English word inside a literal filename.
 _KIND = re.compile("|".join(rf"(?P<{key}>(?<![a-z0-9.])(?:{pattern})(?![a-z0-9]))"
                             for key, pattern in _KINDS.items()))
-# Protect literal field values before looking for dates, types and colors.
-# Unquoted values stop at punctuation, whitespace or a trailing file type.
+# Device routing and host-side filters must protect the same literal spans.
+# The apostrophe in "last month's" does not start a quoted phrase.
+_QUOTED = (r'"[^"]+"|＂[^＂]+＂|“[^”]+”|‘[^’]+’|「[^」]+」|『[^』]+』'
+           r"|(?<![a-zA-Z0-9])(?:'[^']+'|＇[^＇]+＇)")
 _LITERAL = re.compile(
-    r"(?:(文件名|正文|内容|文中|里面)(?:中|里(?:面)?)?\s*(?:包含|含有?|有|提到|写着|写有)了?"
-    r"""|(?:包含|含有|提到)了?(?=\s*["'“‘]))\s*"""
-    r"""(?:"([^"]+)"|'([^']+)'|“([^”]+)”|‘([^’]+)’|"""
-    r"""([^\s,，。！？!?、"'“”‘’]+?)(?=的\s*(?:文件|""" + "|".join(_KINDS.values()) +
-    r")|[\s,，。！？!?、]|$))")
+    r"(?:(?P<field>文件名|正文|内容|文中|里面)(?:中|里(?:面)?)?\s*(?:包含|含有?|有|提到|写着|写有)了?"
+    r"""|(?:包含|含有|提到)了?(?=\s*["'＂＇“‘「『]))\s*"""
+    rf"(?:(?P<quoted>{_QUOTED})|"
+    r"""(?P<plain>[^\s,，。！？!?、"'＂＇“”‘’「」『』]+?)(?=的\s*(?:文件|""" + "|".join(_KINDS.values()) +
+    r")|[\s,，。！？!?、]|$))"
+    rf"|(?P<phrase>{_QUOTED})")
 _COLORS = {
     "dark": "深色 暗色 暗黑 深底 暗底 dark", "light": "浅色 亮色 浅底 light",
     "black": "黑色 黑底 纯黑色 纯黑 深黑色 黑 black", "white": "白色 白底 纯白色 纯白 白 white",
@@ -72,6 +75,7 @@ _DATE = re.compile(
     r"(?<![a-z])(?:today|yesterday|(?:this|last)\s+(?:week|month|year))(?![a-z]))")
 _RANGE_KEYS = {f"{kind}_{end}" for kind in ("created", "modified") for end in ("from", "to")}
 _FIELDS = ("name", "body", "description")
+_DATE_ACTION = r"(?:修改|更改|编辑|更新|保存|创建|新建|生成|制作|完成)(?:时间|过)?|[做写改][过的了]"
 _PRODUCTS = ("产品介绍", "产品简介", "产品演示", "产品概述", "产品展示", "产品说明")
 # Two-line slide titles are stored with a single space between paragraphs.
 _PRODUCTS += tuple("产品 " + phrase[2:] for phrase in _PRODUCTS)
@@ -86,6 +90,26 @@ def classify(path):
 
 def normalize(text):
     return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+
+
+def outside_literals(text, rewrite):
+    """Rewrite only natural language, retaining quotes and explicit field values."""
+    parts, start = [], 0
+    for match in _LITERAL.finditer(text):
+        parts.extend((rewrite(text[start:match.start()]), match[0]))
+        start = match.end()
+    parts.append(rewrite(text[start:]))
+    return "".join(parts)
+
+
+def _period_tail(tail):
+    # A time suffix must not consume the start of a keyword like 内审 or 内容.
+    if suffix := re.match(r"\s*(?:[以之]?内|期间)", tail):
+        rest = tail[suffix.end():]
+        if (not rest or _KIND.match(rest)
+                or re.match(rf"[\s的,，。！？!?、]|(?:我(?:们)?)?(?:{_DATE_ACTION})", rest)):
+            return rest
+    return re.sub(r"^['’]s\b", "", tail)
 
 
 def _month(day, delta):
@@ -230,15 +254,15 @@ class Query:
     def _natural(self, text, today):
         if not text:
             return
-        if text.startswith('"') and text.endswith('"') and len(text) > 2:
-            self._term(_FIELDS, text[1:-1])
-            return
 
         def literal(match):
-            phrase = next(value for value in match.groups()[1:] if value is not None).strip()
-            if not phrase:
-                return match[0]
-            self._term(("name",) if match[1] == "文件名" else ("body",), phrase)
+            if match["phrase"]:
+                self._term(_FIELDS, match["phrase"][1:-1])
+            else:
+                phrase = match["plain"] or match["quoted"][1:-1].strip()
+                if not phrase:
+                    return match[0]
+                self._term(("name",) if match["field"] == "文件名" else ("body",), phrase)
             return " "
 
         # Keep dots inside filenames. A sentence-ending period must not
@@ -261,14 +285,18 @@ class Query:
                 columns = ("created",)
             self._add("(" + " OR ".join(f"({col}>=? AND {col}<?)" for col in columns) + ")",
                       *((start, end) * len(columns)))
-            text = text[:match.start()].removesuffix("从") + " " + re.sub(r"^['’]s\b", "", tail)
-            text = re.sub(r"(?:修改|更改|编辑|更新|保存|创建|新建|生成|制作|完成)(?:时间|过)?|[做写改][过的了]|"
+            text = text[:match.start()].removesuffix("从") + " " + _period_tail(tail)
+            text = re.sub(_DATE_ACTION + r"|"
                           r"\b(?:(?:(?:i|we) )?(?:modified|edited|updated|created|made)|"
                           r"from|in|during|on)\b", " ", text)
         text = re.sub(r"\bproduct[ -](?:pitch|intro(?:duction)?|overview)\b", " 产品介绍 ", text)
         if match := _KIND.search(text):
             self._add("kind=?", match.lastgroup)
-            prefix, suffix = text[:match.start()], text[match.end():]
+            prefix, suffix = text[:match.start()], text[match.end():].lstrip()
+            # Excel 表格 and Word文档 each express one type. A different
+            # kind or an intervening keyword still belongs to the query.
+            while (alias := _KIND.match(suffix)) and alias.lastgroup == match.lastgroup:
+                suffix = suffix[alias.end():].lstrip()
             if match.lastgroup == "presentation":
                 prefix = re.sub(r"\bproduct[ -]+$", " 产品介绍 ", prefix)
             text = prefix + " " + suffix

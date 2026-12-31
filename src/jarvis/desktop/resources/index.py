@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QStyleOptionButton, QVBoxLayout, QWidget,
 )
 
+from ...resources._index_query import outside_literals
 from ...resources.protocol import ROLES, ResourceError
 from .._selection import bind_selection, selected_item, selected_row
 from ..chat.attachments import _Click
@@ -40,21 +41,18 @@ _ACTIONS = {
 _DEVICE = re.compile(
     r"(?<![a-z0-9_])(?:(?:在|从)\s*(?:我的?|这台)?\s*)?"
     r"(?:(?P<mac>mac(?:book|os)?|苹果电脑|M端)|(?P<windows>windows|win|W端)"
-    r"|(?P<server>服务器|server|S端)|(?P<local>本机|这台电脑))"
+    r"|(?P<server>服务器|server|S端|linux(?:\s*服务器)?)|(?P<local>本机|这台电脑))"
     r"(?![a-z0-9_])(?:\s*(?:电脑|端))?\s*"
     r"(?:[上里中](?!个?月|周|星期)\s*的?|的|[：:]|(?=上(?:个?月|周|星期)|昨天|今天|本月|本周))", re.I)
 _ENGLISH_DEVICE = re.compile(
     r"\bon\s+(?:(?:my|the)\s+)?(?:(?P<mac>mac(?:book|os)?)|(?P<windows>windows)"
-    r"|(?P<server>server)|(?P<local>this computer))\b", re.I)
+    r"|(?P<server>server|linux(?:\s+server)?)|(?P<local>this computer))\b", re.I)
 _SCAN_POLL = 1800
 _IDLE_POLL = 60_000
 
 
 def _scope(text, local, selected):
     """Only remove explicit location phrases. Never override a narrower device selection."""
-    if len(text) > 2 and text.startswith('"') and text.endswith('"'):
-        return selected, text
-
     def replace(match):
         nonlocal selected
         role = local if match.lastgroup == "local" else match.lastgroup
@@ -63,7 +61,10 @@ def _scope(text, local, selected):
         selected = role
         return " "
 
-    text = _ENGLISH_DEVICE.sub(replace, _DEVICE.sub(replace, text))
+    def extract(part):
+        return _ENGLISH_DEVICE.sub(replace, _DEVICE.sub(replace, part))
+
+    text = outside_literals(text, extract)
     return selected, text.strip()
 
 
@@ -781,6 +782,8 @@ class _Results(QListWidget):
         menu = QMenu(self)
         menu.setAttribute(Qt.WA_DeleteOnClose)
         for key, (glyph, title) in _ACTIONS.items():
+            if self.page.actions[key].isHidden():
+                continue
             action = menu.addAction(icon(glyph), tr(title))
             action.setEnabled(self.page.actions[key].isEnabled())
             action.triggered.connect(lambda checked=False, k=key: choose(k))
@@ -1196,19 +1199,47 @@ class Page(QWidget):
         ready = bool(item and not self.availability.get(item.role, "offline")
                      and self.bindings.get(item.role) == self.hub.binding(item.role)
                      and {"files", "index"}.issubset(self.hub.features(item.role)))
-        for button in self.actions.values():
-            button.setEnabled(ready)
+        # The service has no login desktop. Its private X11 viewer is a
+        # separate process, so offer only the Jarvis location on the server.
+        server = item is not None and item.role == "server"
+        self.actions["reveal"].setVisible(not server)
+        for key, button in self.actions.items():
+            button.setEnabled(ready and not (server and key == "reveal"))
         return item if ready else None
+
+    def _locate_server(self, item):
+        path, version = item.entry["path"], item.entry["version"]
+        binding, call = self.bindings["server"], self.hub.call
+
+        def check():
+            current = validate_entry(call("server", "files.stat", {"path": path})[0])
+            if current["kind"] != "file" or current["path"] != path or current["version"] != version:
+                raise ResourceError("changed")
+
+        def finish(error=None):
+            if (self.closed or not self.isVisible() or binding != self.hub.binding("server")
+                    or self.selection() is not item):
+                return
+            if error:
+                self.hub.notify(_error(error))
+            else:
+                self.hub.browse("server", path)
+
+        self.hub.submit(self, check, finish, finish)
 
     def act(self, action):
         if self.closed:
             return
         item = self.selection()
+        if item and item.role == "server" and action == "reveal":
+            action = "browse"
         if not item or not self.actions[action].isEnabled():
             return
         role, path = item.role, item.entry["path"]
         if action == "preview":
             self.hub.preview(role, path)
+        elif action == "browse" and role == "server":
+            self._locate_server(item)
         elif action == "browse":
             self.hub.browse(role, path)
         elif action == "copy":
