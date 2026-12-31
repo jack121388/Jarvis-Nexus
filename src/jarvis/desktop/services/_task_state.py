@@ -12,6 +12,32 @@ class Badge(NamedTuple):
     icon: str
 
 
+class RunActivity(NamedTuple):
+    """Shared display state for running turns without a more specific action."""
+
+    streaming: bool
+    has_log: bool
+
+    @property
+    def thinking(self):
+        return not self.streaming and not self.has_log
+
+    @property
+    def label(self):
+        if self.streaming:
+            return tr("正在生成回复")
+        return tr("正在处理") if self.has_log else tr("正在思考…")
+
+
+def run_activity(turn):
+    # This is the chat's waiting indicator. It uses only the presence of
+    # public activity fields and never reads or produces reasoning content.
+    plan = turn.get("plan")
+    planned = isinstance(plan, dict) and (plan.get("steps") or plan.get("explanation"))
+    return RunActivity(bool(turn.get("answer") or turn.get("proposed")),
+                       bool(planned or turn.get("tools") or turn.get("progress") or turn.get("replies")))
+
+
 def _journal(chat):
     row = chat.get("taskState")
     if (isinstance(row, dict) and chat.get("latestTurn") and row.get("turn") == chat["latestTurn"]

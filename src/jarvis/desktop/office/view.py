@@ -595,12 +595,16 @@ class OfficeView(QWidget):
         area, projection, width, height, floor = self._scene()
         t = self._time if self.timer.isActive() else 0.
         with QPainter(self) as painter:
-            canvas = QRectF(self.rect()).adjusted(0, self.host_shelf.depth, 0, 0)
-            painter.setClipRect(canvas)
+            painter.setClipRect(QRectF(self.rect()).adjusted(0, self.host_shelf.depth, 0, 0))
             painter.save()
             painter.setTransform(projection)
             self._room.draw(painter, self.engine.zones, t, width, height, floor)
             painter.restore()
+            # Only the floor extends beneath the editor. After a pan, keep
+            # the painted objects and pointer targets inside the same area
+            # as the bubbles and keyboard navigation.
+            canvas = self._floor()
+            painter.setClipRect(canvas, Qt.IntersectClip)
             # The hardware belongs behind the staff. Its hit shapes and the
             # status popover share the same projection as the moving camera.
             selected = self.device_popup.current or self._device_hover or self._device_focus
@@ -654,7 +658,7 @@ class OfficeView(QWidget):
     def _draw_staff(self, painter):
         t = self._time
         projection = painter.transform()
-        viewport = QRectF(self.rect()).adjusted(0, self.host_shelf.depth, 0, 0)
+        viewport = self._floor()
         world = projection.inverted()[0].mapRect(viewport.adjusted(-1, -1, 1, 1))
         left_edge, top_edge, right_edge, bottom_edge = world.getCoords()
         # Sort by feet so a visitor walking down an aisle passes in front

@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 from ...agent_names import MAX_AVATAR
 from ..i18n import labels, tr
-from ..services._task_state import turn_badge
+from ..services._task_state import run_activity, turn_badge
 from .load import overloaded
 
 
@@ -209,7 +209,8 @@ def snapshot(session, feed, receiving=False, *, order=(), loads=None, previous=N
     if phase:
         boss = tr("等待输入或批准") if phase.key == "waiting" else phase.detail
     elif running and not boss:
-        boss, thinking = tr("正在处理"), True
+        activity = run_activity(latest)
+        boss, thinking = activity.label, activity.thinking and not receiving
     elif not boss and latest.get("state") in ("done", "stopped", "error"):
         # A protected response can still have a public terminal state.
         boss = tr(_STATES[latest["state"]])

@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel, QSizePolicy
 
 from ..i18n import labels, tr
 from ..design import color, icon, motion_enabled, on_motion_disabled
-from ..services._task_state import run_start, turn_badge
+from ..services._task_state import run_activity, run_start, turn_badge
 from ..workspace.tasks import REPLY_ISSUES, REPLY_STATES, activity_entries, entry_identity, reply_warning
 
 
@@ -270,7 +270,8 @@ class Activity(QWidget):
         tools = turn.get("tools") or []
         notes = turn.get("progress") or []
         replies = turn.get("replies") or []
-        streaming = running and bool(turn.get("answer") or turn.get("proposed"))
+        activity = run_activity(turn)
+        streaming = running and activity.streaming
         snapshot = (row.language, self.phase, self._started, expanded, streaming, waiting,
                     turn.get("state"), turn.get("duration"),
                     turn.get("created"), plan, tools, notes, replies)
@@ -278,7 +279,7 @@ class Activity(QWidget):
             return
         self._snapshot = snapshot
         steps = plan.get("steps") or []
-        self.has_log = bool(steps or plan.get("explanation") or tools or notes or replies)
+        self.has_log = activity.has_log
         self._waiting = waiting and not (streaming or self.has_log)
         self.setVisible(self.has_log or (bool(running or self.phase) and not streaming))
         if not streaming:
@@ -317,8 +318,7 @@ class Activity(QWidget):
         parts = []
         if running:
             state = state or (tr("{} 项操作执行中", len(active)) if len(active) > 1 else
-                              tr("正在执行") if active else tr("正在生成回复") if streaming else
-                              tr("正在处理") if self.has_log else tr("正在思考…"))
+                              tr("正在执行") if active else activity.label)
         elif not state:
             state = _STATES.get(turn.get("state"), tr("执行过程"))
         warning = reply_warning(turn)
