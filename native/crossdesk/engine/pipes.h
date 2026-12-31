@@ -47,6 +47,12 @@ class Pipes {
         }
     }
 
+    static bool valid(char kind, std::size_t size) {
+        return size && ((kind == 'S' && size <= 256 * 1024) ||
+                        (kind == 'J' && size <= 8191) ||
+                        (kind == 'D' && size <= kLinkLimit));
+    }
+
     std::size_t read_some(void *dst, std::size_t length) {
 #ifdef _WIN32
         DWORD avail = 0;
@@ -117,12 +123,12 @@ public:
         if (used_ != body_.size() + 4) return false;
         result = std::move(body_);
         used_ = 0;
-        require(result[0] == 'S' || (result[0] == 'J' && result.size() <= 8192));
+        require(valid(result[0], result.size() - 1));
         return true;
     }
 
     void packet(char kind, std::string_view data) {
-        require(data.size() <= (kind == 'S' ? 256 * 1024u : 8191u));
+        require(valid(kind, data.size()));
         unsigned char header[5] = {0, 0, 0, 0, static_cast<unsigned char>(kind)};
         number(header, static_cast<std::uint32_t>(data.size() + 1), 4);
         write_all(header, sizeof(header));

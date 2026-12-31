@@ -11,6 +11,7 @@
 namespace desk {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
+inline constexpr std::size_t kQueueItems = 256, kQueueBytes = 1024 * 1024;
 
 // SDK callbacks must not reenter MiniRTC or block on the UI. Retain the latest
 // decoded frame, but never skip, reorder or replay actions and SDP.
@@ -27,11 +28,12 @@ class Inbox {
     std::size_t pending_ = 0;
     Picture last_;
     Clock::time_point next_report_{};
+    std::string last_path_;
 
     bool add(Item entry) {
         std::lock_guard lock(mutex_);
         if (!error_.empty()) return false;
-        if (items_.size() >= 256 || pending_ + entry.bytes.size() > 1024 * 1024) {
+        if (items_.size() >= kQueueItems || pending_ + entry.bytes.size() > kQueueBytes) {
             error_ = "network";
             wake_.notify_one();
             return false;
@@ -64,7 +66,9 @@ public:
                 // The SDK serializes these callbacks. Only export local path
                 // metadata to Jarvis. It never transits the control stream.
                 const auto now = Clock::now();
-                if (now >= next_report_) {
+                const auto &path = stats.at("path").get_ref<const std::string &>();
+                if (path != last_path_ || now >= next_report_) {
+                    last_path_ = path;
                     next_report_ = now + 1s;
                     add({Item::Status, {}, stats.dump()});
                 }

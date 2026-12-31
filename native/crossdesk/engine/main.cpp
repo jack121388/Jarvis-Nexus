@@ -3,6 +3,7 @@
 #include "inbox.h"
 #include "lease.h"
 #include <libyuv/convert_argb.h>
+#include <stream_names.h>
 #include <algorithm>
 #include <limits>
 #include <thread>
@@ -13,14 +14,10 @@
 namespace desk {
 namespace {
 
-bool tailnet(const std::string &address) {
-    std::array<unsigned char, 16> ip{};
-    if (address.find('\0') != std::string::npos) return false;
-    if (inet_pton(AF_INET, address.c_str(), ip.data()) == 1)
-        return ip[0] == 100 && (ip[1] & 0xc0) == 0x40;
-    constexpr unsigned char prefix[]{0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0};
-    return inet_pton(AF_INET6, address.c_str(), ip.data()) == 1 &&
-           std::memcmp(ip.data(), prefix, sizeof(prefix)) == 0;
+bool ipv4(const std::string &address) {
+    in_addr ip{};
+    return address.find('\0') == std::string::npos &&
+           inet_pton(AF_INET, address.c_str(), &ip) == 1;
 }
 
 Json parse(const std::string &p) {
@@ -43,19 +40,37 @@ Options negotiate(Pipes &pipes) {
     auto start = parse(packet);
     require(start.size() == 5 && start.at("type") == "start" && start.at("lease").is_number_unsigned());
     const auto &d = start.at("direct");
-    require(d.is_object() && d.size() == 5);
+    require(d.is_object() && d.size() == 8);
     auto id = [&](const char *name) {
         auto s = d.at(name).get<std::string>();
         require(s.size() == 32 && s.find_first_not_of("0123456789abcdef") == std::string::npos);
         return s;
     };
-    Options o{id("local_id"), id("remote_id"), id("session_id"),
-              d.at("local_address"), d.at("remote_address"),
-              start.at("viewer").get<bool>(), start.at("control").get<bool>(),
-              start.at("lease").get<std::uint64_t>()};
+    Options o;
+    o.local_id = id("local_id");
+    o.remote_id = id("remote_id");
+    o.session_id = id("session_id");
+    o.local_address = d.at("local_address").get<std::string>();
+    o.remote_address = d.at("remote_address").get<std::string>();
+    o.relay_only = d.at("relay_only").get<bool>();
+    o.data_only = d.at("data_only").get<bool>();
+    o.viewer = start.at("viewer").get<bool>();
+    o.control = start.at("control").get<bool>();
+    o.lease = start.at("lease").get<std::uint64_t>();
     require(o.local_id != o.remote_id && o.local_id != o.session_id && o.remote_id != o.session_id);
-    require(tailnet(o.local_address) && tailnet(o.remote_address) && o.local_address != o.remote_address,
-            "denied");
+    require(!o.data_only || !o.control, "denied");
+    // The two peers can share an Internet address. MiniRTC validates the
+    // selected interface, address scope, server credentials and candidates.
+    const auto &ice = d.at("ice");
+    require(ice.is_object() && ice.size() == 7 &&
+            ice.at("version").is_number_unsigned() && ice.at("version") == 1 &&
+            ice.at("id") == o.session_id && ice.at("expires_at").is_number_unsigned() &&
+            ice.at("servers").is_array() && ice.at("servers").size() == 2 &&
+            ice.at("allow_lan").is_boolean());
+    require(ipv4(o.local_address) && ipv4(o.remote_address) &&
+            ipv4(ice.at("relay_address").get_ref<const std::string &>()) &&
+            ipv4(ice.at("local_public_address").get_ref<const std::string &>()), "denied");
+    o.managed_ice_json = ice.dump();
     return o;
 }
 
@@ -64,11 +79,47 @@ bool input(const std::string &type) {
            type == "key" || type == "release";
 }
 
+// Only the dedicated link uses MiniRTC's bulk channel. Keep the blocked
+// message at the head, servicing signaling, lease checks and incoming data
+// between attempts. A stalled receiver cannot grow the queue indefinitely.
+class LinkOutbox {
+    std::deque<std::string> messages_;
+    std::size_t bytes_ = 0;
+    Clock::time_point retry_{}, deadline_{};
+
+public:
+    void enqueue(std::string bytes) {
+        require(messages_.size() < kQueueItems && bytes_ + bytes.size() <= kQueueBytes, "network");
+        bytes_ += bytes.size();
+        messages_.push_back(std::move(bytes));
+    }
+
+    void flush(Peer &peer, const Lease &lease) {
+        if (messages_.empty() || Clock::now() < retry_) return;
+        for (int i = 0; i < 32 && !messages_.empty(); ++i) {
+            lease.check();
+            const auto now = Clock::now();
+            require(deadline_ == Clock::time_point{} || now < deadline_, "timeout");
+            const auto result = peer.send(crossdesk::kFileStream, messages_.front());
+            if (result == SendResult::WouldBlock) {
+                if (deadline_ == Clock::time_point{}) deadline_ = now + 20s;
+                retry_ = now + 5ms;
+                return;
+            }
+            require(result == SendResult::Sent, "network");
+            deadline_ = {};
+            bytes_ -= messages_.front().size();
+            messages_.pop_front();
+        }
+    }
+};
+
 class Session {
     Pipes &pipes_;
     const Options options_;
     Lease lease_;
     Inbox inbox_;
+    LinkOutbox outbox_;
     std::unique_ptr<Wire> wire_;
     std::unique_ptr<Peer> peer_;
     std::unique_ptr<Desktop> desktop_;
@@ -166,13 +217,18 @@ class Session {
     void send(const Json &j) {
         for (const auto &payload : wire_->encode(j)) {
             lease_.check();
-            require(peer_->send(payload.stream, payload.bytes), "network");
+            require(peer_->send(payload.stream, payload.bytes) == SendResult::Sent, "network");
         }
     }
 
     void command(const std::string &packet) {
         if (packet[0] == 'S') {
             require(peer_->signal(packet.substr(1)), "invalid_signal");
+            return;
+        }
+        if (packet[0] == 'D') {
+            require(options_.data_only && connected_, "denied");
+            outbox_.enqueue(packet.substr(1));
             return;
         }
         auto j = parse(packet);
@@ -182,7 +238,7 @@ class Session {
             pipes_.event({{"type", "pong"}});
             return;
         }
-        require(connected_);
+        require(!options_.data_only && connected_);
         if (options_.viewer) {
             if (kind == "visible") {
                 subscribe(j);
@@ -270,7 +326,7 @@ class Session {
         case Item::Connected:
             require(!connected_);
             connected_ = true;
-            if (!options_.viewer) desktop_ = open_desktop(options_.control);
+            if (!options_.data_only && !options_.viewer) desktop_ = open_desktop(options_.control);
             pipes_.event({{"type", "connected"}});
             deadline_ = Clock::now() + 20s;
             refresh_ = Clock::now() + 1s;
@@ -280,6 +336,12 @@ class Session {
             break;
         case Item::Data:
             require(connected_);
+            if (options_.data_only) {
+                require(item.stream == crossdesk::kFileStream, "data_stream");
+                lease_.check();
+                pipes_.packet('D', item.bytes);
+                break;
+            }
             for (const auto &event : wire_->decode(item.stream, item.bytes))
                 action(event, item.created);
             break;
@@ -321,7 +383,8 @@ class Session {
 
 public:
     explicit Session(Pipes &pipes)
-        : pipes_(pipes), options_(negotiate(pipes)), lease_(options_.lease), wire_(open_wire()),
+        : pipes_(pipes), options_(negotiate(pipes)), lease_(options_.lease),
+          wire_(options_.data_only ? nullptr : open_wire()),
           peer_(open_peer(options_, inbox_.hooks())) {}
 
     ~Session() {
@@ -335,12 +398,18 @@ public:
 #ifdef __APPLE__
             // NSWorkspace, loss of the foreground session, and protected
             // app transitions have priority over the next capture or input.
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.001, false);
+            if (!options_.data_only) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.001, false);
 #endif
             lease_.check();
             for (int i = 0; i < 32 && pipes_.pop(packet); ++i) command(packet);
             for (int i = 0; i < 32 && inbox_.pop(item); ++i) consume(item);
             const auto now = Clock::now();
+            if (options_.data_only) {
+                require(connected_ || now < deadline_, "timeout");
+                outbox_.flush(*peer_, lease_);
+                inbox_.wait(false);
+                continue;
+            }
             require(subscriptions_.empty() || now < next_subscription_, "timeout");
             // A minimized viewer may remain connected indefinitely. A visible
             // viewer must keep presenting fresh frames even if ICE stays up.

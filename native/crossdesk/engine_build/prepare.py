@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""Stage a pinned direct-only MiniRTC tree. No git, network or in-place edits."""
+"""Stage pinned MiniRTC sources with Jarvis signaling and managed ICE."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -7,7 +7,7 @@ from pathlib import Path
 
 COMMIT = "1bd859b1b92b029b4793e07f1be7a4e4f772ea0e"
 SOURCE_SHA256 = "a15fab89b492f43d375face4d7ef6a18f12fc9ccfd18b4ea3cc70e8fd7783d1d"
-NOTICE = "// Modified for the MiniRTC direct-only AV1 static build, 2026-12-30.\n"
+NOTICE = "// Modified for Jarvis managed ICE and AV1, 2026-12-31.\n"
 
 
 def replace(text, old, new=""):
@@ -25,7 +25,7 @@ def span(text, first, stop, replacement=""):
 
 def public_api(text):
     text = span(text, " * Zero-initialize", " * Callbacks may run", """\
- * Direct-only static build. Select MiniRtcVideoCodecAV1, register outgoing
+ * Managed ICE static build. Select MiniRtcVideoCodecAV1, register outgoing
  * streams, then call MiniRtcInitDirectPeer and MiniRtcStartDirectSession.
  * Forward signals over an authenticated channel. Wait for secure connection
  * status before submitting NV12 video or application data.
@@ -43,6 +43,7 @@ def public_api(text):
                 " Applications\n")
     text = span(text, "/// Check the proxy", "/// Validate a numeric")
     text = replace(text, "Call after MiniRtcInit;", "Call after MiniRtcInitDirectPeer;")
+    text = replace(text, "// IP direct sessions", "// Managed ICE with authenticated application signaling")
     return span(text, "// Legacy connection settings", "#ifdef __cplusplus")
 
 
@@ -94,8 +95,9 @@ def peer_impl(text):
 
 """)
     text = replace(text, ", const SessionSignaling::Binding& binding) {", """) {
-  if (!direct_ || origin != ConnectionOrigin::Direct || !info.direct_policy.enabled() ||
-      !info.enable_srtp || info.turn_mode != MiniRtcTurnDisabled)
+  if (!direct_ || origin != ConnectionOrigin::Direct || info.direct_policy.enabled() ||
+      !info.enable_srtp || !ConnectionIceConfigFresh(info) ||
+      (info.turn_mode != MiniRtcTurnAutoUdpTcp && info.turn_mode != MiniRtcTurnForceUdpTcp))
     return nullptr;""")
     text = replace(text, "    if (binding) binding->Activate();\n")
     text = replace(text, "const bool notify = origin != ConnectionOrigin::Offer || Sessions()->FailPendingOffer();",
@@ -110,12 +112,144 @@ def peer_impl(text):
 def native_connection(text):
     # Avoid advertising unsupported H.26x fallbacks. The transport negotiates
     # only a common payload. Audio, RTX, FEC and KCP stay in the native stack.
-    return span(text, "  if (media_stream_ids_.data_only", "\n}\n\nMiniRtcConnection::~",
+    text = span(text, "  if (media_stream_ids_.data_only", "\n}\n\nMiniRtcConnection::~",
                 "  video_payload_types_ = {rtp::AV1};\n  preferred_video_pt_ = rtp::AV1;")
+    # Managed ICE can select a route before DTLS completes. Only the
+    # secure-ready notification may release application data or frames.
+    text = replace(text, 'if (info_.direct_policy.enabled() && ice_status == "ready")',
+                   'if (ice_status == "ready")')
+    text = replace(text, '"ready" == ice_status || "secure_ready" == ice_status',
+                   '"secure_ready" == ice_status')
+    return replace(text, "else if (info_.direct_policy.enabled())", "else")
+
+
+def managed_peer(text):
+    # Keep the authenticated callback API. Use upstream's managed agent
+    # with a per-session server configuration instead of a cloud login.
+    text = replace(text, '#include "peer_connection.h"',
+                   '#include "peer_connection.h"\n#include "managed_ice.h"')
+    text = replace(text, "options.version != 1", "options.version != 2 || !params.enable_srtp")
+    text = replace(text, "  direct_ = true;", """\
+  DirectIcePolicy policy;
+  IceServerConfiguration servers;
+  if (!managed_ice::ReadGrant(options, params.turn_mode, policy, servers)) return -1;
+  direct_ = true;""")
+    text = span(text, "  connection_info_.direct_policy =", "  connection_info_.direct_error =", """\
+  connection_info_.direct_policy = std::move(policy);
+  connection_info_.ice_config = std::move(servers);
+""")
+    text = replace(text, "connection_info_.turn_mode = MiniRtcTurnDisabled;",
+                   "connection_info_.turn_mode = params.turn_mode;")
+    text = span(text, "    if (!PrepareDirectSdp(", "        (!direct_remote_ufrag_", """\
+    if (!managed_ice::Description(msg.remote_sdp, &remote_ufrag) ||
+""")
+    return span(text, "      auto normalized = NormalizeDirectCandidate(",
+                "      if (!direct_candidates_.insert", """\
+      auto normalized = managed_ice::Candidate(j["candidate"].get_ref<const std::string&>(),
+          connection_info_.direct_policy, connection_info_.turn_mode, false);
+      if (!normalized) return fail();
+      if (normalized->empty()) return 0;
+""")
+
+
+def managed_agent(text):
+    # Never enumerate network adapters or map router ports. libnice
+    # gathers on the single interface already selected by the application.
+    text = span(text, "struct UdpPortRange {", "bool AddTurnRelay(")
+    text = span(text, "  if (!direct_policy_.enabled() && !ice_config_.Fresh())",
+                "  if (nice_thread_.joinable()", """\
+  if (direct_policy_.enabled() || !ice_config_.Fresh() || !enable_srtp_ ||
+      use_reliable_ice_ || !use_trickle_ice_ ||
+      (turn_mode_ != MiniRtcTurnAutoUdpTcp && turn_mode_ != MiniRtcTurnForceUdpTcp))
+    return -1;
+""")
+    text = span(text, "  std::optional<UdpPortRange> host_udp_ports;", "  {\n    std::lock_guard<std::mutex> lk(init_mutex_);")
+    text = replace(text, "[this, host_udp_ports]()", "[this]()")
+    text = span(text, "    if (direct_policy_.enabled()) {\n      const bool supports_policy",
+                "        g_object_unref(agent);", """\
+    {
+      NiceAddress local{};
+      if (!nice_address_set_from_string(&local, direct_policy_.local_address.c_str()) ||
+          nice_address_ip_version(&local) != 4 || !nice_agent_add_local_address(agent, &local)) {
+""")
+    text = span(text, '      g_object_set(agent, "ice-udp",', '    g_object_set(agent, "max-connectivity-checks"', """\
+      // UDP candidates include allocations obtained over TURN/TCP. No
+      // unrequested TCP listener or UPnP mapping on the local network.
+      g_object_set(agent, "ice-udp", TRUE, "ice-tcp", FALSE, "upnp", FALSE, nullptr);
+    }
+
+""")
+    text = span(text, '#if defined(MINIRTC_IOS) || defined(__ANDROID__)\n    // Mobile libnice',
+                '    g_signal_connect(agent, "candidate-gathering-done",')
+    text = span(text, "    if (host_udp_ports) {", "    if (has_video_stream_) {")
+    # Keep the relay-to-P2P upgrade window, but do not advertise or run
+    # speculative port prediction. Only authenticated ICE pairs are needed.
+    text = span(text, '    if (g_object_class_find_property(G_OBJECT_GET_CLASS(agent_.load()),\n'
+                '                                     "stun-servers") != nullptr) {',
+                "  return local_sdp_;", "  }\n")
+    text = span(text, "  p2p_enhancement_enabled_.store(\n", "  if (has_upgrade_extension) {")
+    text = span(text, "  // Only the standard media fingerprint", "  // Both peers must agree", """\
+  if (fingerprints->fingerprint.empty() || !standard_srtp_key_layout) return -1;
+""")
+    text = replace(text, "if (direct_policy_.enabled() && direct_error_) direct_error_(error);",
+                   "if (direct_error_) direct_error_(error);")
+    return replace(text, "if (direct_policy_.enabled() && direct_error_)\n", "if (direct_error_)\n")
+
+
+def managed_transport(text):
+    text = replace(text, '#include "ice_transport.h"',
+                   '#include "ice_transport.h"\n#include "managed_ice.h"')
+    text = span(text, "  if (!use_trickle_ice_ || !cand) return;",
+                "  std::lock_guard<std::mutex> lock(local_candidate_mutex_);", """\
+  if (!use_trickle_ice_ || !cand || cand->transport != NICE_CANDIDATE_TRANSPORT_UDP ||
+      cand->component_id != NICE_COMPONENT_TYPE_RTP || nice_address_ip_version(&cand->addr) != 4)
+    return;
+""")
+    text = span(text, "  const std::string candidate_sdp(sdp);",
+                "\n}\n\nvoid IceTransport::SendLocalCandidateLocked", """\
+  auto candidate = managed_ice::Candidate(sdp, direct_policy_, turn_mode_, true);
+  g_free(sdp);
+  if (!candidate || candidate->empty() || !seen_local_candidate_sdps_.insert(*candidate).second)
+    return;
+  SendLocalCandidateLocked(*candidate);""")
+    for role in ("offer", "answer"):
+        # Both branches have identical validation immediately after SDP assembly.
+        start = text.index("int IceTransport::Send" + role.title() + "() {")
+        text = text[:start] + span(text[start:], "  if (direct_policy_.enabled() &&",
+                                   "    if (direct_error_)", """\
+  if (!managed_ice::Description(local_sdp_)) {
+""")
+    text = replace(text, "if (direct_policy_.enabled() && (!enable_srtp || !audio_data_srtp))",
+                   "if (!enable_srtp || !audio_data_srtp)")
+    return span(text, "  if (enable_srtp_ && !audio_data_srtp_enabled_) {", "  return true;\n}")
 
 
 def video_types(text):
     text = span(text, "#if defined(_MSC_VER)", "#ifdef __cplusplus", "#define MINIRTC_API\n\n")
+    text = span(text, " * @brief Configuration for an authenticated IP direct session.",
+                " * send_signal receives", """\
+ * @brief Jarvis peer configuration for one authenticated signaling session.
+ *
+ * The caller supplies its server-issued ICE configuration and peer identity.
+ * Select MiniRtcTurnAutoUdpTcp or MiniRtcTurnForceUdpTcp and enable SRTP.
+ * All option strings are borrowed until MiniRtcInitDirectPeer returns.
+""")
+    text = span(text, "  /// Must be 1.\n  uint32_t version;\n  const char* local_id;",
+                "  bool offerer;", """\
+  /// Managed ICE ABI 2.
+  uint32_t version;
+  const char* local_id;
+  const char* remote_id;
+  const char* session_id;
+  /// IPv4 interface selected by the local application for this session.
+  const char* local_address;
+  /// Public IPv4 of the peer observed by the authenticated service.
+  const char* remote_address;
+  /// ICE v1 JSON with id=session_id, relay_address, and a STUN plus
+  /// TURN/UDP and TURN/TCP grant on port 3478. The optional allow_lan
+  /// requires local_public_address == remote_address. Keep this private.
+  const char* managed_ice_json;
+""")
     return replace(text, "} MiniRtcVideoFrame;", "  uint32_t epoch;\n} MiniRtcVideoFrame;")
 
 
@@ -228,6 +362,15 @@ PATCHES = {
         text, '#include "network_proxy.h"', "int MiniRtcNormalizeDirectAddress(", "#include <cstring>\n\n"),
     "pc/peer_connection.h": peer_header,
     "pc/peer_connection.cpp": peer_impl,
+    "pc/direct_peer.cpp": managed_peer,
+    "ice/direct_ice_policy.h": lambda text: replace(
+        text, "  std::string remote_address;",
+        "  std::string remote_address, local_public_address, relay_address;\n  bool allow_lan = false;"),
+    # The upstream pool-wide probe sends packets outside negotiated ICE pairs.
+    "ice/ice_agent.h": lambda text: replace(
+        text, "const PunchConfig punch_config_ = ProcessPunchConfig();", "const PunchConfig punch_config_{};"),
+    "ice/ice_agent.cpp": managed_agent,
+    "transport/ice_transport.cpp": managed_transport,
     "pc/minirtc_connection.cpp": native_connection,
     "media/video/encode/aom/aom_av1_encoder.h": encoder_header,
     "media/video/encode/aom/aom_av1_encoder.cpp": encoder_impl,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Jarvis adapter for CrossDesk's MiniRTC authenticated LAN sessions.
+// Jarvis adapter for CrossDesk's authenticated MiniRTC sessions.
 // Signal translation follows DI JUNKUN's CrossDesk lan_session_manager.cpp
 // (1c43b24c94ebd95339ab70a307167004d7efbe14), adapted 2026-12-30.
 #include "desktop.h"
@@ -9,6 +9,7 @@
 #include <stream_names.h>
 
 #include <atomic>
+#include <charconv>
 #include <cmath>
 #include <mutex>
 #include <sstream>
@@ -20,10 +21,18 @@ namespace desk {
 namespace {
 
 constexpr std::size_t kSignalLimit = 256 * 1024;
-constexpr std::size_t kDataLimit = 8192;  // Matches the Wire action limit.
+constexpr std::size_t kControlLimit = 8192;  // Matches the Wire action limit.
 constexpr int kFps = 30;  // MiniRTC's lowest supported startup ceiling.
 constexpr auto kPreference = MiniRtcVideoDegradationPreferenceMaintainFrameRate;
 const std::string kDisplay = crossdesk::MakeDisplayStreamId(0);
+
+const char* data_stream(bool link) {
+    return link ? crossdesk::kFileStream : crossdesk::kControlStream;
+}
+
+bool valid_data(bool link, std::string_view stream, std::size_t size) {
+    return size && size <= (link ? kLinkLimit : kControlLimit) && stream == data_stream(link);
+}
 
 bool matches(const char* data, std::size_t size, std::string_view expected) {
     return data && size == expected.size() && std::string_view(data, size) == expected;
@@ -34,30 +43,51 @@ bool valid_picture(unsigned w, unsigned h, std::size_t size) {
            size == std::size_t(w) * h * 3 / 2;
 }
 
-// MiniRTC presents AV1 as PT 99 and can also advertise a legacy secondary
-// codec. Require AV1 as the first payload on both the offer and the answer.
-// DirectPeer independently pins host ICE candidates, checks the DTLS
-// fingerprint and refuses to report Connected until SRTP is installed.
-bool secure_av1(const std::string& sdp) {
+// MiniRTC retains codec negotiation even in data-only SDP. Require the
+// expected mode and one ordered data channel on both offer and answer.
+// The SDK separately checks ICE, DTLS and SRTP before reporting Connected.
+bool secure_description(const std::string& sdp, bool link) {
     if (sdp.empty() || sdp.size() > 128 * 1024 || sdp.find('\0') != std::string::npos)
         return false;
     std::istringstream lines(sdp);
     std::string line;
-    bool video = false, fingerprint = false, data = false, layout = false;
+    bool video = false, data = false, fingerprint = false, srtp = false, layout = false;
+    bool required = false, reliable = false;
+    std::string ssrc;
     while (std::getline(lines, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.compare(0, 8, "m=video ") == 0) {
+        if (line.starts_with("m=")) {
+            if (data) return false; // MiniRTC always places data last.
+            if (line.starts_with("m=audio ")) continue;
             std::istringstream fields(line);
             std::string tag, port, transport, codec;
-            fields >> tag >> port >> transport >> codec;
-            if (video || transport != "UDP/TLS/RTP/SAVPF" || codec != "99") return false;
-            video = true;
+            if (!(fields >> tag >> port >> transport >> codec) || transport != "UDP/TLS/RTP/SAVPF")
+                return false;
+            if (tag == "m=video" && !video && codec == "99") video = true;
+            else if (tag == "m=data" && video && codec == "120") data = true;
+            else return false;
+        } else if (line.starts_with("a=x-minirtc-data-only:")) {
+            if (!link || required || line != "a=x-minirtc-data-only:required") return false;
+            required = true;
+        } else if (line.starts_with("a=ssrc:") && data) {
+            const auto split = line.find(' ', 7);
+            if (!ssrc.empty() || split == std::string::npos ||
+                line.substr(split) != std::string(" name:") + data_stream(link)) return false;
+            ssrc = line.substr(7, split - 7);
+            std::uint32_t id = 0;
+            auto [end, error] = std::from_chars(ssrc.data(), ssrc.data() + ssrc.size(), id);
+            if (error != std::errc{} || end != ssrc.data() + ssrc.size() || !id) return false;
+        } else if (line.starts_with("a=x-reliable-data:")) {
+            if (reliable || ssrc.empty() || line != "a=x-reliable-data:" + ssrc + " 1") return false;
+            reliable = true;
+        } else if (link && (line.starts_with("a=ssrc:") || line.starts_with("a=ssrc-group:"))) {
+            return false; // No media senders on a link.
         }
-        if (line.find("a=fingerprint:sha-256 ") == 0) fingerprint = true;
-        if (line == "a=x-minirtc-audio-data-srtp:1") data = true;
+        if (line.starts_with("a=fingerprint:sha-256 ")) fingerprint = true;
+        if (line == "a=x-minirtc-audio-data-srtp:1") srtp = true;
         if (line == "a=x-minirtc-srtp-key-layout:rfc5764") layout = true;
     }
-    return video && fingerprint && data && layout;
+    return video && data && reliable && required == link && fingerprint && srtp && layout;
 }
 
 Json parse_signal(const char* bytes, std::size_t size) {
@@ -108,7 +138,7 @@ struct Callbacks {
             const auto& type = j.at("type");
             const auto& sdp = j.at("sdp").get_ref<const std::string&>();
             if (type == (o.viewer ? "offer" : "answer")) {
-                if (!secure_av1(sdp)) return c.fail("local_sdp");
+                if (!secure_description(sdp, o.data_only)) return c.fail("local_sdp");
                 out["type"] = type;
                 out["sdp"] = sdp;
             } else if (type == "new_candidate") {
@@ -154,11 +184,10 @@ struct Callbacks {
     static void receive(const char* data, std::size_t size, const char* peer, std::size_t peer_size,
                         const char* label, std::size_t label_size, void* context) noexcept {
         dispatch(context, [&](Callbacks& c) {
-            if (!c.connected) return;
-            if (!matches(peer, peer_size, c.options.remote_id) || !label || label_size > 32 ||
-                !data || !size || size > kDataLimit) return c.fail("data");
+            if (!c.connected || !matches(peer, peer_size, c.options.remote_id) ||
+                !label || label_size > 32 || !data) return c.fail("data");
             const std::string stream(label, label_size);
-            if (stream != crossdesk::kControlStream) return c.fail("data_stream");
+            if (!valid_data(c.options.data_only, stream, size)) return c.fail("data_stream");
             c.hooks.data(stream, std::string(data, size));
         });
     }
@@ -167,7 +196,7 @@ struct Callbacks {
                         const char* label, std::size_t label_size, void* context) noexcept {
         dispatch(context, [&](Callbacks& c) {
             if (!c.connected) return;
-            if (!c.options.viewer || !matches(peer, peer_size, c.options.remote_id) ||
+            if (c.options.data_only || !c.options.viewer || !matches(peer, peer_size, c.options.remote_id) ||
                 !matches(label, label_size, kDisplay) || !f || !f->data || f->native_frame ||
                 !valid_picture(f->width, f->height, f->size)) return c.fail("video");
             const auto* pixels = reinterpret_cast<const std::uint8_t*>(f->data);
@@ -182,16 +211,22 @@ struct Callbacks {
         dispatch(context, [&](Callbacks& c) {
             if (!stats || !matches(local, local_size, c.options.local_id) ||
                 !matches(peer, peer_size, c.options.remote_id)) return c.fail("stats_peer");
-            if (path == MiniRtcTraversalRelay) return c.fail("ice_path");
-            // The selected ICE pair is reported once before DTLS completes.
-            if (!c.connected || path != MiniRtcTraversalP2P || !stats->srtp_active) return;
-            Json info{{"type", "stats"}, {"path", "p2p"}, {"srtp", true}, {"codec", "av1"}};
-            const auto& backend = c.options.viewer ? stats->video_decoder : stats->video_encoder;
-            if (backend[0]) {
-                constexpr char expected[] = "LibAOM (AV1)";
-                if (std::string_view(backend, sizeof(expected)) !=
-                    std::string_view(expected, sizeof(expected))) return c.fail("codec");
-                info["backend"] = "libaom";
+            if (path != MiniRtcTraversalP2P && path != MiniRtcTraversalRelay) return;
+            const bool relay = path == MiniRtcTraversalRelay;
+            if (c.options.relay_only && !relay) return c.fail("ice_path");
+            // A candidate-pair callback can precede DTLS. Wait for the
+            // authenticated report; never guess a path from the TURN policy.
+            if (!c.connected || !stats->srtp_active) return;
+            Json info{{"type", "stats"}, {"path", relay ? "relay" : "direct"}, {"srtp", true}};
+            if (!c.options.data_only) {
+                info["codec"] = "av1";
+                const auto& backend = c.options.viewer ? stats->video_decoder : stats->video_encoder;
+                if (backend[0]) {
+                    constexpr char expected[] = "LibAOM (AV1)";
+                    if (std::string_view(backend, sizeof(expected)) !=
+                        std::string_view(expected, sizeof(expected))) return c.fail("codec");
+                    info["backend"] = "libaom";
+                }
             }
             if (std::isfinite(stats->rtt_ms) && stats->rtt_ms >= 0)
                 info["rtt_ms"] = stats->rtt_ms;
@@ -242,9 +277,7 @@ public:
             if (id->empty() || id->size() > 128 || id->find('\0') != std::string::npos)
                 throw std::runtime_error("identity");
         }
-        if (o.local_id == o.remote_id ||
-            !MiniRtcIsDirectAddressPair(o.local_address.data(), o.local_address.size(),
-                                        o.remote_address.data(), o.remote_address.size()))
+        if (o.local_id == o.remote_id || o.managed_ice_json.empty() || (o.data_only && o.control))
             throw std::runtime_error("endpoint");
         if (MiniRtcConfigureLogging(MiniRtcLogOff, nullptr, nullptr))
             throw std::runtime_error("logging");
@@ -252,9 +285,9 @@ public:
         p.user_data = &callbacks_;
         p.on_connection_status = Callbacks::status;
         p.on_receive_data_buffer = Callbacks::receive;
-        p.on_receive_video_frame = o.viewer ? Callbacks::decoded : nullptr;
+        p.on_receive_video_frame = !o.data_only && o.viewer ? Callbacks::decoded : nullptr;
         p.on_net_status_report = Callbacks::report;
-        p.turn_mode = MiniRtcTurnDisabled;
+        p.turn_mode = o.relay_only ? MiniRtcTurnForceUdpTcp : MiniRtcTurnAutoUdpTcp;
         p.enable_srtp = true;
         p.av1_encoding = true;
         p.hardware_acceleration = false;
@@ -267,19 +300,23 @@ public:
         p.direct_start_bitrate_bps = 4'000'000;
         peer_ = MiniRtcCreatePeerWithVideoCodec(&p, nullptr, MiniRtcVideoCodecAV1);
         if (!peer_) throw std::runtime_error("peer");
-        if (!o.viewer && MiniRtcAddVideoStream(peer_, kDisplay.c_str()))
+        if (o.data_only && MiniRtcSetDataOnlyMode(peer_, MiniRtcDataOnlyRequired))
+            throw std::runtime_error("data_stream");
+        if (!o.data_only && !o.viewer && MiniRtcAddVideoStream(peer_, kDisplay.c_str()))
             throw std::runtime_error("display");
-        // Use one ordered stream for the paint barrier, input and releases.
-        if (MiniRtcAddDataStream(peer_, crossdesk::kControlStream, true))
-            throw std::runtime_error("stream");
+        // MiniRTC's file stream is ordered, message-oriented and supports
+        // backpressure. It never shares a peer with desktop control.
+        if (MiniRtcAddDataStream(peer_, data_stream(o.data_only), true))
+            throw std::runtime_error("data_stream");
         MiniRtcDirectOptions direct{};
         direct.struct_size = sizeof(direct);
-        direct.version = 1;
+        direct.version = 2;
         direct.local_id = o.local_id.c_str();
         direct.remote_id = o.remote_id.c_str();
         direct.session_id = o.session_id.c_str();
         direct.local_address = o.local_address.c_str();
         direct.remote_address = o.remote_address.c_str();
+        direct.managed_ice_json = o.managed_ice_json.c_str();
         direct.offerer = o.viewer;
         direct.send_signal = Callbacks::outgoing;
         direct.on_error = Callbacks::error;
@@ -298,7 +335,8 @@ public:
                 j.contains("request_id") || j.contains("transmission_id") ||
                 j.contains("user_id") || j.contains("remote_user_id")) return false;
             if (j.at("type") == (o.viewer ? "answer" : "offer")) {
-                if (j.size() != 5 || !secure_av1(j.at("sdp").get_ref<const std::string&>()))
+                if (j.size() != 5 ||
+                    !secure_description(j.at("sdp").get_ref<const std::string&>(), o.data_only))
                     return false;
             } else if (j.at("type") != "candidate" || j.size() != 6 ||
                        !j.contains("ufrag") ||
@@ -311,18 +349,21 @@ public:
         } catch (...) { return false; }
     }
 
-    bool send(const std::string& stream, const std::string& bytes) override {
+    SendResult send(const std::string& stream, const std::string& bytes) override {
         const auto& o = callbacks_.options;
-        if (!callbacks_.connected || callbacks_.stopped || bytes.empty() || bytes.size() > kDataLimit ||
-            stream != crossdesk::kControlStream) return false;
-        return MiniRtcSendReliableDataFrameToPeer(peer_, bytes.data(), bytes.size(), stream.c_str(),
-                                                  o.remote_id.data(), o.remote_id.size()) == 0;
+        if (!callbacks_.connected || callbacks_.stopped ||
+            !valid_data(o.data_only, stream, bytes.size())) return SendResult::Failed;
+        const int result = MiniRtcSendReliableDataFrameToPeer(
+            peer_, bytes.data(), bytes.size(), stream.c_str(), o.remote_id.data(), o.remote_id.size());
+        if (!result) return SendResult::Sent;
+        if (o.data_only && result == MiniRtcSendWouldBlock) return SendResult::WouldBlock;
+        return SendResult::Failed;
     }
 
     bool video(const Picture& image) override {
         const auto& o = callbacks_.options;
         std::lock_guard<std::mutex> lock(video_gate_);
-        if (o.viewer || !callbacks_.connected || callbacks_.stopped ||
+        if (o.data_only || o.viewer || !callbacks_.connected || callbacks_.stopped ||
             !valid_picture(image.width, image.height, image.bytes.size()) || !apply_quality())
             return false;
         // The SDK drops queued frames at the old dimensions and requests a
@@ -347,7 +388,7 @@ public:
 
     bool quality(const std::string& name) override {
         std::lock_guard<std::mutex> lock(video_gate_);
-        if (callbacks_.stopped) return false;
+        if (callbacks_.options.data_only || callbacks_.stopped) return false;
         const auto previous = profile_;
         if (name == "smooth") profile_ = MiniRtcVideoQualityLow;
         else if (name == "auto") profile_ = MiniRtcVideoQualityMedium;
@@ -358,7 +399,7 @@ public:
     }
 
     void refresh() override {
-        if (callbacks_.stopped || !callbacks_.connected) return;
+        if (callbacks_.options.data_only || callbacks_.stopped || !callbacks_.connected) return;
         const auto& o = callbacks_.options;
         if (o.viewer)
             MiniRtcRequestRemoteVideoKeyFrame(peer_, o.remote_id.data(), o.remote_id.size(),

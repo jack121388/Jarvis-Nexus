@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -9,8 +10,12 @@
 
 namespace desk {
 using Json = nlohmann::json;
+inline constexpr std::size_t kLinkLimit = 12 * 1024;
 struct Options {
     std::string local_id, remote_id, session_id, local_address, remote_address;
+    std::string managed_ice_json;
+    bool relay_only = false;
+    bool data_only = false;
     bool viewer = false;
     bool control = false;
     std::uint64_t lease = 0;
@@ -43,11 +48,12 @@ struct Hooks {
     std::function<void(Picture)> picture;
     std::function<void(const Json &)> stats;
 };
+enum class SendResult { Sent, WouldBlock, Failed };
 class Peer {
 public:
     virtual ~Peer() = default; // stop, unregister callbacks, close and destroy
     virtual bool signal(const std::string &message) = 0;
-    virtual bool send(const std::string &stream, const std::string &bytes) = 0;
+    virtual SendResult send(const std::string &stream, const std::string &bytes) = 0;
     virtual bool video(const Picture &image) = 0;
     virtual bool quality(const std::string &name) = 0; // auto, smooth, sharp
     virtual void refresh() = 0;

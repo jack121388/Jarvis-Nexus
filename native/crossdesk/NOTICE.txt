@@ -55,6 +55,8 @@ https://github.com/kunkundi/minirtc/tree/1bd859b1b92b029b4793e07f1be7a4e4f772ea0
 On 2026-12-30 the Jarvis project adapted MiniRTC for direct sessions with
 external signaling and AV1 video. The changes include the static API,
 connection setup, frame size checks and libaom encoder and decoder ports.
+On 2026-12-31 the Jarvis project added managed ICE configuration, TURN
+routing, candidate filtering and a separate reliable data-only mode.
 See engine_build/prepare.py and engine_build/ports. WebRTC-derived code
 in MiniRTC and the macOS capture backend is covered by the WebRTC notices
 and patent grant below.
