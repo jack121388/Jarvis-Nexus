@@ -71,8 +71,17 @@ def _choice(item):
 def _candidate(item):
     return (isinstance(item, dict) and item.get("role") in ROLES
             and _known(item.get("route"), ROUTES) and _known(item.get("reason"), REASONS)
+            and ("preferred" not in item or item["preferred"] is True)
+            and ("ramIssue" not in item or _ram_issue(item["ramIssue"]))
             and (item.get("probeMs") is None or _num(item["probeMs"], 8000))
             and (item.get("jobs") is None or _num(item["jobs"])))
+
+
+def _ram_issue(issue):
+    return (isinstance(issue, dict) and issue.keys() == {"free", "required", "available"}
+            and type(issue["free"]) is bool and type(issue["required"]) is int
+            and 0 < issue["required"] < 2**63
+            and (issue["available"] is None or _num(issue["available"], issue["required"] - 1)))
 
 
 def _valid_device(item):
@@ -154,6 +163,15 @@ def outcome(decision):
 
 
 def _reason(row):
+    if row.get("ramIssue"):
+        issue = row["ramIssue"]
+        needed, available = issue["required"], issue["available"]
+        if available is None:
+            return tr("设备能力尚未确认") + " · " + tr("内存") + " ≥ " + _capacity(needed)
+        label = tr("可用内存不足") if issue["free"] else tr("内存")
+        if _capacity(available) == _capacity(needed):
+            return f"{label} {available:,} B < {needed:,} B"
+        return label + " " + _capacity(available) + " < " + _capacity(needed)
     if row["reason"] == "need_gpu" and "probeMs" in row:
         return tr("未检测到满足任务要求的 GPU")
     return tr(REASONS[row["reason"]])
@@ -223,5 +241,7 @@ def history(item):
         note = _reason(row) if row["reason"] else _usage(
             row.get("cpu"), row.get("gpu"), row.get("memory"), row.get("jobs"),
             row.get("probeMs"), row.get("vram"))
+        if row.get("preferred"):
+            note = tr("首选设备") + "  ·  " + note
         evidence.append(device(row["role"]) + "  ·  " + note)
     return title, "\n".join(evidence)

@@ -1,12 +1,14 @@
 """Placement for workflow steps and the existing server-hosted conversation engine."""
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import re
 import sqlite3
 import time
 
 from ...resources import protocol
+from ..conversations import employees
 from ..values import require
 from . import _dispatch_constraints as requirements
 from ._dispatch_registry import CONNECTED, ROLES, Registry, binding_set, identity, route
@@ -85,13 +87,15 @@ def _pins(job):
     return {k: v for k, v in data.items() if k in ROLES and protocol.valid_binding(v)}
 
 
-def _evidence(rows):
+def _evidence(rows, preferred=""):
     # Only fixed match codes and bounded numbers are retained with the task.
     return [dict(role=row["role"], route=row["route"], reason=row["reason"], jobs=row["jobs"],
                  probeMs=row.get("probeMs"),
                  cpu=(row["stats"] or {}).get("cpu_pct"), memory=(row["stats"] or {}).get("mem_pct"),
                  gpu=(row["stats"] or {}).get("gpu_pct"),
-                 vram=(row["stats"] or {}).get("vram_pct")) for row in rows]
+                 vram=(row["stats"] or {}).get("vram_pct"),
+                 **({"ramIssue": row["ramIssue"]} if "ramIssue" in row else {}),
+                 **({"preferred": True} if row["role"] == preferred else {})) for row in rows]
 
 
 class Dispatch:
@@ -208,22 +212,45 @@ class Dispatch:
             tasks._change(tasks._row(tid), target=role, binding=pin)
             self.db.execute("UPDATE dispatch_jobs SET code='required',at=? WHERE task=?", (time.time(), tid))
 
+    def _classify(self, turn, origin):
+        # The approved prompt, history and attachment descriptors stay intact.
+        # Jobs created before employee profiles were available have no roster.
+        preferred = ""
+        text = turn.get("text")
+        if (type(text) is str and len(text) <= 4096 and turn.get("collaboration") != "plan"
+                and self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_names'").fetchone()):
+            turn, preferred = employees.placement(self.store, turn)
+        return classify(turn, origin, preferred=preferred)
+
+    def _legacy_memory(self, previous):
+        # Older manual and default decisions have neither a profile snapshot
+        # nor byte limits. A submitted continuation carries only _RESUME.
+        ancestor, original, device = requirements.owner(self.db, previous)
+        if original is None:
+            return requirements.restore(self.db, ancestor)
+        origin, replay = self.store._origin_devices(original, device)
+        intent = self._classify(original, origin or replay)
+        if intent and intent.memory_required:
+            # Never introduce a later employee preference on a historical job.
+            return replace(intent, preferred="")
+
     def admit(self, tid, device, turn, *, source="", queued=False):
         """Under Store.lock in the admitting transaction. Do not call a resource here."""
         if queued:
-            if turn["target"] in ROLES:
-                self.db.execute("UPDATE dispatch_jobs SET at=? WHERE task=? AND code='manual'",
-                                (time.time(), tid))
-            else:
-                self._bind_required(tid)
-            return
+            # Re-evaluate the roster at activation like employees.prompt, but
+            # never borrow a registration granted after the user queued the turn.
+            queued_job = self._job(tid)
+            if not queued_job:
+                return
+            require(not source and not queued_job["at"]
+                    and (turn["target"] == queued_job["selected"] if queued_job["profile"] == "manual"
+                         else turn["target"] == "auto"), _CHANGED)
         require(not source or type(source) is str and _ID.fullmatch(source) and source != tid, _CHANGED)
         target = turn.get("target")
+        manual = target in ROLES
         previous = requirements.source_job(self.db, tid, source, target) if source else None
         self.db.execute("DELETE FROM dispatch_jobs WHERE task=?", (tid,))
-        if target in ROLES:
-            intent = Intent("manual")
-        elif previous and previous["profile"] in PROFILES:
+        if previous and (previous["profile"] in PROFILES or previous["manual_profile"]):
             # Only the trusted placement_source identifies a continuation.
             # An unmatched successor still owns its fixed device and limits.
             intent = requirements.restore(self.db, previous)
@@ -231,21 +258,32 @@ class Dispatch:
             origin, replay = self.store._origin_devices(turn, device)
             plan = (requirements.confirmed_plan(self.db, tid, source)
                     if source and turn.get("collaboration") != "plan" else None)
-            intent = (classify(plan, origin or replay) if plan else None) or classify(turn, origin or replay)
+            if plan:
+                intent = self._classify(plan, origin or replay)
+            elif previous and turn.get("collaboration") != "plan":
+                intent = self._legacy_memory(previous)
+            else:
+                intent = None
+            intent = intent or self._classify(turn, origin or replay)
+        if manual:
+            # Preserve the normal manual path without adding any probes. For
+            # explicit byte limits check just that device, with no fallback.
+            intent = (replace(intent, fixed=target, preferred="") if intent and intent.memory_required
+                      else Intent("manual"))
         if intent is None:
             # Ordinary conversation still needs stable registration bounds for resource tools.
             intent = Intent("default")
-        pins = _pins(previous) if previous else binding_set(getattr(self.store, "resources", None))
-        manual = target in ROLES
+        original = queued_job if queued else previous
+        pins = _pins(original) if original else binding_set(getattr(self.store, "resources", None))
         if manual and previous and target in ("windows", "mac"):
             require(pins.get(target) and pins[target] == identity(self.store.resources, target), _CHANGED)
         self.db.execute("""
             INSERT INTO dispatch_jobs(task,profile,environment,source,fixed,long_job,pins,selected,code,at)
             VALUES(?,?,?,?,?,?,?,?,?,?)""",
-            (tid, intent.profile, intent.environment, intent.source, intent.fixed, int(intent.long),
+            (tid, "manual" if manual else intent.profile, intent.environment, intent.source, intent.fixed, int(intent.long),
              json.dumps(pins), target if manual else "", "manual" if manual else "",
              time.time() if manual and "state" in turn else None))
-        requirements.record(self.db, tid, intent)
+        requirements.record(self.db, tid, intent, manual=manual)
         if "state" in turn:
             self._bind_required(tid)
 
@@ -258,11 +296,15 @@ class Dispatch:
 
     def prepare(self, cid, active, turn, instructions):
         """Resolve once before submission, atomically saving both target and prompt hash."""
-        if turn.get("target") != "auto":
-            return
         with self.store.lock:
             job = self._job(active.id)
-            require(turn.get("_dispatchRole", "") == (job["selected"] if job else ""), _CHANGED)
+            if turn.get("target") != "auto":
+                if not job or not job["manual_profile"]:
+                    return
+                require(job["profile"] == "manual" and job["selected"] == turn["target"]
+                        and turn.get("_dispatchRole", job["selected"]) == job["selected"], _CHANGED)
+            else:
+                require(turn.get("_dispatchRole", "") == (job["selected"] if job else ""), _CHANGED)
             if not job or job["profile"] == "default":
                 return
         while not active.is_set():
@@ -294,7 +336,7 @@ class Dispatch:
         if intent.profile == "cuda":
             roles = tuple(role for role in roles if role != "mac")
         fresh = ()
-        if intent.min_vram or intent.min_free_vram:
+        if intent.memory_required:
             fresh = ("stats", "inventory")
         elif intent.fixed and (intent.environment or intent.profile in ("build", "ios", "cuda", "gpu")):
             fresh = ("inventory",)
@@ -328,7 +370,9 @@ class Dispatch:
                                 # A recovered or reconnected job may confirm its original
                                 # assignment, never migrate it after freezing the prompt.
                                 require(task["target"] == selected == job["selected"], _CHANGED)
-                                return
+                                if job["profile"] != "manual":
+                                    return
+                                decision["code"] = "manual"
                             updated = dict(turn, _dispatchRole=selected)
                             digest = self.store._prompt_hash(tid, updated, instructions)
                             if instructions:
@@ -342,7 +386,7 @@ class Dispatch:
                         self.db.execute("""
                             UPDATE dispatch_jobs SET selected=?,code=?,warning=?,evidence=?,at=? WHERE task=?""",
                             (selected or job["selected"], decision["code"], decision["warning"],
-                             json.dumps(_evidence(rows)), time.time(), tid))
+                             json.dumps(_evidence(rows, intent.preferred)), time.time(), tid))
                         require(allowed(), _CHANGED)
                     if selected:
                         turn.update(updated)

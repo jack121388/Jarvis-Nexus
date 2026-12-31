@@ -285,24 +285,38 @@ def choose(roster, context, record, free, uses):
     return max(free, key=rank, default=None)
 
 
+def _match(store, turn):
+    """The private prompt and placement must resolve the same employee."""
+    roster = _roster(store.db, store)
+    if not roster:
+        return None, False
+    text = turn.get("text", "")[:8192]
+    target = turn.get("target", "auto")
+    requested = _mention(text)
+    if requested:
+        return roster.get(requested), requested in roster
+    scores = _scores(roster, name_key(text))
+    best = max(scores, key=lambda k: (scores[k], target != "auto" and roster[k]["device"] == target))
+    return roster[best] if scores[best] else None, False
+
+
+def placement(store, turn):
+    """Only a registered, standalone first-line address is outside the request."""
+    selected, addressed = _match(store, turn)
+    if addressed:
+        turn = dict(turn, text=turn["text"].partition("\n")[2])
+    device = selected["device"] if selected and turn.get("target", "auto") == "auto" else "auto"
+    return turn, "" if device == "auto" else device
+
+
 def prompt(store, tid, turn, base=""):
     """An activation-time preference, never part of a public turn or tool.
 
     The existing private marker also suppresses accidental tool/agent echoes.
     Do not replay this function while reconstructing historical prompts.
     """
-    roster = _roster(store.db, store)
-    if not roster:
-        return base
-    text = turn.get("text", "")[:8192]
+    selected, _ = _match(store, turn)
     target = turn.get("target", "auto")
-    requested = _mention(text)
-    if requested:
-        selected = roster.get(requested)
-    else:
-        scores = _scores(roster, name_key(text))
-        best = max(scores, key=lambda k: (scores[k], target != "auto" and roster[k]["device"] == target))
-        selected = roster[best] if scores[best] else None
     if not selected:
         return base
     role = _ROLES.get(selected["occupation"])

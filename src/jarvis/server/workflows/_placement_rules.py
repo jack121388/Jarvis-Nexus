@@ -63,6 +63,13 @@ class Intent:
     local_only: bool = False
     min_vram: int = 0
     min_free_vram: int = 0
+    min_ram: int = 0
+    min_free_ram: int = 0
+    preferred: str = ""
+
+    @property
+    def memory_required(self):
+        return bool(self.min_ram or self.min_free_ram or self.min_vram or self.min_free_vram)
 
     @property
     def requires_source(self):
@@ -86,8 +93,8 @@ def _uploads(turn):
 
 
 def _requirements(text, uploads):
-    data, capacity, free = _placement_memory.requirements(text)
-    return uploads >= 8 * 1024**2 or bool(_BIG.search(data)), capacity, free
+    data, limits = _placement_memory.requirements(text)
+    return uploads >= 8 * 1024**2 or bool(_BIG.search(data)), limits
 
 
 def _command(text):
@@ -101,17 +108,21 @@ def _command(text):
     return _PATH.sub(strip_path, text.casefold()), paths
 
 
-def constraints(turn):
+def constraints(turn, *, system=False):
     """Rebuild compound constraints from an immutable turn, including queued jobs."""
     text = turn.get("text", "")
     if not isinstance(text, str) or len(text) > 4096:
         return {}
     text, paths = _command(text)
-    large, capacity, free = _requirements(text, _uploads(turn))
-    return dict(local_only=bool(paths) or large, min_vram=capacity, min_free_vram=free)
+    large, limits = _requirements(text, _uploads(turn))
+    if not system:
+        # Keep the original pre-2.13 snapshot shape for legacy readers.
+        return dict(local_only=bool(paths) or large, min_vram=limits["min_vram"],
+                    min_free_vram=limits["min_free_vram"])
+    return dict(local_only=bool(paths) or large, **limits)
 
 
-def classify(turn, origin):
+def classify(turn, origin, *, preferred=""):
     """Never forward a user's prose, path, attachment name or executable to the registry."""
     text = turn.get("text", "")
     if not isinstance(text, str) or len(text) > 4096 or turn.get("collaboration") == "plan":
@@ -132,7 +143,7 @@ def classify(turn, origin):
                      or re.search(r"(?:" + labels[location] + r")\s*(?:电脑)?上(?!的)", text)):
         fixed = location
     uploads = _uploads(turn)
-    large, capacity, free = _requirements(text, uploads)
+    large, limits = _requirements(text, uploads)
     if paths and uploads and paths != {"server"}:
         return None  # The request refers to files on multiple devices.
     source = "server" if uploads or "上传的附件" in text else location
@@ -147,7 +158,7 @@ def classify(turn, origin):
             env = "compile_cuda"
     elif env == "build_xcode":
         profile = "ios"
-    elif capacity or free or re.search(r"gpu|显卡|图形加速|图形处理器", text):
+    elif limits["min_vram"] or limits["min_free_vram"] or re.search(r"gpu|显卡|图形加速|图形处理器", text):
         profile = "gpu"
     elif large:
         profile = "large"
@@ -157,12 +168,12 @@ def classify(turn, origin):
         profile = "long"
     elif re.search(r"计算|运算|数值|矩阵|仿真|模拟|批量|benchmark|compute|calculate|simulate", text):
         profile = "compute"
-    elif fixed or paths:
+    elif fixed or paths or limits["min_ram"] or limits["min_free_ram"]:
         profile = "compute"
     else:
         return None
     return Intent(profile, env if profile in ("cuda", "gpu", "ios", "build", "large") else "",
-                  source, fixed, long, bool(paths) or large, capacity, free)
+                  source, fixed, long, bool(paths) or large, preferred=preferred, **limits)
 
 
 def _eligibility(item, intent):
@@ -198,6 +209,12 @@ def _eligibility(item, intent):
             return "need_build"
     if intent.environment and intent.environment not in caps.get("tasks", ()):
         return "need_tool"
+    issue = _placement_memory.system(caps, stats, intent)
+    if issue:
+        # Legacy desktops use a closed reason vocabulary. Newer ones can
+        # distinguish a missing sample from an insufficient byte count.
+        item["ramIssue"] = issue
+        return "unverified"
     return _placement_memory.eligible(caps, stats, intent)
 
 
@@ -239,8 +256,13 @@ def _rank(item, intent):
         stats = dict(stats, gpu_pct=None, vram_pct=None, vram_free=None)
         item = dict(item, stats=stats)
     vram = stats.get("vram_free") if gpu else None
-    known_missing, saturated, *load = _load(item, gpu)
-    return (remote_data, known_missing, saturated, non_linux, *load, vram is None, -(vram or 0),
+    known_missing, saturated, primary_missing, pressure, *load = _load(item, gpu)
+    # A preference can break a close load comparison, never a hard check,
+    # locality, saturation, missing telemetry or a material load difference.
+    if item["role"] == intent.preferred:
+        pressure -= 10
+    return (remote_data, known_missing, saturated, non_linux, primary_missing, pressure, *load,
+            vram is None, -(vram or 0),
             ROLES.index(item["role"]))
 
 
@@ -248,6 +270,7 @@ def decide(rows, intent, target="auto"):
     """Annotate the given snapshot. Explicit targets are never substituted."""
     candidates = []
     for item in rows:
+        item.pop("ramIssue", None)
         item["reason"] = _eligibility(item, intent)
         if not item["reason"]:
             candidates.append(item)
