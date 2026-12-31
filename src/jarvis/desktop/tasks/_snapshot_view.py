@@ -292,6 +292,7 @@ def configure(parent, options):
 
 def confirm(parent, task_label, rows, single, limited):
     dialog = QDialog(parent)
+    dialog.setObjectName("snapshotRestoreConfirmation")
     bind(dialog, "windowTitle", "回退文件" if single else "回退任务")
     layout = QVBoxLayout(dialog)
     layout.setContentsMargins(16, 14, 16, 14)

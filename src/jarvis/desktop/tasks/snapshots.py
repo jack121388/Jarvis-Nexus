@@ -4,7 +4,7 @@ import re
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QSizePolicy, QSplitter,
+    QComboBox, QDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QSizePolicy, QSplitter,
     QStackedWidget, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
@@ -179,12 +179,35 @@ class Page(QWidget):
                 getattr(s, "connection_epoch", 0), bool(ready))
 
     def _changed(self):
-        if not self._closed and self._scope != self._session():
+        if self._closed:
+            return
+        if self._scope != self._session():
             self._scope = self._session()
             self._removed()
+        elif (self._detail or self._ticket) and self._concealed(self._wanted):
+            self._discard_review(STATES["hidden"])
         elif self._matches and not self._matches.live(self.s):
-            self._delivery_check, self._matches = "", None
-            self._render_match()
+            # A chat outside the mounted history can only signal a revision.
+            # Clear the old bytes first, then ask for the current snapshot.
+            self._discard_review(_LOADING)
+            self.refresh()
+
+    def _concealed(self, tid):
+        # A completed inspection may change only the answer. A missing row
+        # in paged history says nothing about the task's visibility.
+        return bool(tid) and any(
+            isinstance(row, dict) and row.get("id") == tid and (
+                row.get("redacted") or row.get("hidden") or row.get("isSecret")
+                or any(row.get(key) == STATES["hidden"] for key in ("answer", "error", "diff")))
+            for row in self.s.data.get("turns", ()))
+
+    def _discard_review(self, hint):
+        if not self._writing:
+            self._ticket = None  # Drop late reads, never lose a pending write's outcome.
+        self._empty(hint)
+        for dialog in self.findChildren(QDialog, "snapshotRestoreConfirmation"):
+            if dialog.isVisible():
+                dialog.reject()
 
     def _removed(self, *_):
         if self._closed:
@@ -219,6 +242,9 @@ class Page(QWidget):
             self._ticket, self._writing = None, False
             if self._scope != self._session():
                 self._changed()
+                return
+            if req["action"] in ("detail", "diff") and self._concealed(req["task"]):
+                self._discard_review(STATES["hidden"])
                 return
             self._controls()
             try:
@@ -551,6 +577,9 @@ class Page(QWidget):
             return
         if self._session() != self._scope:
             self._changed()
+        elif (self._scope[-1] and not self._detail and self._hint in (_LOADING, STATES["hidden"])
+              and not self._concealed(self._wanted)):
+            self.refresh()
         elif self._scope[-1] and self._settings and (self._detail or self._hint == _NONE
                                                      or (self._wanted and not self.task.currentData())):
             self._post(self._params(), lambda data: self._loaded(data, polling=True))
