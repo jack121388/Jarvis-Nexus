@@ -1,0 +1,420 @@
+"""Native queue, version-specific collision choices and explicit move consent."""
+from __future__ import annotations
+
+import math
+import time
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit,
+    QProgressBar, QPushButton, QSizePolicy, QToolButton, QTreeWidget, QTreeWidgetItem,
+    QVBoxLayout, QWidget,
+)
+
+from ..design import icon
+from ..i18n import tr
+from .browser_data import display, path_module
+from .browser_view import date_text, size_text
+from .labels import error_text, role_name
+from .transfer_store import ACTIVE, FINISHED, WAITING
+
+
+def failure(code):
+    messages = {
+        "storage": "无法保存本机传输记录。请检查磁盘空间、权限及其他已打开的窗口。",
+        "incomplete_tree": "文件夹含无法读取的项目，传输已停止。请单独选择可读的项目。",
+        "interrupted": "上次传输中断。继续前会核对设备和文件版本。",
+        "abort_pending": "传输已取消，目标设备暂时无法清理未完成的文件。",
+        "uncertain": "未收到操作结果，请先核对两端的文件。",
+    }
+    return tr(messages[code]) if code in messages else error_text(code)
+
+
+def _route(job):
+    return role_name(job["source"]) + "  →  " + role_name(job["target"])
+
+
+def _title(job):
+    path = job["paths"][0]
+    first = path_module(path).basename(path_module(path).normpath(path)) or path
+    if len(job["paths"]) > 1:
+        return tr("{} 等 {} 项", display(first), len(job["paths"]))
+    return display(job["name"] or first)
+
+
+def _status(job):
+    state = job["status"]
+    if state == "running":
+        if job.get("activity") == "verifying":
+            return tr("校验 SHA-256")
+        return tr({"scan": "正在统计", "copy": "传输中", "check": "核对移动结果",
+                   "remove": "清理源文件"}.get(job["phase"], "传输中"))
+    if state == "done" and job["skipped"]:
+        return tr("已跳过 {} 项", job["skipped"])
+    return tr({"queued": "排队中", "confirm": "等待确认", "conflict": "同名冲突", "retrying": "等待重试",
+               "failed": "失败", "done": "已完成", "cancelled": "已取消", "paused": "已暂停",
+               "pausing": "正在暂停", "cancelling": "正在取消"}[state])
+
+
+def _stats(job):
+    done = job["copied"] + job["offset"]
+    total = job["size"] - job["skipped_size"]
+    speed, eta = "—", "—"
+    ratio = done / total if total else 0
+    if job["phase"] == "scan":
+        return 0, tr("已发现 {} 项", job["count"]), speed, eta
+    if job["status"] == "done":
+        ratio = 1
+    rate = job.get("speed", 0)
+    if (rate > 0 and job["phase"] == "copy" and not job.get("activity")
+            and time.monotonic() - job.get("sampled", 0) < 5 and total > done):
+        speed = size_text(round(rate)) + "/s"
+        seconds = math.ceil((total - done) / rate)
+        eta = f"{seconds // 3600:02d}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
+    return ratio, f"{size_text(done)} / {size_text(total)}", speed, eta
+
+
+def _label(*, muted=False, heading=False):
+    label = QLabel()
+    label.setProperty("muted", muted)
+    label.setProperty("heading", heading)
+    label.setTextFormat(Qt.PlainText)
+    label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+    return label
+
+
+def _caption(button, glyph, source):
+    button.setIcon(icon(glyph))
+    button.setText(tr(source))
+    button.setToolTip(tr(source))
+    button.setAccessibleName(tr(source))
+
+
+class Prompt(QDialog):
+    """A modeless decision, scoped to one persisted conflict token."""
+
+    def __init__(self, manager, job, parent):
+        super().__init__(parent)
+        self.manager = manager
+        self.group = job["id"]
+        self.job = job
+        self.token = job["prompt"]["token"]
+        self.moving = job["status"] == "confirm"
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(10)
+        self.heading = _label(heading=True)
+        self.heading.setWordWrap(True)
+        layout.addWidget(self.heading)
+        self.paths = QPlainTextEdit()
+        self.paths.setReadOnly(True)
+        self.paths.setMinimumHeight(90)
+        self.paths.setTabChangesFocus(True)
+        layout.addWidget(self.paths, 1)
+        self.note = _label(muted=True)
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+        self.batch = QCheckBox()
+        self.batch.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.batch.setVisible(not self.moving)
+        layout.addWidget(self.batch)
+        self.buttons = {}
+        choices = ["move"] if self.moving else ["rename", "skip"]
+        if not self.moving:
+            extra = {"file": "replace", "dir": "merge"}.get(job["prompt"]["kind"])
+            if extra:
+                choices.append(extra)
+        for action in choices + ["cancel", "later"]:
+            button = QPushButton()
+            button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            button.setAutoDefault(False)
+            button.setProperty("focusVisible", True)
+            button.setProperty("primary", action == "rename")
+            button.clicked.connect(lambda checked=False, value=action: self._choose(value))
+            self.buttons[action] = button
+            layout.addWidget(button)
+        self.buttons["later"].setDefault(True)
+        self.buttons["later"].setFocus()
+        self.refresh_language()
+        self.resize(500, 460 if self.moving else 490)
+
+    def _choose(self, choice):
+        if choice != "later":
+            self.manager.resolve(self.group, choice, self.batch.isChecked(), token=self.token)
+        self.accept()
+
+    def refresh_language(self):
+        job = self.job
+        self.setWindowTitle(tr("确认移动") if self.moving else tr("同名冲突"))
+        self.paths.setAccessibleName(tr("传输路径"))
+        self._fit()
+        if self.moving:
+            self.heading.setText(tr("移动 {} 项，共 {}？", job["count"], size_text(job["size"])))
+            self.note.setText(tr("移动后原位置将不再保留这些项目。若中途取消，已移动的项目会留在目标位置。"))
+            lines = [role_name(job["target"]) + "  ·  " + display(job["directory"]), "",
+                     role_name(job["source"])]
+            lines.extend(display(path) for path in job["paths"])
+        else:
+            prompt = job["prompt"]
+            self.heading.setText(tr("目标位置已存在同名项目"))
+            self.note.setText(tr("合并会保留原有内容，同名文件将单独处理。") if prompt["kind"] == "dir"
+                              else tr("保留两者会自动为新项目添加编号。"))
+            lines = [role_name(job["source"]) + "  ·  " + display(job["current"])]
+            if prompt["kind"] == "file":
+                lines.append(size_text(prompt["source_size"]) + "  ·  " + date_text(prompt["source_mtime"], True))
+            lines.extend(("", role_name(job["target"]) + "  ·  " + display(prompt["path"])))
+            if prompt["kind"] == "file":
+                lines.append(size_text(prompt["size"]) + "  ·  " + date_text(prompt["mtime"], True))
+        self.paths.setPlainText("\n".join(lines))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self):
+        labels = {"move": "确认移动", "rename": "保留两者", "merge": "合并文件夹", "replace": "替换已有文件",
+                  "skip": "跳过", "cancel": "取消传输", "later": "稍后处理", "batch": "对本批次的同类冲突应用此选择"}
+        for action, button in (*self.buttons.items(), ("batch", self.batch)):
+            text = tr(labels[action])
+            button.setAccessibleName(text)
+            button.setToolTip(text)
+            button.setText(button.fontMetrics().elidedText(text, Qt.ElideRight, max(80, self.width() - 92)))
+
+
+class Page(QWidget):
+    def __init__(self, hub, parent=None):
+        super().__init__(parent)
+        self.hub = hub
+        self.manager = hub.files
+        self.rows = {}
+        self.closed = False
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        header = QHBoxLayout()
+        self.summary = _label(heading=True)
+        header.addWidget(self.summary, 1)
+        self.clear = self._button(header, self.manager.clear_finished)
+        layout.addLayout(header)
+        self.empty = _label(muted=True)
+        self.empty.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self.empty, 1)
+        self.list = QTreeWidget()
+        self.list.setRootIsDecorated(False)
+        self.list.setUniformRowHeights(True)
+        self.list.setColumnCount(6)
+        self.list.setTextElideMode(Qt.ElideMiddle)
+        self.list.setAlternatingRowColors(False)
+        self.list.header().setStretchLastSection(False)
+        self.list.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.list.currentItemChanged.connect(self._details)
+        self.list.itemActivated.connect(self._activate)
+        layout.addWidget(self.list, 1)
+        self.panel = QWidget()
+        detail = QVBoxLayout(self.panel)
+        detail.setContentsMargins(0, 0, 0, 0)
+        detail.setSpacing(6)
+        self.caption = _label(heading=True)
+        detail.addWidget(self.caption)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 1000)
+        self.bar.setFixedHeight(7)
+        self.bar.setTextVisible(False)
+        detail.addWidget(self.bar)
+        self.path = QLineEdit()
+        self.path.setReadOnly(True)
+        self.path.setFrame(False)
+        detail.addWidget(self.path)
+        self.note = _label(muted=True)
+        self.note.setWordWrap(True)
+        detail.addWidget(self.note)
+        footer = QHBoxLayout()
+        self.folder = self._button(footer, self._browse)
+        footer.addStretch()
+        self.cancel = self._button(footer, self._cancel)
+        self.action = self._button(footer, self._activate)
+        detail.addLayout(footer)
+        layout.addWidget(self.panel)
+        self.manager.changed.connect(self.refresh)
+        self.timer = QTimer(self, interval=1000)
+        self.timer.timeout.connect(self._tick)
+        self.timer.start()
+        for key, fn in ((Qt.Key_Space, self._activate), (Qt.Key_Delete, self._cancel)):
+            shortcut = QShortcut(QKeySequence(key), self.list)
+            shortcut.setContext(Qt.WidgetShortcut)
+            shortcut.activated.connect(fn)
+        self.refresh_language()
+
+    @staticmethod
+    def _button(layout, fn):
+        button = QToolButton()
+        button.setMinimumSize(32, 32)
+        button.setFocusPolicy(Qt.StrongFocus)
+        button.setProperty("focusVisible", True)
+        button.setCursor(Qt.PointingHandCursor)
+        button.clicked.connect(lambda checked=False: fn())
+        layout.addWidget(button)
+        return button
+
+    def refresh_language(self):
+        selected = self._selected()
+        self.manager.refresh_language()
+        self.list.setHeaderLabels([tr(label) for label in ("名称", "设备", "状态", "进度", "速度", "预计剩余")])
+        self.list.setAccessibleName(tr("传输队列"))
+        self.path.setAccessibleName(tr("传输路径"))
+        self.bar.setAccessibleName(tr("进度"))
+        _caption(self.clear, "trash", "清除已结束记录")
+        _caption(self.cancel, "cancel", "取消传输")
+        _caption(self.folder, "folderOpen", "打开目标文件夹")
+        self.rows.clear()
+        self.list.clear()
+        self.refresh()
+        if selected and selected["id"] in self.rows:
+            self.list.setCurrentItem(self.rows[selected["id"]][0])
+
+    def _tick(self):
+        if self.isVisible() and self.manager.busy():
+            self.refresh()
+
+    def _selected(self):
+        row = self.list.currentItem()
+        return self.manager.jobs.get(row.data(0, Qt.UserRole)) if row else None
+
+    def _browse(self):
+        job = self._selected()
+        if job:
+            if not job["target_id"] or self.hub.binding(job["target"]) != job["target_id"]:
+                self.hub.notify(error_text("changed"))
+                return
+            self.hub.browse(job["target"], job["directory"])
+
+    def _cancel(self):
+        job = self._selected()
+        if job and job["status"] not in FINISHED:
+            self.manager.cancel(job["id"])
+
+    def _activate(self, *_):
+        job = self._selected()
+        if not job:
+            return
+        state, group = job["status"], job["id"]
+        if state in WAITING:
+            self.manager.prompt(group)
+        elif state in ("queued", "running", "retrying"):
+            self.manager.pause(group)
+        elif state in ("paused", "failed") and not job["intent"]:
+            self.manager.resume(group)
+        else:
+            self._browse()
+
+    def _details(self, *_):
+        job = self._selected()
+        self.panel.setVisible(bool(job))
+        if not job:
+            return
+        state = job["status"]
+        ratio, amount, rate, eta = _stats(job)
+        self.bar.setValue(round(ratio * 1000))
+        parts = [_status(job), amount]
+        if rate != "—":
+            parts.extend((rate, tr("预计剩余 {}", eta)))
+        self.caption.setText("   ·   ".join(parts))
+        source = job["current"] or job["paths"][0]
+        info = role_name(job["source"]) + "  ·  " + display(source)
+        info += "   →   " + role_name(job["target"]) + "  ·  " + display(job["output"] or job["directory"])
+        if self.path.text() != info:
+            self.path.setText(info)
+            if job["output"]:
+                self.path.end(False)
+            else:
+                self.path.home(False)
+            self.path.setToolTip(info)
+        notes = []
+        if job["error"]:
+            notes.append(failure(job["error"]))
+        if job["verified"]:
+            notes.append(tr("已通过 SHA-256 校验的文件数为 {}", job["verified"]))
+        if job["moved"]:
+            notes.append(tr("已移动 {} 项", job["moved"]))
+        if state == "cancelled" and (job["verified"] or job["moved"]):
+            notes.append(tr("已完成的项目会保留在目标位置。"))
+        self.note.setText("  ·  ".join(notes))
+        self.note.setVisible(bool(notes))
+        self.cancel.setVisible(state not in FINISHED)
+        self.cancel.setEnabled(state != "cancelling" and not self.manager.unavailable)
+        self.action.setVisible(state not in FINISHED and not job["intent"] and not self.manager.unavailable)
+        self.action.setEnabled(state not in ("pausing", "cancelling"))
+        glyph, text = {"paused": ("play", "继续"), "failed": ("retry", "重试"),
+                       "confirm": ("transfer", "确认移动"), "conflict": ("files", "处理冲突")}.get(
+                           state, ("pause", "暂停"))
+        _caption(self.action, glyph, text)
+        self._fit()
+
+    def refresh(self):
+        if self.closed:
+            return
+        jobs = self.manager.jobs
+        for group in list(self.rows):
+            if group not in jobs:
+                item, _ = self.rows.pop(group)
+                self.list.takeTopLevelItem(self.list.indexOfTopLevelItem(item))
+        for group, job in jobs.items():
+            if group not in self.rows:
+                row = QTreeWidgetItem()
+                row.setData(0, Qt.UserRole, group)
+                self.list.insertTopLevelItem(0, row)
+                self.rows[group] = row, None
+            row, previous = self.rows[group]
+            if previous is job and job["status"] not in ACTIVE:
+                continue
+            ratio, amount, speed, eta = _stats(job)
+            progress = amount if job["phase"] == "scan" else f"{math.floor(ratio * 100)}%"
+            values = (_title(job), _route(job), _status(job), progress, speed, eta)
+            for index, value in enumerate(values):
+                row.setText(index, value)
+                row.setToolTip(index, amount if index == 3 else value)
+            glyph, tone = {"done": ("check", "ok"), "failed": ("alert", "error"),
+                           "paused": ("pause", "muted"), "cancelled": ("cancel", "muted"),
+                           "conflict": ("alert", "permission"), "confirm": ("alert", "permission")}.get(
+                               job["status"], ("transfer" if job["move"] else "copy", "accent"))
+            row.setIcon(0, icon(glyph, 17, tone))
+            self.rows[group] = row, job
+        self.summary.setText(tr("传输队列") + f"  ·  {len(jobs)}")
+        self.empty.setText(failure("storage") if self.manager.unavailable else tr("暂无传输记录"))
+        self.empty.setVisible(not jobs)
+        self.list.setVisible(bool(jobs))
+        self.clear.setEnabled(any(job["status"] in FINISHED for job in jobs.values())
+                              and not self.manager.unavailable)
+        if jobs and not self.list.currentItem():
+            self.list.setCurrentItem(self.list.topLevelItem(0))
+        self._details()
+
+    def _fit(self):
+        room = self.width() - 40
+        for button in (self.action, self.cancel, self.folder, self.clear):
+            width = button.fontMetrics().horizontalAdvance(button.text()) + 46
+            full = room >= width + 80 or button is self.clear and width < self.width() * .6
+            button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon if full else Qt.ToolButtonIconOnly)
+            room -= width if full else 36
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        width = event.size().width()
+        for column, size, threshold in ((1, 155, 820), (2, 128, 0), (3, 94, 0), (4, 106, 530), (5, 98, 620)):
+            self.list.setColumnHidden(column, width < threshold)
+            self.list.setColumnWidth(column, size)
+        self._fit()
+
+    def select(self, role):
+        for index in range(self.list.topLevelItemCount()):
+            row = self.list.topLevelItem(index)
+            job = self.manager.jobs[row.data(0, Qt.UserRole)]
+            if not role or role in (job["source"], job["target"]):
+                self.list.setCurrentItem(row)
+                break
+        self.list.setFocus()
+
+    def shutdown(self):
+        self.closed = True
+        self.timer.stop()

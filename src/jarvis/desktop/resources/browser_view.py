@@ -1,0 +1,455 @@
+"""Flat native item view for entries on any of the paired devices."""
+from __future__ import annotations
+
+from datetime import datetime
+from functools import lru_cache
+import json
+import re
+
+from PySide6.QtCore import (QAbstractTableModel, QItemSelection, QItemSelectionModel,
+                            QMimeData, QModelIndex, QSize, Qt, QUrl)
+from PySide6.QtGui import QContextMenuEvent, QDrag, QKeySequence, QPainter, QPen, QColor
+from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QLabel, QMenu, QTableView
+from shiboken6 import isValid
+
+from ...resources.protocol import MAX_JSON
+from ..design import color, icon
+from ..i18n import tr
+from .browser_data import MIME, display, parse_drop, same_path
+
+
+_COLUMNS = ("名称", "大小", "修改时间", "类型", "创建时间")
+_WIDTHS = (0, 94, 144, 96, 144)
+_DIGITS = re.compile(r"([0-9]{1,20})")
+_SUFFIXES = {
+    "image": {"png", "webp", "gif", "svg", "jpg", "jpeg", "avif", "bmp", "tiff", "heic"},
+    "code": {"py", "js", "ts", "tsx", "css", "json", "java", "swift", "go", "rs", "c", "cpp", "html"},
+    "archive": {"zip", "rar", "7z", "tar", "gz", "xz", "bz2"},
+    "play": {"wav", "mp3", "m4a", "aac", "flac", "ogg", "mp4", "mov", "webm", "mkv"},
+}
+_GLYPHS = {suffix: glyph for glyph, group in _SUFFIXES.items() for suffix in group}
+_SELECTABLE = Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemNeverHasChildren
+_DRAGGABLE = _SELECTABLE | Qt.ItemIsDragEnabled | Qt.ItemIsDropEnabled
+
+
+def size_text(value):
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB", "PiB"):
+        if value < 1024 or unit == "PiB":
+            return f"{value} B" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+
+
+def date_text(value, detail=False):
+    if value is not None:
+        try:
+            return datetime.fromtimestamp(value).strftime("%Y-%m-%d %H:%M:%S" if detail else "%Y-%m-%d %H:%M")
+        except (ValueError, OverflowError, OSError):
+            pass
+    return "—"
+
+
+def _suffix(item):
+    name = item["name"]
+    return name.rpartition(".")[2].casefold() if "." in name[1:] else ""
+
+
+def type_text(item):
+    kind = item["kind"]
+    if kind == "dir":
+        return tr("文件夹")
+    if kind == "link":
+        return tr("链接")
+    if kind == "file":
+        suffix = _suffix(item)
+        return display(suffix.upper()) if suffix and len(suffix) <= 12 else tr("文件")
+    return tr("其他")
+
+
+@lru_cache(maxsize=16)
+def _glyph(name):
+    return icon(name, 18, "accent" if name == "folder" else "muted")
+
+
+def _keys(item):
+    name = tuple(int(part) if index % 2 else part
+                 for index, part in enumerate(_DIGITS.split(item["name"].casefold())))
+    created = item.get("created")
+    return (name, item["size"], item["mtime"], (item["kind"], _suffix(item)),
+            created if created is not None else float("-inf"))
+
+
+class _Items(QAbstractTableModel):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.rows = []
+        self.keys = []
+        self.visible = []
+        self.column = 0
+        self.reverse = False
+        self.query = ""
+
+    def replace(self, entries):
+        self.beginResetModel()
+        self.rows = list(entries)
+        self.keys = [_keys(item) for item in self.rows]
+        self.visible = self._matching(0)
+        self._sort()
+        self.endResetModel()
+
+    def extend(self, entries):
+        if entries:
+            self._refresh(append=entries)
+
+    def _matching(self, start):
+        rows = range(start, len(self.rows))
+        if not self.query:
+            return list(rows)
+        return [i for i in rows if self.query in display(self.rows[i]["name"]).casefold()]
+
+    def filter(self, text):
+        query = text.casefold()
+        if query != self.query:
+            self.query = query
+            self._refresh(filtering=True)
+
+    def sort(self, column, order):
+        self.column, self.reverse = column, order == Qt.DescendingOrder
+        if self.visible:
+            self._refresh()
+
+    def _sort(self):
+        # Sort an index in one pass through Python. A Qt proxy would call
+        # Python for every comparison and every row insertion of every page.
+        if self.column:
+            self.visible.sort(key=lambda i: (self.keys[i][self.column], self.keys[i][0]), reverse=self.reverse)
+        else:
+            self.visible.sort(key=lambda i: self.keys[i][0], reverse=self.reverse)
+        self.visible.sort(key=lambda i: self.rows[i]["kind"] != "dir")
+
+    def _refresh(self, *, append=(), filtering=False):
+        view = self.parent()
+        selected = {item["path"] for item in view.selected()}
+        scroll = view.verticalScrollBar().value() if append else 0
+        self.beginResetModel()
+        if append:
+            start = len(self.rows)
+            self.rows.extend(append)
+            self.keys.extend(_keys(item) for item in append)
+            self.visible.extend(self._matching(start))
+        elif filtering:
+            self.visible = self._matching(0)
+        self._sort()
+        self.endResetModel()
+        if selected:
+            view.focus_paths(selected, scroll=not append and not filtering)
+        if scroll:
+            view.verticalScrollBar().setValue(scroll)
+
+    def entry(self, row):
+        return self.rows[self.visible[row]]
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.visible)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(_COLUMNS)
+
+    def headerData(self, section, orientation, role):
+        if orientation == Qt.Horizontal and 0 <= section < len(_COLUMNS) and role in (Qt.DisplayRole, Qt.ToolTipRole):
+            return tr(_COLUMNS[section])
+        return None
+
+    def flags(self, index):
+        if not index.isValid():
+            return Qt.ItemIsDropEnabled
+        return _DRAGGABLE if self.entry(index.row())["kind"] in ("dir", "file") else _SELECTABLE
+
+    def data(self, index, role):
+        if not index.isValid():
+            return None
+        item = self.entry(index.row())
+        col, kind = index.column(), item["kind"]
+        if role == Qt.DecorationRole and col == 0:
+            if kind == "dir":
+                return _glyph("folder")
+            if kind == "link":
+                return _glyph("link")
+            return _glyph(_GLYPHS.get(_suffix(item), "file"))
+        if role == Qt.ToolTipRole:
+            return display(item["path"])
+        if role == Qt.TextAlignmentRole and col == 1:
+            return Qt.AlignRight | Qt.AlignVCenter
+        if role == Qt.ForegroundRole and (col or kind in ("link", "other")):
+            return QColor(color("muted"))
+        if role in (Qt.DisplayRole, Qt.AccessibleTextRole):
+            if col == 0:
+                return display(item["name"] or item["path"])
+            if col == 1:
+                return size_text(item["size"]) if kind == "file" else "—"
+            if col == 3:
+                return type_text(item)
+            return date_text(item.get("mtime" if col == 2 else "created"))
+        return None
+
+
+class FileView(QTableView):
+    def __init__(self, pane):
+        super().__init__(pane)
+        self.pane = pane
+        self.items = _Items(self)
+        self.setModel(self.items)
+        self.verticalHeader().hide()
+        self.verticalHeader().setSectionResizeMode(QHeaderView.Fixed)
+        self.verticalHeader().setDefaultSectionSize(max(30, self.fontMetrics().height() + 10))
+        self.setShowGrid(False)
+        self.setWordWrap(False)
+        self.setStyleSheet("QTableView::item { padding: 0 3px; }"
+                           "QTableView::item:hover:!selected { background: palette(alternate-base); }"
+                           "QTableView::item:selected { color: palette(highlighted-text); background: palette(highlight); }")
+        self.setIconSize(QSize(18, 18))
+        self.setTextElideMode(Qt.ElideMiddle)
+        self.setProperty("wrapItemTips", True)
+        self.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.setDragDropMode(QAbstractItemView.DragDrop)
+        self.setDefaultDropAction(Qt.CopyAction)
+        self.setDropIndicatorShown(False)
+        self.setMouseTracking(True)
+        self.setSortingEnabled(True)
+        self.sortByColumn(0, Qt.AscendingOrder)
+        header = self.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setMinimumSectionSize(64)
+        header.setContextMenuPolicy(Qt.CustomContextMenu)
+        header.customContextMenuRequested.connect(self._column_menu)
+        self._shown = None
+        for col in range(1, len(_COLUMNS)):
+            self.setColumnWidth(col, _WIDTHS[col])
+        self.note = QLabel(self.viewport())
+        self.note.setTextFormat(Qt.PlainText)
+        self.note.setProperty("muted", True)
+        self.note.setAlignment(Qt.AlignCenter)
+        self.note.setWordWrap(True)
+        self.note.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.note.hide()
+        self._drop = None
+        self._hover = -1
+        self.dragging = None
+        self.doubleClicked.connect(lambda index: pane.open_item(self.item(index)))
+
+    def _columns(self):
+        room = self.viewport().width() - 148
+        for col in range(1, len(_COLUMNS)):
+            show = (col in self._shown if self._shown is not None
+                    else col != 4 and room >= _WIDTHS[col])
+            self.setColumnHidden(col, not show)
+            if show:
+                room -= _WIDTHS[col]
+
+    def _column_menu(self, point):
+        menu = QMenu(self)
+        automatic = menu.addAction(tr("按宽度自动显示"))
+        automatic.setCheckable(True)
+        automatic.setChecked(self._shown is None)
+        menu.addSeparator()
+        actions = {}
+        for col in range(1, len(_COLUMNS)):
+            action = menu.addAction(tr(_COLUMNS[col]))
+            action.setCheckable(True)
+            action.setChecked(not self.isColumnHidden(col))
+            actions[action] = col
+        choice = menu.exec(self.horizontalHeader().mapToGlobal(point))
+        if isValid(self) and choice:
+            self._shown = None if choice is automatic else {col for a, col in actions.items() if a.isChecked()}
+            self._columns()
+        if isValid(menu):
+            menu.deleteLater()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "note"):
+            self._columns()
+            self.note.setGeometry(self.viewport().rect().adjusted(10, 0, -10, 0))
+
+    def selected(self):
+        # Selection is always by whole row. Read compact ranges directly,
+        # rather than asking Qt to materialise every selected model index.
+        return [self.items.entry(row) for span in self.selectionModel().selection()
+                for row in range(span.top(), span.bottom() + 1)]
+
+    def item(self, index):
+        return self.items.entry(index.row()) if index.isValid() else None
+
+    def focus_paths(self, paths, *, scroll=True):
+        if not paths:
+            return False
+        if len(paths) == 1:
+            path = next(iter(paths))
+            if not path.startswith("/") and not any(item["path"] == path for item in self.items.rows):
+                paths = {item["path"] for item in self.items.rows if same_path(path, item["path"])}
+                if len(paths) != 1:
+                    return False
+        ranges = QItemSelection()
+        start = first = None
+        last_col = self.items.columnCount() - 1
+        for row in range(self.items.rowCount() + 1):
+            if row < len(self.items.visible) and self.items.entry(row)["path"] in paths:
+                if start is None:
+                    start = row
+                if first is None:
+                    first = self.items.index(row, 0)
+            elif start is not None:
+                ranges.select(self.items.index(start, 0), self.items.index(row - 1, last_col))
+                start = None
+        if first is not None:
+            model = self.selectionModel()
+            model.setCurrentIndex(first, QItemSelectionModel.NoUpdate)
+            model.select(ranges, QItemSelectionModel.ClearAndSelect)
+            if scroll:
+                self.scrollTo(first, QAbstractItemView.PositionAtCenter)
+        return first is not None
+
+    def contextMenuEvent(self, event):
+        pos = event.pos()
+        if event.reason() == QContextMenuEvent.Keyboard:
+            pos = self.visualRect(self.currentIndex()).center()
+        else:
+            index = self.indexAt(pos)
+            if index.isValid() and not self.selectionModel().isSelected(index):
+                self.selectionModel().setCurrentIndex(index, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+            elif not index.isValid():
+                self.clearSelection()
+        self.pane.menu(self.viewport().mapToGlobal(pos))
+        event.accept()
+
+    def keyPressEvent(self, event):
+        key, mod = event.key(), event.modifiers() & ~Qt.KeypadModifier
+        command = None
+        if not mod:
+            command = {
+                Qt.Key_Return: "open", Qt.Key_Enter: "open", Qt.Key_Space: "open",
+                Qt.Key_F2: "rename", Qt.Key_Delete: "delete", Qt.Key_Backspace: "up",
+                Qt.Key_F5: "refresh", Qt.Key_F6: "switch", Qt.Key_Escape: "escape",
+            }.get(key)
+        elif mod == Qt.AltModifier:
+            command = {Qt.Key_Up: "up", Qt.Key_Left: "back", Qt.Key_Right: "forward",
+                       Qt.Key_Return: "properties", Qt.Key_Enter: "properties"}.get(key)
+        elif mod == Qt.ControlModifier:
+            command = {
+                Qt.Key_L: "address", Qt.Key_F: "filter", Qt.Key_R: "refresh",
+                Qt.Key_D: "pin", Qt.Key_C: "copy", Qt.Key_X: "cut", Qt.Key_V: "paste",
+                Qt.Key_I: "properties",
+            }.get(key)
+        elif mod == (Qt.ControlModifier | Qt.ShiftModifier):
+            command = {Qt.Key_N: "mkdir", Qt.Key_C: "copy_path"}.get(key)
+        if not command:
+            for sequence, name in ((QKeySequence.Copy, "copy"), (QKeySequence.Cut, "cut"),
+                                   (QKeySequence.Paste, "paste"), (QKeySequence.Back, "back"),
+                                   (QKeySequence.Forward, "forward")):
+                if event.matches(sequence):
+                    command = name
+                    break
+        if command:
+            if not event.isAutoRepeat() or command in ("up", "back", "forward"):
+                self.pane.command(command)
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+    def startDrag(self, actions):
+        if not self.pane.can_transfer():
+            return
+        entries = self.selected()
+        paths = [item["path"] for item in entries]
+        role = self.pane.role
+        raw = json.dumps(dict(role=role, paths=paths), ensure_ascii=False, separators=(",", ":")).encode()
+        if len(raw) > MAX_JSON or len(paths) > 4096:
+            self.pane.hub.notify(tr("选择的项目过多，请分批操作"))
+            return
+        drag, mime = QDrag(self), QMimeData()
+        mime.setData(MIME, raw)
+        if role == self.pane.hub.role:
+            mime.setUrls([QUrl.fromLocalFile(path) for path in paths])
+        drag.setMimeData(mime)
+        self.dragging = self.pane.context(), {item["path"]: item["version"] for item in entries}
+        try:
+            drag.exec(Qt.CopyAction, Qt.CopyAction)
+        finally:
+            self.dragging = None
+        if isValid(drag):
+            drag.deleteLater()
+
+    def dragEnterEvent(self, event):
+        self._destination = self.pane.context()
+        self._hover = -1
+        self._drop = parse_drop(event.mimeData(), self.pane.hub.role)
+        if self._drop and self.pane.ready() and event.possibleActions() & Qt.CopyAction:
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+        else:
+            self._drop = None
+            event.ignore()
+
+    def _folder(self, event):
+        index = self.indexAt(event.position().toPoint())
+        item = self.item(index)
+        if item and item["kind"] == "dir":
+            return index.row(), item["path"]
+        return -1, self.pane.path
+
+    def dragMoveEvent(self, event):
+        if self._drop and self.pane.ready() and self.pane.current(self._destination):
+            self._hover, _ = self._folder(event)
+            self.viewport().update()
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event):
+        self._drop = None
+        self.viewport().update()
+        event.accept()
+
+    def dropEvent(self, event):
+        payload = parse_drop(event.mimeData(), self.pane.hub.role)
+        valid = (payload and payload == self._drop and self.pane.ready()
+                 and self.pane.current(self._destination))
+        self._drop = None
+        self.viewport().update()
+        if not valid or not event.possibleActions() & Qt.CopyAction:
+            event.ignore()
+            return
+        _, folder = self._folder(event)
+        source, paths = payload
+        internal = next((pane for pane in self.pane.page.panes if event.source() is pane.view), None)
+        versions = None
+        if internal is not None:
+            state = internal.view.dragging
+            if not state or not internal.current(state[0]) or source != internal.role or list(state[1]) != paths:
+                event.ignore()
+                return
+            versions = state[1]
+        # The platform's MIME is untrusted. Only our live file views can
+        # initiate a remote-to-remote copy without a separate confirmation.
+        untrusted = internal is None and event.mimeData().hasFormat(MIME)
+        if self.pane.drop(source, paths, folder, versions, untrusted):
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self._drop:
+            rect = self.viewport().rect()
+            if self._hover >= 0:
+                row = self.visualRect(self.items.index(self._hover, 0))
+                rect.setTop(row.top())
+                rect.setBottom(row.bottom())
+            with QPainter(self.viewport()) as painter:
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.setPen(QPen(QColor(color("accent")), 2))
+                painter.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 6, 6)

@@ -1,0 +1,192 @@
+"""Private journal for one desktop's resumable transfers. Accessed by one worker."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import stat
+import unicodedata
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .browser_data import path_module
+
+ACTIVE = {"queued", "running", "retrying", "pausing", "cancelling"}
+WAITING = {"confirm", "conflict"}
+FINISHED = {"done", "cancelled"}
+
+
+@dataclass
+class Job:
+    id: str
+    source: str
+    paths: list
+    target: str
+    directory: str
+    move: bool
+    policy: str
+    name: str
+    versions: dict
+    pins: dict
+    status: str = "queued"
+    phase: str = "scan"
+    current: str = ""
+    output: str = ""
+    error: str = ""
+    parent_id: str = ""
+    prompt: dict = field(default_factory=dict)
+    choice: str = ""
+    policies: dict = field(default_factory=dict)
+    intent: str = ""
+    transfer: str = ""
+    count: int = 0
+    position: int = 0
+    size: int = 0
+    copied: int = 0
+    offset: int = 0
+    skipped: int = 0
+    skipped_size: int = 0
+    attempts: int = 0
+    verified: int = 0
+    moved: int = 0
+    results: list = field(default_factory=list)
+
+    def snapshot(self):
+        # The Qt thread only receives immutable values or detached display data.
+        data = vars(self).copy()
+        for key in ("pins", "versions", "transfer", "policies", "results"):
+            data.pop(key)
+        data["paths"] = tuple(self.paths)
+        data["prompt"] = self.prompt.copy()
+        data["target_id"] = self.pins.get(self.target, "")
+        return data
+
+
+@dataclass
+class Entry:
+    number: int
+    parent: int
+    path: str
+    kind: str
+    version: str
+    size: int
+    mtime: float
+    identity: str = ""
+    destination: str = ""
+    state: str = ""
+    replace: str = ""
+    installed: str = ""
+    digest: str = ""
+    keep: bool = False
+    children: int = 0
+
+
+def key(role, path):
+    value = path_module(path).normpath(path)
+    if role in ("windows", "mac"):
+        return unicodedata.normalize("NFC", value).casefold()
+    return value
+
+
+def _private(path, *, folder=False):
+    info = path.lstat()
+    if ((stat.S_ISDIR(info.st_mode) if folder else stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+            and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            and (not hasattr(os, "getuid") or (info.st_uid == os.getuid() and not info.st_mode & 0o077))):
+        return
+    raise OSError("unsafe transfer store")
+
+
+def _json(record):
+    return json.dumps(vars(record), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+class Store:
+    """Keep the potentially large tree on disk, with atomic job/entry checkpoints."""
+
+    def __init__(self, root):
+        folder = Path(root) / "transfers"
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _private(folder, folder=True)
+        path = folder / "queue.sqlite"
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600))
+        except FileExistsError:
+            pass
+        _private(path)
+        for suffix in ("-wal", "-shm", "-journal"):
+            try:
+                _private(Path(str(path) + suffix))
+            except FileNotFoundError:
+                pass
+        self.db = sqlite3.connect(path, timeout=1)
+        try:
+            # An exclusive connection prevents a second window from executing
+            # the same intent. WAL still makes recovery cheap after a crash.
+            self.db.executescript("""
+                PRAGMA trusted_schema=OFF;
+                PRAGMA locking_mode=EXCLUSIVE;
+                PRAGMA journal_mode=WAL;
+                PRAGMA synchronous=FULL;
+                PRAGMA secure_delete=ON;
+                CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS entries (
+                    job TEXT NOT NULL, n INTEGER NOT NULL, src TEXT NOT NULL, dst TEXT, data TEXT NOT NULL,
+                    PRIMARY KEY (job,n), UNIQUE (job,src), UNIQUE (job,dst)
+                );
+            """)
+        except BaseException:
+            self.db.close()
+            raise
+
+    def load(self):
+        return [Job(**json.loads(row[0])) for row in self.db.execute("SELECT data FROM jobs ORDER BY rowid")]
+
+    def save(self, job, *entries):
+        with self.db:
+            for entry in entries:
+                self.db.execute(
+                    "UPDATE entries SET dst=?, data=? WHERE job=? AND n=?",
+                    (key(job.target, entry.destination) if entry.destination else None,
+                     _json(entry), job.id, entry.number))
+            if job.status in FINISHED:
+                self.db.execute("DELETE FROM entries WHERE job=?", (job.id,))
+            self.db.execute(
+                "INSERT INTO jobs VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+                (job.id, _json(job)))
+
+    def clear_tree(self, job):
+        with self.db:
+            self.db.execute("DELETE FROM entries WHERE job=?", (job.id,))
+
+    def append(self, job, entries):
+        with self.db:
+            self.db.executemany(
+                "INSERT INTO entries (job,n,src,data) VALUES (?,?,?,?)",
+                ((job.id, e.number, key(job.source, e.path), _json(e)) for e in entries))
+
+    def get(self, job, index):
+        row = self.db.execute("SELECT data FROM entries WHERE job=? AND n=?", (job.id, index)).fetchone()
+        if not row:
+            raise ValueError("missing transfer entry")
+        return Entry(**json.loads(row[0]))
+
+    def source(self, job, path):
+        row = self.db.execute("SELECT data FROM entries WHERE job=? AND src=?",
+                              (job.id, key(job.source, path))).fetchone()
+        return Entry(**json.loads(row[0])) if row else None
+
+    def reserved(self, job, path):
+        path = key(job.target, path)
+        if self.db.execute("SELECT 1 FROM entries WHERE job=? AND dst=?", (job.id, path)).fetchone():
+            return True
+        return job.source == job.target and self.db.execute(
+            "SELECT 1 FROM entries WHERE job=? AND src=?", (job.id, path)).fetchone() is not None
+
+    def forget(self, job):
+        with self.db:
+            self.db.execute("DELETE FROM entries WHERE job=?", (job.id,))
+            self.db.execute("DELETE FROM jobs WHERE id=?", (job.id,))
+
+    def close(self):
+        self.db.close()
