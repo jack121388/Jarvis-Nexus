@@ -16,6 +16,7 @@ from ..remote.companion import CompanionCall, availability
 from ..remote.sharing import platform
 from ..remote.viewer import reason
 from ..services.host_service import HostError, HostService, invitation_base
+from .companion_stats import StatusShare
 from .onboarding_deploy import SelectableValue
 from .onboarding_network import ActionRow, Job, button, field, heading, label
 
@@ -83,6 +84,8 @@ class Companion(QDialog):
         for item in (self._title, self._notice, self._time, self._terms, self._invite, self._address, self._device):
             body.addWidget(item)
         body.addStretch()
+        self._stats = StatusShare(self)
+        layout.addWidget(self._stats)
         actions = ActionRow()
         self._pair = button(tr("登记这台电脑"), self._register, True)
         self._retry = button(tr("重新检查"), self._verify, True)
@@ -104,6 +107,13 @@ class Companion(QDialog):
         self.finished.connect(self.shutdown)
         QApplication.instance().aboutToQuit.connect(self.shutdown)
         self._show("new", tr("请粘贴邀请，在登记前核对服务器地址。"))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        compact = self.height() < 360
+        margin = 8 if compact else 18
+        self.layout().setContentsMargins(20, margin, 20, margin)
+        self.layout().setSpacing(6 if compact else 12)
 
     def start(self):
         if self.service.has_credentials():
@@ -139,6 +149,7 @@ class Companion(QDialog):
         self._address.setVisible(bool(address))
         if self._address.text() != address:
             self._address.setPlainText(address)
+        self._stats.sync()
 
     def _edited(self, text):
         self._preview = ""
@@ -191,6 +202,14 @@ class Companion(QDialog):
         if not self._closed:
             self._show("busy", tr("正在检查连接和设备登记…"))
             self._run(self.service.status, self._verified)
+
+    def _stats_failed(self, code):
+        # A rejected status credential requires fresh verification. A screen
+        # session independently monitors its own authenticated connection.
+        if not self._closed and self._state == "idle":
+            self._clear()
+            self._identity = None
+            self._show("offline", _error(code), code=code)
 
     def _verified(self, data):
         try:
@@ -344,6 +363,7 @@ class Companion(QDialog):
         self._run(self.service.decline, lambda _: self._pause(code), self._offer["id"], cause)
 
     def _clear(self):
+        self._stats.clear()
         self._clock.stop()
         self._poll.stop()
         self._job.stop()
@@ -396,6 +416,7 @@ class Companion(QDialog):
             self._show("new", tr("已清除本机配对。请在邀请端核对服务器上的登记。"))
 
     def _hidden(self):
+        self._stats.clear()
         if not self._closed and self._state in ("checking", "waiting", "offer", "connecting", "sharing"):
             self._pause("cancelled")
 

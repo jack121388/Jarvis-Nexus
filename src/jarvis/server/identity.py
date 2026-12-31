@@ -57,6 +57,12 @@ def _one(headers, name):
     return values[0] if values else None
 
 
+def _check_token(headers, expected):
+    supplied = _one(headers, "X-Jarvis-Token") or ""
+    if not supplied.isascii() or not secrets.compare_digest(supplied, expected):
+        raise PermissionError
+
+
 def _read(sock, size, deadline):
     data = bytearray()
     while len(data) < size:
@@ -252,10 +258,25 @@ class Gate:
             raise PermissionError
         return inventory
 
-    def host_directory(self, peer, statuses):
+    def host_directory(self, peer, statuses, *, stats_headers=None):
         with self._lock:
             self._host_inventory(peer)
-            return self._hosts.directory(self._peers[peer[2]], statuses)
+            if stats_headers is not None:
+                _check_token(stats_headers, self._tokens[peer[2]])
+            return self._hosts.directory(self._peers[peer[2]], statuses, stats=stats_headers is not None)
+
+    def host_stats(self, peer, headers, request):
+        with self._lock:
+            self._host_inventory(peer, host=True)
+            _check_token(headers, self._hosts.tokens[peer[2]])
+            return self._hosts.publish_stats(peer[2], request)
+
+    def expire_host_stats(self):
+        if not self._dev and self._lock.acquire(blocking=False):
+            try:
+                self._hosts.expire_stats()
+            finally:
+                self._lock.release()
 
     def host_view(self, peer):
         with self._lock:
@@ -391,9 +412,7 @@ class Gate:
             raise PermissionError
         device = self.identify(peer, seen=True)
         if write:
-            supplied = _one(headers, "X-Jarvis-Token") or ""
-            if not supplied.isascii() or not secrets.compare_digest(supplied, self.token(device, peer)):
-                raise PermissionError
+            _check_token(headers, self.token(device, peer))
         return device
 
     def _online(self):

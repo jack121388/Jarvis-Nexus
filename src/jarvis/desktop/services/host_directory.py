@@ -1,8 +1,10 @@
 """The authenticated sponsor's view-only desktop directory."""
 from dataclasses import dataclass
+import math
 import re
+import time
 
-from ...link.hosts import DeviceRef, MAX_HOSTS, PLATFORMS, valid_name
+from ...link.hosts import DeviceRef, HostStats, MAX_HOSTS, PLATFORMS, STATS_TTL_MS, valid_name
 from ..i18n import tr
 
 
@@ -59,12 +61,31 @@ def _directory(data, origin):
     return tuple(hosts), invite
 
 
+def _samples(data, hosts):
+    # Never associate readings by display name, ordinal or platform.
+    if not isinstance(data, list) or len(data) > len(hosts):
+        raise ValueError
+    active = {host.ref for host in hosts if host.state != "offline"}
+    result = {}
+    for item in data:
+        ref = DeviceRef.read(item)
+        remaining = item.get("remaining")
+        if (set(item) != {"deviceId", "registrationBinding", "sample", "remaining"}
+                or ref not in active or ref in result
+                or type(remaining) is not int or not 0 < remaining <= STATS_TTL_MS):
+            raise ValueError
+        result[ref] = HostStats.read(item["sample"]), remaining
+    return result
+
+
 class HostDirectory:
     """Serialize directory reads with writes, independently of chat revisions."""
 
     def __init__(self, session):
         self.s = session
         self._timer = session._timer(self.refresh)
+        self._expiry = session._timer(self._expire)
+        self._stats = None
         self._cancel = self._ticket = self._owner = self._origin = None
         session.hosts_status, session.hosts, session.host_invitation = "offline", (), None
         session.changed.connect(self.sync)
@@ -88,10 +109,48 @@ class HostDirectory:
         if self._owner and self._owner == self._identity():
             return self._origin
 
-    def _publish(self, status, hosts=(), invitation=None):
+    @property
+    def stats_supported(self):
+        return self._stats is not None and self.origin is not None
+
+    def _elapsed(self):
+        # Charge the whole round trip. A delayed reply or a sleeping laptop
+        # must not restore the full lifetime of an old sample.
+        start, wall = self._started
+        return math.ceil(1000 * max(time.monotonic() - start, abs(time.time() - wall)))
+
+    def stats_for(self, host):
+        if self._stats and isinstance(host, DesktopHost) and host.origin == self.origin:
+            entry = self._stats.get(host.ref)
+            if entry and entry[1] > self._elapsed():
+                return entry[0]
+
+    def _expire(self):
+        if self._stats:
+            self._set_stats(self._stats, self._started)
+
+    def _set_stats(self, samples, started):
+        def visible(rows):
+            return None if rows is None else {ref: row[0] for ref, row in rows.items()}
+
+        self._expiry.stop()
+        self._started = started
+        if samples:
+            elapsed = self._elapsed()
+            samples = {ref: row for ref, row in samples.items() if row[1] > elapsed}
+            if samples:
+                self._expiry.start(min(row[1] for row in samples.values()) - elapsed)
+        previous, self._stats = self._stats, samples
+        if visible(previous) != visible(samples):
+            self.s.host_stats_changed.emit()
+
+    def _publish(self, status, hosts=(), invitation=None, *, stats=None, started=None):
         s = self.s
-        if (status, hosts, invitation) != (s.hosts_status, s.hosts, s.host_invitation):
+        changed = (status, hosts, invitation) != (s.hosts_status, s.hosts, s.host_invitation)
+        if changed:
             s.hosts_status, s.hosts, s.host_invitation = status, hosts, invitation
+        self._set_stats(stats, started)
+        if changed:
             s.hosts_changed.emit()
 
     def _stop(self):
@@ -125,6 +184,7 @@ class HostDirectory:
             return
         self._timer.stop()
         self._ticket = ticket = object()
+        started = time.monotonic(), time.time()
 
         def finish(data):
             if self._ticket is not ticket:
@@ -132,14 +192,23 @@ class HostDirectory:
             self._ticket = self._cancel = None
             if self._identity() != self._owner:
                 return self.sync()
+            version = samples = stats = None
+            if isinstance(data, dict) and ("stats" in data or "statsVersion" in data):
+                data = data.copy()
+                version, samples = data.pop("statsVersion", None), data.pop("stats", None)
             try:
                 hosts, invitation = _directory(data, self._origin)
             except ValueError:
                 self._timer.start(5000)
                 self._publish("error")
                 return
+            if type(version) is int and version == 1:
+                try:
+                    stats = _samples(samples, hosts)
+                except ValueError:
+                    pass  # Drop a broken optional extension, preserving the validated v1 directory.
             self._timer.start(2500 if hosts or invitation else 60000)
-            self._publish("ready", hosts, invitation)
+            self._publish("ready", hosts, invitation, stats=stats, started=started)
 
         cancel = self.s.api.get("devices", {}, finish, lambda _: finish(None))
         if self._ticket is ticket:

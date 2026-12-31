@@ -5,7 +5,8 @@ from unicodedata import normalize
 
 from PySide6.QtCore import QEvent, QSignalBlocker, QSize, Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFrame, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QSizePolicy, QVBoxLayout,
+    QComboBox, QDialog, QFrame, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QProgressBar,
+    QSizePolicy, QVBoxLayout,
 )
 from shiboken6 import isValid
 
@@ -23,6 +24,7 @@ from .stop_task import WrappedLabel
 
 _PLATFORMS = {"windows": "Windows", "mac": "Mac"}
 _SCOPE = "本机只能申请查看对方屏幕，每次都要对方同意。邀请不会授予对方访问本机或工作区的权限。"
+_STATS_SCOPE = "查看屏幕须经对方每次同意。对方可另行共享 CPU 和内存状态。邀请不会授予对方访问本机或工作区的权限。"
 
 
 class _Action(SettingsButton):
@@ -51,10 +53,12 @@ class _Action(SettingsButton):
 
 
 class _Invite(_Panel):
-    def __init__(self, parent):
-        super().__init__(parent, tr("邀请电脑共享屏幕"), 440)
+    def __init__(self, parent, *, stats=False):
+        super().__init__(parent, tr("邀请电脑"), 440)
         self.setObjectName("confirmHostInvite")
-        self.content.addWidget(caption(_SCOPE))
+        self.scope = caption(_SCOPE)
+        self.content.addWidget(self.scope)
+        self.set_scope(stats)
         self.platform = QComboBox()
         self.platform.setObjectName("hostPlatform")
         for key, label in _PLATFORMS.items():
@@ -86,11 +90,47 @@ class _Invite(_Panel):
         self.fit()
         self.name.setFocus()
 
+    def set_scope(self, stats):
+        self.setWindowTitle(tr("邀请电脑") if stats else tr("邀请电脑共享屏幕"))
+        bind(self.scope, "text", _STATS_SCOPE if stats else _SCOPE)
+
     def parameters(self):
         name = normalize("NFC", self.name.text().strip())
         platform = self.platform.currentData()
         if platform in _PLATFORMS and valid_name(name):
             return dict(action="create", platform=platform, displayName=name, confirm=True)
+
+
+class _Reading(QFrame):
+    def __init__(self):
+        super().__init__()
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(4)
+        self.label = caption()
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(6)
+        self.bar.setStyleSheet(
+            "QProgressBar { border: none; border-radius: 3px; background: palette(mid); }"
+            "QProgressBar::chunk { border-radius: 3px; background: palette(link); }")
+        column.addWidget(self.label)
+        column.addWidget(self.bar)
+
+    def display(self, name="", percent=None, capacity="", size=None):
+        text = ""
+        if name:
+            usage = tr("不可用") if percent is None else f"{percent}%"
+            text = f"{name} {usage} · {capacity} {size or tr('不可用')}"
+        self.label.setText(text)
+        self.bar.setAccessibleName(name if percent is not None else "")
+        if percent is None:
+            self.bar.reset()
+        else:
+            self.bar.setValue(percent)
+        self.bar.setVisible(percent is not None)
+        self.setVisible(bool(text))
+        return text
 
 
 def _identity(host):
@@ -148,8 +188,17 @@ class Hosts(QFrame):
         actions.row.addWidget(self.remove)
         actions.row.addStretch()
         column.addWidget(actions)
+        self.stats = caption(secondary=True)
+        self.cpu, self.memory = _Reading(), _Reading()
+        column.addWidget(self.stats)
+        column.addWidget(self.cpu)
+        column.addWidget(self.memory)
         page.content.addWidget(self.directory)
         self.link.changed.connect(self.refresh_ui)
+        changed = getattr(self.s, "host_stats_changed", None)
+        self._stats_capable = changed is not None and callable(getattr(self.s, "host_stats_for", None))
+        if self._stats_capable:
+            changed.connect(self._stats_changed)
         self.dialog.finished.connect(self._dismiss)
         self.row.note.installEventFilter(self)
         self.refresh_ui()
@@ -166,8 +215,10 @@ class Hosts(QFrame):
     def showEvent(self, event):
         super().showEvent(event)
         self.s.refresh_hosts()
+        self._stats()
 
     def hideEvent(self, event):
+        self._stats()
         if self._confirmation:
             self._confirmation[0].reject()
         super().hideEvent(event)
@@ -183,7 +234,7 @@ class Hosts(QFrame):
             return self.link.copy()
         if not self.link.target():
             return
-        box = _Invite(self.window())
+        box = _Invite(self.window(), stats=self._stats_supported)
 
         def submit():
             params = box.parameters()
@@ -255,7 +306,9 @@ class Hosts(QFrame):
         box.setTextFormat(Qt.PlainText)
         box.setWindowTitle(tr("撤销登记"))
         box.setText(tr("撤销 {} 的登记？", _PLATFORMS[host.platform] + " · " + host.label))
-        box.setInformativeText(tr("如果正在查看这台电脑的屏幕，本次连接会断开。再次查看需要重新邀请。"))
+        box.setInformativeText(
+            tr("撤销后会断开现有的屏幕连接，停止接收设备状态。再次连接需要重新邀请。")
+            if self._stats_supported else tr("如果正在查看这台电脑的屏幕，本次连接会断开。再次查看需要重新邀请。"))
         proceed = box.addButton(tr("撤销登记"), QMessageBox.DestructiveRole)
         cancel = box.addButton(tr("取消"), QMessageBox.RejectRole)
         box.setDefaultButton(cancel)
@@ -275,12 +328,56 @@ class Hosts(QFrame):
         host = self._selected()
         note = tr("请选择一台受邀电脑")
         if host:
-            note = f"{_PLATFORMS[host.platform]} · {host.label} · {host_status(host.state)}"
+            note = f"{_PLATFORMS[host.platform]} · {host.label}\n{tr('远程桌面')} · {host_status(host.state)}"
         self.detail.setText(note)
         for button in (self.view, self.remove):
             button.setAccessibleDescription(note)
         self.view.setEnabled(bool(host and host.available))
         self.remove.setEnabled(bool(host))
+        self._stats()
+
+    def _stats_changed(self):
+        if self._stats_supported != getattr(self.s, "host_stats_supported", False):
+            self.refresh_ui()
+            if self._confirmation and isinstance(self._confirmation[0], _Invite):
+                box = self._confirmation[0]
+                box.set_scope(self._stats_supported)
+                box.fit()
+        else:
+            self._stats()
+
+    def _stats(self):
+        # Update badges in place, without rebuilding rows or moving a held action.
+        enabled = (self.isVisible() and self._stats_supported and self.link.target()
+                   and self._entries == self.s.hosts)
+        selected = self._selected() if enabled else None
+        current = None
+        for row, host in enumerate(self._entries):
+            sample = self.s.host_stats_for(host) if enabled and host.state != "offline" else None
+            if host is selected:
+                current = sample
+            badge = tr("状态已共享") + " · " if sample else ""
+            label = f"{host.code} · {host.name} · {badge}{_PLATFORMS[host.platform]} · {host_status(host.state)}"
+            item = self.listing.item(row)
+            if item.text() != label:
+                item.setText(label)
+                item.setToolTip(label)
+
+        status = ""
+        if selected and selected.state != "offline":
+            status = tr("对方正在共享设备状态") if current else tr("暂无共享的设备状态")
+        self.stats.setText(status)
+        self.stats.setVisible(bool(status))
+        details = [status]
+        if current:
+            mib = current.memory_mib
+            size = (f"{mib} MiB" if mib % 1024 else f"{mib // 1024} GiB") if mib else None
+            details.append(self.cpu.display(tr("CPU 使用率"), current.cpu_pct, tr("逻辑处理器"), current.logical_cpus))
+            details.append(self.memory.display(tr("内存使用率"), current.memory_pct, tr("容量"), size))
+        else:
+            self.cpu.display()
+            self.memory.display()
+        self.listing.setAccessibleDescription("\n".join(details))
 
     def _directory(self):
         owner = self.s.host_origin
@@ -307,8 +404,6 @@ class Hosts(QFrame):
             self._entries = hosts
             for row, host in enumerate(hosts):
                 item = self.listing.item(row)
-                label = f"{host.code} · {host_status(host.state)} · {_PLATFORMS[host.platform]} · {host.name}"
-                item.setText(label)
                 item.setSizeHint(QSize(1, height))
                 item.setIcon(icon(host.platform, 18, "ok" if host.available else "muted"))
             self.listing.setFixedHeight(min(len(hosts), 4) * height)
@@ -319,7 +414,8 @@ class Hosts(QFrame):
         link = self.link
         ready = bool(link.target())
         active = bool(ready and link.key)
-        label, note = tr("邀请电脑"), tr(_SCOPE)
+        self._stats_supported = self._stats_capable and getattr(self.s, "host_stats_supported", False) is True
+        label, note = tr("邀请电脑"), tr(_STATS_SCOPE if self._stats_supported else _SCOPE)
         pending = ""
         if self.s.authorization_lost:
             note = tr("设备授权已失效")

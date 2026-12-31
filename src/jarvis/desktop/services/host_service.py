@@ -71,9 +71,10 @@ class _Request:
         self.sock = self.grant = None
         self._stopped = False
 
-    def stop(self):
+    def stop(self, *, cancel=True):
         self._stopped = True
-        self.cancel.set()
+        if cancel:
+            self.cancel.set()
         sock = self.sock
         if sock is not None:
             with suppress(OSError):
@@ -99,11 +100,15 @@ class _Request:
             self.sock = conn.sock = record.connect(conn.timeout)
             self.check(record)  # DNS and TLS can outlive a local credential.
             if grant is None:
+                headers["X-Jarvis-Host-Stats"] = "1"
                 conn.request("GET", "/api/desktop-host", headers=headers)
             else:
                 headers.update({"Origin": record.base, "Content-Type": "application/json",
                                 "X-Jarvis-Token": grant.token})
-                path = "/api/desktop-host/revoke" if "confirm" in body else "/api/desktop/v2"
+                if body.get("action") in ("start", "sample", "stop"):
+                    path = "/api/desktop-host/stats"
+                else:
+                    path = "/api/desktop-host/revoke" if "confirm" in body else "/api/desktop/v2"
                 conn.request("POST", path, json.dumps(body, separators=(",", ":")).encode(), headers)
             with conn.getresponse() as response:
                 return _read(response)
@@ -132,13 +137,38 @@ class _Request:
 
 
 class HostService:
-    """One visible dialog. Workers perform one request at a time, never replaying a POST."""
+    """One visible dialog. Screen and optional aggregate requests never replay a POST."""
 
     def __init__(self, directory=None):
         self._account = Account(directory)
         self._lock = threading.RLock()
         self._pending = self._stream = self._grant = self._last = self._offer = None
+        self._stats = False
+        self._feed = None
         self.base = ""
+
+    def _transport(self, cancel=None):
+        return _Request(cancel, self._account, self._lock)
+
+    @property
+    def stats_supported(self):
+        return self._last is not None and self._stats
+
+    def stats_feed(self):
+        """Called only after the local user confirms sharing with this sponsor."""
+        from .host_stats import Feed
+        with self._lock:
+            if not self.stats_supported:
+                raise HostError("unsupported")
+            if self._feed and self._feed.active:
+                raise HostError("busy")
+            self._feed = Feed(self, self._last)
+            return self._feed
+
+    def _stop_feed(self):
+        feed, self._feed = self._feed, None
+        if feed:
+            feed.stop()
 
     def has_credentials(self):
         with self._lock:
@@ -166,6 +196,7 @@ class HostService:
                 except HostError:
                     pass
                 self._last = self._grant = self._offer = None
+                self._stop_feed()
             return False
 
     def _idle(self):
@@ -179,7 +210,7 @@ class HostService:
 
     @contextmanager
     def _request(self, cancel, *, body=None, revoke=False):
-        request = _Request(cancel, self._account, self._lock)
+        request = self._transport(cancel)
         with self._lock:
             request.check()
             if body is not None:
@@ -206,6 +237,8 @@ class HostService:
                 request.check()
                 if exc.code not in ("busy", "cancelled"):
                     self._grant = self._offer = None
+                    self._stats = False
+                    self._stop_feed()
                     if exc.code not in ("network", "timeout"):
                         self._last = None
             raise
@@ -215,8 +248,9 @@ class HostService:
                     self._pending = None
 
     def stop(self):
-        """Drop approval immediately. Only exact self-revocation remains available."""
+        """Drop both local approvals. Keep the last identity for explicit actions."""
         with self._lock:
+            self._stop_feed()
             self._grant = self._offer = None
             if self._pending:
                 self._pending.stop()
@@ -250,11 +284,17 @@ class HostService:
                 self._grant = self._offer = None
                 record = self._account.read()
             data = request.exchange(record)
+            # An unsupported optional feed cannot disable the original desktop grant.
+            version = data.pop("statsVersion", None)
+            stats = type(version) is int and version == 1
             grant = _grant(data, record.key)
             with self._lock:
                 request.check(record)
                 if self._last and (grant.ref != self._last.ref or grant.sponsor != self._last.sponsor):
                     raise HostError("changed")
+                if not stats or self._last != grant:
+                    self._stop_feed()
+                self._stats = stats
                 self.base = record.base
                 self._grant = self._last = grant
                 return data

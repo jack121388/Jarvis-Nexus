@@ -67,7 +67,7 @@ def _build_id():
 API_VERSION = 1
 BUILD = _build_id()
 LIMIT = 24 * 1024 * 1024
-_HOST_ACTIONS = ("/api/desktop/v2", "/api/desktop/v2/stream", "/api/desktop-host/revoke")
+_HOST_ACTIONS = ("/api/desktop/v2", "/api/desktop/v2/stream", "/api/desktop-host/revoke", "/api/desktop-host/stats")
 _SPONSOR_ACTIONS = ("/api/devices/invite", "/api/devices/revoke", "/api/desktop/v2/stream")
 
 
@@ -197,6 +197,11 @@ def _claim(root, lease):
 
 class Server(ThreadingHTTPServer):
     request_queue_size = 64
+
+    def service_actions(self):
+        # Expire even when the publisher and viewer disappear together.
+        super().service_actions()
+        self.gate.expire_host_stats()
 
     def __init__(self, config, root, *, dev=False, engine=None, watch_enrollment=None):
         addr = config["ip"], config["port"]
@@ -508,6 +513,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond({"error": "设备未授权或连接已更新，请重新连接"}, code=403)
         elif self.path == "/api/devices/invite":
             result = gate.host_invite(peer, request)
+        elif self.path == "/api/desktop-host/stats":
+            result = gate.host_stats(peer, self.headers, request)
         else:
             require(self.path in ("/api/devices/revoke", "/api/desktop-host/revoke"))
             removed = gate.host_revoke(peer, request, self_socket=self.connection if hosts.is_host(device) else None)
@@ -549,7 +556,7 @@ class Handler(BaseHTTPRequestHandler):
                 req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
                 return self.server.desktops.stream(self, device, req)
 
-            if (device not in (*hosts.PLATFORMS, "dev")
+            if (device not in (*hosts.PLATFORMS, "dev") or self.path == "/api/desktop-host/stats"
                     or self.path in (*_SPONSOR_ACTIONS, "/api/devices")):
                 # A sponsored certificate cannot reach a workspace route, a
                 # device link or a management API, even over a promoted stream.
@@ -564,10 +571,15 @@ class Handler(BaseHTTPRequestHandler):
                 require("Transfer-Encoding" not in self.headers)
                 if not write:
                     require(self.headers.get_all("Content-Length", []) in ([], ["0"]))
+                    stats = self.headers.get_all("X-Jarvis-Host-Stats", []) == ["1"]
                     if host:
-                        return self.respond(gate.host_view(self.client_address))
+                        view = gate.host_view(self.client_address)
+                        if stats:
+                            view["statsVersion"] = 1
+                        return self.respond(view)
                     statuses = self.server.desktops.host_status()
-                    return self.respond(gate.host_directory(self.client_address, statuses))
+                    return self.respond(gate.host_directory(self.client_address, statuses,
+                                                            stats_headers=self.headers if stats else None))
                 length = self._post_length(1024)
                 body = self.rfile.read(length)
                 unread = False

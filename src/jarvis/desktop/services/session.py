@@ -242,6 +242,7 @@ class Session(QObject):
 
     changed = Signal()
     hosts_changed = Signal()
+    host_stats_changed = Signal()
     projects_removed = Signal(object, object)
     profileRefreshChanged = Signal()
     quotaChanged = Signal()
@@ -297,6 +298,13 @@ class Session(QObject):
     @property
     def host_origin(self):
         return self._hosts.origin
+
+    @property
+    def host_stats_supported(self):
+        return self._hosts.stats_supported
+
+    def host_stats_for(self, host):
+        return self._hosts.stats_for(host)
 
     def refresh_hosts(self):
         self._hosts.refresh()

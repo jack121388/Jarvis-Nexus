@@ -131,6 +131,8 @@ class _Request:
             if endpoint.scheme != "https" or not _TOKEN.fullmatch(token) or write != (path != "devices"):
                 return 0, tr("正在等待连接，请稍后再试")
             headers.update({"Origin": base, "X-Jarvis-Token": token})
+            if not write:
+                headers["X-Jarvis-Host-Stats"] = "1"
         if not write and path == "state":
             headers["X-Jarvis-Changes"] = "1"
         body = None

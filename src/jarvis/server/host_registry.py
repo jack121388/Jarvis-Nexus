@@ -130,6 +130,18 @@ class _Invite(setup.PendingGrant):
                     ttl=max(1, math.ceil(self.deadline - time.monotonic())))
 
 
+class _Stats:
+    """A volatile, single-writer session, never a persistent device permission."""
+
+    def __init__(self, now):
+        self.id = secrets.token_hex(16)
+        self.seq, self.sample, self.at, self.wall = 0, None, now, time.time()
+
+    def remaining(self, now):
+        elapsed = max(now - self.at, abs(time.time() - self.wall))
+        return hosts.STATS_TTL_MS - math.ceil(1000 * elapsed)
+
+
 class Registry:
     """Gate serializes memory. Only issue/revoke run outside it under the writer lock."""
 
@@ -137,6 +149,7 @@ class Registry:
         self.path, self.server, self.disconnect = path, server, disconnect
         self.rows, self.refs, self.tokens, self.seen = {}, {}, {}, {}
         self.invites = {}
+        self._stats = {}
         self._cache = None
 
     def _replace(self, rows):
@@ -146,6 +159,7 @@ class Registry:
             if rows.get(pin) != row:
                 self.disconnect(pin)
                 self.seen.pop(pin, None)
+                self._stats.pop(pin, None)
                 del self.tokens[pin]
                 del self.refs[pin]
         for pin, row in rows.items():
@@ -199,9 +213,49 @@ class Registry:
         if invite and invite.sponsor == owner and invite.pending():
             return invite
 
-    def directory(self, owner, statuses):
-        devices = []
-        cutoff = time.monotonic() - 15
+    def expire_stats(self):
+        now = time.monotonic()
+        for pin, session in tuple(self._stats.items()):
+            if session.remaining(now) <= 0:
+                del self._stats[pin]
+
+    def publish_stats(self, pin, request):
+        # A late sample or stop from one window cannot affect a new grant.
+        ref = hosts.DeviceRef.read(request)
+        if self.refs[pin] != ref:
+            return None
+        action = request.get("action")
+        now = time.monotonic()
+        session = self._stats.get(pin)
+        if session and session.remaining(now) <= 0:
+            del self._stats[pin]
+            session = None
+        if action == "start":
+            require(len(request) == 4 and request.get("confirm") is True)
+            if session:
+                return None
+            self._stats[pin] = session = _Stats(now)
+            return {"id": session.id}
+        require(action in ("sample", "stop"))
+        validate_request_id(request.get("id"))
+        if not session or not secrets.compare_digest(session.id, request["id"]):
+            return None
+        if action == "stop":
+            require(len(request) == 4)
+            del self._stats[pin]
+        else:
+            seq = request.get("seq")
+            require(len(request) == 6 and type(seq) is int and 1 <= seq < 1 << 31)
+            sample = hosts.HostStats.read(request.get("sample"))
+            if seq != session.seq + 1:
+                return None
+            session.seq, session.sample, session.at, session.wall = seq, sample, now, time.time()
+        return {"ok": True}
+
+    def directory(self, owner, statuses, *, stats=False):
+        devices, samples = [], []
+        now = time.monotonic()
+        cutoff = now - 15
         for pin, row in self.rows.items():
             if row["sponsor"] != owner:
                 continue
@@ -211,8 +265,16 @@ class Registry:
                 state = status[1]
             devices.append(dict(state=state, platform=row["platform"], displayName=row["displayName"],
                                 **self.refs[pin].fields()))
+            if stats and (session := self._stats.get(pin)) and session.sample:
+                remaining = session.remaining(now)
+                if remaining > 0:
+                    samples.append(dict(sample=session.sample.fields(), remaining=remaining,
+                                        **self.refs[pin].fields()))
         invite = self._pending(owner)
-        return dict(directoryVersion=1, devices=devices, invitation=invite.public() if invite else None)
+        result = dict(directoryVersion=1, devices=devices, invitation=invite.public() if invite else None)
+        if stats:
+            result.update(statsVersion=1, stats=samples)
+        return result
 
     def target(self, owner, ref):
         for pin, row in self.rows.items():
