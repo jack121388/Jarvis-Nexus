@@ -55,6 +55,7 @@ PREVIOUS = {
     "2.10.0": "25f8c9e961d44372e7c18c4fce54be39463215f6005d7c599672a654af7bd208",
     "2.11.0": "a730e3351076a172e3145d77f72d2801a5a926580544fe1c7dcce497c973d902",
     "2.12.0": "63e01373aa11849c180a16c24b56e064219fb19888f81f391d83536aeca4c453",
+    "2.13.0": "dcd57f01cd294665100a4879f75356864a0acfcb3779bc8c55bfba4d30ae21b9",
 }
 Release = namedtuple("Release", "version tree build")
 HEX = re.compile("[a-f0-9]{64}")
