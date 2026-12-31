@@ -1,13 +1,14 @@
-"""Short-lived invitations issued by an already paired desktop."""
+"""Pair and unpair the other desktop without changing this computer's access."""
 
 from math import ceil
 import re
 from time import monotonic, time
 from uuid import uuid4
 
-from PySide6.QtCore import QEvent, QMimeData, QObject, QTimer, Signal
-from PySide6.QtWidgets import QApplication, QBoxLayout, QFrame, QHBoxLayout
+from PySide6.QtCore import QEvent, QMimeData, QObject, Qt, QTimer, Signal
+from PySide6.QtWidgets import QApplication, QBoxLayout, QFrame, QHBoxLayout, QMessageBox
 
+from ..design import color
 from ..i18n import bind, tr
 from ..remote.access import scope_of
 from ..services.credentials import parse_invite
@@ -22,7 +23,8 @@ _OCCUPIED = "Windows 和 Mac 均已登记，不能替换现有设备。"
 def _identity(session):
     if session._closed or session.authorization_lost or session.api._closed:
         return None
-    role = _OTHER.get(session.data.get("device"))
+    device = session.data.get("device")
+    role = _OTHER.get(device) if isinstance(device, str) else None
     scope = scope_of(session.data)
     if role and scope and session.api.base.startswith("https://"):
         return session.api, session.api.base, role, scope
@@ -32,7 +34,76 @@ def _available(session):
     identity = _identity(session)
     devices = session.data.get("online")
     return (identity is not None and session.online and bool(session.api.token)
-            and isinstance(devices, dict) and identity[2] not in devices)
+            and isinstance(devices, dict) and identity[2] not in devices
+            and session.data.get("pairedDevice") is None)
+
+
+def _other_name(session):
+    return "Mac" if session.data.get("device") == "windows" else "Windows"
+
+
+def _paired_target(session):
+    # A heartbeat can change while confirming. Only the enrollment, including
+    # its binding, identifies the computer that the user agreed to remove.
+    identity = _identity(session)
+    peer, online = session.data.get("pairedDevice"), session.data.get("online")
+    if (not identity or not session.online or not session.api.token
+            or not isinstance(peer, dict) or peer.get("id") != identity[2]
+            or not isinstance(online, dict) or type(online.get(identity[2])) is not bool):
+        return None
+    binding = peer.get("binding")
+    if isinstance(binding, str) and re.fullmatch("[0-9a-f]{64}", binding):
+        return identity, session.connection_epoch, binding
+
+
+class _Revocation(QObject):
+    """Keep one confirmed write in flight even if Settings is reopened."""
+
+    changed = Signal()
+
+    def __init__(self, session):
+        super().__init__(session)
+        self.s = session
+        self.target = self.request = self.after = None
+        self.stale = False
+        session.changed.connect(self._check)
+
+    def _check(self):
+        if self.target is None:
+            return
+        if self.target != _paired_target(self.s):
+            self.target = self.request = self.after = None
+            self.stale = False
+        elif self.after is not None and self.s.state_applied > self.after:
+            # A fresh read unexpectedly still names the same enrollment.
+            self.request = self.after = None
+        else:
+            return
+        self.changed.emit()
+
+    def submit(self, target):
+        if not target or self.request or target != _paired_target(self.s):
+            return
+        self.target = target
+        (api, _, role, _), _, binding = target
+        self.request = ticket = object()
+        self.stale = False
+        self.changed.emit()
+
+        def finish(result=None, error=None):
+            if self.request is not ticket:
+                return
+            self.stale = getattr(error, "status", None) == 409
+            if self.stale or (isinstance(result, dict) and result.get("ok") is True):
+                # A state read issued before this reply may still show the old
+                # device. Never offer a replacement code until it disappears.
+                self.after = self.s.state_started
+            else:
+                self.request = None
+            self.changed.emit()
+            self.s.refresh()
+
+        api.post("link/revoke", {"id": role, "binding": binding}, finish, lambda error: finish(error=error))
 
 
 def _validated(data, base, role):
@@ -99,7 +170,7 @@ class _Invitation(QObject):
             if self.message == _OCCUPIED and isinstance(peers, dict) and _OTHER.keys() <= peers.keys():
                 self.message = ""
             return
-        if (_identity(self.s) != self.owner
+        if (_identity(self.s) != self.owner or self.s.data.get("pairedDevice") is not None
                 or (isinstance(peers, dict) and self.owner[2] in peers)):
             return self._finish()
         if self.identifier:
@@ -209,7 +280,11 @@ class Pairing(QFrame):
         self.s = page.s
         if not hasattr(self.s, "_device_invite"):
             self.s._device_invite = _Invitation(self.s)
+        if not hasattr(self.s, "_device_revocation"):
+            self.s._device_revocation = _Revocation(self.s)
         self.invite = self.s._device_invite
+        self.revocation = self.s._device_revocation
+        self._confirmation = None
         self.collapsed = bool(self.invite._tag)
         line = QHBoxLayout(self)
         line.setContentsMargins(0, 0, 0, 0)
@@ -217,16 +292,23 @@ class Pairing(QFrame):
         self.primary = _button("", self._activate)
         self.cancel = _button("", self.invite.revoke)
         self.fold = _button("", self._fold)
+        self.unpair = _button("", self._confirm_unpair)
         bind(self.cancel, "text", "撤销配对码")
         bind(self.fold, "text", "隐藏")
+        bind(self.unpair, "text", "解除配对")
         for button, name in ((self.primary, "pairDevice"), (self.cancel, "revokeInvite"), (self.fold, "hideInvite")):
             button.setObjectName(name)
             NewChatGuard(button, self._target)
             line.addWidget(button)
+        self.unpair.setObjectName("revokeDevice")
+        self.unpair.setFocusPolicy(Qt.StrongFocus)
+        NewChatGuard(self.unpair, self._unpair_target)
+        line.addWidget(self.unpair)
         self.row = page.row("配对另一台电脑", self, symbol="desktop")
-        self.row.title.setBuddy(self.primary)
         self.row.note.show()
         self.invite.changed.connect(self.refresh_ui)
+        self.revocation.changed.connect(self.refresh_ui)
+        page.dialog.finished.connect(self._dismiss_confirmation)
         page.dialog.finished.connect(self.invite.dismiss)
 
     def minimumSizeHint(self):
@@ -239,7 +321,7 @@ class Pairing(QFrame):
     def sizeHint(self):
         # Keep the parent row's stacking threshold stable in both layouts.
         hint = super().sizeHint()
-        buttons = [b for b in (self.primary, self.cancel, self.fold) if not b.isHidden()]
+        buttons = [b for b in (self.primary, self.cancel, self.fold, self.unpair) if not b.isHidden()]
         hint.setWidth(sum(b.sizeHint().width() for b in buttons) + self.layout().spacing() * (len(buttons) - 1))
         return hint
 
@@ -254,6 +336,40 @@ class Pairing(QFrame):
 
     def _target(self):
         return _identity(self.s), self.s.connection_epoch, self.invite.identifier, self.invite.request, self.collapsed
+
+    def _unpair_target(self):
+        if not self.revocation.request and not self.invite.owner:
+            return _paired_target(self.s)
+
+    def _dismiss_confirmation(self):
+        if self._confirmation:
+            self._confirmation[0].reject()
+
+    def _confirm_unpair(self):
+        target = self._unpair_target()
+        if not target or self._confirmation or not self.unpair.isVisible():
+            return
+        box = QMessageBox(self.window())
+        self._confirmation = box, target
+        box.setObjectName("confirmRevokeDevice")
+        box.setIcon(QMessageBox.Warning)
+        box.setTextFormat(Qt.PlainText)
+        bind(box, "windowTitle", "解除配对")
+        box.setText(tr("解除与 {} 的配对？", _other_name(self.s)))
+        box.setInformativeText(tr("该设备将失去对这台 Jarvis 服务器的访问权限，需重新配对才能连接。本机的授权不变。"))
+        remove = box.addButton(tr("解除配对"), QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton(tr("取消"), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+
+        def finish():
+            self._confirmation = None
+            box.deleteLater()
+            if box.clickedButton() is remove and self.unpair.isVisible() and target == self._unpair_target():
+                self.revocation.submit(target)
+
+        box.finished.connect(finish)
+        box.open()
 
     def _fold(self):
         self.collapsed = True
@@ -271,7 +387,13 @@ class Pairing(QFrame):
     def refresh_ui(self):
         invite = self.invite
         ready = _available(self.s)
-        target = "Mac" if self.s.data.get("device") == "windows" else "Windows"
+        target = _other_name(self.s)
+        if self._confirmation and self._confirmation[1] != self._unpair_target():
+            self._dismiss_confirmation()
+        paired = _paired_target(self.s) is not None and not invite.owner
+        self.unpair.setVisible(paired)
+        self.unpair.setEnabled(paired and not self.revocation.request)
+        self.row.title.setBuddy(self.unpair if paired else self.primary)
         active = bool(invite.identifier)
         busy = bool(invite.request)
         if not active:
@@ -279,8 +401,23 @@ class Pairing(QFrame):
         self.cancel.setVisible(active and not self.collapsed)
         self.cancel.setEnabled(ready and not busy)
         self.fold.setVisible(active and bool(invite._tag) and not self.collapsed)
-        self.primary.setVisible(not active or bool(invite._code))
+        self.primary.setVisible(not paired and (not active or bool(invite._code)))
         self.primary.setEnabled(self.collapsed or (ready and not busy))
+        if paired:
+            note = tr("要更换 {}，请先解除与原设备的配对。", target)
+            if self.revocation.stale:
+                note = tr("配对状态已更改，请刷新后核对。")
+            elif self.revocation.request:
+                note = tr("正在撤销…")
+            elif self.revocation.target:
+                note = tr("未能确认撤销，请重试")
+            style = "QPushButton:enabled { color: " + color("error") + "; }"
+            if self.unpair.styleSheet() != style:
+                self.unpair.setStyleSheet(style)
+            self.unpair.setAccessibleName(tr("解除配对") + " · " + target)
+            self.unpair.setAccessibleDescription(note)
+            self.row.note.setText(note)
+            return
         if active:
             label = tr("管理配对码") if self.collapsed else tr("复制配对码")
             minutes, seconds = divmod(invite.seconds, 60)
@@ -305,7 +442,8 @@ class Pairing(QFrame):
                 note = tr("等待服务器连接")
             elif not _identity(self.s):
                 note = tr("请先核对服务器版本")
-            elif not isinstance(self.s.data.get("online"), dict):
+            elif (not isinstance(self.s.data.get("online"), dict)
+                  or (not ready and "pairedDevice" in self.s.data)):
                 note = tr("暂时无法确认状态")
             elif not ready or invite.message == _OCCUPIED:
                 note = tr(_OCCUPIED)

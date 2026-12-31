@@ -255,7 +255,7 @@ class Devices(_Connections):
                         if need == "screen" else tr("请在 Mac 的“辅助功能”中允许 Jarvis 控制键盘和鼠标。"))
             self.permissions.note.setText(guidance)
             self.permissions.control.setAccessibleDescription(guidance)
-        note = tr("连接时会共享主屏幕，可随时停止共享。")
+        note = tr("默认共享主屏幕，对方可切换到其他屏幕。你可以随时停止共享。")
         if need == "permission" and sys.platform == "win32":
             note = tr("请以普通用户身份运行 Jarvis 才能共享屏幕。")
         elif need == "permission":

@@ -733,9 +733,16 @@ class Session(QObject):
                     self.refresh()
                     return
                 online, channels = _peers(result), channels_from(result)
-                if online != self.data["online"] or channels != self.data.get("channels", {}):
+                paired = result.get("pairedDevice")
+                if (online != self.data["online"] or channels != self.data.get("channels", {})
+                        or paired != self.data.get("pairedDevice")
+                        or ("pairedDevice" in result) != ("pairedDevice" in self.data)):
                     if self.state_applied == applied:
                         self.data = dict(self.data, online=online, channels=channels)
+                        if "pairedDevice" in result:
+                            self.data["pairedDevice"] = paired
+                        else:
+                            self.data.pop("pairedDevice", None)
                         self.changed.emit()
                     elif self._read is None:
                         # Heartbeat changes don't advance the chat revision.
