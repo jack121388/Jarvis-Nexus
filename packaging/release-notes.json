@@ -1,534 +1,336 @@
 {
   "schema": 1,
-  "version": "1.1.2",
+  "version": "1.2.0",
   "notes": {
     "zh-CN": [
-      "支持远程切换显示器和解除旧电脑的配对。",
-      "两端更新后，可在远程桌面中切换显示器、设置分辨率和帧率上限，或让 Jarvis 根据网络状况自动调整。",
-      "远程桌面可显示当前分辨率、帧率、延迟和码率。",
-      "更新服务器后，可在「设置 → 设备与权限」中解除另一台电脑的配对，即使那台电脑已离线。",
-      "网络中断后，Jarvis 会自动尝试恢复连接。",
-      "发现新版本时，可在主窗口或设置中查看更新说明。下载安装包前会显示等待时间。"
+      "设备资源和跨设备传输",
+      "在同一个窗口浏览文件、查找文档并查看设备负载。",
+      "文件传输支持断点续传和校验。剪贴板同步需双方分别开启。"
     ],
     "en-US": [
-      "Switch displays during a remote session and unpair old computers.",
-      "Update both computers to switch displays and set resolution and frame rate limits. You can also let Jarvis adjust them to network conditions.",
-      "Remote desktop can show the current resolution, frame rate, latency, and bitrate.",
-      "After updating the server, go to Settings → Devices and permissions to unpair the other computer, even if it’s offline.",
-      "Jarvis automatically tries to reconnect after a network interruption.",
-      "When an update is available, read its release notes in the main window or Settings. You can see how long you’ve been waiting for the download to start."
+      "Device resources and transfers between devices",
+      "Browse files, find documents and check device usage in one window.",
+      "File transfers can resume after interruptions and include verification. Enable clipboard sync on both computers to use it."
     ],
     "zh-TW": [
-      "現在可以遠端切換顯示器，也能取消與舊電腦的配對。",
-      "兩台電腦都更新後，你可以在遠端桌面切換顯示器、設定解析度與影格速率上限，或讓 Jarvis 依網路狀況自動調整。",
-      "遠端桌面可以顯示目前的解析度、影格速率、延遲和位元率。",
-      "更新伺服器後，可前往「設定 → 裝置與權限」取消與另一台電腦的配對，即使該電腦已離線。",
-      "網路中斷後，Jarvis 會自動嘗試重新連線。",
-      "有新版本時，你可以在主視窗或設定中查看更新說明。開始下載安裝程式前會顯示已等候的時間。"
+      "裝置資源和跨裝置傳輸",
+      "在同一個視窗瀏覽檔案、搜尋文件及查看裝置負載。",
+      "檔案傳輸支援中斷續傳和驗證。剪貼簿同步須在兩台電腦上分別啟用。"
     ],
     "zh-HK": [
-      "現可遙距切換顯示器，亦可取消與舊電腦的配對。",
-      "兩部電腦都更新後，你可以在遙距桌面切換顯示器、設定解像度和幀率上限，或讓 Jarvis 按網絡狀況自動調整。",
-      "遙距桌面可顯示目前的解像度、幀率、延遲和位元率。",
-      "更新伺服器後，可前往「設定 → 設備與權限」取消與另一部電腦的配對，即使該電腦已離線。",
-      "網絡中斷後，Jarvis 會自動嘗試重新連接。",
-      "有新版本時，你可在主視窗或設定中查看更新說明。開始下載安裝程式前會顯示已等候的時間。"
+      "設備資源和跨設備傳輸",
+      "在同一個視窗瀏覽文件、搜索文件和查看設備負載。",
+      "文件傳輸支援中斷續傳及驗證。剪貼板同步須在兩部電腦上分別啟用。"
     ],
     "ja-JP": [
-      "ディスプレイのリモート切り替えと、古いパソコンとのペアリング解除に対応しました。",
-      "両方のパソコンを更新すると、リモートデスクトップでディスプレイを切り替えたり、解像度とフレームレートの上限を設定したりできます。ネットワークの状態に合わせて Jarvis に自動調整させることもできます。",
-      "リモートデスクトップに現在の解像度、フレームレート、遅延、ビットレートを表示できます。",
-      "サーバーを更新すると、相手のパソコンがオフラインでも「設定 → デバイスと権限」からペアリングを解除できます。",
-      "ネットワークが切断されると、Jarvis は自動的に再接続を試みます。",
-      "新しいバージョンがある場合、メインウィンドウまたは設定でリリースノートを確認できます。インストーラーのダウンロードが始まるまでの待ち時間も表示されます。"
+      "デバイスリソースとデバイス間の転送",
+      "同じウィンドウでファイルの閲覧、文書の検索、デバイスの負荷の確認ができます。",
+      "ファイル転送は中断箇所からの再開と検証に対応しています。クリップボードの同期は両方のデバイスで個別にオンにしてください。"
     ],
     "ko-KR": [
-      "원격으로 모니터를 전환하고 기존 컴퓨터와의 페어링을 해제할 수 있습니다.",
-      "두 컴퓨터를 모두 업데이트하면 원격 데스크톱에서 모니터를 전환하고 최대 해상도와 프레임 속도를 설정할 수 있습니다. 네트워크 상태에 따라 Jarvis가 자동으로 조정하도록 설정할 수도 있습니다.",
-      "원격 데스크톱에 현재 해상도, 프레임 속도, 지연 시간, 비트 전송률을 표시할 수 있습니다.",
-      "서버를 업데이트하면 다른 컴퓨터가 오프라인 상태여도 ‘설정 → 기기 및 권한’에서 해당 컴퓨터와의 페어링을 해제할 수 있습니다.",
-      "네트워크 연결이 끊기면 Jarvis가 자동으로 다시 연결을 시도합니다.",
-      "새 버전이 있으면 기본 창이나 설정에서 릴리스 노트를 확인할 수 있습니다. 설치 파일 다운로드가 시작되기 전까지 경과한 대기 시간도 표시됩니다."
+      "장치 리소스 및 장치 간 전송",
+      "한 창에서 파일을 탐색하고 문서를 검색하며 장치 부하를 확인할 수 있습니다.",
+      "파일 전송을 중단된 지점부터 재개하고 파일의 무결성을 검증할 수 있습니다. 클립보드 동기화는 양쪽에서 각각 켜야 합니다."
     ],
     "am": [
-      "አሁን ማያ ገጾችን ከርቀት መቀየርና ከቀድሞ ኮምፒውተሮች ጋር ያለውን ጥምረት መሰረዝ ይችላሉ።",
-      "ሁለቱንም ኮምፒውተሮች ካዘመኑ በኋላ «የርቀት ዴስክቶፕ» ላይ ማያ ገጾችን መቀየርና ከፍተኛውን ጥራት እና የፍሬም ፍጥነት መወሰን ይችላሉ። Jarvis እንደ አውታረ መረቡ ሁኔታ በራስ-ሰር እንዲያስተካክላቸውም መፍቀድ ይችላሉ።",
-      "የርቀት ዴስክቶፕ የአሁኑን ጥራት፣ የፍሬም ፍጥነት፣ የመዘግየት ጊዜ እና የቢት ፍጥነት ማሳየት ይችላል።",
-      "ሰርቨሩን ካዘመኑ በኋላ ወደ «ቅንብሮች → መሣሪያዎች እና ፈቃዶች» ይሂዱ። ሌላኛው ኮምፒውተር ከመስመር ውጭ ቢሆንም እንኳ ከእሱ ጋር ያለውን ጥምረት መሰረዝ ይችላሉ።",
-      "የአውታረ መረብ ግንኙነቱ ሲቋረጥ Jarvis በራስ-ሰር መልሶ ለመገናኘት ይሞክራል።",
-      "አዲስ ስሪት ሲገኝ የስሪት ማስታወሻዎቹን በዋናው መስኮት ወይም በ«ቅንብሮች» ውስጥ ማንበብ ይችላሉ። የመጫኛ ጥቅሉ መውረድ ከመጀመሩ በፊት የጠበቁት ጊዜ ይታያል።"
+      "የመሣሪያ ሀብቶችና በመሣሪያዎች መካከል ማስተላለፍ",
+      "በአንድ መስኮት ፋይሎችን ያስሱ፣ ሰነዶችን ይፈልጉ እና የመሣሪያዎችን የሥራ ጫና ይመልከቱ።",
+      "የፋይል ዝውውርን ከተቋረጠበት መቀጠልና የፋይሎችን ትክክለኛነት ማረጋገጥ ይችላሉ። የቅንጥብ ሰሌዳ ማመሳሰልን በሁለቱም በኩል ለየብቻ ያብሩ።"
     ],
     "ar": [
-      "يمكنك الآن تبديل الشاشات عن بُعد وإلغاء إقران أجهزة الكمبيوتر القديمة.",
-      "بعد تحديث كلا الجهازين، يمكنك تبديل الشاشات في سطح المكتب البعيد وتحديد الحد الأقصى للدقة ومعدل الإطارات، أو ترك Jarvis يضبطهما تلقائيًا حسب حالة الشبكة.",
-      "يمكنك الآن رؤية القيم الحالية للدقة ومعدل الإطارات وزمن الاستجابة ومعدل البت في سطح المكتب البعيد.",
-      "بعد تحديث الخادم، انتقل إلى «الإعدادات ← الأجهزة والأذونات» لإلغاء إقران الكمبيوتر الآخر حتى لو كان غير متصل.",
-      "يحاول Jarvis تلقائيًا إعادة الاتصال بعد انقطاع الشبكة.",
-      "عند توفر إصدار جديد، يمكنك قراءة ملاحظات الإصدار في النافذة الرئيسية أو في «الإعدادات». تظهر مدة الانتظار قبل بدء تنزيل حزمة التثبيت."
+      "موارد الأجهزة والنقل بينها",
+      "تصفّح الملفات وابحث عن المستندات وتابع حمل الأجهزة في نافذة واحدة.",
+      "يدعم نقل الملفات الاستئناف من نقطة الانقطاع والتحقق من سلامة الملفات. يجب تفعيل مزامنة الحافظة على كل من الجهازين."
     ],
     "bg-BG": [
-      "Вече можете да превключвате между екрани от разстояние и да прекратявате сдвояването със стари компютри.",
-      "След като актуализирате и двата компютъра, в „Отдалечен работен плот“ можете да сменяте екрана и да задавате максимална разделителна способност и кадрова честота. Можете и да оставите Jarvis да ги настройва автоматично според състоянието на мрежата.",
-      "В „Отдалечен работен плот“ можете да виждате текущата разделителна способност, кадровата честота, закъснението и битрейта.",
-      "След като актуализирате сървъра, от „Настройки → Устройства и разрешения“ можете да прекратите сдвояването с другия компютър, дори ако е офлайн.",
-      "При прекъсване на мрежовата връзка Jarvis автоматично се опитва да я възстанови.",
-      "Когато има нова версия, можете да прочетете бележките към нея в главния прозорец или в „Настройки“. Преди да започне изтеглянето на инсталационния пакет, се показва колко време чакате."
+      "Ресурси на устройствата и прехвърляне между устройства",
+      "Преглеждайте файлове, намирайте документи и следете натоварването на устройствата в един прозорец.",
+      "Прехвърлянето на файлове поддържа възобновяване след прекъсване и проверка на файловете. Включете синхронизирането на клипборда поотделно на двете устройства."
     ],
     "bn-BD": [
-      "এখন দূর থেকে ডিসপ্লে বদলাতে এবং পুরোনো কম্পিউটারের পেয়ারিং বাতিল করতে পারবেন।",
-      "দুটি কম্পিউটারই আপডেট করার পর রিমোট ডেস্কটপে ডিসপ্লে বদলাতে এবং সর্বোচ্চ রেজোলিউশন ও ফ্রেম রেট নির্ধারণ করতে পারবেন। চাইলে Jarvis নেটওয়ার্কের অবস্থা অনুযায়ী এগুলো স্বয়ংক্রিয়ভাবে ঠিক করে দেবে।",
-      "রিমোট ডেস্কটপে বর্তমান রেজোলিউশন, ফ্রেম রেট, লেটেন্সি ও বিটরেট দেখতে পারবেন।",
-      "সার্ভার আপডেট করার পর সেটিংস → ডিভাইস এবং অনুমতি থেকে অন্য কম্পিউটারটির পেয়ারিং বাতিল করতে পারবেন, এমনকি সেটি অফলাইনে থাকলেও।",
-      "নেটওয়ার্ক সংযোগ বিচ্ছিন্ন হলে Jarvis স্বয়ংক্রিয়ভাবে আবার সংযোগ করার চেষ্টা করে।",
-      "নতুন সংস্করণ পাওয়া গেলে মূল উইন্ডো বা সেটিংস থেকে রিলিজ নোট পড়তে পারবেন। ইনস্টলার ডাউনলোড শুরু হওয়ার আগে কতক্ষণ ধরে অপেক্ষা করছেন, তাও দেখা যাবে।"
+      "ডিভাইসের রিসোর্স ও এক ডিভাইস থেকে অন্য ডিভাইসে স্থানান্তর",
+      "একই উইন্ডোতে ফাইল ব্রাউজ করুন, ডকুমেন্ট খুঁজুন ও ডিভাইসের লোড দেখুন।",
+      "ফাইল স্থানান্তর যেখানে থেমেছিল সেখান থেকে আবার শুরু করতে এবং ফাইল যাচাই করতে পারবেন। দুই প্রান্তেই আলাদাভাবে ক্লিপবোর্ড সিঙ্ক চালু করতে হবে।"
     ],
     "bs-BA": [
-      "Sada možete mijenjati ekrane tokom udaljene sesije i prekinuti uparivanje sa starim računarima.",
-      "Nakon što ažurirate oba računara, na udaljenoj radnoj površini možete mijenjati ekrane i ograničiti rezoluciju i broj kadrova u sekundi. Možete i prepustiti aplikaciji Jarvis da ih automatski prilagođava stanju mreže.",
-      "Udaljena radna površina može prikazati trenutnu rezoluciju, broj kadrova u sekundi, kašnjenje i brzinu prijenosa bitova.",
-      "Nakon što ažurirate server, u odjeljku „Postavke → Uređaji i dozvole“ možete prekinuti uparivanje s drugim računarom čak i ako je van mreže.",
-      "Nakon prekida mrežne veze Jarvis se automatski pokušava ponovo povezati.",
-      "Kad je dostupna nova verzija, napomene o izdanju možete pročitati u glavnom prozoru ili u odjeljku „Postavke“. Prije početka preuzimanja instalacijskog paketa prikazuje se koliko dugo čekate."
+      "Resursi uređaja i prijenos između uređaja",
+      "U istom prozoru pregledavajte datoteke, pronađite dokumente i pratite opterećenje uređaja.",
+      "Prekinuti prijenos datoteka može se nastaviti, a datoteke se mogu provjeriti. Sinhronizaciju međuspremnika uključite posebno na oba uređaja."
     ],
     "ca-ES": [
-      "Ara pots canviar de pantalla durant una sessió remota i desaparellar ordinadors antics.",
-      "Actualitza tots dos ordinadors per canviar de pantalla i limitar la resolució i els fotogrames per segon a l’Escriptori remot. També pots deixar que el Jarvis ajusti aquests valors segons l’estat de la xarxa.",
-      "L’Escriptori remot pot mostrar la resolució, els fotogrames per segon, la latència i la taxa de bits actuals.",
-      "Un cop actualitzat el servidor, ves a Configuració → Dispositius i permisos per desaparellar l’altre ordinador, encara que estigui fora de línia.",
-      "Si s’interromp la connexió de xarxa, el Jarvis intenta restablir-la automàticament.",
-      "Quan hi hagi una actualització disponible, podràs llegir les notes de la versió a la finestra principal o a Configuració. Abans que comenci la baixada de l’instal·lador, veuràs quant de temps fa que esperes."
+      "Recursos dels dispositius i transferències entre dispositius",
+      "Exploreu fitxers, cerqueu documents i consulteu la càrrega dels dispositius en una mateixa finestra.",
+      "Podeu reprendre les transferències de fitxers interrompudes i verificar els fitxers. La sincronització del porta-retalls s’ha d’activar per separat als dos dispositius."
     ],
     "cs-CZ": [
-      "Při vzdáleném připojení můžete přepínat obrazovky. Nově můžete také zrušit spárování se starým počítačem.",
-      "Po aktualizaci obou počítačů můžete na vzdálené ploše přepínat obrazovky a nastavit maximální rozlišení a snímkovou frekvenci. Jarvis může obě hodnoty také automaticky přizpůsobovat stavu sítě.",
-      "Na vzdálené ploše si můžete zobrazit aktuální rozlišení, snímkovou frekvenci, dobu odezvy a datový tok.",
-      "Po aktualizaci serveru můžete v části Nastavení → Zařízení a oprávnění zrušit spárování s druhým počítačem, i když je offline.",
-      "Při výpadku sítě se Jarvis automaticky pokusí obnovit připojení.",
-      "Jakmile bude k dispozici nová verze, můžete si v hlavním okně nebo v části Nastavení přečíst přehled novinek. Před zahájením stahování instalačního balíčku uvidíte, jak dlouho už čekáte."
+      "Prostředky zařízení a přenosy mezi zařízeními",
+      "V jednom okně můžete procházet soubory, hledat dokumenty a sledovat zatížení zařízení.",
+      "Přenos souborů můžete obnovit od místa přerušení. Můžete také ověřit integritu souborů. Synchronizaci schránky je třeba zapnout na každém zařízení zvlášť."
     ],
     "da-DK": [
-      "Du kan nu skifte skærm under en fjernsession og ophæve parringen med gamle computere.",
-      "Når begge computere er opdateret, kan du skifte skærm i Fjernskrivebord og angive grænser for opløsning og billedhastighed. Du kan også lade Jarvis tilpasse dem automatisk til netværksforholdene.",
-      "Fjernskrivebord kan vise den aktuelle opløsning, billedhastighed, forsinkelse og bithastighed.",
-      "Når serveren er opdateret, kan du ophæve parringen med den anden computer under Indstillinger → Enheder og tilladelser, selvom computeren er offline.",
-      "Hvis netværksforbindelsen afbrydes, forsøger Jarvis automatisk at genoprette den.",
-      "Når en opdatering er tilgængelig, kan du læse versionsnoterne i hovedvinduet eller under Indstillinger. Du kan se, hvor længe du har ventet på, at overførslen af installationspakken starter."
+      "Enhedsressourcer og overførsel mellem enheder",
+      "Gennemse filer, find dokumenter, og se belastningen på dine enheder i samme vindue.",
+      "Du kan genoptage afbrudte filoverførsler og kontrollere filerne. Synkronisering af udklipsholderen skal slås til på hver computer."
     ],
     "de-DE": [
-      "Sie können jetzt während einer Remotesitzung den Bildschirm wechseln. Außerdem lässt sich die Kopplung mit alten Computern aufheben.",
-      "Nach dem Update beider Computer können Sie im Remotedesktop den Bildschirm wechseln sowie Auflösung und Bildrate begrenzen. Jarvis kann diese Werte auch automatisch an die Netzwerkbedingungen anpassen.",
-      "Der Remotedesktop kann die aktuelle Auflösung, Bildrate, Latenz und Bitrate anzeigen.",
-      "Nach dem Serverupdate können Sie unter Einstellungen → Geräte und Berechtigungen die Kopplung mit dem anderen Computer aufheben, auch wenn er offline ist.",
-      "Nach einer Netzwerkunterbrechung versucht Jarvis automatisch, die Verbindung wiederherzustellen.",
-      "Wenn ein Update verfügbar ist, finden Sie die Versionshinweise im Hauptfenster oder unter Einstellungen. Bis der Download des Installationspakets beginnt, sehen Sie die bisherige Wartezeit."
+      "Geräteressourcen und geräteübergreifende Übertragung",
+      "Durchsuche Dateien, finde Dokumente und prüfe die Geräteauslastung in einem einzigen Fenster.",
+      "Unterbrochene Dateiübertragungen lassen sich fortsetzen und Dateien auf Integrität prüfen. Die Synchronisierung der Zwischenablage muss auf beiden Geräten einzeln aktiviert werden."
     ],
     "el-GR": [
-      "Μπορείτε πλέον να αλλάζετε οθόνη σε μια απομακρυσμένη συνεδρία και να καταργείτε τη σύζευξη με παλιούς υπολογιστές.",
-      "Αφού ενημερώσετε και τους δύο υπολογιστές, στην Απομακρυσμένη επιφάνεια εργασίας μπορείτε να αλλάζετε οθόνη και να ορίζετε όρια ανάλυσης και ρυθμού καρέ. Μπορείτε επίσης να αφήσετε το Jarvis να τα προσαρμόζει αυτόματα στις συνθήκες του δικτύου.",
-      "Στην Απομακρυσμένη επιφάνεια εργασίας μπορείτε να δείτε την τρέχουσα ανάλυση, τον ρυθμό καρέ, την καθυστέρηση και τον ρυθμό μετάδοσης δεδομένων.",
-      "Αφού ενημερώσετε τον διακομιστή, μεταβείτε στην ενότητα «Ρυθμίσεις → Συσκευές και δικαιώματα» για να καταργήσετε τη σύζευξη με τον άλλο υπολογιστή, ακόμη κι αν είναι εκτός σύνδεσης.",
-      "Αν διακοπεί η σύνδεση δικτύου, το Jarvis προσπαθεί αυτόματα να επανασυνδεθεί.",
-      "Όταν εντοπιστεί νέα έκδοση, μπορείτε να διαβάσετε τις σημειώσεις έκδοσης στο κύριο παράθυρο ή στις Ρυθμίσεις. Πριν ξεκινήσει η λήψη του πακέτου εγκατάστασης, εμφανίζεται ο χρόνος που έχετε ήδη περιμένει."
+      "Πόροι συσκευής και μεταφορά μεταξύ συσκευών",
+      "Περιηγηθείτε σε αρχεία, αναζητήστε έγγραφα και δείτε τον φόρτο των συσκευών στο ίδιο παράθυρο.",
+      "Η μεταφορά αρχείων υποστηρίζει συνέχιση από το σημείο διακοπής και επαλήθευση. Ενεργοποιήστε τον συγχρονισμό προχείρου ξεχωριστά σε κάθε συσκευή."
     ],
     "es-ES": [
-      "Ahora puedes cambiar de pantalla a distancia y desemparejar equipos antiguos.",
-      "Tras actualizar ambos equipos, podrás cambiar de pantalla y limitar la resolución y los fotogramas por segundo (FPS) en Escritorio remoto. También puedes dejar que Jarvis los ajuste según las condiciones de la red.",
-      "Escritorio remoto puede mostrar la resolución, los FPS, la latencia y la tasa de bits actuales.",
-      "Tras actualizar el servidor, ve a Configuración → Dispositivos y permisos para desemparejar el otro equipo, aunque esté desconectado.",
-      "Si se interrumpe la conexión de red, Jarvis intenta volver a conectarse automáticamente.",
-      "Cuando haya una actualización disponible, podrás consultar las notas de la versión en la ventana principal o en Configuración. Verás cuánto tiempo llevas esperando a que se inicie la descarga del instalador."
+      "Recursos del dispositivo y transferencias entre dispositivos",
+      "Explora archivos, busca documentos y consulta la carga de tus dispositivos desde una misma ventana.",
+      "Puedes reanudar y verificar las transferencias de archivos. La sincronización del portapapeles se debe activar en cada dispositivo por separado."
     ],
     "es-419": [
-      "Ahora puedes cambiar de pantalla a distancia y desvincular computadoras antiguas.",
-      "Después de actualizar ambas computadoras, podrás cambiar de pantalla y limitar la resolución y los fotogramas por segundo (FPS) en Escritorio remoto. También puedes dejar que Jarvis los ajuste según las condiciones de la red.",
-      "Escritorio remoto puede mostrar la resolución, los FPS, la latencia y la tasa de bits actuales.",
-      "Después de actualizar el servidor, ve a Configuración → Dispositivos y permisos para desvincular la otra computadora, incluso si está sin conexión.",
-      "Si se interrumpe la conexión de red, Jarvis intenta volver a conectarse automáticamente.",
-      "Cuando haya una actualización disponible, podrás consultar las notas de la versión en la ventana principal o en Configuración. Verás cuánto tiempo llevas esperando a que comience la descarga del instalador."
+      "Recursos del dispositivo y transferencias entre dispositivos",
+      "Explora archivos, busca documentos y consulta la carga de tus dispositivos en una sola ventana.",
+      "Puedes reanudar y verificar las transferencias de archivos. La sincronización del portapapeles se debe activar en cada dispositivo por separado."
     ],
     "et-EE": [
-      "Kaugseansi ajal saad vahetada ekraani. Samuti saad tühistada vanade arvutite sidumise.",
-      "Kui oled mõlemat arvutit uuendanud, saad kaugtöölaual vahetada ekraani ning määrata eraldusvõime ja kaadrisageduse ülempiiri. Võid ka lasta rakendusel Jarvis neid võrguolude järgi automaatselt kohandada.",
-      "Kaugtöölaual saab kuvada praegust eraldusvõimet, kaadrisagedust, viivitust ja bitikiirust.",
-      "Pärast serveri uuendamist saad jaotises „Seaded → Seadmed ja õigused“ tühistada sidumise teise arvutiga ka siis, kui see on võrguühenduseta.",
-      "Pärast võrgukatkestust proovib Jarvis automaatselt ühenduse taastada.",
-      "Kui uus versioon on saadaval, saad uuenduse kirjeldust lugeda peaaknas või jaotises „Seaded“. Enne allalaadimise algust näed, kui kaua oled oodanud."
+      "Seadme ressursid ja seadmetevaheline edastus",
+      "Sirvi faile, otsi dokumente ja jälgi seadmete koormust samas aknas.",
+      "Pooleli jäänud failiedastusi saab jätkata ja failide terviklust kontrollida. Lõikelaua sünkroonimine tuleb mõlemas seadmes eraldi sisse lülitada."
     ],
     "fa": [
-      "اکنون می‌توانید از راه دور بین نمایشگرها جابه‌جا شوید و جفت‌سازی رایانه‌های قدیمی را لغو کنید.",
-      "پس از به‌روزرسانی هر دو رایانه، می‌توانید در دسکتاپ راه دور بین نمایشگرها جابه‌جا شوید و حداکثر وضوح و نرخ فریم را تعیین کنید یا به Jarvis اجازه دهید آن‌ها را به‌طور خودکار با شرایط شبکه تنظیم کند.",
-      "دسکتاپ راه دور می‌تواند وضوح، نرخ فریم، تأخیر و نرخ بیت فعلی را نمایش دهد.",
-      "پس از به‌روزرسانی سرور، در «تنظیمات ← دستگاه‌ها و مجوزها» می‌توانید جفت‌سازی رایانهٔ دیگر را حتی در صورت آفلاین بودن آن لغو کنید.",
-      "پس از قطع ارتباط شبکه، Jarvis به‌طور خودکار برای اتصال دوباره تلاش می‌کند.",
-      "با انتشار نسخهٔ جدید، می‌توانید یادداشت‌های انتشار را در پنجرهٔ اصلی یا «تنظیمات» بخوانید. پیش از شروع دانلود بستهٔ نصب، مدت‌زمان انتظار نمایش داده می‌شود."
+      "منابع دستگاه‌ها و انتقال بین آن‌ها",
+      "در یک پنجره فایل‌ها را مرور کنید، اسناد را بیابید و بار کاری دستگاه‌ها را ببینید.",
+      "می‌توانید انتقال فایل را از نقطهٔ قطع ادامه دهید و صحت فایل‌ها را بررسی کنید. همگام‌سازی کلیپ‌بورد را در هر دو دستگاه جداگانه فعال کنید."
     ],
     "fi-FI": [
-      "Voit vaihtaa näyttöä etäistunnon aikana ja poistaa vanhojen tietokoneiden pariliitoksia.",
-      "Kun olet päivittänyt molemmat tietokoneet, voit vaihtaa näyttöä etätyöpöydällä ja määrittää tarkkuuden ja kuvataajuuden ylärajat. Voit myös antaa Jarvis-sovelluksen säätää niitä automaattisesti verkkoyhteyden mukaan.",
-      "Etätyöpöydällä voi näyttää nykyisen tarkkuuden, kuvataajuuden, viiveen ja bittinopeuden.",
-      "Palvelimen päivityksen jälkeen voit poistaa toisen tietokoneen pariliitoksen kohdassa ”Asetukset → Laitteet ja käyttöoikeudet”, vaikka tietokone ei olisi verkossa.",
-      "Jarvis yrittää automaattisesti muodostaa yhteyden uudelleen verkkokatkoksen jälkeen.",
-      "Kun uusi versio on saatavilla, voit lukea julkaisutiedot pääikkunassa tai asetuksissa. Ennen asennuspaketin latauksen alkua näet, kuinka kauan olet odottanut."
+      "Laiteresurssit ja siirrot laitteiden välillä",
+      "Selaa tiedostoja, etsi asiakirjoja ja seuraa laitteiden kuormitusta samassa ikkunassa.",
+      "Keskeytyneitä tiedostonsiirtoja voi jatkaa ja tiedostojen eheyden voi tarkistaa. Leikepöydän synkronointi on otettava käyttöön kummallakin laitteella erikseen."
     ],
     "fr-FR": [
-      "Vous pouvez changer d’écran à distance et dissocier vos anciens ordinateurs.",
-      "Après avoir mis à jour les deux ordinateurs, vous pouvez changer d’écran dans le Bureau à distance et limiter la résolution et la fréquence d’images. Vous pouvez aussi laisser Jarvis les adapter aux conditions du réseau.",
-      "Le Bureau à distance peut afficher la résolution, la fréquence d’images, la latence et le débit actuels.",
-      "Une fois le serveur mis à jour, ouvrez Paramètres → Appareils et autorisations pour dissocier l’autre ordinateur, même s’il est hors ligne.",
-      "Après une coupure réseau, Jarvis tente automatiquement de se reconnecter.",
-      "Lorsqu’une mise à jour est disponible, vous pouvez consulter les notes de version dans la fenêtre principale ou dans Paramètres. Le temps d’attente écoulé s’affiche jusqu’au début du téléchargement du programme d’installation."
+      "Ressources des appareils et transferts entre appareils",
+      "Parcourez vos fichiers, recherchez des documents et consultez la charge de vos appareils dans une même fenêtre.",
+      "Vous pouvez reprendre et vérifier les transferts de fichiers. La synchronisation du presse-papiers doit être activée sur chacun des deux appareils."
     ],
     "fr-CA": [
-      "Vous pouvez changer d’écran à distance et annuler le jumelage d’anciens ordinateurs.",
-      "Une fois les deux ordinateurs à jour, vous pouvez changer d’écran dans le Bureau à distance et limiter la résolution et la fréquence d’images. Vous pouvez aussi laisser Jarvis les adapter aux conditions du réseau.",
-      "Le Bureau à distance peut afficher la résolution, la fréquence d’images, la latence et le débit actuels.",
-      "Après avoir mis le serveur à jour, allez dans Paramètres → Appareils et autorisations pour annuler le jumelage de l’autre ordinateur, même s’il est hors ligne.",
-      "Après une interruption du réseau, Jarvis tente automatiquement de se reconnecter.",
-      "Lorsqu’une mise à jour est disponible, vous pouvez consulter les notes de version dans la fenêtre principale ou dans Paramètres. Le temps d’attente écoulé s’affiche jusqu’au début du téléchargement du programme d’installation."
+      "Ressources des appareils et transferts entre appareils",
+      "Parcourez les fichiers, trouvez des documents et consultez la charge de vos appareils à partir d’une même fenêtre.",
+      "Vous pouvez reprendre et vérifier les transferts de fichiers. La synchronisation du presse-papiers doit être activée sur chacun des deux appareils."
     ],
     "gu-IN": [
-      "હવે તમે રિમોટ સત્ર દરમિયાન ડિસ્પ્લે બદલી શકો છો અને જૂનાં કમ્પ્યુટરોને અનપેર કરી શકો છો.",
-      "બંને કમ્પ્યુટરો અપડેટ કર્યા પછી રિમોટ ડેસ્કટૉપમાં ડિસ્પ્લે બદલી શકો છો અને મહત્તમ રિઝોલ્યુશન તથા ફ્રેમ રેટ સેટ કરી શકો છો. તમે ઇચ્છો તો Jarvis નેટવર્કની સ્થિતિ પ્રમાણે આ સેટિંગ્સ આપમેળે બદલી શકે છે.",
-      "રિમોટ ડેસ્કટૉપમાં હાલનું રિઝોલ્યુશન, ફ્રેમ રેટ, લેટન્સી અને બિટરેટ જોઈ શકો છો.",
-      "સર્વર અપડેટ કર્યા પછી સેટિંગ્સ → ઉપકરણો અને પરવાનગીઓમાં જઈને બીજા કમ્પ્યુટરને અનપેર કરી શકો છો, ભલે તે ઑફલાઇન હોય.",
-      "નેટવર્ક કનેક્શન તૂટી જાય ત્યારે Jarvis આપમેળે ફરીથી કનેક્ટ કરવાનો પ્રયાસ કરે છે.",
-      "નવું વર્ઝન ઉપલબ્ધ થાય ત્યારે મુખ્ય વિન્ડો અથવા સેટિંગ્સમાં તેની રિલીઝ નોટ્સ વાંચી શકો છો. ઇન્સ્ટોલરનું ડાઉનલોડ શરૂ થાય ત્યાં સુધી તમે કેટલો સમય રાહ જોઈ છે તે પણ દેખાશે."
+      "ઉપકરણનાં સંસાધનો અને ઉપકરણો વચ્ચે ટ્રાન્સફર",
+      "એક જ વિન્ડોમાં ફાઇલો બ્રાઉઝ કરો, દસ્તાવેજો શોધો અને ઉપકરણ પરનો લોડ જુઓ.",
+      "ફાઇલ ટ્રાન્સફર જ્યાં અટક્યું હતું ત્યાંથી ફરી શરૂ કરી શકો છો અને ફાઇલો ચકાસી શકો છો. બંને બાજુ ક્લિપબોર્ડ સિંક અલગથી ચાલુ કરવું પડશે."
     ],
     "hi-IN": [
-      "अब रिमोट सेशन में डिस्प्ले बदल सकते हैं और पुराने कंप्यूटर की पेयरिंग हटा सकते हैं।",
-      "दोनों कंप्यूटर अपडेट करने के बाद आप रिमोट डेस्कटॉप में डिस्प्ले बदल सकते हैं और अधिकतम रिज़ॉल्यूशन व फ़्रेम दर तय कर सकते हैं। आप चाहें तो Jarvis इन्हें नेटवर्क की स्थिति के हिसाब से अपने आप बदल सकता है।",
-      "रिमोट डेस्कटॉप में मौजूदा रिज़ॉल्यूशन, फ़्रेम दर, लेटेंसी और बिटरेट देख सकते हैं।",
-      "सर्वर अपडेट करने के बाद सेटिंग्स → डिवाइस और अनुमतियाँ में जाकर दूसरे कंप्यूटर की पेयरिंग हटा सकते हैं, भले ही वह ऑफ़लाइन हो।",
-      "नेटवर्क कनेक्शन टूटने पर Jarvis अपने आप दोबारा कनेक्ट करने की कोशिश करता है।",
-      "नया वर्शन उपलब्ध होने पर आप मुख्य विंडो या सेटिंग्स में उसके रिलीज़ नोट्स पढ़ सकते हैं। इंस्टॉलर का डाउनलोड शुरू होने तक आप देख सकते हैं कि इंतज़ार करते हुए कितना समय हो गया है।"
+      "उपकरण के संसाधन और उपकरणों के बीच ट्रांसफ़र",
+      "एक ही विंडो में फ़ाइलें ब्राउज़ करें, दस्तावेज़ खोजें और उपकरण पर लोड देखें।",
+      "फ़ाइल ट्रांसफ़र जहाँ रुका था वहीं से जारी रख सकते हैं और फ़ाइलें सत्यापित कर सकते हैं। क्लिपबोर्ड सिंक दोनों ओर अलग-अलग चालू करना होगा।"
     ],
     "hi-Latn": [
-      "Ab remote session mein display badal sakte hain aur purane computer ko unpair kar sakte hain.",
-      "Dono computers update karne ke baad Remote desktop mein display badal sakte hain aur resolution aur frame rate ki limits set kar sakte hain. Aap chahein to Jarvis inhein network ki sthiti ke hisaab se apne aap adjust kar sakta hai.",
-      "Remote desktop mein current resolution, frame rate, latency aur bitrate dekh sakte hain.",
-      "Server update karne ke baad Settings → Device aur anumatiyan mein jaakar doosre computer ko unpair kar sakte hain, bhale hi woh offline ho.",
-      "Network connection tootne par Jarvis apne aap dobara connect karne ki koshish karta hai.",
-      "Naya version milne par aap main window ya Settings mein uske release notes padh sakte hain. Installer ka download shuru hone tak aap dekh sakte hain ki intezaar karte hue kitna waqt ho gaya hai."
+      "Device resources aur devices ke beech transfer",
+      "Ek hi window mein files browse karein, document khojein aur device par load dekhein.",
+      "File transfer jahaan ruka tha wahin se jaari rakh sakte hain aur files verify kar sakte hain. Clipboard sync dono taraf alag se chalu karna hoga."
     ],
     "hr-HR": [
-      "Sada možete mijenjati zaslone tijekom udaljene sesije i prekinuti uparivanje sa starim računalima.",
-      "Nakon što ažurirate oba računala, na udaljenoj radnoj površini možete mijenjati zaslone te ograničiti razlučivost i broj sličica u sekundi. Možete i prepustiti aplikaciji Jarvis da ih automatski prilagođava stanju mreže.",
-      "Udaljena radna površina može prikazati trenutačnu razlučivost, broj sličica u sekundi, kašnjenje i brzinu prijenosa bitova.",
-      "Nakon što ažurirate poslužitelj, u odjeljku „Postavke → Uređaji i dozvole” možete prekinuti uparivanje s drugim računalom čak i ako je izvan mreže.",
-      "Nakon prekida mrežne veze Jarvis se automatski pokušava ponovno povezati.",
-      "Kad je dostupna nova verzija, napomene o izdanju možete pročitati u glavnom prozoru ili u odjeljku „Postavke”. Prije početka preuzimanja instalacijskog paketa prikazuje se koliko dugo čekate."
+      "Resursi uređaja i prijenos između uređaja",
+      "U istom prozoru pregledavajte datoteke, pronađite dokumente i pratite opterećenje uređaja.",
+      "Prekinuti prijenos datoteka može se nastaviti, a datoteke se mogu provjeriti. Sinkronizaciju međuspremnika uključite zasebno na oba uređaja."
     ],
     "hu-HU": [
-      "Távoli munkamenet közben már válthat a kijelzők között, és megszüntetheti a régi számítógépek párosítását.",
-      "Mindkét számítógép frissítése után a távoli asztalon válthat a kijelzők között, és beállíthatja a maximális felbontást és képkockasebességet. A Jarvis a hálózati viszonyok alapján automatikusan is beállíthatja ezeket.",
-      "A távoli asztalon megjeleníthető az aktuális felbontás, képkockasebesség, késleltetés és bitsebesség.",
-      "A szerver frissítése után a „Beállítások → Eszközök és engedélyek” menüpontban akkor is megszüntetheti a másik számítógép párosítását, ha az éppen nem csatlakozik a hálózathoz.",
-      "Ha megszakad a hálózati kapcsolat, a Jarvis automatikusan megpróbál újracsatlakozni.",
-      "Ha új verzió érhető el, a kiadási megjegyzéseket a főablakban vagy a Beállítások menüben olvashatja el. A telepítőcsomag letöltése előtt láthatja, mennyi ideje vár a letöltés megkezdésére."
+      "Eszközerőforrások és átvitel eszközök között",
+      "Egy ablakban böngészhetsz a fájlok között, kereshetsz dokumentumokat és figyelheted az eszközök terhelését.",
+      "A megszakadt fájlátvitel folytatható, a fájlok épsége ellenőrizhető. A vágólap szinkronizálását mindkét eszközön külön kell bekapcsolni."
     ],
     "hy-AM": [
-      "Այժմ կարող եք հեռակա աշխատանքի ընթացքում փոխել էկրանը և չեղարկել հին համակարգիչների հետ զուգակցումը։",
-      "Երկու համակարգիչների հավելվածները թարմացնելուց հետո «Հեռակա աշխատասեղան» բաժնում կարող եք փոխել էկրանը և սահմանել լուծաչափի ու կադրերի հաճախականության վերին շեմերը։ Կարող եք նաև թույլ տալ, որ Jarvis-ն ինքնաբերաբար կարգավորի դրանք՝ ըստ ցանցի վիճակի։",
-      "«Հեռակա աշխատասեղան» բաժնում կարող եք տեսնել ընթացիկ լուծաչափը, կադրերի հաճախականությունը, հապաղումը և բիթային արագությունը։",
-      "Սերվերը թարմացնելուց հետո «Կարգավորումներ → Սարքեր և թույլտվություններ» բաժնում կարող եք չեղարկել մյուս համակարգչի հետ զուգակցումը, նույնիսկ եթե այն անցանց է։",
-      "Ցանցային կապն ընդհատվելու դեպքում Jarvis-ն ինքնաբերաբար փորձում է վերականգնել կապը։",
-      "Նոր տարբերակ հայտնաբերելիս կարող եք կարդալ թողարկման նշումները հիմնական պատուհանում կամ «Կարգավորումներ» բաժնում։ Մինչև տեղադրման փաթեթի ներբեռնումն սկսվելը ցուցադրվում է, թե որքան ժամանակ եք սպասել։"
+      "Սարքի ռեսուրսներ և փոխանցում սարքերի միջև",
+      "Նույն պատուհանում դիտեք ֆայլերը, փնտրեք փաստաթղթեր և հետևեք սարքերի բեռնվածությանը։",
+      "Ֆայլերի փոխանցումը կարելի է շարունակել ընդհատման կետից և ստուգել փոխանցված ֆայլերը։ Փոխանակման բուֆերի համաժամացումը պետք է առանձին միացնել երկու սարքերում։"
     ],
     "id-ID": [
-      "Kini Anda dapat beralih layar selama sesi jarak jauh dan membatalkan penyandingan dengan komputer lama.",
-      "Perbarui kedua komputer agar Anda dapat beralih layar serta mengatur batas resolusi dan laju bingkai di Desktop jarak jauh. Anda juga dapat membiarkan Jarvis menyesuaikannya secara otomatis dengan kondisi jaringan.",
-      "Desktop jarak jauh dapat menampilkan resolusi, laju bingkai, latensi, dan bitrate saat ini.",
-      "Setelah memperbarui server, buka Pengaturan → Perangkat dan izin untuk membatalkan penyandingan dengan komputer lain, meskipun komputer tersebut sedang offline.",
-      "Jarvis otomatis mencoba terhubung kembali setelah koneksi jaringan terputus.",
-      "Saat pembaruan tersedia, Anda dapat membaca catatan rilis di jendela utama atau di Pengaturan. Anda juga dapat melihat berapa lama Anda telah menunggu sebelum paket instalasi mulai diunduh."
+      "Sumber daya perangkat dan transfer antarperangkat",
+      "Telusuri berkas, cari dokumen, dan lihat beban kerja perangkat dalam satu jendela.",
+      "Transfer berkas dapat dilanjutkan dari titik terputus dan mendukung verifikasi. Sinkronisasi papan klip perlu diaktifkan di masing-masing perangkat."
     ],
     "is-IS": [
-      "Nú geturðu skipt um skjá í fjartengingu og rofið pörun við gamlar tölvur.",
-      "Þegar báðar tölvurnar hafa verið uppfærðar geturðu skipt um skjá á fjarskjáborðinu og sett hámark á upplausn og rammatíðni. Þú getur líka látið Jarvis aðlaga hvort tveggja sjálfkrafa að aðstæðum á netinu.",
-      "Á fjarskjáborðinu geturðu séð núverandi upplausn, rammatíðni, töf og bitahraða.",
-      "Þegar þjónninn hefur verið uppfærður geturðu farið í Stillingar → Tæki og heimildir og rofið pörun við hina tölvuna, jafnvel þótt hún sé ótengd.",
-      "Ef nettengingin rofnar reynir Jarvis sjálfkrafa að tengjast aftur.",
-      "Þegar uppfærsla er í boði geturðu lesið útgáfulýsinguna í aðalglugganum eða undir „Stillingar“. Þú sérð hversu lengi þú hefur beðið eftir að niðurhal uppsetningarpakkans hefjist."
+      "Tilföng tækja og flutningur milli tækja",
+      "Skoðaðu skrár, finndu skjöl og fylgstu með álagi á tæki í sama glugga.",
+      "Hægt er að halda áfram rofnum skráaflutningum og sannreyna skrárnar. Virkja þarf samstillingu klippispjalds á hvorri tölvu fyrir sig."
     ],
     "it-IT": [
-      "Ora puoi cambiare schermo durante una sessione remota e annullare l’abbinamento con i vecchi computer.",
-      "Aggiorna entrambi i computer per cambiare schermo e impostare i limiti di risoluzione e di fotogrammi al secondo in Desktop remoto. Puoi anche lasciare che Jarvis regoli questi valori in base alle condizioni della rete.",
-      "Desktop remoto può mostrare la risoluzione, i fotogrammi al secondo, la latenza e il bitrate attuali.",
-      "Dopo aver aggiornato il server, vai in Impostazioni → Dispositivi e permessi per annullare l’abbinamento con l’altro computer, anche se è offline.",
-      "Se la connessione di rete si interrompe, Jarvis prova automaticamente a riconnettersi.",
-      "Quando è disponibile un aggiornamento, puoi leggere le note di rilascio nella finestra principale o in Impostazioni. Prima che inizi il download del programma di installazione, puoi vedere da quanto tempo sei in attesa."
+      "Risorse dei dispositivi e trasferimenti tra dispositivi",
+      "Esplora i file, cerca documenti e controlla il carico dei dispositivi nella stessa finestra.",
+      "Puoi riprendere i trasferimenti interrotti e verificare l’integrità dei file. La sincronizzazione degli appunti va attivata separatamente su entrambi i dispositivi."
     ],
     "ka-GE": [
-      "ახლა შეგიძლიათ დისტანციური სესიის დროს ეკრანის გადართვა და ძველ კომპიუტერებთან დაწყვილების გაუქმება.",
-      "ორივე კომპიუტერზე აპის განახლების შემდეგ სექციაში „დისტანციური სამუშაო მაგიდა“ შეგიძლიათ გადართოთ ეკრანი და დააწესოთ გარჩევადობისა და კადრების სიხშირის ზედა ზღვარი. ასევე შეგიძლიათ Jarvis-ს მიანდოთ მათი ავტომატური რეგულირება ქსელის მდგომარეობის მიხედვით.",
-      "სექციაში „დისტანციური სამუშაო მაგიდა“ შეგიძლიათ ნახოთ მიმდინარე გარჩევადობა, კადრების სიხშირე, დაყოვნება და ბიტრეიტი.",
-      "სერვერის განახლების შემდეგ გადადით სექციაში „პარამეტრები → მოწყობილობები და უფლებები“ და გააუქმეთ მეორე კომპიუტერთან დაწყვილება, მაშინაც კი, თუ ის ქსელთან დაკავშირებული არ არის.",
-      "ქსელთან კავშირის გაწყვეტის შემთხვევაში Jarvis ავტომატურად ცდილობს კავშირის აღდგენას.",
-      "ახალი ვერსიის აღმოჩენისას შეგიძლიათ გაეცნოთ ვერსიის სიახლეებს მთავარ ფანჯარაში ან პარამეტრებში. საინსტალაციო პაკეტის ჩამოტვირთვის დაწყებამდე ჩანს, რამდენი ხანია ელოდებით."
+      "მოწყობილობის რესურსები და გადაცემა მოწყობილობებს შორის",
+      "დაათვალიერეთ ფაილები, მოძებნეთ დოკუმენტები და აკონტროლეთ მოწყობილობების დატვირთვა ერთ ფანჯარაში.",
+      "ფაილების გადაცემა შეგიძლიათ შეწყვეტის ადგილიდან გააგრძელოთ და ფაილები შეამოწმოთ. გაცვლის ბუფერის სინქრონიზაცია ორივე მოწყობილობაზე ცალ-ცალკე უნდა ჩართოთ."
     ],
     "kk": [
-      "Енді қашықтағы сеанс кезінде басқа экранға ауысып, ескі компьютерлермен жұпты ажырата аласыз.",
-      "Екі компьютерді де жаңартқаннан кейін «Қашықтағы жұмыс үстелі» бөлімінде экранды ауыстырып, ажыратымдылық пен кадр жиілігінің жоғарғы шегін белгілей аласыз. Сондай-ақ бұл мәндерді желі жағдайына қарай автоматты түрде реттеуді Jarvis қолданбасына тапсыра аласыз.",
-      "«Қашықтағы жұмыс үстелі» бөлімінде ағымдағы ажыратымдылықты, кадр жиілігін, кідірісті және бит жылдамдығын көре аласыз.",
-      "Серверді жаңартқаннан кейін «Параметрлер → Құрылғылар мен рұқсаттар» бөлімінде басқа компьютермен жұпты ол желіде болмаса да ажырата аласыз.",
-      "Желімен байланыс үзілсе, Jarvis автоматты түрде қайта қосылуға әрекет жасайды.",
-      "Жаңа нұсқа табылғанда, ондағы өзгерістерді негізгі терезеден немесе «Параметрлер» бөлімінен оқи аласыз. Орнату бумасын жүктеп алу басталғанға дейін қанша уақыт күткеніңіз көрсетіледі."
+      "Құрылғы ресурстары және құрылғылар арасында файл тасымалдау",
+      "Бір терезеде файлдарды шолыңыз, құжаттарды іздеңіз және құрылғылардың жүктемесін бақылаңыз.",
+      "Файл тасымалдауды үзілген жерінен жалғастыруға және файлдарды тексеруге болады. Алмасу буферін синхрондауды екі құрылғыда да бөлек қосу керек."
     ],
     "kn-IN": [
-      "ದೂರದಿಂದಲೇ ಪರದೆ ಬದಲಾಯಿಸಬಹುದು ಮತ್ತು ಹಳೆಯ ಕಂಪ್ಯೂಟರ್‌ಗಳ ಜೋಡಣೆ ತೆಗೆದುಹಾಕಬಹುದು.",
-      "ಎರಡೂ ಕಂಪ್ಯೂಟರ್‌ಗಳನ್ನು ನವೀಕರಿಸಿದ ನಂತರ ರಿಮೋಟ್ ಡೆಸ್ಕ್‌ಟಾಪ್‌ನಲ್ಲಿ ಪರದೆ ಬದಲಾಯಿಸಬಹುದು ಹಾಗೂ ಗರಿಷ್ಠ ರೆಸಲ್ಯೂಶನ್ ಮತ್ತು ಫ್ರೇಮ್ ದರವನ್ನು ಹೊಂದಿಸಬಹುದು. ನೆಟ್‌ವರ್ಕ್ ಸ್ಥಿತಿಗೆ ಅನುಗುಣವಾಗಿ Jarvis ಇವುಗಳನ್ನು ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಹೊಂದಿಸುವಂತೆಯೂ ಮಾಡಬಹುದು.",
-      "ರಿಮೋಟ್ ಡೆಸ್ಕ್‌ಟಾಪ್‌ನಲ್ಲಿ ಪ್ರಸ್ತುತ ರೆಸಲ್ಯೂಶನ್, ಫ್ರೇಮ್ ದರ, ವಿಳಂಬ ಮತ್ತು ಬಿಟ್ ದರವನ್ನು ನೋಡಬಹುದು.",
-      "ಸರ್ವರ್ ನವೀಕರಿಸಿದ ನಂತರ “ಸೆಟ್ಟಿಂಗ್‌ಗಳು → ಸಾಧನಗಳು ಮತ್ತು ಅನುಮತಿಗಳು” ವಿಭಾಗದಲ್ಲಿ ಇನ್ನೊಂದು ಕಂಪ್ಯೂಟರ್‌ನ ಜೋಡಣೆ ತೆಗೆದುಹಾಕಬಹುದು. ಆ ಕಂಪ್ಯೂಟರ್ ಆಫ್‌ಲೈನ್‌ನಲ್ಲಿದ್ದರೂ ಇದು ಸಾಧ್ಯ.",
-      "ನೆಟ್‌ವರ್ಕ್ ಸಂಪರ್ಕ ಕಡಿತವಾದರೆ Jarvis ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಮರುಸಂಪರ್ಕಿಸಲು ಪ್ರಯತ್ನಿಸುತ್ತದೆ.",
-      "ಹೊಸ ಆವೃತ್ತಿ ಲಭ್ಯವಾದಾಗ ಮುಖ್ಯ ವಿಂಡೋ ಅಥವಾ “ಸೆಟ್ಟಿಂಗ್‌ಗಳು” ವಿಭಾಗದಲ್ಲಿ ಬಿಡುಗಡೆ ಟಿಪ್ಪಣಿಗಳನ್ನು ಓದಬಹುದು. ಸ್ಥಾಪನಾ ಫೈಲ್ ಡೌನ್‌ಲೋಡ್ ಆರಂಭವಾಗುವ ಮೊದಲು ಎಷ್ಟು ಹೊತ್ತು ಕಾದಿದ್ದೀರಿ ಎಂಬುದು ಕಾಣಿಸುತ್ತದೆ."
+      "ಸಾಧನ ಸಂಪನ್ಮೂಲಗಳು ಮತ್ತು ಸಾಧನಗಳ ನಡುವಿನ ವರ್ಗಾವಣೆ",
+      "ಒಂದೇ ವಿಂಡೋದಲ್ಲಿ ಫೈಲ್‌ಗಳನ್ನು ಬ್ರೌಸ್ ಮಾಡಿ, ಡಾಕ್ಯುಮೆಂಟ್‌ಗಳನ್ನು ಹುಡುಕಿ ಮತ್ತು ಸಾಧನದ ಕೆಲಸದ ಹೊರೆ ನೋಡಿ.",
+      "ಫೈಲ್ ವರ್ಗಾವಣೆ ನಿಂತಲ್ಲಿಂದ ಮುಂದುವರಿಸಬಹುದು ಮತ್ತು ಫೈಲ್‌ಗಳನ್ನು ಪರಿಶೀಲಿಸಬಹುದು. ಎರಡೂ ಸಾಧನಗಳಲ್ಲಿ ಕ್ಲಿಪ್‌ಬೋರ್ಡ್ ಸಿಂಕ್ ಪ್ರತ್ಯೇಕವಾಗಿ ಆನ್ ಮಾಡಬೇಕು."
     ],
     "lt": [
-      "Dabar galite perjungti ekranus nuotolinio seanso metu ir atsieti senus kompiuterius.",
-      "Atnaujinę abu kompiuterius, nuotoliniame darbalaukyje galėsite perjungti ekranus ir nustatyti didžiausią skiriamąją gebą bei kadrų dažnį. Taip pat galite leisti „Jarvis“ automatiškai pritaikyti šiuos parametrus prie tinklo sąlygų.",
-      "Nuotoliniame darbalaukyje galima matyti dabartinę skiriamąją gebą, kadrų dažnį, delsą ir bitų spartą.",
-      "Atnaujinę serverį, skiltyje „Nustatymai → Įrenginiai ir leidimai“ galėsite atsieti kitą kompiuterį, net jei jis neprijungtas prie tinklo.",
-      "Nutrūkus tinklo ryšiui, „Jarvis“ automatiškai bando prisijungti iš naujo.",
-      "Kai pasiekiama nauja versija, laidos pastabas galite skaityti pagrindiniame lange arba skiltyje „Nustatymai“. Prieš prasidedant diegimo paketo atsisiuntimui rodoma, kiek laiko jau laukiate."
+      "Įrenginių ištekliai ir perdavimas tarp įrenginių",
+      "Viename lange naršykite failus, ieškokite dokumentų ir stebėkite įrenginių apkrovą.",
+      "Nutrūkusį failų perdavimą galima tęsti ir tikrinti failų vientisumą. Mainų srities sinchronizavimą reikia atskirai įjungti abiejuose įrenginiuose."
     ],
     "lv-LV": [
-      "Tagad varat pārslēgt ekrānus attālās sesijas laikā un atcelt savienošanu pārī ar vecajiem datoriem.",
-      "Pēc abu datoru atjaunināšanas attālajā darbvirsmā varat pārslēgt ekrānus un iestatīt maksimālo izšķirtspēju un kadru ātrumu. Varat arī ļaut Jarvis automātiski pielāgot šos iestatījumus tīkla apstākļiem.",
-      "Attālajā darbvirsmā var skatīt pašreizējo izšķirtspēju, kadru ātrumu, aizkavi un bitu pārraides ātrumu.",
-      "Pēc servera atjaunināšanas sadaļā “Iestatījumi → Ierīces un atļaujas” varat atcelt savienošanu pārī ar otru datoru, pat ja tas ir bezsaistē.",
-      "Pēc tīkla darbības pārtraukuma Jarvis automātiski mēģina atjaunot savienojumu.",
-      "Kad ir pieejama jauna versija, laidiena piezīmes varat lasīt galvenajā logā vai sadaļā “Iestatījumi”. Pirms instalēšanas pakotnes lejupielādes sākuma ir redzams, cik ilgi jau gaidāt."
+      "Ierīču resursi un pārsūtīšana starp ierīcēm",
+      "Vienā logā pārlūkojiet failus, meklējiet dokumentus un pārraugiet ierīču noslodzi.",
+      "Pārtrauktu failu pārsūtīšanu var atsākt, un failu integritāti var pārbaudīt. Starpliktuves sinhronizācija jāieslēdz katrā ierīcē atsevišķi."
     ],
     "mk-MK": [
-      "Сега може да менувате екрани при работа од далечина и да го прекинете спарувањето со стари компјутери.",
-      "Откако ќе ги ажурирате двата компјутера, на оддалечената работна површина може да менувате екрани и да ги ограничите резолуцијата и бројот на кадри во секунда. Може и да оставите Jarvis автоматски да ги приспособува според состојбата на мрежата.",
-      "На оддалечената работна површина може да се прикажат тековната резолуција, бројот на кадри во секунда, доцнењето и брзината на пренос на битови.",
-      "Откако ќе го ажурирате серверот, во „Поставки → Уреди и дозволи“ може да го прекинете спарувањето со другиот компјутер дури и ако не е поврзан на мрежата.",
-      "По прекин на мрежната врска, Jarvis автоматски се обидува повторно да се поврзе.",
-      "Кога е достапна нова верзија, белешките за неа може да ги прочитате во главниот прозорец или во „Поставки“. Пред да почне преземањето на пакетот за инсталација, се прикажува колку долго чекате."
+      "Ресурси на уредите и пренос меѓу уреди",
+      "Прегледувајте датотеки, наоѓајте документи и следете го оптоварувањето на уредите во ист прозорец.",
+      "Преносот на датотеки поддржува продолжување по прекин и проверка на датотеките. Вклучете ја синхронизацијата на таблата со исечоци на секој уред одделно."
     ],
     "ml": [
-      "വിദൂരമായി കണക്റ്റ് ചെയ്‌തിരിക്കുമ്പോൾ സ്‌ക്രീൻ മാറ്റാനും പഴയ കമ്പ്യൂട്ടറുകളുമായുള്ള പെയറിങ് നീക്കാനും കഴിയും.",
-      "രണ്ട് കമ്പ്യൂട്ടറുകളും അപ്‌ഡേറ്റ് ചെയ്‌താൽ റിമോട്ട് ഡെസ്‌ക്‌ടോപ്പിൽ സ്‌ക്രീൻ മാറ്റാനും പരമാവധി റെസല്യൂഷനും ഫ്രെയിം നിരക്കും നിശ്ചയിക്കാനും കഴിയും. നെറ്റ്‌വർക്ക് നിലയ്‌ക്കനുസരിച്ച് ഇവ സ്വയമേവ ക്രമീകരിക്കാൻ Jarvis-നെ അനുവദിക്കാം.",
-      "റിമോട്ട് ഡെസ്‌ക്‌ടോപ്പിൽ നിലവിലെ റെസല്യൂഷൻ, ഫ്രെയിം നിരക്ക്, കാലതാമസം, ബിറ്റ് നിരക്ക് എന്നിവ കാണാം.",
-      "സെർവർ അപ്‌ഡേറ്റ് ചെയ്‌ത ശേഷം “ക്രമീകരണങ്ങൾ → ഉപകരണങ്ങളും അനുവാദങ്ങളും” എന്നതിൽ പോയി മറ്റേ കമ്പ്യൂട്ടറുമായുള്ള പെയറിങ് നീക്കാം. ആ കമ്പ്യൂട്ടർ ഓഫ്‌ലൈനിലാണെങ്കിലും ഇത് സാധിക്കും.",
-      "നെറ്റ്‌വർക്ക് ബന്ധം തടസ്സപ്പെട്ടാൽ Jarvis സ്വയമേവ വീണ്ടും കണക്റ്റ് ചെയ്യാൻ ശ്രമിക്കും.",
-      "പുതിയ പതിപ്പ് ലഭ്യമാകുമ്പോൾ പ്രധാന വിൻഡോയിലോ “ക്രമീകരണങ്ങൾ” എന്ന വിഭാഗത്തിലോ റിലീസ് കുറിപ്പുകൾ വായിക്കാം. ഇൻസ്റ്റാളർ ഡൗൺലോഡ് ചെയ്യാൻ തുടങ്ങുന്നതിനുമുമ്പ് എത്ര നേരം കാത്തിരുന്നുവെന്ന് കാണാം."
+      "ഉപകരണ വിഭവങ്ങളും ഉപകരണങ്ങൾ തമ്മിലുള്ള കൈമാറ്റവും",
+      "ഒരേ വിൻഡോയിൽ ഫയലുകൾ ബ്രൗസ് ചെയ്യാം, പ്രമാണങ്ങൾ തിരയാം, ഉപകരണത്തിലെ ജോലിഭാരം കാണാം.",
+      "തടസ്സപ്പെട്ടിടത്തുനിന്ന് ഫയൽ കൈമാറ്റം തുടരാനും ഫയലുകൾ പരിശോധിച്ച് ഉറപ്പിക്കാനും കഴിയും. ക്ലിപ്പ്ബോർഡ് സമന്വയം ഇരുവശത്തും പ്രത്യേകം ഓണാക്കണം."
     ],
     "mn": [
-      "Одоо алсаас дэлгэц сольж, хуучин компьютертэй үүсгэсэн хослолыг цуцлах боломжтой.",
-      "Хоёр компьютер дээрх аппыг шинэчилсний дараа “Алсын ажлын ширээ” хэсэгт дэлгэц сольж, нягтрал болон кадрын давтамжийн дээд хязгаарыг тогтоож болно. Эсвэл Jarvis эдгээрийг сүлжээний нөхцөлд тааруулан автоматаар тохируулж болно.",
-      "“Алсын ажлын ширээ” хэсэгт одоогийн нягтрал, кадрын давтамж, саатал болон битийн хурдыг харах боломжтой.",
-      "Серверийг шинэчилсний дараа “Тохиргоо → Төхөөрөмж ба зөвшөөрөл” хэсэгт нөгөө компьютертэй үүсгэсэн хослолыг тухайн компьютер сүлжээнд холбогдоогүй байсан ч цуцалж болно.",
-      "Сүлжээний холболт тасарвал Jarvis автоматаар дахин холбогдохыг оролдоно.",
-      "Шинэ хувилбар илэрвэл шинэчлэлтийн тайлбарыг үндсэн цонх эсвэл “Тохиргоо” хэсгээс уншиж болно. Суулгах багцыг татаж эхлэх хүртэл хэр удаан хүлээж байгааг харуулна."
+      "Төхөөрөмжийн нөөц ба төхөөрөмж хоорондын дамжуулалт",
+      "Нэг цонхноос файлуудаа үзэж, баримт бичиг хайж, төхөөрөмжийн ачааллыг шалгана уу.",
+      "Файл дамжуулахдаа тасарсан газраас үргэлжлүүлж, файлын бүрэн бүтэн байдлыг шалгаж болно. Түр санах ойг синк хийхийг хоёр талд тус тусад нь идэвхжүүлнэ."
     ],
     "mr-IN": [
-      "आता रिमोट सत्रात डिस्प्ले बदलता येतो आणि जुन्या संगणकाचे पेअरिंग रद्द करता येते.",
-      "दोन्ही संगणक अपडेट केल्यावर रिमोट डेस्कटॉपमध्ये डिस्प्ले बदलता येतो आणि कमाल रिझोल्यूशन व फ्रेम रेट ठरवता येतो. तुम्हाला हवे असल्यास Jarvis नेटवर्कच्या स्थितीनुसार ही सेटिंग्ज आपोआप बदलू शकते.",
-      "रिमोट डेस्कटॉपमध्ये सध्याचे रिझोल्यूशन, फ्रेम रेट, विलंब आणि बिटरेट पाहता येतात.",
-      "सर्व्हर अपडेट केल्यावर सेटिंग्ज → साधन व परवानगी येथे जाऊन दुसऱ्या संगणकाचे पेअरिंग रद्द करता येते, तो ऑफलाइन असला तरीही.",
-      "नेटवर्क कनेक्शन तुटल्यावर Jarvis आपोआप पुन्हा कनेक्ट होण्याचा प्रयत्न करते.",
-      "नवीन आवृत्ती उपलब्ध झाल्यावर मुख्य विंडोमध्ये किंवा सेटिंग्जमध्ये तिच्या रिलीझ नोट्स वाचता येतात. इंस्टॉलरचे डाउनलोड सुरू होईपर्यंत तुम्ही किती वेळ वाट पाहिली आहे हेही दिसते."
+      "साधनाची संसाधने आणि साधनांदरम्यान हस्तांतरण",
+      "एकाच विंडोमध्ये फाइल ब्राउझ करा, दस्तऐवज शोधा आणि साधनावरील भार पहा.",
+      "खंडित झालेले फाइल हस्तांतरण जिथे थांबले तिथून पुन्हा सुरू करता येते आणि फाइलची पडताळणी करता येते. क्लिपबोर्ड सिंक दोन्ही साधनांवर स्वतंत्रपणे सुरू करावे लागते."
     ],
     "ms-MY": [
-      "Kini anda boleh menukar skrin semasa sesi jauh dan memutuskan pasangan dengan komputer lama.",
-      "Kemas kini kedua-dua komputer untuk menukar skrin serta menetapkan had resolusi dan kadar bingkai dalam Desktop jauh. Anda juga boleh membiarkan Jarvis melaraskan nilai ini secara automatik mengikut keadaan rangkaian.",
-      "Desktop jauh boleh memaparkan resolusi, kadar bingkai, kependaman dan kadar bit semasa.",
-      "Selepas mengemas kini pelayan, pergi ke Tetapan → Peranti dan keizinan untuk memutuskan pasangan dengan komputer lain walaupun komputer itu di luar talian.",
-      "Jarvis akan cuba menyambung semula secara automatik selepas sambungan rangkaian terputus.",
-      "Apabila kemas kini tersedia, anda boleh membaca nota keluaran dalam tetingkap utama atau Tetapan. Anda juga boleh melihat berapa lama anda telah menunggu sebelum muat turun pakej pemasangan bermula."
+      "Sumber peranti dan pemindahan antara peranti",
+      "Semak imbas fail, cari dokumen dan lihat beban peranti dalam satu tetingkap.",
+      "Pemindahan fail boleh disambung semula dari tempat terhenti dan menyokong pengesahan. Penyegerakan papan klip perlu dihidupkan pada setiap peranti."
     ],
     "my-MM": [
-      "အဝေးမှ ချိတ်ဆက်ထားစဉ် မျက်နှာပြင်ပြောင်းနိုင်ပြီး ကွန်ပျူတာဟောင်းနှင့် ချိတ်တွဲမှုကို ဖြုတ်နိုင်ပြီ။",
-      "ကွန်ပျူတာနှစ်လုံးစလုံးကို အပ်ဒိတ်လုပ်ပြီးနောက် အဝေးသုံး ဒက်စ်တော့တွင် မျက်နှာပြင်ပြောင်းနိုင်ပြီး အမြင့်ဆုံး ရုပ်ထွက်ကြည်လင်မှုနှင့် ဖရိမ်နှုန်းကို သတ်မှတ်နိုင်သည်။ ကွန်ရက်အခြေအနေအလိုက် Jarvis ကို အလိုအလျောက် ချိန်ညှိခိုင်းနိုင်သည်။",
-      "အဝေးသုံး ဒက်စ်တော့တွင် လက်ရှိ ရုပ်ထွက်ကြည်လင်မှု၊ ဖရိမ်နှုန်း၊ ကြန့်ကြာချိန်နှင့် ဘစ်နှုန်းတို့ကို ကြည့်နိုင်သည်။",
-      "ဆာဗာကို အပ်ဒိတ်လုပ်ပြီးနောက် ဆက်တင်များ → ကိရိယာများနှင့်ခွင့်ပြုချက် တွင် အခြားကွန်ပျူတာနှင့် ချိတ်တွဲမှုကို ဖြုတ်နိုင်သည်။ ထိုကွန်ပျူတာ အော့ဖ်လိုင်းဖြစ်နေလျှင်လည်း ဖြုတ်နိုင်သည်။",
-      "ကွန်ရက်ချိတ်ဆက်မှု ပြတ်သွားပါက Jarvis က အလိုအလျောက် ပြန်လည်ချိတ်ဆက်ရန် ကြိုးစားမည်။",
-      "ဗားရှင်းအသစ် ရရှိသည့်အခါ ပင်မဝင်းဒိုး သို့မဟုတ် ဆက်တင်များတွင် အပ်ဒိတ်မှတ်စုများကို ဖတ်နိုင်သည်။ ထည့်သွင်းရန်ဖိုင်ကို ဒေါင်းလုဒ်မစမီ စောင့်ဆိုင်းပြီးသည့် ကြာချိန်ကို ပြသပေးသည်။"
+      "ကိရိယာအရင်းအမြစ်များနှင့် ကိရိယာအချင်းချင်း လွှဲပြောင်းမှု",
+      "ဝင်းဒိုးတစ်ခုတည်းတွင် ဖိုင်များကို ကြည့်ရှုပါ၊ စာရွက်စာတမ်းများကို ရှာပါ၊ ကိရိယာ၏ လုပ်ငန်းဝန်ကို စစ်ဆေးပါ။",
+      "ပြတ်တောက်ခဲ့သည့် ဖိုင်လွှဲပြောင်းမှုကို ရပ်ခဲ့သည့်နေရာမှ ဆက်လုပ်နိုင်ပြီး ဖိုင်များကို စစ်ဆေးနိုင်သည်။ ကလစ်ဘုတ် စင့်ခ်လုပ်ခြင်းကို နှစ်ဖက်လုံးတွင် သီးခြားစီ ဖွင့်ရမည်။"
     ],
     "nb-NO": [
-      "Du kan nå bytte skjerm i en ekstern økt og fjerne sammenkoblingen med gamle datamaskiner.",
-      "Når begge datamaskinene er oppdatert, kan du bytte skjerm i Eksternt skrivebord og angi grenser for oppløsning og bildefrekvens. Du kan også la Jarvis tilpasse verdiene automatisk til nettverksforholdene.",
-      "Eksternt skrivebord kan vise gjeldende oppløsning, bildefrekvens, forsinkelse og bithastighet.",
-      "Når tjeneren er oppdatert, kan du fjerne sammenkoblingen med den andre datamaskinen under Innstillinger → Enheter og tillatelser, selv om den er frakoblet.",
-      "Hvis nettverksforbindelsen brytes, prøver Jarvis automatisk å koble til på nytt.",
-      "Når en oppdatering er tilgjengelig, kan du lese versjonsmerknadene i hovedvinduet eller under Innstillinger. Du kan se hvor lenge du har ventet på at nedlastingen av installasjonspakken skal starte."
+      "Enhetsressurser og overføring mellom enheter",
+      "Bla gjennom filer, finn dokumenter og se belastningen på enhetene i samme vindu.",
+      "Du kan gjenoppta avbrutte filoverføringer og kontrollere filene. Aktiver synkronisering av utklippstavlen på hver av datamaskinene."
     ],
     "nl-NL": [
-      "Je kunt nu tijdens een externe sessie van scherm wisselen en de koppeling met oude computers opheffen.",
-      "Nadat je beide computers hebt bijgewerkt, kun je in Extern bureaublad van scherm wisselen en de maximale resolutie en framesnelheid instellen. Je kunt Jarvis deze waarden ook automatisch laten aanpassen aan de netwerkomstandigheden.",
-      "Extern bureaublad kan de huidige resolutie, framesnelheid, vertraging en bitsnelheid tonen.",
-      "Nadat je de server hebt bijgewerkt, kun je onder Instellingen → Apparaten en machtigingen de koppeling met de andere computer opheffen, ook als die offline is.",
-      "Als de netwerkverbinding wegvalt, probeert Jarvis automatisch opnieuw verbinding te maken.",
-      "Wanneer er een update beschikbaar is, kun je de versienotities lezen in het hoofdvenster of onder Instellingen. Je ziet hoelang je al wacht tot het downloaden van het installatiepakket begint."
+      "Apparaatbronnen en overdracht tussen apparaten",
+      "Blader door bestanden, zoek documenten en bekijk de belasting van je apparaten in één venster.",
+      "Je kunt onderbroken bestandsoverdrachten hervatten en bestanden controleren. Schakel klembordsynchronisatie op beide apparaten afzonderlijk in."
     ],
     "pa": [
-      "ਹੁਣ ਤੁਸੀਂ ਰਿਮੋਟ ਸੈਸ਼ਨ ਦੌਰਾਨ ਡਿਸਪਲੇ ਬਦਲ ਸਕਦੇ ਹੋ ਅਤੇ ਪੁਰਾਣੇ ਕੰਪਿਊਟਰਾਂ ਨੂੰ ਅਨਪੇਅਰ ਕਰ ਸਕਦੇ ਹੋ।",
-      "ਦੋਵੇਂ ਕੰਪਿਊਟਰ ਅੱਪਡੇਟ ਕਰਨ ਤੋਂ ਬਾਅਦ ਤੁਸੀਂ ਰਿਮੋਟ ਡੈਸਕਟਾਪ ਵਿੱਚ ਡਿਸਪਲੇ ਬਦਲ ਸਕਦੇ ਹੋ ਅਤੇ ਰੈਜ਼ੋਲਿਊਸ਼ਨ ਤੇ ਫ੍ਰੇਮ ਰੇਟ ਦੀਆਂ ਹੱਦਾਂ ਤੈਅ ਕਰ ਸਕਦੇ ਹੋ। ਤੁਸੀਂ ਚਾਹੋ ਤਾਂ Jarvis ਨੈੱਟਵਰਕ ਦੀ ਸਥਿਤੀ ਮੁਤਾਬਕ ਇਹਨਾਂ ਨੂੰ ਆਪਣੇ ਆਪ ਬਦਲ ਸਕਦਾ ਹੈ।",
-      "ਰਿਮੋਟ ਡੈਸਕਟਾਪ ਵਿੱਚ ਮੌਜੂਦਾ ਰੈਜ਼ੋਲਿਊਸ਼ਨ, ਫ੍ਰੇਮ ਰੇਟ, ਲੇਟੈਂਸੀ ਅਤੇ ਬਿੱਟਰੇਟ ਵੇਖ ਸਕਦੇ ਹੋ।",
-      "ਸਰਵਰ ਅੱਪਡੇਟ ਕਰਨ ਤੋਂ ਬਾਅਦ ਸੈਟਿੰਗਾਂ → ਜੰਤਰ ਅਤੇ ਅਧਿਕਾਰ ਵਿੱਚ ਜਾ ਕੇ ਦੂਜੇ ਕੰਪਿਊਟਰ ਨੂੰ ਅਨਪੇਅਰ ਕਰ ਸਕਦੇ ਹੋ, ਭਾਵੇਂ ਉਹ ਔਫਲਾਈਨ ਹੋਵੇ।",
-      "ਨੈੱਟਵਰਕ ਕਨੈਕਸ਼ਨ ਟੁੱਟਣ ’ਤੇ Jarvis ਆਪਣੇ ਆਪ ਮੁੜ ਕਨੈਕਟ ਕਰਨ ਦੀ ਕੋਸ਼ਿਸ਼ ਕਰਦਾ ਹੈ।",
-      "ਨਵਾਂ ਵਰਜਨ ਉਪਲਬਧ ਹੋਣ ’ਤੇ ਤੁਸੀਂ ਮੁੱਖ ਵਿੰਡੋ ਜਾਂ ਸੈਟਿੰਗਾਂ ਵਿੱਚ ਉਸ ਦੇ ਰੀਲੀਜ਼ ਨੋਟਸ ਪੜ੍ਹ ਸਕਦੇ ਹੋ। ਇੰਸਟਾਲਰ ਦਾ ਡਾਊਨਲੋਡ ਸ਼ੁਰੂ ਹੋਣ ਤੱਕ ਤੁਸੀਂ ਵੇਖ ਸਕਦੇ ਹੋ ਕਿ ਤੁਹਾਨੂੰ ਉਡੀਕ ਕਰਦਿਆਂ ਕਿੰਨਾ ਸਮਾਂ ਹੋ ਗਿਆ ਹੈ।"
+      "ਜੰਤਰ ਦੇ ਸਰੋਤ ਅਤੇ ਜੰਤਰਾਂ ਵਿਚਕਾਰ ਟ੍ਰਾਂਸਫ਼ਰ",
+      "ਇੱਕੋ ਵਿੰਡੋ ਵਿੱਚ ਫ਼ਾਈਲਾਂ ਵੇਖੋ, ਦਸਤਾਵੇਜ਼ ਲੱਭੋ ਅਤੇ ਜੰਤਰ ਦਾ ਲੋਡ ਵੇਖੋ।",
+      "ਰੁਕਿਆ ਹੋਇਆ ਫ਼ਾਈਲ ਟ੍ਰਾਂਸਫ਼ਰ ਉਸੇ ਥਾਂ ਤੋਂ ਮੁੜ ਸ਼ੁਰੂ ਕਰ ਸਕਦੇ ਹੋ ਅਤੇ ਫ਼ਾਈਲਾਂ ਦੀ ਤਸਦੀਕ ਕਰ ਸਕਦੇ ਹੋ। ਕਲਿੱਪਬੋਰਡ ਸਿੰਕ ਦੋਵੇਂ ਜੰਤਰਾਂ ’ਤੇ ਵੱਖਰੇ ਤੌਰ ’ਤੇ ਚਾਲੂ ਕਰਨਾ ਪਵੇਗਾ।"
     ],
     "pl-PL": [
-      "Możesz przełączać ekrany podczas sesji zdalnej i rozłączać pary ze starymi komputerami.",
-      "Po zaktualizowaniu obu komputerów możesz przełączać ekrany na pulpicie zdalnym oraz ustawiać maksymalną rozdzielczość i liczbę klatek na sekundę. Jarvis może też automatycznie dostosowywać te wartości do warunków sieciowych.",
-      "Na pulpicie zdalnym możesz sprawdzić bieżącą rozdzielczość, liczbę klatek na sekundę, opóźnienie i przepływność.",
-      "Po zaktualizowaniu serwera przejdź do sekcji Ustawienia → Urządzenia i uprawnienia, aby rozłączyć parę z drugim komputerem, nawet jeśli jest on offline.",
-      "Po przerwie w działaniu sieci Jarvis automatycznie próbuje ponownie nawiązać połączenie.",
-      "Gdy pojawi się nowa wersja, informacje o niej znajdziesz w oknie głównym lub w sekcji Ustawienia. Przed rozpoczęciem pobierania instalatora zobaczysz, jak długo już czekasz."
+      "Zasoby urządzeń i przesyłanie danych między urządzeniami",
+      "Przeglądaj pliki, wyszukuj dokumenty i sprawdzaj obciążenie urządzeń w jednym oknie.",
+      "Możesz wznowić przesyłanie plików od miejsca przerwania i sprawdzić ich integralność. Synchronizację schowka trzeba włączyć osobno na obu urządzeniach."
     ],
     "pt-BR": [
-      "Agora você pode alternar entre telas remotamente e desparear computadores antigos.",
-      "Depois de atualizar os dois computadores, você pode alternar entre telas e definir limites de resolução e taxa de quadros na Área de trabalho remota. Também pode deixar que o Jarvis faça os ajustes conforme as condições da rede.",
-      "A Área de trabalho remota pode mostrar a resolução, a taxa de quadros, a latência e a taxa de bits atuais.",
-      "Depois de atualizar o servidor, acesse Configurações → Dispositivos e permissões para desparear o outro computador, mesmo que ele esteja offline.",
-      "Se a conexão de rede cair, o Jarvis tentará se reconectar automaticamente.",
-      "Quando houver uma atualização disponível, você poderá consultar as notas da versão na janela principal ou em Configurações. Você verá há quanto tempo está aguardando o início do download do instalador."
+      "Recursos do dispositivo e transferências entre dispositivos",
+      "Explore arquivos, encontre documentos e confira a carga de trabalho dos dispositivos em uma só janela.",
+      "Você pode retomar e verificar as transferências de arquivos. A sincronização da área de transferência precisa ser ativada separadamente nos dois dispositivos."
     ],
     "pt-PT": [
-      "Já pode mudar de ecrã à distância e desemparelhar computadores antigos.",
-      "Depois de atualizar ambos os computadores, pode mudar de ecrã e definir limites de resolução e de taxa de fotogramas no Ambiente de trabalho remoto. Também pode deixar que o Jarvis faça os ajustes em função das condições da rede.",
-      "O Ambiente de trabalho remoto pode mostrar a resolução, a taxa de fotogramas, a latência e o débito atuais.",
-      "Depois de atualizar o servidor, aceda a Definições → Dispositivos e permissões para desemparelhar o outro computador, mesmo que esteja offline.",
-      "Após uma interrupção da rede, o Jarvis tenta restabelecer a ligação automaticamente.",
-      "Quando estiver disponível uma atualização, pode consultar as notas da versão na janela principal ou em Definições. O tempo de espera decorrido é apresentado até ao início da transferência do instalador."
+      "Recursos do dispositivo e transferências entre dispositivos",
+      "Explore ficheiros, procure documentos e consulte a carga dos dispositivos numa única janela.",
+      "Pode retomar e verificar as transferências de ficheiros. A sincronização da área de transferência tem de ser ativada separadamente em cada dispositivo."
     ],
     "ro-RO": [
-      "Acum poți schimba ecranul în timpul unei sesiuni la distanță și poți anula asocierea cu computerele vechi.",
-      "După ce actualizezi ambele computere, poți schimba ecranul în sesiunea de desktop la distanță și poți limita rezoluția și frecvența cadrelor. De asemenea, poți lăsa Jarvis să le ajusteze automat în funcție de condițiile rețelei.",
-      "Pe desktopul la distanță poți vedea valorile curente pentru rezoluție, frecvența cadrelor, latență și rata de biți.",
-      "După ce actualizezi serverul, poți anula asocierea cu celălalt computer din „Setări → Dispozitive și permisiuni”, chiar dacă acesta este offline.",
-      "După o întrerupere a conexiunii la rețea, Jarvis încearcă automat să se reconecteze.",
-      "Când este disponibilă o versiune nouă, poți citi notele de versiune în fereastra principală sau în „Setări”. Înainte de începerea descărcării pachetului de instalare, poți vedea cât timp ai așteptat."
+      "Resursele dispozitivelor și transferuri între dispozitive",
+      "Răsfoiește fișiere, caută documente și verifică gradul de încărcare al dispozitivelor în aceeași fereastră.",
+      "Poți relua transferurile întrerupte și verifica integritatea fișierelor. Sincronizarea clipboardului trebuie activată separat pe fiecare dispozitiv."
     ],
     "ru-RU": [
-      "Теперь можно переключать экраны во время удалённого сеанса и отменять сопряжение со старыми компьютерами.",
-      "После обновления обоих компьютеров на удалённом рабочем столе можно переключать экраны и задавать ограничения разрешения и частоты кадров. Jarvis также может автоматически подбирать эти параметры с учётом состояния сети.",
-      "На удалённом рабочем столе можно посмотреть текущие разрешение, частоту кадров, задержку и битрейт.",
-      "После обновления сервера откройте раздел «Настройки → Устройства и права». Там можно отменить сопряжение с другим компьютером, даже если он не в сети.",
-      "После сбоя сети Jarvis автоматически пытается восстановить соединение.",
-      "Когда появится новая версия, описание изменений можно будет прочитать в главном окне или в разделе «Настройки». До начала загрузки установщика отображается время ожидания."
+      "Ресурсы устройств и передача данных между ними",
+      "Просматривайте файлы, ищите документы и следите за нагрузкой на устройства в одном окне.",
+      "Поддерживаются возобновление передачи файлов с места остановки и проверка их целостности. Синхронизацию буфера обмена нужно включить на каждом устройстве отдельно."
     ],
     "sk-SK": [
-      "Počas vzdialeného pripojenia môžete prepínať obrazovky. Po novom môžete aj zrušiť párovanie so starým počítačom.",
-      "Po aktualizácii oboch počítačov môžete na vzdialenej pracovnej ploche prepínať obrazovky a nastaviť maximálne rozlíšenie a snímkovú frekvenciu. Jarvis môže obe hodnoty aj automaticky prispôsobovať stavu siete.",
-      "Na vzdialenej pracovnej ploche si môžete pozrieť aktuálne rozlíšenie, snímkovú frekvenciu, čas odozvy a dátový tok.",
-      "Po aktualizácii servera môžete v časti Nastavenia → Zariadenia a povolenia zrušiť párovanie s druhým počítačom, aj keď je offline.",
-      "Po výpadku siete sa Jarvis automaticky pokúsi obnoviť pripojenie.",
-      "Keď bude k dispozícii nová verzia, prehľad noviniek si môžete prečítať v hlavnom okne alebo v časti Nastavenia. Pred začatím sťahovania inštalačného balíka uvidíte, ako dlho už čakáte."
+      "Prostriedky zariadení a prenosy medzi zariadeniami",
+      "V jednom okne môžete prechádzať súbory, hľadať dokumenty a sledovať zaťaženie zariadení.",
+      "Prenos súborov môžete obnoviť od miesta prerušenia. Môžete tiež overiť integritu súborov. Synchronizáciu schránky treba zapnúť na každom zariadení osobitne."
     ],
     "sl-SI": [
-      "Med oddaljeno sejo lahko preklapljate med zasloni. Prekličete lahko tudi seznanitev s starimi računalniki.",
-      "Po posodobitvi obeh računalnikov lahko na oddaljenem namizju preklapljate med zasloni ter omejite ločljivost in število sličic na sekundo. Jarvis lahko obe vrednosti tudi samodejno prilagaja razmeram v omrežju.",
-      "Na oddaljenem namizju lahko preverite trenutno ločljivost, število sličic na sekundo, zakasnitev in bitno hitrost.",
-      "Po posodobitvi strežnika lahko v razdelku Nastavitve → Naprave in dovoljenja prekličete seznanitev z drugim računalnikom, tudi če ta nima povezave z omrežjem.",
-      "Po prekinitvi omrežne povezave jo Jarvis samodejno poskuša znova vzpostaviti.",
-      "Ko je na voljo nova različica, si lahko opis novosti ogledate v glavnem oknu ali v razdelku Nastavitve. Pred začetkom prenosa namestitvenega paketa vidite, kako dolgo že čakate."
+      "Viri naprav in prenos med napravami",
+      "V istem oknu brskajte po datotekah, poiščite dokumente in spremljajte obremenitev naprav.",
+      "Prenos datotek podpira nadaljevanje po prekinitvi in preverjanje datotek. Sinhronizacijo odložišča vklopite v vsaki napravi posebej."
     ],
     "so-SO": [
-      "Hadda waxaad meel fog uga kala wareegi kartaa shaashadaha oo aad kombiyuutarradii hore ka furi kartaa lammaanaynta.",
-      "Markaad cusboonaysiiso labada kombiyuutar, waxaad Miiska shaqada ee fog uga kala wareegi kartaa shaashadaha oo aad xad u dejin kartaa cabbirka sawirka (pixels) iyo tirada fireemyada ilbiriqsigiiba. Waxaad kaloo Jarvis u dayn kartaa inuu si otomaatig ah ugu habeeyo xaaladda shabakadda.",
-      "Miiska shaqada ee fog wuxuu muujin karaa cabbirka sawirka (pixels), tirada fireemyada ilbiriqsigiiba, dib u dhaca iyo heerka bit-yada ee hadda.",
-      "Markaad cusboonaysiiso seerfarka, tag “Dejinta → Qalabka iyo oggolaanshaha” si aad kombiyuutarka kale uga furto lammaanaynta, xataa haddii uusan shabakadda ku xirnayn.",
-      "Marka xiriirka shabakaddu go’o, Jarvis wuxuu si otomaatig ah isugu dayaa inuu dib u xirmo.",
-      "Marka nooc cusub la helo, waxaad qoraallada nooca ka akhrin kartaa daaqadda weyn ama Dejinta. Inta aan soo dejinta xirmada rakibiddu bilaaban, waxaad arki kartaa muddada aad sugaysay."
+      "Khayraadka qalabka iyo wareejinta u dhexaysa qalabka",
+      "Hal daaqad gudaheed ka dhex eeg faylasha, raadi dukumentiyo oo la soco culayska shaqo ee qalabka.",
+      "Waxaad ka sii wadi kartaa wareejinta faylasha halkii ay ka go’day oo aad xaqiijin kartaa faylasha. Iswaafajinta sabuuradda nuqulka waa in qalab walba gooni looga daaraa."
     ],
     "sq-AL": [
-      "Tani mund të ndërroni ekranet gjatë një seance në distancë dhe të anuloni çiftimin me kompjuterët e vjetër.",
-      "Pasi të përditësoni të dy kompjuterët, në desktopin në distancë mund të ndërroni ekranet dhe të kufizoni rezolucionin dhe numrin e kuadrove për sekondë. Gjithashtu, mund ta lini Jarvis t’i përshtatë automatikisht sipas gjendjes së rrjetit.",
-      "Desktopi në distancë mund të shfaqë rezolucionin aktual, numrin e kuadrove për sekondë, vonesën dhe shpejtësinë e transmetimit në bit për sekondë.",
-      "Pasi të përditësoni serverin, te “Cilësimet → Pajisjet dhe lejet” mund të anuloni çiftimin me kompjuterin tjetër edhe nëse ai nuk është i lidhur me rrjetin.",
-      "Pas një ndërprerjeje të lidhjes me rrjetin, Jarvis përpiqet automatikisht të rilidhet.",
-      "Kur ka një version të ri, mund t’i lexoni shënimet e tij në dritaren kryesore ose te “Cilësimet”. Para se të nisë shkarkimi i paketës së instalimit, shfaqet koha që keni pritur."
+      "Burimet e pajisjeve dhe transferimi mes pajisjeve",
+      "Shfleto skedarë, kërko dokumente dhe kontrollo ngarkesën e pajisjeve në të njëjtën dritare.",
+      "Mund të rifillosh transferimet e ndërprera dhe të verifikosh skedarët. Sinkronizimi i kujtesës së fragmenteve duhet aktivizuar veçmas në të dyja pajisjet."
     ],
     "sr-RS": [
-      "Сада можете да мењате екране током удаљене сесије и да прекинете упаривање са старим рачунарима.",
-      "Када ажурирате оба рачунара, на удаљеној радној површини можете да мењате екране и ограничите резолуцију и број кадрова у секунди. Можете и да препустите апликацији Jarvis да их аутоматски прилагођава стању мреже.",
-      "Удаљена радна површина може да прикаже тренутну резолуцију, број кадрова у секунди, кашњење и брзину преноса у битовима у секунди.",
-      "Када ажурирате сервер, у одељку „Подешавања → Уређаји и дозволе“ можете да прекинете упаривање са другим рачунаром чак и ако је ван мреже.",
-      "Након прекида мрежне везе Jarvis аутоматски покушава да се поново повеже.",
-      "Када је доступна нова верзија, напомене о издању можете да прочитате у главном прозору или у одељку „Подешавања“. Пре почетка преузимања инсталационог пакета приказује се колико дуго чекате."
+      "Ресурси уређаја и пренос између уређаја",
+      "У истом прозору прегледавајте фајлове, пронађите документе и пратите оптерећење уређаја.",
+      "Пренос фајлова подржава наставак након прекида и проверу фајлова. Укључите синхронизацију оставе на сваком уређају засебно."
     ],
     "sv-SE": [
-      "Nu kan du växla skärm under en fjärrsession och ta bort parkopplingen med gamla datorer.",
-      "När båda datorerna har uppdaterats kan du växla skärm i Fjärrskrivbord och ange gränser för upplösning och bildfrekvens. Du kan också låta Jarvis anpassa värdena automatiskt efter nätverksförhållandena.",
-      "Fjärrskrivbord kan visa aktuell upplösning, bildfrekvens, fördröjning och bithastighet.",
-      "När servern har uppdaterats kan du ta bort parkopplingen med den andra datorn under Inställningar → Enheter och behörigheter, även om datorn är offline.",
-      "Om nätverksanslutningen bryts försöker Jarvis automatiskt ansluta igen.",
-      "När en uppdatering är tillgänglig kan du läsa versionsinformationen i huvudfönstret eller under Inställningar. Du kan se hur länge du har väntat på att nedladdningen av installationspaketet ska börja."
+      "Enhetsresurser och överföring mellan enheter",
+      "Bläddra bland filer, hitta dokument och se belastningen på dina enheter i samma fönster.",
+      "Du kan återuppta avbrutna filöverföringar och verifiera filerna. Urklippssynkronisering måste aktiveras separat på båda datorerna."
     ],
     "sw-TZ": [
-      "Sasa unaweza kubadili skrini ukiwa mbali na kuondoa uoanishaji wa kompyuta za zamani.",
-      "Ukishasasisha kompyuta zote mbili, unaweza kubadili skrini kwenye Eneo-kazi la mbali na kuweka vikomo vya mwonekano na kasi ya fremu. Unaweza pia kuruhusu Jarvis ivirekebishe kiotomatiki kulingana na hali ya mtandao.",
-      "Eneo-kazi la mbali linaweza kuonyesha mwonekano wa skrini, kasi ya fremu, muda wa kuchelewa na kasi ya biti kwa sasa.",
-      "Baada ya kusasisha seva, nenda kwenye “Mipangilio → Vifaa na ruhusa” ili kuondoa uoanishaji wa kompyuta nyingine hata ikiwa iko nje ya mtandao.",
-      "Muunganisho wa mtandao ukikatika, Jarvis hujaribu kuunganisha tena kiotomatiki.",
-      "Toleo jipya likipatikana, unaweza kusoma maelezo ya toleo kwenye dirisha kuu au kwenye Mipangilio. Unaweza kuona muda uliosubiri kabla ya upakuaji wa kifurushi cha usakinishaji kuanza."
+      "Rasilimali za kifaa na uhamishaji kati ya vifaa",
+      "Vinjari faili, tafuta hati na uone mzigo wa kazi wa kifaa katika dirisha moja.",
+      "Unaweza kuendelea kuhamisha faili pale uhamishaji ulipokatizika na kuthibitisha faili. Usawazishaji wa ubao wa kunakili lazima uwashwe kwenye kila kifaa."
     ],
     "ta-IN": [
-      "தொலைநிலை அமர்வின்போது வேறு திரைக்கு மாறலாம். பழைய கணினிகளுடனான இணைசேர்ப்பையும் நீக்கலாம்.",
-      "இரு கணினிகளையும் புதுப்பித்த பிறகு, தொலைநிலை டெஸ்க்டாப்பில் வேறு திரைக்கு மாறலாம். தெளிவுத்திறன் மற்றும் பிரேம் வீதத்திற்கான உச்ச வரம்புகளை அமைக்கலாம் அல்லது நெட்வொர்க் நிலைக்கு ஏற்ப அவற்றைத் தானாகச் சரிசெய்ய Jarvis-ஐ அனுமதிக்கலாம்.",
-      "தொலைநிலை டெஸ்க்டாப்பில் தற்போதைய தெளிவுத்திறன், பிரேம் வீதம், தாமதம் மற்றும் பிட் வீதத்தைக் காணலாம்.",
-      "சேவையகத்தைப் புதுப்பித்த பிறகு, “அமைப்புகள் → சாதனங்கள் மற்றும் அனுமதிகள்” பகுதியில் மற்ற கணினியுடனான இணைசேர்ப்பை நீக்கலாம். அந்தக் கணினி ஆஃப்லைனில் இருந்தாலும் இதைச் செய்யலாம்.",
-      "நெட்வொர்க் இணைப்பு துண்டிக்கப்பட்டால் Jarvis தானாகவே மீண்டும் இணைக்க முயலும்.",
-      "புதிய பதிப்பு கிடைக்கும்போது முதன்மைச் சாளரத்தில் அல்லது “அமைப்புகள்” பகுதியில் வெளியீட்டுக் குறிப்புகளைப் படிக்கலாம். நிறுவல் கோப்பின் பதிவிறக்கம் தொடங்கும் முன் எவ்வளவு நேரம் காத்திருந்தீர்கள் எனக் காட்டப்படும்."
+      "சாதன வளங்களும் சாதனங்களுக்கு இடையேயான பரிமாற்றமும்",
+      "ஒரே சாளரத்தில் கோப்புகளை உலாவவும், ஆவணங்களைத் தேடவும், சாதனத்தின் பணிச்சுமையைப் பார்க்கவும்.",
+      "கோப்புப் பரிமாற்றம் தடைபட்ட இடத்திலிருந்து தொடரவும் கோப்புகளைச் சரிபார்க்கவும் முடியும். கிளிப்போர்டு ஒத்திசைவை இரு சாதனங்களிலும் தனித்தனியாக இயக்க வேண்டும்."
     ],
     "te-IN": [
-      "రిమోట్ సెషన్‌లో స్క్రీన్‌లను మార్చవచ్చు. పాత కంప్యూటర్‌లతో జతను కూడా తీసివేయవచ్చు.",
-      "రెండు కంప్యూటర్‌లనూ అప్‌డేట్ చేసిన తర్వాత రిమోట్ డెస్క్‌టాప్‌లో స్క్రీన్‌లను మార్చవచ్చు. రిజల్యూషన్, ఫ్రేమ్ రేటుకు గరిష్ఠ పరిమితులు సెట్ చేయవచ్చు లేదా నెట్‌వర్క్ పరిస్థితులకు అనుగుణంగా Jarvis వాటిని స్వయంచాలకంగా సర్దుబాటు చేసేలా ఎంచుకోవచ్చు.",
-      "రిమోట్ డెస్క్‌టాప్‌లో ప్రస్తుత రిజల్యూషన్, ఫ్రేమ్ రేటు, జాప్యం, బిట్ రేటును చూడవచ్చు.",
-      "సర్వర్‌ను అప్‌డేట్ చేసిన తర్వాత “సెట్టింగ్‌లు → పరికరాలు మరియు అనుమతులు” విభాగంలో మరో కంప్యూటర్‌తో జతను తీసివేయవచ్చు. ఆ కంప్యూటర్ ఆఫ్‌లైన్‌లో ఉన్నా ఇలా చేయవచ్చు.",
-      "నెట్‌వర్క్ కనెక్షన్ తెగిపోతే Jarvis మళ్లీ కనెక్ట్ కావడానికి స్వయంచాలకంగా ప్రయత్నిస్తుంది.",
-      "కొత్త వెర్షన్ అందుబాటులోకి వచ్చినప్పుడు ప్రధాన విండోలో లేదా “సెట్టింగ్‌లు” విభాగంలో విడుదల గమనికలను చదవవచ్చు. ఇన్‌స్టాలర్ డౌన్‌లోడ్ ప్రారంభమయ్యే ముందు మీరు ఎంతసేపు వేచి ఉన్నారో కనిపిస్తుంది."
+      "పరికర వనరులు, పరికరాల మధ్య బదిలీ",
+      "ఒకే విండోలో ఫైల్‌లను బ్రౌజ్ చేయండి, డాక్యుమెంట్‌లను వెతకండి, పరికరంపై పనిభారాన్ని చూడండి.",
+      "మధ్యలో ఆగిన ఫైల్ బదిలీని అక్కడి నుంచే కొనసాగించవచ్చు, ఫైల్‌లను ధృవీకరించవచ్చు. క్లిప్‌బోర్డ్ సింక్‌ను రెండు పరికరాల్లోనూ విడివిడిగా ఆన్ చేయాలి."
     ],
     "th-TH": [
-      "สลับหน้าจอระหว่างเชื่อมต่อระยะไกลและเลิกจับคู่กับคอมพิวเตอร์เครื่องเก่าได้แล้ว",
-      "อัปเดตคอมพิวเตอร์ทั้งสองเครื่องเพื่อสลับหน้าจอและกำหนดความละเอียดสูงสุดกับอัตราเฟรมสูงสุดในเดสก์ท็อประยะไกล หรือให้ Jarvis ปรับค่าเหล่านี้โดยอัตโนมัติตามสภาพเครือข่าย",
-      "เดสก์ท็อประยะไกลแสดงความละเอียด อัตราเฟรม เวลาแฝง และอัตราบิตในขณะนั้นได้",
-      "หลังจากอัปเดตเซิร์ฟเวอร์แล้ว ให้ไปที่ การตั้งค่า → อุปกรณ์และสิทธิ์ เพื่อเลิกจับคู่กับคอมพิวเตอร์อีกเครื่อง แม้เครื่องนั้นจะออฟไลน์อยู่",
-      "เมื่อเครือข่ายขาดการเชื่อมต่อ Jarvis จะพยายามเชื่อมต่อใหม่โดยอัตโนมัติ",
-      "เมื่อมีเวอร์ชันใหม่ คุณอ่านบันทึกประจำรุ่นได้ในหน้าต่างหลักหรือการตั้งค่า ระบบจะแสดงระยะเวลาที่รอก่อนเริ่มดาวน์โหลดตัวติดตั้ง"
+      "ทรัพยากรอุปกรณ์และการถ่ายโอนข้ามอุปกรณ์",
+      "เรียกดูไฟล์ ค้นหาเอกสาร และดูภาระงานของอุปกรณ์ในหน้าต่างเดียวกัน",
+      "การถ่ายโอนไฟล์รองรับการทำต่อจากจุดที่หยุดและการตรวจสอบความถูกต้องของไฟล์ ต้องเปิดการซิงค์คลิปบอร์ดแยกกันทั้งสองฝั่ง"
     ],
     "tl": [
-      "Puwede ka nang lumipat ng screen sa isang remote na session at alisin ang pagkakapares sa mga lumang computer.",
-      "I-update ang parehong computer para makalipat ng screen at makapagtakda ng mga limitasyon sa resolution at frame rate sa Remote desktop. Puwede mo ring hayaang awtomatikong ayusin ng Jarvis ang mga ito ayon sa kondisyon ng network.",
-      "Puwedeng ipakita sa Remote desktop ang kasalukuyang resolution, frame rate, latency, at bitrate.",
-      "Pagkatapos i-update ang server, pumunta sa Mga setting → Mga device at pahintulot para alisin ang pagkakapares sa kabilang computer kahit offline ito.",
-      "Kapag naputol ang koneksyon sa network, awtomatikong susubukan ng Jarvis na kumonekta ulit.",
-      "Kapag may bagong update, mababasa mo ang mga tala sa release sa pangunahing window o sa Mga setting. Makikita mo rin kung gaano ka na katagal naghihintay na magsimula ang pag-download ng installer."
+      "Mga resource ng device at paglilipat sa pagitan ng mga device",
+      "Mag-browse ng mga file, maghanap ng mga dokumento at tingnan ang load ng device sa iisang window.",
+      "Puwede nang ipagpatuloy ang paglilipat ng file mula sa kung saan ito naputol at i-verify ang mga file. Kailangang i-on ang pag-sync ng clipboard sa bawat device."
     ],
     "tr-TR": [
-      "Artık uzak oturumda ekran değiştirebilir ve eski bilgisayarların eşleştirmesini kaldırabilirsiniz.",
-      "Her iki bilgisayarı da güncelledikten sonra Uzak masaüstü oturumunda ekran değiştirebilir, çözünürlük ve kare hızı için üst sınır belirleyebilir veya Jarvis’in bunları ağ koşullarına göre otomatik olarak ayarlamasını sağlayabilirsiniz.",
-      "Uzak masaüstü oturumunda geçerli çözünürlüğü, kare hızını, gecikmeyi ve bit hızını görebilirsiniz.",
-      "Sunucuyu güncelledikten sonra Ayarlar → Aygıtlar ve izinler bölümünden diğer bilgisayarın eşleştirmesini çevrimdışı olsa bile kaldırabilirsiniz.",
-      "Ağ bağlantısı kesilirse Jarvis otomatik olarak yeniden bağlanmayı dener.",
-      "Yeni bir sürüm bulunduğunda sürüm notlarını ana pencerede veya Ayarlar bölümünde okuyabilirsiniz. Kurulum paketi indirilmeye başlamadan önce ne kadar süredir beklediğinizi görebilirsiniz."
+      "Cihaz kaynakları ve cihazlar arası aktarım",
+      "Tek bir pencerede dosyalara göz atın, belgeleri arayın ve cihaz yükünü izleyin.",
+      "Dosya aktarımları kaldığı yerden sürdürülebilir ve doğrulanabilir. Pano eşitlemenin her iki cihazda ayrı ayrı açılması gerekir."
     ],
     "uk-UA": [
-      "Тепер можна перемикати екрани під час віддаленого сеансу й скасовувати спарювання зі старими комп’ютерами.",
-      "Оновивши обидва комп’ютери, ви зможете перемикати екрани на віддаленому робочому столі й обмежувати роздільну здатність і частоту кадрів. Jarvis також може автоматично добирати ці параметри залежно від стану мережі.",
-      "На віддаленому робочому столі можна переглянути поточну роздільну здатність, частоту кадрів, затримку й бітрейт.",
-      "Оновивши сервер, відкрийте розділ «Налаштування → Пристрої та права доступу». Тут можна скасувати спарювання з іншим комп’ютером, навіть якщо він поза мережею.",
-      "Після збою мережі Jarvis автоматично намагається відновити з’єднання.",
-      "Коли з’явиться нова версія, опис змін можна буде прочитати в головному вікні або в розділі «Налаштування». До початку завантаження інсталятора відображається час очікування."
+      "Ресурси пристроїв і передавання даних між ними",
+      "Переглядайте файли, шукайте документи й відстежуйте навантаження на пристрої в одному вікні.",
+      "Передавання файлів можна відновити з місця зупинки. Доступна перевірка цілісності файлів. Синхронізацію буфера обміну потрібно ввімкнути на кожному пристрої окремо."
     ],
     "ur": [
-      "اب آپ ریموٹ سیشن میں ڈسپلے تبدیل کر سکتے ہیں اور پرانے کمپیوٹروں کی پیئرنگ ختم کر سکتے ہیں۔",
-      "دونوں کمپیوٹر اپ ڈیٹ کرنے کے بعد آپ ریموٹ ڈیسک ٹاپ میں ڈسپلے تبدیل کر سکتے ہیں اور ریزولوشن اور فریم ریٹ کی بالائی حد مقرر کر سکتے ہیں۔ آپ Jarvis کو یہ حدیں نیٹ ورک کی حالت کے مطابق خود بخود طے کرنے کی اجازت بھی دے سکتے ہیں۔",
-      "ریموٹ ڈیسک ٹاپ میں موجودہ ریزولوشن، فریم ریٹ، تاخیر اور بٹ ریٹ دیکھ سکتے ہیں۔",
-      "سرور اپ ڈیٹ کرنے کے بعد ”ترتیبات ← آلات اور اجازتیں“ میں جا کر آپ دوسرے کمپیوٹر کی پیئرنگ ختم کر سکتے ہیں، چاہے وہ آف لائن ہی کیوں نہ ہو۔",
-      "نیٹ ورک کا رابطہ منقطع ہونے پر Jarvis خود بخود دوبارہ کنیکٹ کرنے کی کوشش کرتا ہے۔",
-      "نیا ورژن دستیاب ہونے پر آپ مرکزی ونڈو یا ”ترتیبات“ میں ریلیز نوٹس پڑھ سکتے ہیں۔ انسٹالیشن پیکیج کا ڈاؤن لوڈ شروع ہونے سے پہلے انتظار کا دورانیہ دکھائی دیتا ہے۔"
+      "آلات کے وسائل اور آلات کے درمیان منتقلی",
+      "ایک ہی ونڈو میں فائلیں دیکھیں، دستاویزات تلاش کریں اور آلات پر کام کا بوجھ دیکھیں۔",
+      "فائل کی منتقلی جہاں رکی تھی وہیں سے دوبارہ شروع کر سکتے ہیں اور فائلوں کی تصدیق بھی کر سکتے ہیں۔ کلپ بورڈ کی ہم وقتی دونوں طرف الگ الگ فعال کرنا ضروری ہے۔"
     ],
     "vi-VN": [
-      "Giờ đây, bạn có thể chuyển màn hình trong phiên điều khiển từ xa và hủy ghép đôi với máy tính cũ.",
-      "Hãy cập nhật cả hai máy tính để chuyển màn hình và đặt giới hạn độ phân giải cũng như tốc độ khung hình trong Máy tính từ xa. Bạn cũng có thể để Jarvis tự động điều chỉnh các thông số này theo tình trạng mạng.",
-      "Máy tính từ xa có thể hiển thị độ phân giải, tốc độ khung hình, độ trễ và tốc độ bit hiện tại.",
-      "Sau khi cập nhật máy chủ, hãy vào Cài đặt → Thiết bị và quyền hạn để hủy ghép đôi với máy tính kia, ngay cả khi máy đó đang ngoại tuyến.",
-      "Khi kết nối mạng bị gián đoạn, Jarvis sẽ tự động thử kết nối lại.",
-      "Khi có bản cập nhật, bạn có thể đọc ghi chú phát hành trong cửa sổ chính hoặc mục Cài đặt. Bạn cũng có thể xem thời gian đã chờ trước khi gói cài đặt bắt đầu được tải xuống."
+      "Tài nguyên thiết bị và truyền tệp giữa các thiết bị",
+      "Duyệt tệp, tìm tài liệu và xem mức tải của thiết bị trong cùng một cửa sổ.",
+      "Bạn có thể tiếp tục truyền tệp từ điểm bị gián đoạn và xác minh tệp. Cần bật đồng bộ bảng tạm trên từng thiết bị."
     ]
   }
 }
