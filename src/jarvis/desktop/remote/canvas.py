@@ -57,6 +57,7 @@ class Canvas(QWidget):
         self._image = QImage()
         self._pointer = None
         self._seq = self.displayed_seq = 0
+        self.displayed_size = None
         self._received_until = self._displayed_until = self._painted_until = 0.
         self._control = False
         self._preedit = ""
@@ -96,6 +97,7 @@ class Canvas(QWidget):
         # A discarded sequence advances the decoder, never the paint receipt.
         self._seq = through
         self.displayed_seq = 0
+        self.displayed_size = None
         self._received_until = self._displayed_until = self._painted_until = 0.
         self.update()
 
@@ -137,11 +139,16 @@ class Canvas(QWidget):
         return QPointF(rect.x() + x * width, rect.y() + y * height)
 
     def pointer(self, x, y):
-        if not coordinate(x) or not coordinate(y):
+        if x == y == -1:
+            # The host pointer is on a different monitor.
+            position = None
+        elif coordinate(x) and coordinate(y):
+            position = x, y
+        else:
             raise ValueError
         rect = self._fit()
         old = self._hotspot(rect)
-        self._pointer = (x, y)
+        self._pointer = position
         for point in (old, self._hotspot(rect)):
             self.update(QRectF(point.x() - 10, point.y() - 10, 20, 20).toAlignedRect())
 
@@ -171,6 +178,7 @@ class Canvas(QWidget):
         # (including cursor movement and focus changes) grant no extra time.
         if self._seq > self.displayed_seq and self.isVisible() and not self.window().isMinimized():
             self.displayed_seq = self._seq
+            self.displayed_size = self._image.width(), self._image.height()
             self._displayed_until = self._received_until
             self.displayed.emit()
 

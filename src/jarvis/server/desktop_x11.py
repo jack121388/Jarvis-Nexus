@@ -359,6 +359,8 @@ class _Session:
 
     def stream(self, desktop, engine):
         tick = picture = 0
+        displays = {}
+        selected = None
         while True:
             desktop.panel.update()
             now = monotonic()
@@ -387,6 +389,20 @@ class _Session:
                 if event == {"type": "connected"} and not self.connected:
                     self.connected = True
                     continue
+                if self.connected and event["type"] in ("displays", "display"):
+                    # The private X server remains the same. Selecting a
+                    # RandR monitor is allowed without a keyboard grant.
+                    if reason := self.stopped(desktop):
+                        return reason
+                    if event["type"] == "displays":
+                        inventory = remote.validate_displays(event)
+                        if displays and (list(inventory.items()) != list(displays.items())
+                                         or selected != event["selected"]):
+                            raise ValueError
+                        displays, selected = inventory, event["selected"]
+                    else:
+                        selected = remote.validate_display(event, displays)
+                    continue
                 if not self.connected or not self.control or event["type"] not in remote.INPUT_TYPES:
                     raise PermissionError
                 # Native input also requires a painted frame and a matching
@@ -400,7 +416,7 @@ class _Session:
                 if reason := self.stopped(desktop):
                     return reason
                 engine.capture()
-                picture = monotonic() + 1 / 30
+                picture = monotonic() + remote.CAPTURE_INTERVAL
             delay = min(0.01, max(0, picture - monotonic())) if self.connected else 0.01
             if select.select([0], [], [], delay)[0]:
                 return "ended"

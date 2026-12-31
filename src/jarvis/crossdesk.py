@@ -143,6 +143,7 @@ class Engine:
         self._lease = None
         self._owner = monotonic()
         self._stats = {}
+        self._stats_at = 0.
         start = dict(direct=direct, viewer=viewer, control=control)
         threading.Thread(target=self._run, args=(path, environment, start),
                          name="Jarvis CrossDesk", daemon=True).start()
@@ -150,6 +151,10 @@ class Engine:
     @property
     def stats(self):
         with self._cv:
+            # Native desktop reports arrive about once a second. Do not
+            # keep presenting old readings across stalls or a paused viewer.
+            if self._viewer and not self._data_only and monotonic() - self._stats_at > 4:
+                return {}
             return dict(self._stats)
 
     def _stop(self, reason):
@@ -234,11 +239,12 @@ class Engine:
             return None
 
     def _discard_pictures(self):
-        # A visibility change starts a new paint window. Keep all control and
-        # signaling messages in order, including earlier visibility events.
+        # A visibility or monitor change starts a new paint window. Keep
+        # every control receipt and signaling message in order.
         self._in = deque(item for item in self._in if not item[2])
         self._frame_count = 0
         self._in_size = sum(len(packet) for packet, _, _ in self._in)
+        self._stats = {}
 
     def _reader(self, stream):
         try:
@@ -267,6 +273,7 @@ class Engine:
                                         or (self._data_only and ("codec" in event or "backend" in event))):
                                     raise ValueError
                                 self._stats = event
+                                self._stats_at = monotonic()
                                 continue
                             if event == {"type": "connected"} and not self._connected:
                                 self._connected = True
@@ -274,8 +281,10 @@ class Engine:
                                 # A data peer cannot request capture, painting
                                 # acknowledgements, keyboard or mouse actions.
                                 raise ValueError
-                            if event["type"] == "visible":
-                                if (not self._viewer or len(event) != 3 or type(event.get("value")) is not bool
+                            if event["type"] == "visible" or (event["type"] == "display" and self._viewer):
+                                if (not self._viewer or len(event) != 3
+                                        or (event["type"] == "visible" and type(event.get("value")) is not bool)
+                                        or (event["type"] == "display" and type(event.get("id")) is not str)
                                         or type(event.get("seq")) is not int or not 0 <= event["seq"] <= 0xffffffff):
                                     raise ValueError
                                 self._discard_pictures()

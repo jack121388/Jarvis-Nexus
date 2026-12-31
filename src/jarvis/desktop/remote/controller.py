@@ -18,7 +18,6 @@ from .viewer import Viewer, reason
 
 
 _PEERS = ("mac", "windows")
-_CAPTURE_INTERVAL = 1 / 30
 
 
 def _activated(widget):
@@ -40,7 +39,9 @@ class DesktopSharing(QObject):
         self._screen_links = []
         self._connected = self._painted = False
         self._visible = True
-        self._visibility_pending = deque()
+        self._pending = deque()
+        self._displays = {}
+        self._selected = None
         self._tick = QTimer(self)
         self._tick.setTimerType(Qt.TimerType.PreciseTimer)
         self._tick.setInterval(8)
@@ -136,6 +137,8 @@ class DesktopSharing(QObject):
             self._poll.stop()
             self._listening = None
             self._end("updated" if binding else "network")
+        if self._viewer:
+            self._viewer.set_resources(self._resource_kinds(self._peer))
         if binding and not self._poll.isActive():
             self._listen()
 
@@ -246,11 +249,29 @@ class DesktopSharing(QObject):
             previous.destroyed.disconnect(self._forget)
             previous.close()
         viewer = self._viewer = Viewer(key, True, self.window)
+        self._peer = key
         viewer.stopped.connect(self._local_end)
         viewer.outgoing.connect(self._outgoing)
+        viewer.resourceRequested.connect(self._open_resource)
+        viewer.set_resources(self._resource_kinds(key))
         viewer.show()
         _activated(viewer)
         self._start(key, {"role": "viewer", "target": key, "control": True})
+
+    def _resource_kinds(self, key):
+        # Clipboard and file grants are independent of remote input.
+        if not self.s.online or not callable(getattr(self.window, "open_resources", None)):
+            return ()
+        resources = self.s.data.get("resources")
+        kinds = resources.get(key) if isinstance(resources, dict) else None
+        if not isinstance(kinds, list):
+            return ()
+        return tuple(kind for kind in ("clipboard", "files") if kind in kinds)
+
+    def _open_resource(self, kind):
+        if (self._viewer and self.sender() is self._viewer and self._live()
+                and self._connected and self._painted and kind in self._resource_kinds(self._peer)):
+            self.window.open_resources(kind, self._peer)
 
     def _start(self, key, request):
         stream = self._stream = Stream(self.s.api.base, self.s.api.token, request, self)
@@ -274,7 +295,7 @@ class DesktopSharing(QObject):
                 if self._connected:
                     self._set_visible(event["value"])
                 return
-            if self._visibility_pending or not self._visible:
+            if self._pending or not self._visible:
                 return
             if kind == "release" and not self._painted:
                 # Focus changes while connecting cannot have sent any input.
@@ -289,6 +310,13 @@ class DesktopSharing(QObject):
             elif kind == "quality":
                 if len(event) != 2 or event.get("value") not in ("auto", "sharp", "smooth"):
                     raise ValueError
+            elif kind == "video" and self._displays:
+                remote.validate_video(event)
+            elif kind == "display":
+                key = remote.validate_display(event, self._displays)
+                if key != self._selected:
+                    self._change_picture(kind, key)
+                return
             elif not self._approved:
                 raise ValueError
             else:
@@ -306,25 +334,38 @@ class DesktopSharing(QObject):
             raise ValueError
         if visible == self._visible:
             return
+        self._change_picture("visible", visible)
+
+    def _change_picture(self, kind, value):
+        # Disarm first so the final release precedes the native command.
+        # A rapid minimize/restore can queue behind a display selection.
         viewer = self._viewer
-        viewer.pause_picture()
+        viewer.pause_picture(switching=kind == "display")
         if viewer is not self._viewer or not self._connected or not self._live():
             return
-        if len(self._visibility_pending) >= 32:
+        if len(self._pending) >= 32:
             raise ValueError
-        self._visible = visible
-        self._visibility_pending.append(visible)
+        self._pending.append((kind, value))
         self._painted = False
-        self._engine.send(remote.message("visible", value=visible))
+        if kind == "visible":
+            self._visible = value
+            self._engine.send(remote.message("visible", value=value))
+        else:
+            self._engine.send(remote.message("display", id=value))
 
-    def _visibility_ack(self, event):
-        # A fast minimize/restore/minimize can leave several replies in
-        # flight. Consume them in order and only trust the final resume.
-        if (len(event) != 3 or not self._visibility_pending
-                or event.get("value") is not self._visibility_pending[0]):
+    def _picture_ack(self, event):
+        if not self._pending or event["type"] != self._pending[0][0]:
+            raise ValueError
+        kind, value = self._pending[0]
+        if kind == "display":
+            if remote.validate_display(event, self._displays, receipt=True) != value:
+                raise ValueError
+            self._selected = value
+            self._viewer.set_displays(self._displays, value)
+        elif len(event) != 3 or event.get("value") is not value:
             raise ValueError
         self._viewer.discard_through(event["seq"])
-        self._visibility_pending.popleft()
+        self._pending.popleft()
 
     def _local_end(self):
         if self.sender() in (self._bar, self._viewer):
@@ -430,7 +471,10 @@ class DesktopSharing(QObject):
         if not self._approved:
             raise ValueError
         event = remote.validate_input(event)
-        if event["type"] in ("button", "wheel") and self._bar.covers(event["x"], event["y"]):
+        # The local stop bar stays on the primary screen. The host's own
+        # engine reports a switch in FIFO order before any new input.
+        primary = not self._displays or self._displays[self._selected]["primary"]
+        if primary and event["type"] in ("button", "wheel") and self._bar.covers(event["x"], event["y"]):
             self._end("ended")
             return
         if self._live():
@@ -443,7 +487,7 @@ class DesktopSharing(QObject):
         if packet.startswith(b"F"):
             if not self._connected or not self._viewer:
                 raise ValueError
-            if self._visible and not self._visibility_pending:
+            if self._visible and not self._pending:
                 self._viewer.picture(packet)
             return
         event = remote.parse(packet)
@@ -459,16 +503,33 @@ class DesktopSharing(QObject):
                 self._set_visible(False)
         elif not self._connected:
             raise ValueError
+        elif kind == "displays":
+            displays = remote.validate_displays(event)
+            # Only a host can repeat this on resume. Its topology is fixed
+            # for the lifetime of the grant, as is the selected display
+            # until a matching switch receipt arrives.
+            if self._displays and (self._viewer or list(displays.items()) != list(self._displays.items())
+                                   or self._selected != event["selected"]):
+                raise ValueError
+            self._displays, self._selected = displays, event["selected"]
+            if self._viewer:
+                self._viewer.set_displays(displays, self._selected)
+            elif self._host_ready():
+                self._bar.set_display(list(displays).index(self._selected) + 1)
         elif self._viewer:
-            if kind == "visible":
-                self._visibility_ack(event)
+            if kind in ("visible", "display"):
+                self._picture_ack(event)
             elif kind == "cursor" and len(event) == 3:
-                if self._visible and not self._visibility_pending:
+                if self._visible and not self._pending:
                     self._viewer.cursor(event["x"], event["y"])
             else:
                 raise ValueError
         elif self._host_ready():
-            self._apply(event)
+            if kind == "display":
+                self._selected = remote.validate_display(event, self._displays)
+                self._bar.set_display(list(self._displays).index(self._selected) + 1)
+            else:
+                self._apply(event)
 
     def _pump(self):
         engine = self._engine
@@ -495,13 +556,15 @@ class DesktopSharing(QObject):
             if self._viewer:
                 if self._connected and now >= self._next_path_check:
                     self._next_path_check = now + .25
-                    self._viewer.set_path(engine.stats.get("path"))
+                    stats = engine.stats
+                    self._viewer.set_path(stats.get("path"))
+                    self._viewer.set_stats(stats)
             elif now >= self._next_capture:
                 if not self._host_ready():
                     return
-                if now - self._next_capture >= _CAPTURE_INTERVAL:
+                if now - self._next_capture >= remote.CAPTURE_INTERVAL:
                     self._next_capture = now
-                self._next_capture += _CAPTURE_INTERVAL
+                self._next_capture += remote.CAPTURE_INTERVAL
                 if self._connected and self._engine is engine and self._live():
                     engine.capture()
         except (ValueError, TypeError, KeyError, OverflowError):
@@ -513,7 +576,9 @@ class DesktopSharing(QObject):
         self._tick.stop()
         self._connected = self._painted = False
         self._visible = True
-        self._visibility_pending.clear()
+        self._pending.clear()
+        self._displays = {}
+        self._selected = None
         self._screen = None
         engine, self._engine = self._engine, None
         if engine:

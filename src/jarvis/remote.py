@@ -16,6 +16,11 @@ MAX_PACKET = MAX_SIGNAL + 1
 MAX_JSON = 8192
 MAX_DATA = 12 * 1024  # Application payload, excluding the local D tag.
 MAX_WIDTH, MAX_HEIGHT = 2560, 1600
+RESOLUTIONS = ("auto", "native", "720p", "1080p", "1440p")
+FRAME_RATES = (0, 15, 30, 60)
+# One non-accumulating capture grant per two 8 ms UI ticks. The encoder
+# enforces the negotiated rate (up to 60 Hz) and its own backpressure.
+CAPTURE_INTERVAL = .016
 DIRECT_HEADER = "X-Jarvis-Desktop-Direct"
 DIRECT_CAPABILITY = "crossdesk/3"
 _LENGTH = struct.Struct("!I")
@@ -249,6 +254,45 @@ class SignalFlow:
 
 def coordinate(value):
     return type(value) in (int, float) and 0 <= value <= 1 and math.isfinite(value)
+
+
+def validate_displays(event):
+    """A primary-first inventory, scoped to this native session only."""
+    _check(isinstance(event, dict) and event.get("type") == "displays" and len(event) == 3)
+    items = event.get("items")
+    _check(isinstance(items, list) and 1 <= len(items) <= 32)
+    displays = {}
+    for index, item in enumerate(items):
+        _check(isinstance(item, dict) and len(item) == 4 + ("name" in item)
+               and item.get("primary") is (index == 0))
+        key = item.get("id")
+        _check(isinstance(key, str) and re.fullmatch(r"[!-~]{1,96}", key) and key not in displays)
+        # Source pixels can exceed the decoder's limit. They are labels,
+        # never allocation sizes or input coordinates.
+        _check(all(type(item.get(k)) is int and 64 <= item[k] <= 32768 for k in ("width", "height")))
+        if "name" in item:
+            name = item["name"]
+            _check(isinstance(name, str) and 1 <= len(name.encode("utf-8")) <= 96
+                   and not any(unicodedata.category(c) == "Cc" for c in name))
+        displays[key] = item
+    _check(isinstance(event.get("selected"), str) and event["selected"] in displays)
+    return displays
+
+
+def validate_display(event, displays, *, receipt=False):
+    """Only a viewer receipt may advance the local decoded frame sequence."""
+    _check(isinstance(event, dict) and event.get("type") == "display" and len(event) == 2 + receipt
+           and isinstance(event.get("id"), str) and event["id"] in displays)
+    if receipt:
+        _check(type(event.get("seq")) is int and 0 <= event["seq"] <= 0xffffffff)
+    return event["id"]
+
+
+def validate_video(event):
+    _check(isinstance(event, dict) and event.get("type") == "video" and len(event) == 3
+           and event.get("resolution") in RESOLUTIONS
+           and type(event.get("fps")) is int and event["fps"] in FRAME_RATES)
+    return event
 
 
 def validate_input(event: dict) -> dict:

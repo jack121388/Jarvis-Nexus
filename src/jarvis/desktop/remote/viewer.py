@@ -2,7 +2,7 @@
 
 import sys
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QPainter
 from PySide6.QtWidgets import (
     QBoxLayout, QComboBox, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton, QScrollArea,
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 from ..design import confirm_action, icon
 from ..i18n import tr
 from .canvas import Canvas
+from .video import StreamStats, VideoMenu, quality_choices
 
 
 def _transport(route):
@@ -65,11 +66,11 @@ class _Status(QLabel):
         super().__init__()
         self.setTextFormat(Qt.PlainText)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self._short = self._compact = ""
+        self._short = self._route = ""
 
     def describe(self, text, short="", route=""):
         self._short = short
-        self._compact = short + " · " + route if route else ""
+        self._route = route
         self.setAccessibleName(text)
         self.setToolTip(text)
         self._fit()
@@ -79,8 +80,11 @@ class _Status(QLabel):
         width = self.contentsRect().width()
         if self._short and metrics.horizontalAdvance(text) > width:
             text = self._short
-            if self._compact and metrics.horizontalAdvance(self._compact) <= width:
-                text = self._compact
+            if self._route:
+                suffix = " · " + self._route
+                room = width - metrics.horizontalAdvance(suffix) - 2
+                compact = metrics.elidedText(text, Qt.ElideRight, max(0, room)) + suffix
+                text = compact if room > 20 and metrics.horizontalAdvance(compact) <= width else self._route
         self.setText(metrics.elidedText(text, Qt.ElideRight, width))
 
     def resizeEvent(self, event):
@@ -110,6 +114,7 @@ class _Quality(QComboBox):
 
 class Viewer(QMainWindow):
     outgoing = Signal(dict)
+    resourceRequested = Signal(str)
     stopped = Signal()
 
     def __init__(self, target: str, control: bool, parent=None):
@@ -122,7 +127,15 @@ class Viewer(QMainWindow):
         self._end = ""
         self._ack = self._credit = 0
         self._fresh = False
+        self._stats = {}
         self._path = None
+        self._last_size = None
+        self._displays = {}
+        self._selected = None
+        self._switching = False
+        self._resolution, self._fps = "auto", 0
+        self._resources = ()
+        self._menu = None
         self._shortcut = "⌃⌥Esc" if sys.platform == "darwin" else "Ctrl+Alt+Esc"
 
         shell = QWidget()
@@ -134,9 +147,15 @@ class Viewer(QMainWindow):
         bar.setContentsMargins(12, 7, 12, 7)
         bar.setSpacing(7)
         outer.addLayout(bar)
+        summary = QVBoxLayout()
+        summary.setSpacing(1)
         info = self._info = QHBoxLayout()
+        info.setSpacing(7)
         actions = QHBoxLayout()
-        bar.addLayout(info, 1)
+        bar.addLayout(summary, 1)
+        summary.addLayout(info)
+        self._telemetry = StreamStats()
+        summary.addWidget(self._telemetry)
         bar.addLayout(actions)
         actions.addStretch()
         self._device = _Symbol(21)
@@ -157,16 +176,26 @@ class Viewer(QMainWindow):
         self._quality_label.setTextFormat(Qt.PlainText)
         self._quality_label.setProperty("muted", True)
         self._quality_label.setBuddy(self._quality)
-        for value in ("auto", "sharp", "smooth"):
-            self._quality.addItem("", value)
+        for value, label in quality_choices():
+            self._quality.addItem(label, value)
         self._quality.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self._quality.activated.connect(self._set_quality)
+        self._video = QToolButton()
+        self._video.setIcon(icon("desktop"))
+        self._video.clicked.connect(self._video_settings)
+        self._resource_buttons = {}
+        for kind, glyph in (("clipboard", "copy"), ("files", "folder")):
+            button = QToolButton()
+            button.setIcon(icon(glyph))
+            button.clicked.connect(lambda checked=False, k=kind: self._resource(k))
+            self._resource_buttons[kind] = button
         self._full = QToolButton()
         self._full.clicked.connect(self._toggle_fullscreen)
         self._stop = QPushButton()
         self._stop.setAutoDefault(False)
         self._stop.clicked.connect(self.close)
-        for widget in (self._mode, self._quality, self._full, self._stop):
+        for widget in (self._mode, self._quality, self._video, *self._resource_buttons.values(),
+                       self._full, self._stop):
             widget.setMinimumSize(32, 32)
             widget.setCursor(Qt.PointingHandCursor)
             widget.setFocusPolicy(Qt.StrongFocus)
@@ -235,14 +264,32 @@ class Viewer(QMainWindow):
         self._canvas.setAccessibleName(tr("{} 的桌面", name))
         self._quality_label.setText(tr("画质"))
         self._quality.setAccessibleName(self._quality_label.text())
-        for i, label in enumerate((tr("自动"), tr("清晰优先"), tr("流畅优先"))):
+        for i, (_, label) in enumerate(quality_choices()):
             self._quality.setItemText(i, label)
             self._quality.setItemData(i, label, Qt.ToolTipRole)
-        self._quality.setToolTip(tr("画质") + " · " + self._quality.currentText())
+        self._quality_tip()
         self._full_label()
         live = bool(self._ack and not self._end)
         self._quality.setEnabled(live and self._fresh)
-        self._quality.setVisible(live)
+        self._video.setEnabled(live and self._fresh)
+        label = tr("显示设置") if self._displays else tr("画质")
+        caption = label
+        if len(self._displays) > 1:
+            caption = tr("显示器 {}", list(self._displays).index(self._selected) + 1)
+            label += " · " + caption
+        self._video.setText(caption)
+        self._video.setAccessibleName(label)
+        self._video.setToolTip(label)
+        self._telemetry.setVisible(live)
+        if live:
+            self._telemetry.describe(self._stats, self._canvas.displayed_size if self._fresh else None)
+        for kind, button in self._resource_buttons.items():
+            label = tr("剪贴板") if kind == "clipboard" else tr("文件传输")
+            button.setText(label)
+            button.setAccessibleName(label)
+            button.setToolTip(label)
+            button.setVisible(live and kind in self._resources)
+            button.setEnabled(live and self._fresh)
         can_control = live and self._granted
         self._mode.setEnabled(can_control and self._fresh)
         self._mode.setVisible(can_control)
@@ -276,6 +323,11 @@ class Viewer(QMainWindow):
                 detail += " " + tr("请先关闭对方电脑上的弹窗，再重新连接。")
             elif self._target != "server" and self._end == "offline":
                 detail = tr("请先在对方电脑上打开 Jarvis。")
+        elif self._switching:
+            self._symbol.name = "desktop"
+            self._symbol.tone = "muted"
+            headline = tr("正在切换显示器")
+            detail = tr("正在接收画面")
         elif self._ready:
             self._symbol.name = "shield"
             self._symbol.tone = "ok"
@@ -320,6 +372,15 @@ class Viewer(QMainWindow):
         if not self._warning.isActive():
             self._input_status()
 
+    def set_stats(self, stats):
+        # The frame size is the one actually painted by Qt.
+        if self._end or not self._fresh:
+            return
+        size = self._canvas.displayed_size
+        if stats != self._stats or size != self._last_size:
+            self._stats, self._last_size = dict(stats), size
+            self._telemetry.describe(stats, size)
+
     def _input_status(self):
         if self._end or not self._fresh:
             return
@@ -353,8 +414,66 @@ class Viewer(QMainWindow):
 
     def _set_quality(self, index):
         if self._fresh and not self._end:
-            self._quality.setToolTip(tr("画质") + " · " + self._quality.currentText())
+            self._quality_tip()
             self.outgoing.emit(dict(type="quality", value=self._quality.itemData(index)))
+
+    def _quality_tip(self):
+        tip = tr("画质") + " · " + self._quality.currentText()
+        if self._displays and self._quality.currentData() == "auto":
+            tip += "\n" + tr("画质会随网络状况自动调整。")
+        self._quality.setToolTip(tip)
+
+    def set_resources(self, kinds):
+        if not self._end and kinds != self._resources:
+            self._resources = kinds
+            self._refresh()
+
+    def _resource(self, kind):
+        if self._fresh and not self._end and kind in self._resources:
+            self._canvas.release_input()
+            self.resourceRequested.emit(kind)
+
+    def set_displays(self, displays, selected):
+        if self._end:
+            return
+        self._displays, self._selected = displays, selected
+        self._refresh()
+
+    def _video_settings(self):
+        if self._end or not self._fresh or self._menu:
+            return
+        self._canvas.release_input()
+        menu = self._menu = VideoMenu(self._video, self._displays, self._selected,
+                                      self._resolution, self._fps, self._quality.currentData())
+        menu.triggered.connect(self._choose_setting)
+        menu.aboutToHide.connect(self._menu_closed)
+        menu.aboutToHide.connect(menu.deleteLater)
+        x = 0 if self.isRightToLeft() else self._video.width() - menu.sizeHint().width()
+        menu.popup(self._video.mapToGlobal(QPoint(x, self._video.height() + 4)))
+
+    def _menu_closed(self):
+        self._menu = None
+
+    def _choose_setting(self, action):
+        if self._end or not self._fresh or not action.data():
+            return
+        key, value = action.data()
+        if key == "quality":
+            index = self._quality.findData(value)
+            if index >= 0 and index != self._quality.currentIndex():
+                self._quality.setCurrentIndex(index)
+                self._set_quality(index)
+        elif key == "display" and value in self._displays and value != self._selected:
+            self.outgoing.emit(dict(type="display", id=value))
+        elif key in ("resolution", "fps") and self._displays:
+            self._resolution = value if key == "resolution" else self._resolution
+            self._fps = value if key == "fps" else self._fps
+            self.outgoing.emit(dict(type="video", resolution=self._resolution, fps=self._fps))
+
+    def _dismiss_menus(self):
+        self._quality.hidePopup()
+        if self._menu:
+            self._menu.close()
 
     def _full_label(self):
         full = self.isFullScreen()
@@ -365,48 +484,66 @@ class Viewer(QMainWindow):
         self._full.setToolTip(label)
 
     def _fit_toolbar(self):
-        # Reserve the same space before and after a click. Moving the canvas
-        # as it takes focus would change the mapping of the first drag.
-        metrics = self._status.fontMetrics()
-        status = preferred = metrics.horizontalAdvance(self._status.accessibleName())
-        if self._fresh and not self._end:
-            if self._granted and self._mode.isChecked():
-                status = max(metrics.horizontalAdvance(self._shortcut),
-                             metrics.horizontalAdvance(tr("点击画面即可控制")))
-                preferred = max(status, metrics.horizontalAdvance(tr("按 {} 返回本机工具栏", self._shortcut)))
-                # A path switch must not move controls during a drag.
-                preferred += max(metrics.horizontalAdvance(_transport(route)) for route in ("P2P", tr("中继")))
-            else:
-                status = metrics.horizontalAdvance(tr("仅查看"))
+        # Reserve a stable reading width before any samples arrive. Neither
+        # a route change nor focus on the canvas may move a drag target.
         margins = self._bar.contentsMargins()
         width = self.contentsRect().width() - margins.left() - margins.right()
         gap = self._bar.spacing()
-        room = width - self._info.sizeHint().width() - status - gap
+        live = bool(self._ack and not self._end)
+        self._quality.setVisible(live)
+        self._video.setVisible(live and bool(self._displays))
+        self._stop.setText(self._stop.accessibleName())
+        self._stop.setToolTip(self._stop.accessibleName())
         self._stop.setMinimumWidth(max(32, self._stop.sizeHint().width()))
-        buttons = [b for b in (self._mode, self._full) if not b.isHidden()]
-        for button in buttons:
-            button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        controls = [*buttons, self._stop]
-        if not self._quality.isHidden():
-            controls.append(self._quality)
+        buttons = [b for b in (*self._resource_buttons.values(), self._full, self._video, self._mode)
+                   if not b.isHidden()]
 
         def required():
+            controls = [*buttons, self._stop]
+            if not self._quality.isHidden():
+                controls.append(self._quality)
             sizes = (max(w.minimumWidth(), w.sizeHint().width()) for w in controls)
             return sum(sizes) + gap * (len(controls) - 1)
 
-        # Give the device and status their own line before dropping the
-        # control caption. Keep the stop action readable in every mode.
+        def fit(room):
+            for button in buttons:
+                button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            for button in buttons:
+                if required() <= room:
+                    break
+                button.setToolButtonStyle(Qt.ToolButtonIconOnly)
+
+        metrics = self._status.fontMetrics()
+        if self._granted and self._mode.isChecked():
+            hint = max(metrics.horizontalAdvance(self._shortcut),
+                       min(240, metrics.horizontalAdvance(tr("点击画面即可控制"))))
+        else:
+            hint = metrics.horizontalAdvance(tr("仅查看"))
+        route = max(metrics.horizontalAdvance(" · " + key) for key in ("P2P", tr("中继")))
+        reserve = self._info.minimumSize().width() + hint + route + 4
+        if live:
+            stats = self._telemetry.fontMetrics().horizontalAdvance("999 ms · 60.0 FPS · 25.00 Mb/s")
+            reserve = max(reserve, stats + 12)
+        room = width - reserve - gap
+        fit(room)
         stacked = required() > room
         direction = QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight
         self._bar.setDirection(direction)
         if stacked:
             room = width
-            for button in reversed(buttons):
-                if required() <= room:
-                    break
-                button.setToolButtonStyle(Qt.ToolButtonIconOnly)
-        else:
-            room -= max(0, preferred - status)
+            fit(room)
+            if live and required() > room and (self._displays or self._resources):
+                # Quality is also in the display menu. Keep it reachable
+                # even on a legacy peer with an unusually long translation.
+                self._quality.hide()
+                if self._video.isHidden():
+                    self._video.show()
+                    buttons.append(self._video)
+                fit(room)
+            shrink = 0 if self._quality.isHidden() else self._quality.sizeHint().width() - self._quality.minimumWidth()
+            if required() - shrink > room:
+                self._stop.setText("")
+                self._stop.setMinimumWidth(32)
         label_space = room - required() - gap
         self._quality_label.setVisible(not self._quality.isHidden()
                                        and self._quality_label.sizeHint().width() <= label_space)
@@ -476,15 +613,18 @@ class Viewer(QMainWindow):
         self._refresh()
         self._announce(self._detail.text())
 
-    def pause_picture(self):
-        # Release any held drag or keys before the controller sends visible.
+    def pause_picture(self, *, switching=False):
+        # Release any held drag or keys before changing capture.
         # A queued paint callback cannot acknowledge the discarded bitmap.
         self._fresh = False
+        self._stats, self._last_size = {}, None
+        self._path = None
+        self._switching = switching
         self._warning.stop()
         self._canvas.clear()
         if self._end:
             return
-        self._quality.hidePopup()
+        self._dismiss_menus()
         self._stack.setCurrentIndex(0)
         self._refresh()
 
@@ -500,11 +640,13 @@ class Viewer(QMainWindow):
 
     def _expire_picture(self):
         # Preserve the sequence and any pending paint. Only the native
-        # visibility handshake can retire unseen frames without an ACK.
+        # visibility and screen handshakes retire unseen frames without an ACK.
         self._fresh = False
+        self._stats, self._last_size = {}, None
+        self._path = None
         self._warning.stop()
         self._canvas.allow_input(False)
-        self._quality.hidePopup()
+        self._dismiss_menus()
         self._refresh()
         self._announce(self._status.accessibleName())
 
@@ -536,6 +678,7 @@ class Viewer(QMainWindow):
         if self._end or not self._canvas.fresh() or self._fresh:
             return
         self._fresh = True
+        self._switching = False
         self._canvas.allow_input(self._granted and self._mode.isChecked())
         self._refresh()
         self._announce(self._status.accessibleName())
@@ -554,7 +697,7 @@ class Viewer(QMainWindow):
         self._canvas.clear()
         self._granted = False
         self._mode.setChecked(False)
-        self._quality.hidePopup()
+        self._dismiss_menus()
         self._stack.setCurrentIndex(0)
         if self.isActiveWindow() and not self.isMinimized():
             self._leave_fullscreen()

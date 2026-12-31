@@ -5,7 +5,7 @@ import sys
 from time import monotonic
 
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget
 
 from .. import i18n
 from ..design import color, icon
@@ -31,6 +31,7 @@ class SharingBar(QWidget):
         super().__init__(parent, Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint)
         self._key = key
         self._control = None
+        self._display = 1
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_QuitOnClose, False)
         self.setObjectName("desktopSharingBar")
@@ -42,16 +43,19 @@ class SharingBar(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 7, 8, 7)
         layout.setSpacing(10)
+        info = QHBoxLayout()
+        info.setSpacing(10)
+        layout.addLayout(info)
         badge = QLabel()
         badge.setPixmap(icon(key, 18).pixmap(18, 18))
-        layout.addWidget(badge)
+        info.addWidget(badge)
         self._notice = QLabel()
         self._notice.setTextFormat(Qt.PlainText)
         self._notice.setWordWrap(True)
-        layout.addWidget(self._notice)
+        info.addWidget(self._notice, 1)
         self._elapsed = QLabel("00:00")
         self._elapsed.setProperty("muted", True)
-        layout.addWidget(self._elapsed)
+        info.addWidget(self._elapsed)
         self._stop = QPushButton()
         self._stop.setAutoDefault(False)
         self._stop.setCursor(Qt.PointingHandCursor)
@@ -72,10 +76,19 @@ class SharingBar(QWidget):
             self._notice.setText(peer + " · " + tr("正在检查远程桌面…"))
             self._stop.setText(tr("取消"))
         else:
-            self._notice.setText(tr("{} 可控制主屏幕", peer) if self._control else
-                                 tr("{} 正在查看主屏幕", peer))
+            if self._display == 1:
+                notice = tr("{} 可控制主屏幕", peer) if self._control else tr("{} 正在查看主屏幕", peer)
+            else:
+                notice = (tr("{} 可控制显示器 {}", peer, self._display) if self._control else
+                          tr("{} 正在查看显示器 {}", peer, self._display))
+            self._notice.setText(notice)
             self._stop.setText(tr("停止共享"))
         self._place()
+
+    def set_display(self, number):
+        if self._display != number:
+            self._display = number
+            self._translate()
 
     def _place(self):
         self._area = None
@@ -83,9 +96,14 @@ class SharingBar(QWidget):
         if screen is None:
             return
         area = screen.availableGeometry()
-        self.layout().activate()
-        # Let the layout reserve the actual button, clock and badge widths.
-        # Only the notice wraps when moving to a narrower primary screen.
+        # Keep Stop fully legible even when a long translation cannot fit
+        # beside the monitor notice on a high-DPI laptop.
+        layout = self.layout()
+        layout.setDirection(QBoxLayout.LeftToRight)
+        layout.activate()
+        if self.minimumSizeHint().width() > area.width():
+            layout.setDirection(QBoxLayout.TopToBottom)
+            layout.activate()
         hint = self.sizeHint()
         width = min(hint.width(), area.width())
         if area.isEmpty() or width < self.minimumSizeHint().width():
