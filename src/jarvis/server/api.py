@@ -787,6 +787,8 @@ class Handler(BaseHTTPRequestHandler):
                                          remoteDesktop=1 if device in ("mac", "windows") else 0,
                                          taskCenter=1 if device in ("mac", "windows") else 0,
                                          workflows=1 if device in ("mac", "windows") else 0,
+                                         workflowTasks=int(device in ("mac", "windows")
+                                                           and bool(store.resources.binding(device))),
                                          workflowGithubFetch=1 if device in ("mac", "windows") else 0,
                                          workflowArtifacts=int(device in ("mac", "windows")
                                                                and self.server.store.resources.enabled),

@@ -327,22 +327,28 @@ class Page(QWidget):
         self._status = ""
         self._fetch()
 
-    def _clear_filters(self, anchor=""):
+    def _clear_filters(self, anchor="", *, run=""):
         with QSignalBlocker(self.state), QSignalBlocker(self.search):
             self.search.clear()
             self.state.setCurrentIndex(0)
             self.state.setToolTip(self.state.currentText())
-        self._reset(anchor=anchor)
+        self._reset(anchor=anchor, run=run)
 
-    def focus_workflow(self, workflow):
+    def focus_workflow(self, workflow, *, run=""):
         if not self.closed and isinstance(workflow, str) and model.ID.fullmatch(workflow):
-            self._clear_filters(workflow)
+            if run and (not isinstance(run, str) or not model.ID.fullmatch(run)):
+                return
+            if run and (self._writing or self._modal or self._draft or self._uncertain):
+                self.w.notify(tr("请先处理工作流窗口中的编辑或待确认操作。"))
+                return
+            self._clear_filters(workflow, run=run)
 
-    def _reset(self, typing=False, anchor="", offset=0):
+    def _reset(self, typing=False, anchor="", offset=0, run=""):
         self._typing.stop()
         self._invalidate()
         self._clear()
         self._offset, self._anchor = offset, anchor
+        self._run_id = run
         self._error = self._status = ""
         self._render()
         if typing:
@@ -529,7 +535,7 @@ class Page(QWidget):
         self._loaded = True
         self._error = ""
         self._missing = bool(wanted and wanted not in positions)
-        self._anchor = wanted if self._missing else ""
+        self._anchor = wanted
         index = positions.get(wanted, -1 if self._missing or not items else 0)
         with QSignalBlocker(self.rows):
             bar = self.rows.verticalScrollBar()
@@ -562,8 +568,13 @@ class Page(QWidget):
                 self._status = ""
             self._invalidate()
             self._selected = wid
-            self._run_offset, self._run_id = 0, ""
+            # A task-center link pins a specific historical run. Never substitute
+            # the newest run when that record is on another page or has expired.
+            self._run_offset, self._run_id = 0, self._run_id if wid and wid == self._anchor else ""
             self.detail.clear()
+            if self._run_id:
+                with QSignalBlocker(self.detail.tabs):
+                    self.detail.tabs.setCurrentIndex(1)
         if wid:
             self._missing, self._anchor = False, ""
             if not self.detail.flow or self.detail.flow["version"] != row["version"]:

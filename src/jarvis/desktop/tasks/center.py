@@ -1,4 +1,5 @@
 """Native, server-paged cross-device task center."""
+from html import escape
 import re
 from uuid import uuid4
 
@@ -15,6 +16,7 @@ from .._selection import bind_selection, selected_item
 from ..design import confirm_action, icon, protect_ime, tool
 from ..i18n import bind, tr
 from ..services.changes import version
+from . import _runs
 from ._center_view import (
     ACTIONS, ACTIVE, KINDS, ROLE, STATES, Caption, Detail, TaskDelegate, describe, device, line, name,
 )
@@ -34,7 +36,8 @@ def _valid(task, detail=False):
                     "role", "chatTitle", "projectName", "device", "target", "reason", "version")
             or not all(_ID.fullmatch(task[key]) for key in ("id", "chat", "project"))
             or any(task[key] and not _ID.fullmatch(task[key]) for key in ("turn", "parent"))
-            or task["status"] not in STATES or task["kind"] not in KINDS or "updated" not in task
+            or task["status"] not in STATES or task["kind"] not in KINDS or task["kind"] == "workflow"
+            or "updated" not in task
             or not isinstance(task.get("staff"), list)
             or not all(strings(person, "id", "name", "role", "status", "device") for person in task["staff"])):
         return False
@@ -54,11 +57,13 @@ def _valid(task, detail=False):
                 strings(r, "kind", "id", "title") and _ID.fullmatch(r["id"]) for r in task["links"]))
 
 
-def _page(reply):
+def _page(reply, runs=False):
     if not isinstance(reply, dict):
         return False
     rows = reply.get("items")
-    return (isinstance(rows, list) and len(rows) <= _LIMIT and all(_valid(r) for r in rows)
+    return (isinstance(rows, list) and len(rows) <= _LIMIT and all(
+                runs and _runs.valid_summary(r) if isinstance(r, dict) and r.get("kind") == "workflow"
+                else _valid(r) for r in rows)
             and len({r["id"] for r in rows}) == len(rows)
             and all(type(reply.get(k)) is int and 0 <= reply[k] < 2**53 for k in ("total", "offset"))
             and len(rows) == min(_LIMIT, max(0, reply["total"] - reply["offset"]))
@@ -90,7 +95,7 @@ class Page(QWidget):
         self.w, self.s = window, window.s
         self.closed = self._confirming = False
         self._context = self._session()
-        self._owner = self.s.api, getattr(self.s, "_binding", None)
+        self._owner = self._identity()
         self._focus_results = False
         self._pending, self._later = {}, {}
         self._writing = None
@@ -121,8 +126,6 @@ class Page(QWidget):
         self.search.setMinimumWidth(105)
         protect_ime(self.search)
         self.search.installEventFilter(self)
-        bind(self.search, "placeholderText", "搜索任务、对话、项目或员工")
-        bind(self.search, "accessibleName", "搜索任务、对话、项目或员工")
         self.search.textChanged.connect(lambda text: self._reset(typing=bool(text)))
         self.search.returnPressed.connect(self._search_now)
         row.addWidget(self.search, 1)
@@ -186,6 +189,8 @@ class Page(QWidget):
         self.hint = _placeholder()
         self.detail_stack.addWidget(self.hint)
         self.detail_stack.addWidget(self.detail)
+        self.run_detail = _runs.RunDetail(self)
+        self.detail_stack.addWidget(self.run_detail)
         self.splitter.addWidget(self.detail_stack)
         self.splitter.setSizes([330, 520])
         self.splitter.setStretchFactor(0, 1)
@@ -258,8 +263,7 @@ class Page(QWidget):
         self._statuses()
         self._options(self.role, [("", tr("所有设备"), "devices")] + [
             (k, device(k), k) for k in ("server", "mac", "windows")])
-        self._options(self.kind, [("", tr("所有类型"), "outline")] + [
-            (k, tr(title), glyph) for k, (title, glyph) in KINDS.items()])
+        self._kinds()
         rtl = self.isRightToLeft()
         self.left.setContentsMargins(9 if rtl else 0, 0, 0 if rtl else 9, 0)
         self.previous.setIcon(icon("right" if rtl else "left"))
@@ -268,11 +272,20 @@ class Page(QWidget):
             item = self.rows.item(i)
             self._describe(item, item.data(ROLE))
         self.detail.refresh_language()
+        self.run_detail.refresh_language()
         self._render()
+
+    def _kinds(self):
+        prompt = "搜索任务、对话、项目、员工或工作流" if self._owner[-1] else "搜索任务、对话、项目或员工"
+        bind(self.search, "placeholderText", prompt)
+        bind(self.search, "accessibleName", prompt)
+        self._options(self.kind, [("", tr("所有类型"), "outline")] + [
+            (k, tr(title), glyph) for k, (title, glyph) in KINDS.items() if k != "workflow" or self._owner[-1]])
 
     def refresh_theme(self):
         self.rows.viewport().update()
         self.detail.refresh_theme()
+        self.run_detail.refresh_theme()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -304,7 +317,9 @@ class Page(QWidget):
             self._focus_results = True
 
     def _focus_detail(self):
-        if self.detail.isVisible():
+        if self.run_detail.isVisible():
+            self.run_detail.reader.setFocus(Qt.ShortcutFocusReason)
+        elif self.detail.isVisible():
             self.detail.tabs.currentWidget().setFocus(Qt.ShortcutFocusReason)
 
     def _restricted(self):
@@ -312,14 +327,18 @@ class Page(QWidget):
                 or getattr(self.w, "_locked", False) or getattr(self.w, "_closed", False)
                 or getattr(self.s.api, "_closed", False))
 
+    def _identity(self):
+        grant = _runs.grant(self.s)
+        return self.s.api, getattr(self.s, "_binding", None), grant[:2] if grant else None
+
     def _session(self):
         if self._restricted() or not self.s.online:
             return None
-        return self.s.api, self.s.connection_epoch, getattr(self.s, "_binding", None)
+        return self.s.api, self.s.connection_epoch, getattr(self.s, "_binding", None), _runs.grant(self.s)
 
     def _changed(self):
         context = self._session()
-        owner = self.s.api, getattr(self.s, "_binding", None)
+        owner = self._identity()
         if context == self._context and owner == self._owner and not self._restricted():
             return
         self._context = context
@@ -328,12 +347,14 @@ class Page(QWidget):
         if self._writing:
             self._warning = tr(_UNKNOWN)
             self._writing = None
-        different = owner[0] is not self._owner[0] or self._owner[1] and owner[1] != self._owner[1]
+        different = (owner[0] is not self._owner[0] or self._owner[1] and owner[1] != self._owner[1]
+                     or owner[2] != self._owner[2])
         self._owner = owner
         if self._restricted() or different:
             self._clear_rows()
             self._counts = self._chat_options = None
             self._statuses()
+            self._kinds()
             with QSignalBlocker(self.chat):
                 self.chat.clear()
                 self.chat.setToolTip("")
@@ -355,6 +376,8 @@ class Page(QWidget):
     def hideEvent(self, event):
         self._poll.stop()
         self._typing.stop()
+        if self.run_detail.run:
+            self._fresh = False
         super().hideEvent(event)
 
     def shutdown(self):
@@ -366,6 +389,7 @@ class Page(QWidget):
             self._invalidate()
             self._pending.clear()
             self._uncertain.clear()
+            self.run_detail.clear()
 
     def _tick(self):
         if (not self._pending and not self._typing.isActive() and not self._confirming
@@ -403,10 +427,15 @@ class Page(QWidget):
         self._selected = ""
         self._total = self._offset = 0
         self.detail.clear()
+        self.run_detail.clear()
         self._loaded = self._missing = self._fresh = False
 
     def _reset(self, *_args, typing=False, anchor="", offset=0):
         self._typing.stop()
+        if self.kind.currentData() == "workflow" and self.chat.currentData():
+            with QSignalBlocker(self.chat):
+                self.chat.setCurrentIndex(0)
+                self.chat.setToolTip(self.chat.currentText())
         self._invalidate()
         self._clear_rows()
         self._offset, self._anchor = offset, anchor
@@ -433,6 +462,7 @@ class Page(QWidget):
             message = self._warning or self._issue
         self.notice.setText(message)
         self.notice.setVisible(bool(message))
+        self.chat.setEnabled(self.kind.currentData() != "workflow")
         self.reset.setEnabled(bool(self.search.text() or any(
             combo.currentData() for combo in (self.chat, self.role, self.kind, self.status))))
         self.reload.setEnabled(not self._writing and bool(self._context))
@@ -457,7 +487,8 @@ class Page(QWidget):
         else:
             hint = tr("选择任务查看详情")
         self.hint.setText(hint)
-        self.detail_stack.setCurrentWidget(self.detail if self.detail.task else self.hint)
+        self.detail_stack.setCurrentWidget(self.run_detail if self.run_detail.run else self.detail if self.detail.task else self.hint)
+        self.run_detail.render()
         ready = bool(self._target())
         for button in self.detail.buttons.values():
             button.setEnabled(ready)
@@ -477,7 +508,9 @@ class Page(QWidget):
         context = self._context
         if not context or self._writing or self.closed or not self.isVisible():
             return
-        slot = params["action"]
+        inspect = params["action"] == "inspect"
+        slot = "detail" if inspect else params["action"]
+        expected = "run:" + params["run"] if inspect else params.get("id")
         if slot in self._pending:
             self._later[slot] = params, handle
             return
@@ -493,14 +526,14 @@ class Page(QWidget):
             later = self._later.pop(slot, None)
             if later:
                 return self._read(*later)
-            if generation != self._generation or slot == "detail" and params["id"] != self._selected:
+            if generation != self._generation or slot == "detail" and expected != self._selected:
                 return
             if error is not None or not handle(reply):
-                self._issue = str(error) if error else tr("无法读取任务数据，请刷新后重试")
+                self._issue = str(error) if error and not inspect else tr("无法读取任务数据，请刷新后重试")
                 self._fresh = False
             self._render()
 
-        context[0].post("tasks", params, finish, lambda error: finish(error=error))
+        context[0].post("workflows" if inspect else "tasks", params, finish, lambda error: finish(error=error))
 
     def _fetch(self):
         if self._context != self._session():
@@ -512,18 +545,21 @@ class Page(QWidget):
                       role=self.role.currentData() or "", kind=self.kind.currentData() or "",
                       chat=self.chat.currentData() or "", offset=self._offset, limit=_LIMIT,
                       anchor=self._anchor or self._selected)
+        if self._context[-1] and not params["chat"] and params["kind"] in ("", "workflow"):
+            params["includeRuns"] = True
         self._read(params, lambda reply: self._received(reply, params["anchor"]))
 
     @staticmethod
     def _describe(item, task):
         info = describe(task)
         item.setText(name(task))
-        item.setToolTip(info)
+        item.setToolTip("<qt>" + escape(info).replace("\n", "<br>") + "</qt>")
         item.setData(Qt.AccessibleTextRole, info.replace("\n", " · "))
         item.setData(ROLE, task)
 
     def _received(self, reply, anchor):
-        if not _page(reply):
+        if not _page(reply, bool(self._context and self._context[-1] and not self.chat.currentData()
+                                 and self.kind.currentData() in ("", "workflow"))):
             return False
         rows = reply["items"]
         positions = {row["id"]: i for i, row in enumerate(rows)}
@@ -580,16 +616,28 @@ class Page(QWidget):
         if tid != self._selected:
             self._selected = tid
             self.detail.clear()
+            self.run_detail.clear()
             self._fresh = False
         if tid:
             self._missing = False
             self._anchor = ""
-            if not self.detail.task or self.detail.task["version"] != row["version"]:
+            current = self.run_detail.run or self.detail.task
+            if not current or current["version"] != row["version"]:
                 self._fresh = False
-            self._read(dict(action="detail", id=tid), self._detail)
+            if row["kind"] == "workflow":
+                self._read(dict(action="inspect", run=tid[4:]), lambda reply: self._inspect(reply, row))
+            else:
+                self._read(dict(action="detail", id=tid), self._detail)
         else:
             self._later.pop("detail", None)
         self._render()
+
+    def _inspect(self, reply, row):
+        if row["id"] != self._selected or not self.run_detail.inspect(reply, row):
+            return False
+        self._issue = ""
+        self._fresh = True
+        return True
 
     def _detail(self, reply):
         task = reply.get("task") if isinstance(reply, dict) else None
@@ -644,11 +692,17 @@ class Page(QWidget):
             self._warning = tr("任务状态已变化，请确认最新进度")
             self._render()
             return
+        self._submit(key, target, task)
+
+    def _submit(self, key, target, task, *, workflow=False):
         # A lost reply may already have committed. Only a deliberate new click can
         # retry the exact original envelope, including its idempotency key.
-        identity = task["id"], task["version"], key
-        body = self._uncertain.get(identity) or dict(
-            action=key, id=task["id"], version=task["version"], requestId=uuid4().hex, confirm=True)
+        selected = "run:" + task["id"] if workflow else task["id"]
+        identity = selected, task["version"], key
+        body = self._uncertain.get(identity)
+        if not body:
+            body = dict(action=key, version=task["version"], requestId=uuid4().hex, confirm=True)
+            body["run" if workflow else "id"] = task["id"]
         self._uncertain[identity] = body
         self._invalidate()
         self._warning = ""
@@ -663,17 +717,22 @@ class Page(QWidget):
                 return self._changed()
             self._writing = None
             result = reply.get("task") if isinstance(reply, dict) else None
-            current = generation == self._generation and self._selected == task["id"]
-            if error is not None or not _valid(result, True):
+            current = generation == self._generation and self._selected == selected
+            valid = _runs.valid_receipt(reply, task) if workflow else _valid(result, True)
+            if error is not None or not valid:
                 status = getattr(error, "status", 0)
                 if not getattr(error, "sent", True) or 400 <= status < 500 and status not in (408, 499):
                     self._uncertain.pop(identity, None)
-                    self._warning = str(error)
+                    self._warning = _runs.error_message(error) if workflow else str(error)
                 else:
                     self._warning = tr(_UNKNOWN)
             else:
                 self._uncertain.pop(identity, None)
-                if current and result["id"] != task["id"]:
+                if current and workflow:
+                    item = selected_item(self.rows)
+                    if item:
+                        self._inspect(reply, item.data(ROLE))
+                elif current and result["id"] != task["id"]:
                     self.focus_task(result["id"])
                 elif current:
                     self._detail(reply)
@@ -682,7 +741,7 @@ class Page(QWidget):
             if generation == self._generation or not current:
                 self._fetch()
 
-        self._context[0].post("tasks", body, finish, lambda error: finish(error=error))
+        self._context[0].post("workflows" if workflow else "tasks", body, finish, lambda error: finish(error=error))
 
     def _chat(self, task, target):
         cid, pid, turn = task["chat"], task["project"], task["turn"]
@@ -697,7 +756,7 @@ class Page(QWidget):
             # Closing the host may already have detached this page.
             if (isValid(w) and w.s is s and not getattr(w, "_locked", False) and not getattr(w, "_closed", False)
                     and s.online and not s.authorization_lost
-                    and target[0] == (s.api, s.connection_epoch, getattr(s, "_binding", None))):
+                    and target[0] == (s.api, s.connection_epoch, getattr(s, "_binding", None), _runs.grant(s))):
                 w.set_office(False)
                 w.reveal_chat()
                 w.s.select(cid, pid, turn)

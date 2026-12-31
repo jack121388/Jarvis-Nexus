@@ -7,7 +7,7 @@ import sqlite3
 import time
 
 from ..values import require, validate_request_id
-from . import deliveries
+from . import _run_page, deliveries
 from .journal import ACTIVE, CHILD, MOBILE, OUTCOME, PEERS, ROLES, STATES, body_of, public, tool_code
 from .recovery import Recovery, _CHANGED, _UNCERTAIN, _UNBOUND
 
@@ -183,19 +183,22 @@ def _saved_logs(body):
 
 
 class Tasks(Recovery):
-    def _list(self, req):
+    def _list(self, req, *, include_runs=False):
         require(set(req) <= {"action", "query", "chat", "kind", "status", "role",
                              "offset", "limit", "anchor"}, _QUERY)
         query, chat, kind, status, role, anchor = (req.get(k, "") for k in
                                                    ("query", "chat", "kind", "status", "role", "anchor"))
         limit, offset = req.get("limit", 50), req.get("offset", 0)
         require(isinstance(query, str) and len(query) <= 160 and "\0" not in query
-                and kind in ("", "turn", "queued", "agent") and status in ("", "active", *STATES)
+                and (kind in ("", "turn", "queued", "agent") or include_runs and kind == "workflow")
+                and status in ("", "active", *STATES)
                 and role in ("", *ROLES) and type(limit) is int and 1 <= limit <= 100
                 and type(offset) is int and 0 <= offset < 2**53, _QUERY)
-        for key in (chat, anchor):
-            if key != "":
-                validate_request_id(key)
+        if chat != "":
+            validate_request_id(chat)
+        if anchor != "":
+            run_key = include_runs and isinstance(anchor, str) and anchor.startswith("run:")
+            validate_request_id(anchor[4:] if run_key else anchor)
         try:
             query.encode("utf-8")
         except UnicodeError:
@@ -224,6 +227,19 @@ class Tasks(Recovery):
             db.create_function("fold", 1, lambda value: public(value, 160).casefold())
             db.execute("BEGIN")
             source = _JOIN if query else " FROM task_center t"
+            if include_runs and not chat and kind in ("", "workflow"):
+                keys, page = _run_page.page(db, (source + where, args), query, role, kind,
+                                            status, offset, limit, anchor)
+                items = _run_page.summaries(db, keys)
+                ids = [key for key in keys if key not in items]
+                now = time.time()
+                if ids:
+                    marks = ",".join("?" for _ in ids)
+                    tasks = db.execute(_SELECT + f" WHERE t.id IN ({marks})", ids).fetchall()
+                    groups = _staff(db, tasks)
+                    for row in tasks:
+                        items[row["id"]] = _summary(row, groups, self.store.unscoped, now)
+                return dict(items=[items[key] for key in keys], now=now, **page)
             for row in db.execute("SELECT t.status,count(*)" + source + where + " GROUP BY t.status", args):
                 counts[row[0]] = row[1]
             if status == "active":
@@ -410,6 +426,21 @@ class Tasks(Recovery):
         require(action in ("list", "detail", "pause", "continue", "cancel", "retry"))
         if action != "list":
             validate_request_id(req.get("id"))
+        if action == "list" and "includeRuns" in req:
+            # Older clients and the two chat channels retain a task-only projection.
+            # Use exactly the workflow reader's registration checks on either side
+            # of the potentially long, lock-free SQLite read.
+            req = req.copy()
+            require(req.pop("includeRuns") is True and device in PEERS and callable(authorize), _QUERY)
+            with self.store.lock:
+                service = getattr(self.store, "workflows", None)
+                require(service is not None, _QUERY)
+                owner = service._viewer(device, authorize)[1][device]
+            page = self._list(req, include_runs=True)
+            with self.store.lock:
+                require(self.store.workflows is service and
+                        service._viewer(device, authorize)[1][device] == owner, "设备授权已失效")
+            return page
         if action in ("list", "detail"):
             with self.store.lock:
                 if authorize:

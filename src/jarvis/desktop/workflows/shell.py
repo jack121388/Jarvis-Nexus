@@ -24,7 +24,7 @@ def _page(kind):
     return Page
 
 
-def open_workflows(window, kind="dashboard", workflow="", *, prompt=None):
+def open_workflows(window, kind="dashboard", workflow="", *, prompt=None, run=""):
     if window._closed or window._locked or kind not in _TABS:
         return
     if prompt is not None and (not window.s.online or window.s.authorization_lost or not window.s.api.token):
@@ -46,4 +46,4 @@ def open_workflows(window, kind="dashboard", workflow="", *, prompt=None):
     if prompt is not None and kind == "dashboard" and page:
         page.create_from_chat(prompt)
     elif workflow and kind == "dashboard" and page:
-        page.focus_workflow(workflow)
+        page.focus_workflow(workflow, run=run)

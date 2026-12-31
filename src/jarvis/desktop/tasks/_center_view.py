@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from ..chat.attachments import _Click
 from ..design import color, icon, tool
 from ..i18n import bind, tr
+from ..workflows._editor_summary import trigger_name
 
 
 STATES = {
@@ -30,7 +31,8 @@ STATES = {
     "cancelled": ("已取消", "x", "muted"),
 }
 ACTIVE = ("queued", "running", "waiting_device", "waiting_user", "paused")
-KINDS = {"turn": ("对话任务", "chat"), "queued": ("待发消息", "queue"), "agent": ("员工任务", "branch")}
+KINDS = {"turn": ("对话任务", "chat"), "queued": ("待发消息", "queue"), "agent": ("员工任务", "branch"),
+         "workflow": ("工作流运行", "activity")}
 DEVICES = {
     "server": "服务器", "mac": "Mac", "windows": "Windows",
     "weixin": "微信", "dingtalk": "钉钉", "auto": "自动", "dev": "本机",
@@ -68,14 +70,33 @@ def _title(value):
 
 
 def name(task):
+    if task["kind"] == "workflow":
+        return line(public(task["name"])) or tr(KINDS["workflow"][0]) + " · " + task["id"][4:12]
     return _title(task["name"]) or tr(KINDS[task["kind"]][0]) + " · " + task["id"][:8]
 
 
 def _context(task):
+    if task["kind"] == "workflow":
+        return " · ".join((tr(KINDS["workflow"][0]), trigger_name(task["trigger"]), task["id"][4:12]))
     chat = line(public(task["chatTitle"]))
     if task["kind"] == "agent" and task["staff"]:
         return " · ".join(filter(None, (_title(task["staff"][0]["name"]), chat)))
     return chat
+
+
+def _devices(task):
+    if task["kind"] == "workflow":
+        return " / ".join(device(r) for r in task["roles"])
+    return device(task["role"]) if task["role"] else ""
+
+
+def run_state(task):
+    if task["status"] == "running":
+        if task.get("reason") == "cancelled":
+            return tr("正在取消任务"), "stop", "permission"
+        if task.get("reason") == "paused":
+            return tr("正在暂停任务"), "pause", "permission"
+    return state(task["status"])
 
 
 def stamp(value, short=False):
@@ -108,12 +129,12 @@ def progress(task):
 
 
 def describe(task):
-    status = state(task["status"])[0]
+    status = run_state(task)[0] if task["kind"] == "workflow" else state(task["status"])[0]
     kind = tr(KINDS[task["kind"]][0])
-    location = device(task["role"]) if task["role"] else ""
+    location = _devices(task)
     steps = progress(task)
     units = f"{steps[0]} / {steps[1]}" if steps else ""
-    context = " · ".join(filter(None, (kind, _context(task))))
+    context = _context(task) if task["kind"] == "workflow" else " · ".join(filter(None, (kind, _context(task))))
     detail = " · ".join(filter(None, (status, location, units, stamp(task["updated"]))))
     return "\n".join((name(task), context, detail))
 
@@ -170,11 +191,11 @@ class TaskDelegate(QStyledItemDelegate):
         text(_context(task) or tr(KINDS[task["kind"]][0]),
              area(31, mid, width - 20), small, "muted")
         bottom = mid + height + 1
-        label, glyph, tone = state(task["status"])
+        label, glyph, tone = run_state(task) if task["kind"] == "workflow" else state(task["status"])
         icon(glyph, 15, tone).paint(painter, area(10, bottom + (height - 15) // 2, 15, 15))
         steps = progress(task)
         suffix = f"{steps[0]} / {steps[1]}" if steps else ""
-        location = device(task["role"]) if task["role"] else ""
+        location = _devices(task)
         meta = "  ·  ".join(filter(None, (location, suffix)))
         space = width - 20
         extra = min(metrics.horizontalAdvance(meta) + 2, space - metrics.horizontalAdvance(label) - 12)
