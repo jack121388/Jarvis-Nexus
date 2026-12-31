@@ -103,6 +103,11 @@ _SCHEMA = """
             SELECT chat,max(seq) FROM task_events
             WHERE chat=NEW.id AND seq>(SELECT consumed FROM notification_settings) GROUP BY chat;
     END;
+    -- An archive predating the trigger still has feed rows that older
+    -- readers can dispatch after rollback. Preserve queue receipts above.
+    DELETE FROM notification_feed WHERE task<>'' AND EXISTS(
+        SELECT 1 FROM task_center t JOIN chats c ON c.id=t.chat
+        WHERE t.id=notification_feed.task AND c.archived=1);
     CREATE TABLE IF NOT EXISTS notification_signals(
         role TEXT NOT NULL, metric TEXT NOT NULL, binding TEXT NOT NULL, state TEXT NOT NULL,
         PRIMARY KEY(role,metric));
