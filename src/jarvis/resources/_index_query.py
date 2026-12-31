@@ -49,6 +49,7 @@ _LITERAL = re.compile(
     r"""(?P<plain>[^\s,，。！？!?、"'＂＇“”‘’「」『』]+?)(?=的\s*(?:文件|""" + "|".join(_KINDS.values()) +
     r")|[\s,，。！？!?、]|$))"
     rf"|(?P<phrase>{_QUOTED})")
+_BARE_FILE = re.compile(r"""[^\s,，。！？!?、"'＂＇“”‘’「」『』/\\:]+\.([a-z0-9]+)(?=[\s,，。！？!?、]|$)""")
 _COLORS = {
     "dark": "深色 暗色 暗黑 深底 暗底 dark", "light": "浅色 亮色 浅底 light",
     "black": "黑色 黑底 纯黑色 纯黑 深黑色 黑 black", "white": "白色 白底 纯白色 纯白 白 white",
@@ -64,6 +65,7 @@ _COLOR = re.compile(r"(?<![a-z])(?:(?:背景(?:颜色|色)?|底色)\s*[是为:]?
                     r")(?![a-z])(?:[ -]*(?:[的为做当]?背景色?|的?主题(?![是为])|底色|底图|底|back(?:ground|drop)))?")
 _CN_NUMBER = r"(?:[0-9]{1,2}|[一二三]?十[一二三四五六七八九]?|[一二三四五六七八九])"
 _END_DAY = re.compile(rf"({_CN_NUMBER})\s*[日号]")
+_END_WEEKDAY = re.compile(r"(?:星期|周)([一二三四五六日天])")
 _DATE = re.compile(
     r"(?P<calendar>(?:(?P<year>(?:19|20|21)[0-9]{2}\s*年|前年|去年|今年)\s*)?"
     rf"(?<![0-9])(?P<month>{_CN_NUMBER})\s*月份?|(?P<relative_month>(?:上上?|本|这)个?月份?))"
@@ -71,7 +73,7 @@ _DATE = re.compile(
     r"|(?P<absolute>(?:19|20|21)[0-9]{2}(?:[-/.年][0-9]{1,2}(?:[-/.月][0-9]{1,2}[日号]?|月)?|年))"
     r"|(?P<recent>(?:过去|近|最近|last\s+|past\s+)\s*(?P<count>[0-9]{1,3}|[一二两三四五六七八九十])"
     r"\s*(?P<unit>天|日|周|个月|月|days?|weeks?|months?))"
-    r"|(?P<relative>今天|今日|昨天|昨日|前天|(?:上上?|本|这)(?:个?星期|周)[一二三四五六日天]?|前年|去年|今年|"
+    r"|(?P<relative>今天|今日|昨天|昨日|前天|(?:上上?|本|这)(?:个?星期|周)(?P<weekday>[一二三四五六日天])?|前年|去年|今年|"
     r"(?<![a-z])(?:today|yesterday|(?:this|last)\s+(?:week|month|year))(?![a-z]))")
 _RANGE_KEYS = {f"{kind}_{end}" for kind in ("created", "modified") for end in ("from", "to")}
 _FIELDS = ("name", "body", "description")
@@ -102,6 +104,14 @@ def outside_literals(text, rewrite):
     return "".join(parts)
 
 
+def _without_request(text):
+    text = re.sub(r"^(?:(?:can|could|would) you )?(?:please )?(?:help (?:me|us) )?"
+                  r"(?=(?:find|show|search|look for)\b)", "", text.strip())
+    return re.sub(r"^(?:(?:请|麻烦|给我|帮我|帮忙|我想|我要|我|找出|找到|找找|搜搜|"
+                  r"(?:查找|搜索|找)(?:一?下)?|[搜查]一?下|"
+                  r"please |find |show |search |look for |me |for )\s*)+", "", text.strip())
+
+
 def _period_tail(tail):
     # A time suffix must not consume the start of a keyword like 内审 or 内容.
     if suffix := re.match(r"\s*(?:[以之]?内|期间)", tail):
@@ -125,6 +135,10 @@ def _numeral(value):
     if not sep:
         return digits.index(tens)
     return 10 * digits.index(tens or "一") + digits.index(ones or "〇")
+
+
+def _weekday(value):
+    return "一二三四五六日".index(value.replace("天", "日"))
 
 
 def _dates(match, today, anchor=None):
@@ -166,8 +180,8 @@ def _dates(match, today, anchor=None):
     back = 2 if text.startswith(("上上", "前年")) else int(text.startswith(("上", "去", "last")))
     if "周" in text or "星期" in text or text.endswith("week"):
         start = today - (today.weekday() + 7 * back) * day
-        if text[-1] in "一二三四五六日天":
-            start += "一二三四五六日".index(text[-1].replace("天", "日")) * day
+        if match["weekday"]:
+            start += _weekday(match["weekday"]) * day
             return start, start + day
         return start, start + 7 * day
     if text.endswith(("年", "year")):
@@ -182,6 +196,10 @@ def _period(match, today, other=None):
         if other:
             if other.re is _END_DAY:
                 end = start.replace(day=_numeral(other[1])) + timedelta(days=1)
+            elif other.re is _END_WEEKDAY:
+                # An unqualified weekday ends the range at its first occurrence
+                # on or after the anchor, including across a week boundary.
+                end = start + timedelta(days=1 + (_weekday(other[1]) - start.weekday()) % 7)
             else:
                 end = _dates(other, today, start)[1]
             require(end > start)
@@ -265,16 +283,39 @@ class Query:
                 self._term(("name",) if match["field"] == "文件名" else ("body",), phrase)
             return " "
 
+        def filename(match):
+            token = match[0]
+            if match[1] not in _EXTENSIONS:
+                return token
+            stem = token.rsplit(".", 1)[0]
+            # Keep a preceding qualifier ("昨天修改的红色.xlsx") outside
+            # the literal. A date or colour in the basename is not a filter.
+            prefix, sep, tail = stem.rpartition("的")
+            if sep and (_DATE.search(prefix) or _COLOR.search(prefix)):
+                stem = tail
+            if not (_DATE.search(stem) or _COLOR.search(stem)):
+                return token
+            name = stem + "." + match[1]
+            self._term(_FIELDS, name)
+            return token.removesuffix(name) + " "
+
         # Keep dots inside filenames. A sentence-ending period must not
         # turn into a required substring after removing the date or type.
         text = text.rstrip(".") or text
         text = _LITERAL.sub(literal, text)
+        if "." in text:
+            request = _without_request(text)
+            protected = _BARE_FILE.sub(filename, request)
+            if protected != request:
+                text = protected
         if match := _DATE.search(text):
             tail, other = text[match.end():], None
             if separator := re.match(r"\s*(?:至|到|~|—|through|to)\s*", tail):
                 other = _DATE.match(tail, separator.end())
                 if not other and (match["calendar"] or match["absolute"]):
                     other = _END_DAY.match(tail, separator.end())
+                if not other and match["weekday"]:
+                    other = _END_WEEKDAY.match(tail, separator.end())
                 if other:
                     tail = tail[other.end():]
             start, end = _period(match, today, other)
@@ -301,11 +342,7 @@ class Query:
                 prefix = re.sub(r"\bproduct[ -]+$", " 产品介绍 ", prefix)
             text = prefix + " " + suffix
         text = self._colors(text)
-        text = re.sub(r"^(?:(?:can|could|would) you )?(?:please )?(?:help (?:me|us) )?"
-                      r"(?=(?:find|show|search|look for)\b)", "", text.strip())
-        text = re.sub(r"^(?:(?:请|麻烦|给我|帮我|帮忙|我想|我要|我|找出|找到|找找|搜搜|"
-                      r"(?:查找|搜索|找)(?:一?下)?|[搜查]一?下|"
-                      r"please |find |show |search |look for |me |for )\s*)+", "", text.strip())
+        text = _without_request(text)
         text = re.sub(r"(?:那一?|这一?|一)(?:个|份|张|本|套|些)|关于|主题[是为]|包含|带有|"
                       r"\b(?:the|a|an|with|that|my)\b", " ", text)
         for word in re.split(r"[\s,，。！？!?、]+", text):
