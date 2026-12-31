@@ -213,6 +213,7 @@ def read_only_fragment(text):
     fmt.setAnchor(False)
     fmt.setAnchorHref("")
     fmt.setAnchorNames([])
+    fmt.setToolTip("")
     fmt.setForeground(QColor(color("fg")))
     fmt.setFontUnderline(False)
     cursor = QTextCursor(doc)
@@ -764,6 +765,15 @@ class MessageText(QTextEdit):
         changes = QTextCursor(doc)
         changes.beginEditBlock()
         try:
+            # Qt shows Markdown titles in a separate rich-text tooltip, outside
+            # _TextDocument's resource guard. Clear markup-bearing titles across
+            # the message, including paragraph separators and table cells.
+            if "[" in text and any(re.search(r"[<&]", fmt.stringProperty(_PROP.TextToolTip))
+                                   for fmt in doc.allFormats()):
+                plain = QTextCharFormat()
+                plain.setToolTip("")
+                changes.select(QTextCursor.SelectionType.Document)
+                changes.mergeCharFormat(plain)
             self._style(text)
         finally:
             changes.endEditBlock()
