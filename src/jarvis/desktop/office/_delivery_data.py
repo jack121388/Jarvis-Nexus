@@ -19,6 +19,10 @@ from ..resources.preview import _save_name
 _ID = re.compile("[a-f0-9]{32}")
 _HASH = re.compile("[a-f0-9]{64}")
 _SHORTCUT = re.compile(r"\.(?:desktop|url|lnk|webloc|scf|command|exe|cmd|bat|ps1|scr|hta)$", re.I)
+_INSTALLER = {".exe", ".msi", ".pkg", ".dmg", ".deb", ".rpm"}
+_MEDIA = {".mov", ".mp4", ".m4v", ".m4a", ".mkv", ".webm", ".avi", ".wav", ".mp3", ".flac", ".ogg"}
+_EXTRA = {"downloadOnly", "kind", "chunkSize"}
+CHUNK = 4 << 20
 
 
 def identifier(key):
@@ -54,19 +58,32 @@ class File:
     at: float
     size: int
     sha256: str
+    downloadOnly: bool = False
+    kind: str = ""
+    chunkSize: int = 0
+
+    def _format(self):
+        suffix = Path(self.name).suffix.lower()
+        if self.downloadOnly is False:
+            return (not self.kind and not self.chunkSize and self.size <= 24 << 20 and suffix
+                    and suffix not in _INSTALLER and not _SHORTCUT.search(self.name))
+        return (self.downloadOnly is True and type(self.chunkSize) is int and self.chunkSize == CHUNK
+                and Path(self.name).suffix.isascii()
+                and 0 < self.size <= 1 << 30
+                and (self.kind == "installer" and suffix in _INSTALLER
+                     or self.kind == "media" and suffix in _MEDIA and self.size > 24 << 20))
 
     def valid(self, turn):
         return (identifier(self.id) and identifier(self.turn) and (not turn or self.turn == turn)
                 and isinstance(self.name, str) and 0 < len(self.name) <= 255
                 and self.name.isprintable() and not self.name.startswith((".", "$", "~"))
-                and not is_private_name(self.name) and not _SHORTCUT.search(self.name)
-                and _save_name(self.name) == self.name and bool(Path(self.name).suffix)
+                and not is_private_name(self.name) and _save_name(self.name) == self.name
                 and type(self.at) in (float, int) and 0 < self.at < 253402300800
-                and type(self.size) is int and 0 <= self.size <= 24 << 20
+                and type(self.size) is int and self.size >= 0 and self._format()
                 and isinstance(self.sha256, str) and bool(_HASH.fullmatch(self.sha256)))
 
     def verified(self, data):
-        return (isinstance(data, bytes) and len(data) == self.size
+        return (not self.downloadOnly and isinstance(data, bytes) and len(data) == self.size
                 and hashlib.sha256(data).hexdigest() == self.sha256)
 
 
@@ -77,7 +94,11 @@ def page(reply, cid, pid, turn, trail):
     before = reply.get("before")
     if before != "" and (turn or not identifier(before) or before in trail):
         raise ValueError
-    items = [File(**item) for item in reply["items"]]
+    items = []
+    for item in reply["items"]:
+        if not isinstance(item, dict) or (_EXTRA.intersection(item) and item.get("downloadOnly") is not True):
+            raise ValueError
+        items.append(File(**item))
     if (not all(item.valid(turn) for item in items)
             or len({(item.turn, item.id) for item in items}) != len(items)):
         raise ValueError

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import replace
+from pathlib import Path
 from threading import Event
 
 from PySide6.QtCore import QSignalBlocker, QSize, Qt, QThreadPool, QTimer, Signal
@@ -18,6 +19,7 @@ from ..resources import preview_data, preview_pdf
 from ..resources.browser_view import _GLYPHS, date_text, size_text
 from ..tasks._center_view import Button, Caption
 from . import _delivery_data as data
+from ._delivery_dialog import Download
 
 
 def _summary(s):
@@ -216,6 +218,8 @@ class _Files(QDialog):
 
     def _new(self):
         self.stop.set()
+        if self.picker is not None:
+            self.picker.reject()
         self.debounce.stop()
         self.stop = Event()
         return self.stop
@@ -286,7 +290,14 @@ class _Files(QDialog):
                     row.setToolTip(title + " · " + size_text(item.size))
             self.rows.setCurrentRow(0)
 
-        self.s.api.post("deliveries", req, done, lambda _: done(None))
+        def failed(error):
+            # Older servers strictly validate the set of keys for a list.
+            if getattr(error, "status", 0) == 400 and not stop.is_set() and self._check():
+                self.s.api.post("deliveries", req, done, lambda _: done(None))
+            else:
+                done(None)
+
+        self.s.api.post("deliveries", dict(req, downloads=True), done, failed)
 
     def _paging(self):
         for widget in (self.older, self.page, self.newer):
@@ -314,11 +325,15 @@ class _Files(QDialog):
         self.selected = item = self.items[index]
         self.name.setText(item.name)
         self.meta.setText(date_text(item.at, True) + "   ·   " + size_text(item.size))
+        if item.downloadOnly:
+            self._clear(tr("此文件无法预览，可另存原件"))
+            self.save.setEnabled(True)
+            return
         self._clear(tr("正在读取文件…"))
         self.debounce.start()
 
     def _read(self, destination=None):
-        if not self._check() or not self.selected or self.reading:
+        if not self._check() or not self.selected or self.selected.downloadOnly or self.reading:
             return
         stop, item = self.stop, self.selected
         self.reading = stop
@@ -412,6 +427,9 @@ class _Files(QDialog):
         picker = self.picker = QFileDialog(self, tr("另存为"))
         picker.setAcceptMode(QFileDialog.AcceptSave)
         picker.setFileMode(QFileDialog.AnyFile)
+        item = self.selected
+        if item.downloadOnly:
+            picker.setDefaultSuffix(Path(item.name).suffix[1:])
         picker.selectFile(self.selected.name)
         stop = self.stop
 
@@ -419,13 +437,19 @@ class _Files(QDialog):
             self.picker = None
             selected = picker.selectedFiles()
             picker.deleteLater()
-            if stop.is_set() or not self._check() or code != QDialog.Accepted or len(selected) != 1:
+            if (stop.is_set() or not self._check() or code != QDialog.Accepted
+                    or self.selected is not item or len(selected) != 1):
+                return
+            if item.downloadOnly and Path(selected[0]).suffix.lower() != Path(item.name).suffix.lower():
+                self.note.setText(tr("请保留原文件的扩展名"))
                 return
             try:
                 target = selected[0], data.destination(selected[0])
             except (OSError, ValueError, RuntimeError):
                 self.note.setText(tr("无法保存，请选择其他位置"))
                 return
+            if item.downloadOnly:
+                return self._download(item, target)
             self._new()
             self.save.setEnabled(False)
             self.rows.setEnabled(False)
@@ -434,6 +458,20 @@ class _Files(QDialog):
 
         picker.finished.connect(chosen)
         picker.open()
+
+    def _download(self, item, target):
+        dialog = self.picker = Download(self, item, target)
+        stop = self.stop
+
+        def finished():
+            self.picker = None
+            if not stop.is_set() and self._check() and self.selected is item:
+                self.note.setText(dialog.message)
+
+        dialog.finished.connect(finished)
+        dialog.open()
+        if item.kind == "media":
+            dialog.start()
 
     def _save(self, destination, payload):
         try:
