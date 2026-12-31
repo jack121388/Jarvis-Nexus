@@ -5,7 +5,7 @@ presence indicator never authorizes sharing. Both sockets must pass Gate.
 """
 from __future__ import annotations
 
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from functools import partial
 import re
 import secrets
@@ -239,9 +239,27 @@ class DesktopHub:
         self.gate = gate
         self.changed = threading.Condition()
         self.call = None
+        self._viewer_file = None
         self.closed = False
         self.listeners = {}
         self.seen = {}
+
+    @contextmanager
+    def viewer_file(self, pins):
+        """Serialize sponsor consent with desktop calls, including other app instances."""
+        with self.changed:
+            call = self.call
+            admitted = (not self.closed and self._viewer_file is None
+                        and (call is None or call.viewer.pin not in pins and call.target_pin not in pins))
+            if admitted:
+                self._viewer_file = pins
+        try:
+            yield admitted
+        finally:
+            if admitted:
+                with self.changed:
+                    self._viewer_file = None
+                    self.changed.notify_all()
 
     def disconnect(self, device, pin):
         """Cancel pending offers as well as joined calls for the removed certificate."""
@@ -428,6 +446,8 @@ class DesktopHub:
                 raise _Closed("updated")
             if not peer.check():
                 raise _Closed("denied")
+            if self._viewer_file and peer.pin in self._viewer_file:
+                raise _Closed("busy")
             if ref is not None:
                 return self._join_companion(peer, req, ref)
             _allowed(type(req.get("control")) is bool)
@@ -458,6 +478,8 @@ class DesktopHub:
                     target_pin = self.gate.registration(target)
                     if target_pin is None:
                         raise _Closed("offline")
+                if self._viewer_file and target_pin in self._viewer_file:
+                    raise _Closed("busy")
                 self.call = _Call(peer, target, req["control"], target_pin, target_check)
                 self.changed.notify_all()
             else:

@@ -6,6 +6,7 @@ from contextlib import suppress
 import json
 import re
 import select
+import sys
 import threading
 from time import monotonic, time
 from urllib.parse import urlsplit
@@ -15,9 +16,8 @@ from PySide6.QtCore import QObject, Qt, Signal, Slot
 
 from ... import crossdesk, remote
 from ...link import grants, secure
-from ...link.file_offer import Offer
+from ...link.file_offer import LinuxFileRef, Offer
 from ...link.file_storage import Destination, Source
-from ...link.hosts import DeviceRef
 from ._host_file_wire import Failure, Pipe, reason
 from .credentials import normalize_base
 from .upgrade import upgrade
@@ -117,8 +117,13 @@ class _Exchange:
 
     def _connect(self):
         peer = self.peer
-        _require(isinstance(peer.ref, DeviceRef) and callable(peer.connector)
-                 and peer.base == normalize_base(peer.base) and peer.base.startswith("https://"))
+        if type(peer.ref) is not LinuxFileRef:
+            # The standalone Linux viewer has no companion-host transport.
+            _require(sys.platform != "linux")
+            from ...link.hosts import DeviceRef
+            _require(type(peer.ref) is DeviceRef)
+        _require(callable(peer.connector) and peer.base == normalize_base(peer.base)
+                 and peer.base.startswith("https://"))
         fields = peer.ref.fields()
         if self.source is None:
             fields["role"] = "receive"

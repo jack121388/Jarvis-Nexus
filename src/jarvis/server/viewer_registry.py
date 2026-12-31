@@ -1,4 +1,4 @@
-"""One sponsored, desktop-only Linux viewer. Never part of the device inventory."""
+"""One sponsored Linux viewer. Never part of the device inventory."""
 from __future__ import annotations
 
 import hashlib
@@ -80,6 +80,7 @@ class Registry:
         self._server = server
         self._disconnect = disconnect
         self._record = self._invite = self.token = None
+        self._file_binding = None
         self._seen = float("-inf")
         self.issuing = None
 
@@ -90,6 +91,9 @@ class Registry:
             self._disconnect(self.pin)
         self._record = record
         self.token = secrets.token_urlsafe(32) if record else None
+        # A process restart or registration change invalidates every previous
+        # file match. Never send the management/revocation binding to a viewer.
+        self._file_binding = secrets.token_hex(32) if record else None
         self._seen = float("-inf")
         self._invite = None
 
@@ -131,6 +135,18 @@ class Registry:
         return dict(registered=bool(self._record), sponsor=self.sponsor,
                     online=bool(self._record) and self._seen > time.monotonic() - 45,
                     binding=_binding(self._record) if self._record else "")
+
+    def file_status(self, pin):
+        """Only called under Gate after the current registry was refreshed."""
+        if self._record and pin in (self.pin, self._record["sponsor"]["fingerprint"]):
+            return {"viewerFile": {"v": 1, "binding": self._file_binding}}
+        return {}
+
+    def file_pair(self, peers, binding):
+        if (not self._refresh(peers) or not self._record
+                or not secrets.compare_digest(self._file_binding, binding)):
+            raise PermissionError
+        return self._record["sponsor"]["fingerprint"], self.pin
 
     def manage(self, owner, request, peers):
         require(isinstance(request, dict))

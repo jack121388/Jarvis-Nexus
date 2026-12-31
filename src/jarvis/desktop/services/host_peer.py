@@ -5,16 +5,20 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import ssl
 import threading
+from typing import TYPE_CHECKING
 
-from ...link.hosts import DeviceRef
 from . import credentials
+
+if TYPE_CHECKING:
+    from ...link.file_offer import LinuxFileRef
+    from ...link.hosts import DeviceRef
 
 
 @dataclass(frozen=True, repr=False)
 class FilePeer:
     base: str
     token: str
-    ref: DeviceRef
+    ref: DeviceRef | LinuxFileRef
     connector: Callable[..., ssl.SSLSocket]
     current: Callable[[], bool]
 

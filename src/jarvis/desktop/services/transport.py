@@ -136,6 +136,8 @@ class _Request:
                 headers["X-Jarvis-Host-File"] = "1"
         if not write and path == "state":
             headers["X-Jarvis-Changes"] = "1"
+        if write and path == "linux-viewer" and params == {"action": "status"}:
+            headers["X-Jarvis-Viewer-File"] = "1"
         body = None
         if write:
             body = json.dumps(params, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
@@ -173,7 +175,9 @@ class _Request:
             self.sent = True  # A later error may occur after the server accepts the body.
             conn.request("POST" if write else "GET", target, body, headers)
             with conn.getresponse() as response:
-                return _read(response, raw, directory=directory)
+                # Viewer status also carries an optional, registration-bound
+                # file reference. Reject duplicate fields at every depth.
+                return _read(response, raw, directory=directory or path == "linux-viewer")
         except ssl.SSLCertVerificationError:
             return 0, tr("服务器身份已改变，请核对服务器后重新配对")
         except ssl.SSLError as exc:

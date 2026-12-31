@@ -14,6 +14,7 @@ import time
 
 from . import enrollment, host_registry, setup, viewer_registry
 from ..link import hosts
+from ..link.file_offer import LinuxFileRef
 from ..resources import protocol
 
 
@@ -291,6 +292,21 @@ class Gate:
                         return pin, target
             raise PermissionError
 
+    def linux_file_pair(self, peer, device, headers, ref):
+        """The two live mTLS identities of exactly this viewer and its own sponsor."""
+        if (self._dev or len(peer) != 3 or device not in (*hosts.PLATFORMS, "linux")
+                or type(ref) is not LinuxFileRef):
+            raise PermissionError
+        with self._lock:
+            if self.identify(peer, seen=True) != device:
+                raise PermissionError
+            pins = self._linux.file_pair(self._peers, ref.binding)
+            viewer = device == "linux"
+            if peer[2] != pins[1 if viewer else 0]:
+                raise PermissionError
+            _check_token(headers, self._linux.token if viewer else self._tokens[peer[2]])
+            return pins
+
     def expire_host_stats(self):
         if not self._dev and self._lock.acquire(blocking=False):
             try:
@@ -359,7 +375,7 @@ class Gate:
     def linux_status(self, peer):
         return self.linux_manage(peer, {"action": "status"})
 
-    def linux_manage(self, peer, request):
+    def linux_manage(self, peer, request, *, files=False):
         """Only an existing full desktop registration may sponsor or revoke."""
         if self._dev:
             raise PermissionError
@@ -368,7 +384,10 @@ class Gate:
             if len(peer) < 3 or peer[2] not in self._peers:
                 raise PermissionError
             if not isinstance(request, dict) or request.get("action") != "revoke":
-                return self._linux.manage(self._peers[peer[2]], request, self._peers)
+                result = self._linux.manage(self._peers[peer[2]], request, self._peers)
+                if files and request == {"action": "status"}:
+                    result.update(self._linux.file_status(peer[2]))
+                return result
             record = self._linux.confirm_revoke(request, self._peers)
         # Deployment or SSH enrollment may hold the directory lock. Keep
         # servicing existing desktop sessions while comparing both snapshots.
@@ -384,7 +403,7 @@ class Gate:
         except PermissionError:
             return False
 
-    def linux_view(self, peer):
+    def linux_view(self, peer, *, files=False):
         """Do not hold the enrollment lock across the server's readiness probe."""
         from . import desktop_linux
 
@@ -395,8 +414,9 @@ class Gate:
             if self.identify(peer, seen=True) != "linux":
                 raise PermissionError
             sponsor = self._linux.sponsor
+            optional = self._linux.file_status(peer[2]) if files else {}
             return dict(device="linux", sponsor=sponsor, token=self._linux.token,
-                        online={"server": ready, sponsor: self._online()[sponsor]})
+                        online={"server": ready, sponsor: self._online()[sponsor]}, **optional)
 
     def _scope(self, device, entry):
         fields = ["Jarvis Desktop 2", self._server, device, entry["install"], entry["fingerprint"]]

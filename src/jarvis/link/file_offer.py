@@ -13,8 +13,34 @@ CHUNK = 256 << 10
 _DEVICE = re.compile(r"CON|PRN|AUX|NUL|CLOCK\$|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9]", re.I)
 
 
+@dataclass(frozen=True, repr=False)
+class LinuxFileRef:
+    """Ephemeral viewer/sponsor match, distinct from every desktop host reference."""
+
+    binding: str
+
+    def __post_init__(self):
+        if type(self.binding) is not str or not re.fullmatch("[0-9a-f]{64}", self.binding):
+            raise ValueError
+
+    def fields(self):
+        return {"deviceId": "linux", "registrationBinding": self.binding}
+
+    @classmethod
+    def from_status(cls, status):
+        """A missing or unrecognized optional capability leaves desktop access intact."""
+        data = status.get("viewerFile") if type(status) is dict else None
+        if (type(data) is dict and set(data) == {"v", "binding"}
+                and type(data["v"]) is int and data["v"] == 1):
+            try:
+                return cls(data["binding"])
+            except ValueError:
+                pass
+        return None
+
+
 def valid_name(value):
-    """The same literal basename must be safe on both Windows and macOS."""
+    """The same literal basename must be safe on all supported desktops."""
     if (type(value) is not str or not 0 < len(value) <= 255
             or not value.isprintable() or len(value.encode("utf-8")) > 255):
         return False

@@ -15,7 +15,7 @@ import time
 
 from .. import remote
 from ..link import hosts, secure
-from ..link.file_offer import Offer
+from ..link.file_offer import LinuxFileRef, Offer
 from .values import require
 
 
@@ -32,8 +32,17 @@ class _End(Exception):
 
 class _Side:
     def __init__(self, handler, device, request, gate):
-        self.ref = hosts.DeviceRef.read(request)
-        self.host = hosts.is_host(device)
+        require(isinstance(request, dict))
+        if request.get("deviceId") == "linux":
+            if device not in (*hosts.PLATFORMS, "linux"):
+                raise PermissionError
+            self.ref = LinuxFileRef(request.get("registrationBinding"))
+            self.host = device == "linux"
+        else:
+            if device == "linux":
+                raise PermissionError
+            self.ref = hosts.DeviceRef.read(request)
+            self.host = hosts.is_host(device)
         self.offer = None
         if request.get("role") == "send":
             require(len(request) == 4)
@@ -47,6 +56,8 @@ class _Side:
         self.seen = time.monotonic()
 
     def identity(self):
+        if type(self.ref) is LinuxFileRef:
+            return self.gate.linux_file_pair(self.address, self.device, self.headers, self.ref)
         return self.gate.host_file_pair(self.address, self.device, self.headers, self.ref)
 
     def send(self, kind, **fields):
@@ -255,7 +266,14 @@ class HostFiles:
         try:
             side.sock = secure.bridge(handler.connection)
             side.sock.settimeout(4)
-            self._serve(side, handler.server.ice)
+            if type(side.ref) is LinuxFileRef and not side.host:
+                # A viewer alone must not be able to block its sponsor's desktop.
+                with handler.server.desktops.viewer_file(side.pins) as admitted:
+                    if not admitted:
+                        return side.end("busy")
+                    self._serve(side, handler.server.ice)
+            else:
+                self._serve(side, handler.server.ice)
         except (OSError, EOFError, ValueError, RuntimeError):
             # Only an authenticated protocol frame may follow a successful 101.
             pass

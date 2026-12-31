@@ -1,4 +1,4 @@
-"""Remote-only Linux viewer. No general session, command API or resource link."""
+"""Linux viewer with single-file consent. No general session, command API or resource link."""
 from __future__ import annotations
 
 from contextlib import contextmanager, suppress
@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 import weakref
 
 from . import credentials
+from ...link.file_offer import LinuxFileRef
 
 
 class ViewerError(Exception):
@@ -55,7 +56,8 @@ def _read_status(response):
     if len(raw) != int(size):
         raise ViewerError("network")
     data = credentials._decode(raw)
-    if (type(data) is not dict or set(data) != {"device", "sponsor", "online", "token"}
+    required = {"device", "sponsor", "online", "token"}
+    if (type(data) is not dict or set(data) not in (required, required | {"viewerFile"})
             or data["device"] != "linux" or data["sponsor"] not in ("mac", "windows")
             or type(data["online"]) is not dict or set(data["online"]) != {"server", data["sponsor"]}
             or not all(type(value) is bool for value in data["online"].values())
@@ -72,7 +74,8 @@ def _status(base, pin, context, cancel):
     try:
         conn.sock = credentials._connect_pinned(base, pin, context, conn.timeout)
         _check_cancelled(cancel)
-        conn.request("GET", "/api/linux-viewer", headers={"Host": host, "Connection": "close"})
+        conn.request("GET", "/api/linux-viewer", headers={"Host": host, "Connection": "close",
+                                                         "X-Jarvis-Viewer-File": "1"})
         with conn.getresponse() as response:
             return _read_status(response)
     except ssl.SSLCertVerificationError:
@@ -176,6 +179,7 @@ class LinuxService:
         self._directory = Path(directory)
         self._lock = threading.RLock()
         self._pending = self._grant = self._stream = self._cached = None
+        self._file_ref = self._file_epoch = None
         self._base = ""
 
     @property
@@ -197,9 +201,12 @@ class LinuxService:
                 self._pending = None
 
     def _record(self):
-        self._cached = _record(self._directory, self._cached)
-        self._base = self._cached[1]
-        return self._cached
+        record = _record(self._directory, self._cached)
+        if self._grant and self._grant[0][0] != record[0]:
+            self._invalidate()
+        self._cached = record
+        self._base = record[1]
+        return record
 
     def has_credentials(self) -> bool:
         if sys.platform != "linux":
@@ -217,6 +224,7 @@ class LinuxService:
             return True
 
     def _invalidate(self):
+        self.stop_file()
         self._grant = self._cached = None
         stream = self._stream() if self._stream else None
         self._stream = None
@@ -275,6 +283,7 @@ class LinuxService:
         with self._request(cancel) as cancel:
             try:
                 with self._lock:
+                    self.stop_file()
                     key, base, pin, context = self._record()
                 data = _status(base, pin, context, cancel)
                 with self._lock:
@@ -285,6 +294,8 @@ class LinuxService:
                     if self._grant and self._grant[0] != binding:
                         self._invalidate()
                     self._grant = binding, data["online"].copy()
+                    self._file_ref = LinuxFileRef.from_status(data)
+                    data.pop("viewerFile", None)
                     return data
             except ViewerError as exc:
                 with self._lock:
@@ -293,6 +304,54 @@ class LinuxService:
                     else:
                         self._grant = None
                 raise
+
+    @property
+    def file_ref(self):
+        """A snapshot for this status only. Never expose a token to the window."""
+        with self._lock:
+            return self._file_ref
+
+    def stop_file(self):
+        with self._lock:
+            if self._file_epoch is not None:
+                self._file_epoch.set()
+            self._file_epoch = self._file_ref = None
+
+    def file_peer(self, expected_ref):
+        """One explicit action with this viewer's connector and this sponsor only."""
+        from .host_peer import FilePeer
+        with self._lock:
+            if not self._grant or self._file_ref is None or self._file_ref is not expected_ref:
+                raise ViewerError("denied")
+            previous = self._stream() if self._stream else None
+            if (self._pending or self._file_epoch is not None
+                    or previous is not None and previous.active):
+                raise ViewerError("busy")
+            grant = self._grant
+            key, token, _ = grant[0]
+            base = self._base
+            dial = _connector(self._directory, key)
+            self._file_epoch = revoked = threading.Event()
+
+        def current():
+            with self._lock:
+                if revoked.is_set() or self._file_epoch is not revoked or self._grant is not grant:
+                    return False
+                try:
+                    if self._record()[0] == key and self._base == base:
+                        return True
+                except ViewerError:
+                    pass
+                self._invalidate()
+                return False
+
+        def connect(address, timeout=10):
+            # A DNS worker may outlive cancellation. Capture no service or token here.
+            if revoked.is_set() or address != base:
+                raise PermissionError
+            return dial(address, timeout)
+
+        return FilePeer(base, token, expected_ref, connect, current)
 
     def stream(self, target: str, parent=None, *, control=True):
         """Only a viewer upgrade is available, using this status and certificate."""
@@ -306,10 +365,11 @@ class LinuxService:
             if not online[target]:
                 raise ViewerError("offline")
             previous = self._stream() if self._stream else None
-            if previous is not None and previous.active:
+            if self._file_epoch is not None or previous is not None and previous.active:
                 raise ViewerError("busy")
 
             from ..remote.stream import Stream
+            self.stop_file()
             request = {"role": "viewer", "target": target, "control": control}
             stream = Stream(self._base, token, request, parent, connector=_connector(self._directory, key))
             self._stream = weakref.ref(stream)

@@ -565,21 +565,27 @@ class Handler(BaseHTTPRequestHandler):
                 # A viewer has no workspace or device link. Dispatch its complete
                 # allowlist here, before parsing any general API route or query.
                 # Check the wire target too: http.server folds leading slashes.
-                target = "/api/desktop/stream" if write else "/api/linux-viewer"
+                allowed = ("/api/desktop/stream", FILE_ROUTE) if write else ("/api/linux-viewer",)
                 if (len(self.client_address) != 3 or not isinstance(self.connection, ssl.SSLSocket)
-                        or self.path != target or self.requestline.split() != [self.command, target, "HTTP/1.1"]):
+                        or self.path not in allowed
+                        or self.requestline.split() != [self.command, self.path, "HTTP/1.1"]):
                     return self.respond({"error": "设备未授权或连接已更新，请重新连接"}, code=403)
                 require("Transfer-Encoding" not in self.headers)
                 if not write:
                     require(self.headers.get_all("Content-Length", []) in ([], ["0"]))
+                    if self.headers.get_all("X-Jarvis-Viewer-File", []) == ["1"]:
+                        return self.respond(gate.linux_view(self.client_address, files=True))
                     return self.respond(gate.linux_view(self.client_address))
-                length = self._post_length(1024)
+                length = self._post_length(2048 if self.path == FILE_ROUTE else 1024)
                 body = self.rfile.read(length)
                 unread = False
                 require(len(body) == length, "请求体不完整，请重试")
                 if not gate.valid(self.client_address, device):
                     return self.respond({"error": "设备未授权或连接已更新，请重新连接"}, code=403)
                 req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
+                if self.path == FILE_ROUTE:
+                    require(isinstance(req, dict) and req.get("deviceId") == "linux")
+                    return self.server.host_files.stream(self, device, req)
                 return self.server.desktops.stream(self, device, req)
 
             if (device not in (*hosts.PLATFORMS, "dev") or self.path == "/api/desktop-host/stats"
@@ -652,7 +658,11 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/api/linux-viewer":
                     req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
                     require(isinstance(req, dict))
-                    result = gate.linux_manage(self.client_address, req)
+                    if (req == {"action": "status"}
+                            and self.headers.get_all("X-Jarvis-Viewer-File", []) == ["1"]):
+                        result = gate.linux_manage(self.client_address, req, files=True)
+                    else:
+                        result = gate.linux_manage(self.client_address, req)
                     if result is None:
                         return self.respond({"error": "设备登记已变化，请刷新后重试"}, code=409)
                     if req.get("action") == "revoke":
