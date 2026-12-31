@@ -142,14 +142,35 @@ if [[ $linger != yes ]]; then sudo -n true || fail sudo; fi
 
 error=deps
 missing=()
-for tool in python3 git curl openssl; do
+for tool in git curl openssl; do
     command -v "$tool" || missing+=("$tool")
 done
 [[ -s /etc/ssl/certs/ca-certificates.crt ]] || missing+=(ca-certificates)
+# Even a data-only peer needs the native loader's GLib and X11 libraries.
+# Probe before asking for sudo so a complete installation needs no mirror.
+libraries() {
+    /usr/bin/python3 -IB -c 'import ctypes, sys
+for name in sys.argv[1:]:
+    ctypes.CDLL(name)' "$@"
+}
+glib=(libgio-2.0.so.0 libgobject-2.0.so.0 libglib-2.0.so.0)
+x11=(libX11.so.6 libXtst.so.6 libXext.so.6)
+glib_package=libglib2.0-0
+ssl_package=libssl3
+if dpkg --compare-versions "$VERSION_ID" ge 24.04; then
+    glib_package=libglib2.0-0t64
+    ssl_package=libssl3t64
+fi
+libraries || missing+=(python3)
+libraries "${glib[@]}" || missing+=("$glib_package")
+libraries "${x11[@]}" || missing+=(libxtst6)
+libraries libssl.so.3 libcrypto.so.3 || missing+=("$ssl_package")
+libraries libstdc++.so.6 libgcc_s.so.1 || missing+=(libstdc++6)
 if (( ${#missing[@]} )); then
     sudo -n true || fail sudo
     packages update
     packages install -y --no-remove --no-install-recommends "${missing[@]}"
+    libraries "${glib[@]}" "${x11[@]}" libssl.so.3 libcrypto.so.3 libstdc++.so.6 libgcc_s.so.1
 fi
 
 # DingTalk is optional. Offline package mirrors must not block other channels.

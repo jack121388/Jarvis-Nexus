@@ -22,7 +22,7 @@ from . import credentials, deploy_receipt
 
 
 _ARCHIVE_SHA256 = "b273e3bd4e7873c0b5e524d1a86c2b1383676a3a8ea954cb82dc537f79806e9a"
-_BOOTSTRAP_SHA256 = "f0a36923d990c35ffc0f38d393976a93a2ec54daa4876ccb9adcd351e192f550"
+_BOOTSTRAP_SHA256 = "d8e67412f902e46b8f2fe7beef7e2bf34b4def2a718856d6d559fed3285005f0"
 _STAGES = labels({
     "system": "正在检查 Ubuntu 和部署权限…",
     "network": "正在配置设备直连与中继…",
