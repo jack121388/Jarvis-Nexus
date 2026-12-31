@@ -7,7 +7,7 @@ import time
 
 from ...agent_names import MAX_NAME_LENGTH, MAX_NAMES, clean_names, name_key
 from ..codex.engine import MAX_PARALLEL_AGENTS, _HIDDEN, _tool_text
-from ..values import require
+from ..values import require, uid
 from . import employees
 
 
@@ -18,6 +18,10 @@ _EVENTS = ("task", "message", "tool", "status", "result")
 _EMPLOYEE = dict(employeeId="", occupation="auto", avatar=0, preferredDevice="auto")
 _SUMMARY = ("chat,turn,id,parentId,name,alias,role,model,task,status,activity,updated,started,"
             + ",".join(_EMPLOYEE))
+_OFFICE = ("chat,turn,id,parentId,name,alias,role,status,updated,started," + ",".join(_EMPLOYEE))
+_REDACTED = """EXISTS(SELECT 1 FROM subagent_withdrawals AS w
+                       WHERE w.chat=subagents.chat AND w.turn=subagents.turn
+                         AND w.agent=subagents.id AND w.active=1) AS redacted"""
 _ID = re.compile("[0-9a-f]{32}")
 _KEEP = ("parentId", "name", "role", "model", "task")
 _RECENT = 100
@@ -74,6 +78,17 @@ def recover(db):
             db.execute(f"ALTER TABLE subagents ADD COLUMN {field} {kind} NOT NULL DEFAULT {default!r}")
     db.execute(f"CREATE INDEX IF NOT EXISTS subagents_live ON subagents(updated) WHERE {_LIVE}")
     db.execute(f"CREATE INDEX IF NOT EXISTS subagents_recent ON subagents(updated) WHERE NOT ({_LIVE})")
+    db.execute(f"CREATE INDEX IF NOT EXISTS subagents_office ON subagents(chat,turn,updated) WHERE NOT ({_LIVE})")
+    # One content-free marker per withdrawn job. Keep the marker if the
+    # worker resumes before the client polls, even in the same transaction.
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS subagent_withdrawals(
+          chat TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+          turn TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+          agent TEXT NOT NULL, marker TEXT NOT NULL, active INTEGER NOT NULL,
+          PRIMARY KEY(chat,turn,agent)) WITHOUT ROWID
+    """)
+    db.execute("CREATE INDEX IF NOT EXISTS subagent_withdrawals_agent ON subagent_withdrawals(chat,agent)")
     db.execute(f"UPDATE subagents SET status='stopped',activity=?,updated=? WHERE {_LIVE}",
                ("服务已重启，跟踪已停止", time.time()))
 
@@ -117,7 +132,8 @@ def _text(value, limit):
 def _visible(value):
     # Visibility flags must be checked before projecting away the envelope.
     return (isinstance(value, dict) and value.get("isSecret", False) is False
-            and not any(value.get(k) for k in ("moderation", "hidden", "private", "isPrivate")))
+            and value.get("visibility") not in ("private", "hidden", "secret", "internal")
+            and not any(value.get(k) for k in ("moderation", "hidden", "isHidden", "private", "isPrivate")))
 
 
 def _name_state(row):
@@ -153,6 +169,16 @@ def record(data, seen, pending):
     row["observed"] = (row["status"] not in _ACTIVE and
                        all(e["kind"] in ("status", "result") and e["status"] not in _ACTIVE for e in history))
     previous = seen.get(key)
+    # Only the public projection can retract an earlier result. Never
+    # project an isSecret envelope, even to obtain a worker identifier.
+    redacted = data.get("redacted", False) is not False
+    if redacted:
+        row.update(redacted=True, activity=_HIDDEN, task=_HIDDEN, result="", events="[]")
+    elif row["result"] and data.get("verifiedResult") is True:
+        row["_verified"] = True
+    withdrawals = data.get("withdrawals")
+    if type(withdrawals) is int and withdrawals > 0:
+        row["_withdrawals"] = withdrawals
     # A verified child turn can supply its original timestamp. On older
     # servers keep the first live observation, even across a batched flush.
     started = data.get("started")
@@ -176,7 +202,7 @@ def record(data, seen, pending):
         prefix = preview.removesuffix("…").strip()
         if prefix and preview != _HIDDEN and row["result"].startswith(prefix):
             signal["completionPreview"] = preview
-    if signal:
+    if signal and not redacted:
         row["_signal"] = signal
     if type(started) not in (int, float) or not 0 < started <= now:
         if previous and (previous["status"] in _ACTIVE or row["status"] not in _ACTIVE):
@@ -198,7 +224,10 @@ def record(data, seen, pending):
     state = _name_state(row)
     if not changes or changes[-1][1] != state:
         changes.append((next(_ARRIVAL), state))
-    pending[key] = dict(row, _changes=changes)
+    withdrawn = (pending.get(key, {}).get("_withdrawn", False)
+                 or redacted and not (previous or {}).get("redacted")
+                 or row.get("_withdrawals", 0) > (previous or {}).get("_withdrawals", 0))
+    pending[key] = dict(row, _changes=changes, _withdrawn=withdrawn)
     return True
 
 
@@ -283,16 +312,38 @@ def write(db, chat, turn, pending, final, *, store=None):
     for key, record in pending.items():
         # A follow-up can reference an existing worker with only its local ID.
         fields = "*" if record["observed"] else _SUMMARY
-        old = db.execute(f"SELECT {fields} FROM subagents WHERE chat=? AND id=?",
-                         (chat, key)).fetchone()
+        old = db.execute(f"""
+            SELECT {fields},{_REDACTED},
+                   EXISTS(SELECT 1 FROM subagent_withdrawals w
+                          WHERE w.chat=subagents.chat AND w.agent=subagents.id) AS had_withdrawal
+            FROM subagents WHERE chat=? AND id=?
+        """, (chat, key)).fetchone()
         row = dict(record, chat=chat, turn=turn, alias=old["alias"] if old else "")
         row.pop("_signal", None)
+        row.pop("_withdrawals", None)
+        redacted = row.pop("redacted", False)
+        withdrawn = row.pop("_withdrawn", False)
+        verified = row.pop("_verified", False)
         history = row.pop("_changes", None)
         observed = row.pop("observed")
+        protected = withdrawn or old and old["had_withdrawal"]
+        if protected and not redacted:
+            # A restart can separate a withdrawal from a later wait/list
+            # echo. Even after a legitimate resume, accept only an actual
+            # public child message. Do not republish an unverified hint.
+            if not verified and (observed or row["result"]):
+                record.pop("_signal", None)
+                if observed and not withdrawn:
+                    continue
+                row["result"] = ""
+            events = [e for e in json.loads(row["events"]) if e["kind"] != "result"
+                      or verified and e["text"] == row["result"][:2048]]
+            row["events"] = json.dumps(events, ensure_ascii=False, separators=(",", ":"))
         if old:
             for field in _KEEP:
                 row[field] = row[field] or old[field]
-            if (observed and old["status"] not in _ACTIVE and row["status"] in (old["status"], "unknown")
+            if (observed and not redacted and not protected
+                    and old["status"] not in _ACTIVE and row["status"] in (old["status"], "unknown")
                     and row["task"] == old["task"]):
                 row.update(turn=old["turn"], started=old["started"], status=old["status"],
                            activity=old["activity"] or row["activity"],
@@ -308,11 +359,18 @@ def write(db, chat, turn, pending, final, *, store=None):
         else:
             # Older callers may pass a single snapshot without a change list.
             changes.append((next(_ARRIVAL), key, _name_state(record)))
-        rows.append(row)
+        was_hidden = bool(old and old["turn"] == row["turn"] and old["redacted"])
+        rows.append((row, redacted, withdrawn, was_hidden))
     _allocate(db, turn, prior, changes, pending, store)
     # Only changes to public snapshots should wake agent feeds.
     before = db.total_changes
-    for row in rows:
+    for row, redacted, withdrawn, was_hidden in rows:
+        if withdrawn or redacted and not was_hidden:
+            db.execute("INSERT OR REPLACE INTO subagent_withdrawals(chat,turn,agent,marker,active) "
+                       "VALUES(?,?,?,?,?)", (chat, row["turn"], row["id"], uid(), int(redacted)))
+        elif was_hidden and not redacted:
+            db.execute("UPDATE subagent_withdrawals SET active=0 WHERE chat=? AND turn=? AND agent=?",
+                       (chat, row["turn"], row["id"]))
         row.update({k: prior[row["id"]][k] for k in ("alias", *_EMPLOYEE)})
         row["updated"] = time.time()
         db.execute(f"""
@@ -347,6 +405,14 @@ def active_count(db):
     return db.execute(f"SELECT count(*) FROM subagents WHERE {_LIVE}").fetchone()[0]
 
 
+def withdraw_turn(db, chat, turn):
+    """Revoke in-flight previews in the same transaction as a hidden recovery."""
+    db.execute("""
+        INSERT OR REPLACE INTO subagent_withdrawals(chat,turn,agent,marker,active)
+        SELECT chat,turn,id,lower(hex(randomblob(16))),1 FROM subagents WHERE chat=? AND turn=?
+    """, (chat, turn))
+
+
 def _public(row, signals, now):
     item = dict(row)
     if not item.get("employeeId"):
@@ -355,13 +421,22 @@ def _public(row, signals, now):
     if type(item["started"]) not in (int, float) or not 0 < item["started"] <= item["updated"]:
         item["started"] = None
     item["name"] = _display_name(item)
+    if item.pop("redacted", False):
+        # Recovery can redact an already committed worker independently of
+        # the animation cache. A cached peer or preview is never authoritative.
+        item["redacted"] = True
+        if "task" in item:
+            item.update(task=_HIDDEN, activity=_HIDDEN)
+        if "result" in item:
+            item.update(result="", events="[]")
+        return item
     if signals:
         latest = signals.get((item["chat"], item["id"]))
         if latest and latest[0] == item["turn"]:
             signal = latest[1]
             at = signal.get("peerAt")
             if at and at <= item["updated"] and 0 <= now - at < _SIGNAL_TTL:
-                item.update(signal)
+                item.update({k: signal[k] for k in ("peer", "peerAt", "device", "report") if k in signal})
             elif (not at and item["status"] == "done" and not item["parentId"]
                   and "completionPreview" in signal and 0 <= now - item["updated"] < _SIGNAL_TTL):
                 item["completionPreview"] = signal["completionPreview"]
@@ -372,19 +447,46 @@ def _public(row, signals, now):
     return item
 
 
-def read(db, revision, chat, agent_id, signals=None):
+def _office(db, scope, recent, signals, now, more):
+    chat, turn, previous = scope
+    # The global list and this supplement share one lock, revision and clock.
+    # Only the omitted terminal rows of the selected turn (and the turn at
+    # handoff) can be missing. Never fetch task bodies or event histories.
+    rows = []
+    if more:
+        included = {row["id"] for row in recent if row["chat"] == chat}
+        for row in db.execute(f"""
+            SELECT {_OFFICE},{_REDACTED} FROM subagents
+            WHERE chat=? AND turn IN (?,?) AND NOT ({_LIVE})
+            ORDER BY updated DESC,rowid DESC
+        """, (chat, turn, previous or turn)):
+            if row["id"] not in included:
+                rows.append(_public(row, signals, now))
+    # A visit can wait longer than a turn or the eight-second preview TTL.
+    # Send only opaque revocations for older turns of this exact chat.
+    withdrawals = [list(row) for row in db.execute(
+        "SELECT turn,agent,marker FROM subagent_withdrawals WHERE chat=?", (chat,))]
+    return dict(chat=chat, turn=turn, previous=previous, agents=rows, withdrawals=withdrawals)
+
+
+def read(db, revision, chat, agent_id, signals=None, *, office=None):
     now = time.time()
-    current = db.execute(f"SELECT {_SUMMARY} FROM subagents WHERE {_LIVE} ORDER BY updated DESC,rowid DESC").fetchall()
-    recent = db.execute(f"SELECT {_SUMMARY} FROM subagents WHERE NOT ({_LIVE}) ORDER BY updated DESC,rowid DESC LIMIT ?",
+    fields = f"{_SUMMARY},{_REDACTED}"
+    current = db.execute(f"SELECT {fields} FROM subagents WHERE {_LIVE} ORDER BY updated DESC,rowid DESC").fetchall()
+    recent = db.execute(f"SELECT {fields} FROM subagents WHERE NOT ({_LIVE}) ORDER BY updated DESC,rowid DESC LIMIT ?",
                         (_RECENT + 1,)).fetchall()
     more = len(recent) > _RECENT
     completed = db.execute("SELECT count(*) FROM subagents").fetchone()[0] - len(current) if more else len(recent)
     detail = None
     if chat is not None:
-        row = db.execute(f"SELECT {_SUMMARY},result,events FROM subagents WHERE chat=? AND id=?",
+        row = db.execute(f"SELECT {fields},result,events FROM subagents WHERE chat=? AND id=?",
                          (chat, agent_id)).fetchone()
         if row:
             detail = _public(row, signals, now)
             detail["events"] = json.loads(detail["events"])
-    return dict(agents=[_public(row, signals, now) for row in current + recent[:_RECENT]], agent=detail,
-                more=more, completed=completed, rev=revision)
+    recent = recent[:_RECENT]
+    result = dict(agents=[_public(row, signals, now) for row in current + recent], agent=detail,
+                  more=more, completed=completed, rev=revision)
+    if office:
+        result["office"] = _office(db, office, recent, signals, now, more)
+    return result

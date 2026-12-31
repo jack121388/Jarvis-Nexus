@@ -85,6 +85,11 @@ def restricted(item):
                         or moderation.get("moderated") or moderation.get("display")))
 
 
+def _private(item):
+    return (restricted(item) or item.get("visibility") in ("private", "hidden", "secret", "internal")
+            or any(item.get(k) for k in ("hidden", "isHidden", "private", "isPrivate")))
+
+
 def _device(item):
     # A device name in a prompt, argument, or file path is not a destination.
     command = item.get("command")
@@ -149,6 +154,7 @@ class _Child:
         self.report_to = ""
         self.result_source = None
         self.private_result = False
+        self.withdrawals = 0
         self.event_sources = []
         self.turn = self.plan_turn = ""
         self.retired = set()
@@ -201,9 +207,14 @@ class _Child:
 
     def result(self, text, source=None):
         if text and not self.private_result and self.record["result"] != text:
+            # Rebuild any delivery excerpt from the corrected answer.
+            self.record.pop("report", None)
             self.record["result"] = text
             self.result_source = source
             self.note("result", text, "done", source=source)
+        elif text and not self.private_result and self.result_source is None and source is not None:
+            # A final message can confirm text first seen only in a wait.
+            self.result_source = source
 
     def message(self, source, phase, text, *, restricted=False, repeated=False):
         """Reconcile a completed public message with its terminal snapshot."""
@@ -211,6 +222,8 @@ class _Child:
         if not restricted and not final and phase not in (None, "commentary", "partial_answer"):
             return
         events = self.record["events"]
+        if restricted and (final or source in self.event_sources or source == self.result_source):
+            self.withdrawals += 1
         if source in self.event_sources:
             index = self.event_sources.index(source)
             row = events[index]
@@ -234,6 +247,16 @@ class _Child:
                 self.private_result = True
         if restricted:
             self.private_result |= final
+            if self.private_result:
+                # A wait/list response may have echoed this result without
+                # the message ID. Do not carry the echo into a follow-up.
+                self.record["result"] = ""
+                self.result_source = None
+                self.record.pop("report", None)
+                for index in range(len(events) - 1, -1, -1):
+                    if events[index]["kind"] == "result":
+                        events.pop(index)
+                        self.event_sources.pop(index)
         elif final and text:
             self.private_result = False
             self.result(text, source)
@@ -251,10 +274,26 @@ class _Child:
     def conceal(self):
         self.reset_contact()
         self.private_result = True
+        self.withdrawals += 1
         self.record["events"].clear()
         self.event_sources.clear()
         self.record["activity"] = _LABELS[self.record["status"]]
         if self.record["task"]:
+            self.record["task"] = "含敏感信息，已隐藏"
+
+    def conceal_prior(self, turn):
+        """A delayed correction must not hide the new assignment's answer."""
+        self.withdrawals += 1
+        events = self.record["events"]
+        for index in range(len(events) - 1, -1, -1):
+            source = self.event_sources[index]
+            # Old wait/list echoes and assignment titles lack a source ID.
+            # Drop those ambiguous excerpts while keeping current messages.
+            if (source and source[1] == turn
+                    or not source and events[index]["kind"] in ("message", "result", "task")):
+                events.pop(index)
+                self.event_sources.pop(index)
+        if not self.assigned and self.record["task"]:
             self.record["task"] = "含敏感信息，已隐藏"
 
     def contact(self, peer):
@@ -267,18 +306,28 @@ class _Child:
     def public(self, emit):
         # Delivery and the public result may arrive in either order. A final
         # answer alone does not show that anyone received it.
-        if (self.report_to and self.record["status"] == "done" and self.record["result"]
-                and "report" not in self.record):
+        if (not self.private_result and self.report_to and self.record["status"] == "done"
+                and self.record["result"] and "report" not in self.record):
             report = _text(self.record["result"], 512, report=True)
             if report:
                 self.contact(self.report_to)
                 self.record["report"] = report
         record = self.record
+        # A missing or aged-out preview is different from an explicit
+        # withdrawal. Never forward the restricted envelope or its contents.
+        if self.private_result:
+            record = dict(record, result="", redacted=True)
+            for field in ("report", "peer", "peerAt"):
+                record.pop(field, None)
+        if self.withdrawals:
+            record = dict(record, withdrawals=self.withdrawals)
+        verified_result = self.verified and self.result_source is not None and not self.private_result
+        if verified_result and record["result"]:
+            record = dict(record, verifiedResult=True)
         # A top-level worker can finish before a delivery receipt exists.
         # Offer only its verified final message as a temporary caption. A
         # wait/list observation, a nested task or a private item is not one.
-        if (self.verified and self.result_source is not None and not self.private_result
-                and record["status"] == "done" and not record["parentId"]
+        if (verified_result and record["status"] == "done" and not record["parentId"]
                 and not record.get("peer") and not record.get("report")):
             preview = _text(record["result"], 512, report=True)
             if preview:
@@ -364,7 +413,7 @@ class Agents:
             target = targets[0]
             recipient = self.children.get(target)
             delivery = states.get(target, {})
-            if (isinstance(delivery, dict) and delivery.get("isSecret", False) is False
+            if (isinstance(delivery, dict) and not _private(delivery)
                     and not delivery.get("moderation")
                     and delivery.get("status") in (None, "pendingInit", "running", "completed")):
                 if target == self.root:
@@ -374,7 +423,7 @@ class Agents:
         for target in dict.fromkeys(t for t in targets + list(states)[:512] if _key(t)):
             receiver = target in targets
             current = _mapping(states.get(target))
-            if current.get("isSecret", False) is not False or current.get("moderation"):
+            if _private(current) or current.get("moderation"):
                 continue
             child = self._child(parent, target, verified=op == "spawnAgent" and receiver and successful)
             if not child:
@@ -413,10 +462,10 @@ class Agents:
             return
         if self.tool_event and kind in _TOOLS and parent in self.children and self.children[parent].verified:
             token = parent, turn_id, key, None
-            if restricted(item) or item.get("moderation"):
+            if _private(item) or item.get("moderation"):
                 self.hidden.add(token)
                 item = dict(item, isSecret=True)
-            if restricted(item) or (token not in self.hidden and token not in self.seen):
+            if _private(item) or (token not in self.hidden and token not in self.seen):
                 # Scope reused tool IDs to their exact verified child turn.
                 handle = hashlib.sha256((turn_id + "\0" + key).encode()).hexdigest()
                 self.tool_event(self.children[parent].record["id"], handle, item, done)
@@ -424,7 +473,7 @@ class Agents:
             token = parent, turn_id, key, None
             if token in self.hidden:
                 return
-            private = restricted(item)
+            private = _private(item)
             raw = item.get("text")
             repeated = token in self.seen
             if not private and (not done or not isinstance(raw, str) or repeated and not snapshot):
@@ -439,7 +488,7 @@ class Agents:
                                           restricted=private, repeated=repeated)
             self.seen.add(token)
             return
-        if item.get("isSecret", False) is not False:
+        if _private(item):
             return
         if kind in ("collabAgentToolCall", "subAgentActivity", "commandExecution") and item.get("moderation"):
             return
@@ -509,10 +558,35 @@ class Agents:
                 finished = done and status not in ("pending", "inProgress", "running")
                 child.note("tool", _activity(kind, item), "error" if failed else "done" if finished else "running")
 
+    def _correction(self, child, parent, tid, method, params):
+        # A terminal public snapshot may be followed by a privacy correction.
+        # Never replay progress, tools or public text from a retired child.
+        if method not in ("turn/completed", "item/completed") or (parent, tid) in self.hidden_turns:
+            return
+        turn = _mapping(params.get("turn"))
+        if method == "turn/completed" and _private(turn):
+            if tid == child.turn:
+                return self._snapshot(parent, turn)
+            self.hidden_turns.add((parent, tid))
+            child.conceal_prior(tid)
+        else:
+            rows = turn.get("items") if method == "turn/completed" else [params.get("item")]
+            for item in rows if isinstance(rows, list) else ():
+                if _mapping(item).get("type") != "agentMessage" or not _private(item) or not _key(item.get("id")):
+                    continue
+                if tid == child.turn:
+                    self._item(parent, tid, item, True)
+                else:
+                    token = parent, tid, item["id"], None
+                    if token not in self.hidden:
+                        self.hidden.add(token)
+                        child.conceal_prior(tid)
+        child.public(self.emit)
+
     def event(self, method, params):
         if not isinstance(params, dict):
             return
-        if restricted(params):
+        if _private(params):
             if method in ("item/started", "item/completed"):
                 params = dict(params, item=dict(_mapping(params.get("item")), isSecret=True))
             elif method == "turn/completed":
@@ -549,9 +623,10 @@ class Agents:
                                 or method == "item/completed"
                                 and _mapping(params.get("item")).get("type") == "agentMessage"
                                 and params["item"].get("phase") == "final_answer"))
-            if ((tid in child.retired and not late_result)
-                    or turn.get("rootTurnId") not in (None, self.turn, tid)):
+            if turn.get("rootTurnId") not in (None, self.turn, tid):
                 return
+            if tid in child.retired and not late_result:
+                return self._correction(child, parent, tid, method, params)
             restart = bool(child.turn and tid != child.turn)
             if restart:
                 if method != "turn/started":
@@ -590,7 +665,7 @@ class Agents:
     def _snapshot(self, parent, turn):
         active = turn.get("status") == "inProgress"
         rows = turn.get("items")
-        if restricted(turn):
+        if _private(turn):
             self.hidden_turns.add((parent, turn["id"]))
             targets = self.children.values() if parent == self.root else (self.children[parent],)
             for child in targets:

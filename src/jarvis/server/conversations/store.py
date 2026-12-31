@@ -735,13 +735,20 @@ class Store:
         require(row is not None, "找不到这个对话")
         return dict(row)
 
-    def read_agents(self, chat=None, agent_id=None):
+    def read_agents(self, chat=None, agent_id=None, *, office=None):
         if chat is not None or agent_id is not None:
             self._validate_request_id(chat)
             self._validate_request_id(agent_id)
+        if office is not None:
+            cid, turn, previous = office
+            self._validate_request_id(cid)
+            self._validate_request_id(turn)
+            if previous is not None:
+                self._validate_request_id(previous)
+                require(previous != turn)
         with self.lock:
             self._flush_finished()
-            return agents.read(self.db, self._agent_rev, chat, agent_id, self._agent_signals)
+            return agents.read(self.db, self._agent_rev, chat, agent_id, self._agent_signals, office=office)
 
     @classmethod
     def _public_turn(cls, row):
@@ -1103,7 +1110,7 @@ class Store:
                          agentNames=agents.names(self.db),
                          employeeRevision=employees.revision(self.db),
                          employeeIds=employees.identities(self.db),
-                         subagents=dict(active=agents.active_count(self.db), rev=self._agent_rev),
+                         subagents=dict(active=agents.active_count(self.db), rev=self._agent_rev, office=True),
                          projects=projects, initialProject=self.initial_project, defaultProject=default_project,
                          chats=chats, turns=turns, queue=[],
                          drafts=[], question=question, after=after if anchor else "")
@@ -2540,7 +2547,10 @@ class Store:
                     data["tool"].get("commandHidden") or data["tool"].get("outputHidden")))
                 if hidden and self.snapshots:
                     self.snapshots.redact(tid)
-                if cancel.is_set() and not hidden and not (
+                # Stopping a turn suppresses new progress, but a privacy
+                # correction for an already published worker must still land.
+                withdrawal = kind == "subagent" and data.get("redacted") is True
+                if cancel.is_set() and not hidden and not withdrawal and not (
                         kind == "tool" and (data.get("commandHidden") or data.get("outputHidden"))):
                     return
                 if kind in ('delta', 'commentary'):
@@ -2574,7 +2584,7 @@ class Store:
                     turn['diff'] = data.get('text', '')[:180000]
                 else:
                     return
-                if hidden or kind == 'plan' or time.monotonic() >= deadline:
+                if hidden or withdrawal or kind == 'plan' or time.monotonic() >= deadline:
                     flush()
                 else:
                     defer()

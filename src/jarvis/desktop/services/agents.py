@@ -29,12 +29,40 @@ def _origin(session):
     return api, identity, getattr(session, "_binding", None)
 
 
+def _public(item):
+    return (isinstance(item, dict) and item.get("isSecret", False) is False
+            and item.get("visibility") not in ("private", "hidden", "secret", "internal")
+            and not any(item.get(k) for k in ("moderation", "hidden", "isHidden", "private", "isPrivate")))
+
+
+def _office(session):
+    # Older servers reject unknown query parameters. Only request the
+    # supplement when this exact connection advertises it in /state.
+    feed = session.data.get("subagents")
+    chat = getattr(session, "cid", None)
+    if (not isinstance(feed, dict) or feed.get("office") is not True
+            or not isinstance(chat, str) or not _ID.fullmatch(chat)
+            or getattr(session, "loading", False) or getattr(session, "switching_editor", False)
+            or getattr(session, "missing_project", False)):
+        return None
+    selected = session.chat()
+    if (not _public(selected) or selected.get("id") != chat
+            or selected.get("project") != getattr(session, "pid", None)):
+        return None
+    turn = selected.get("latestTurn")
+    if not isinstance(turn, str) or not _ID.fullmatch(turn):
+        return None
+    turns = session.data.get("turns")
+    if turns and turns[-1].get("id") == turn and (
+            not _public(turns[-1]) or turns[-1].get("chat", chat) != chat):
+        return None
+    return chat, turn
+
+
 def _row(data):
     row = {k: data[k] for k in _FIELDS}
     timestamp = data["updated"]
-    if (data.get("isSecret", False) is not False or data.get("moderation")
-            or data.get("hidden") or data.get("isHidden") or data.get("private") or data.get("isPrivate")
-            or data.get("visibility") in ("private", "hidden", "secret", "internal")
+    if (not _public(data) or type(data.get("redacted", False)) is not bool
             or not all(isinstance(v, str) for v in row.values())
             or not all(_ID.fullmatch(row[k]) for k in ("chat", "turn", "id"))
             or row["parentId"] and not _ID.fullmatch(row["parentId"])
@@ -63,6 +91,9 @@ def _row(data):
     started = data.get("started")
     if type(started) in (float, int) and 0 < started <= timestamp:
         row["started"] = started
+    if data.get("redacted"):
+        row.update(redacted=True, task="", activity="")
+        return row
     # Office hints are optional. Older servers and responses with malformed
     # hints still provide the ordinary list and detail.
     device = data.get("device")
@@ -97,16 +128,46 @@ def _snapshot(data, key):
                 or not isinstance(detail["events"], list) or len(detail["events"]) > 40):
             raise ValueError
         events = []
-        for event in detail["events"]:
-            if (event["kind"] not in _KINDS or event["status"] not in _STATES
+        for event in () if item.get("redacted") else detail["events"]:
+            if (not _public(event) or event["kind"] not in _KINDS or event["status"] not in _STATES
                     or not isinstance(event["text"], str)):
                 raise ValueError
             events.append({k: event[k] for k in ("kind", "text", "status")})
-        detail = dict(item, result=detail["result"], events=events)
+        detail = dict(item, result="" if item.get("redacted") else detail["result"], events=events)
     completed = data.get("completed")
     if type(completed) is not int or not 0 <= completed < 2**53:
         completed = None
     return rows, detail, data["more"], completed
+
+
+def _supplement(data, rows, scope):
+    if scope is None:
+        return rows, frozenset()
+    office = data["office"]
+    if (not _public(office) or (office["chat"], office["turn"], office["previous"]) != scope
+            or not isinstance(office["agents"], list) or not isinstance(office["withdrawals"], list)):
+        raise ValueError
+    chat, turn, previous = scope
+    keys = {(row["chat"], row["id"]) for row in rows}
+    extra = []
+    for item in office["agents"]:
+        if not _public(item):
+            raise ValueError
+        # The supplement never supplies detail text, even if injected.
+        row = _row(dict(item, task="", activity="", model=""))
+        if (row["chat"] != chat or row["turn"] not in (turn, previous)
+                or row["status"] in ("pending", "running", "waiting") or (chat, row["id"]) in keys):
+            raise ValueError
+        keys.add((chat, row["id"]))
+        extra.append(row)
+    markers = {}
+    for item in office["withdrawals"]:
+        if (not isinstance(item, list) or len(item) != 3
+                or not all(isinstance(k, str) and _ID.fullmatch(k) for k in item)
+                or (item[0], item[1]) in markers):
+            raise ValueError
+        markers[item[0], item[1]] = tuple(item)
+    return rows + tuple(extra), frozenset(markers.values())
 
 
 class AgentFeed(QObject):
@@ -121,6 +182,8 @@ class AgentFeed(QObject):
         self.error = ""
         self.generation = 0
         self._scope = self._key = self._read = None
+        self._office = self._previous = None
+        self.withdrawals = frozenset()
         self._seen = ()
         self._delay = 1000
         self._timer = QTimer(self)
@@ -137,6 +200,9 @@ class AgentFeed(QObject):
         self._timer.stop()
         self._read, self._seen, self._delay = None, (), 1000
         self.agents = tuple(a for a in self.agents if a["chat"] not in chats)
+        if self._office and self._office[0] in chats:
+            self._office = self._previous = None
+            self.withdrawals = frozenset()
         self.ready, self.more, self.completed = False, False, None
         if self._key and self._key[0] in chats:
             self._key = self.agent = None
@@ -150,12 +216,28 @@ class AgentFeed(QObject):
         """Session.changed can reach a consumer before this feed has reset."""
         if self.s is not session or not self.available or self.error:
             return False
-        return self._scope == (_origin(session), getattr(session, "connection_epoch", 0), "")
+        selected = _office(session)
+        # A new head of this same chat may still need the preceding queue.
+        # Never project a different chat's withdrawals during signal delivery.
+        if self._scope != (_origin(session), getattr(session, "connection_epoch", 0), ""):
+            return False
+        return self._office == selected or bool(self._office and selected and self._office[0] == selected[0])
 
     def set_visible(self, visible):
+        was_visible = self._visible
         self._visible = visible
         if not visible:
             self._timer.stop()
+            if was_visible:
+                # An old completion can be delivered after a quick hide/show.
+                # Leave the global detail tab selected, but discard its text.
+                self.generation += 1
+                self._read, self._seen, self._delay = None, (), 1000
+                self._office = self._previous = None
+                self.withdrawals = frozenset()
+                self.agents, self.agent, self.more, self.completed = (), None, False, None
+                self.ready = False
+                self.changed.emit()
         else:
             self.refresh()
 
@@ -197,10 +279,13 @@ class AgentFeed(QObject):
         elif rev is None:
             issue = tr("请升级服务器以查看子 Agent")
         scope = origin, getattr(s, "connection_epoch", 0), issue
+        office = _office(s) if not issue and self._visible else None
         if self._scope != scope:
             self.generation += 1
             reset = self._scope is not None and (self._scope[0] != origin or revoked)
             self._scope = scope
+            self._office, self._previous = office, None
+            self.withdrawals = frozenset()
             self._timer.stop()
             self._read, self._seen, self._delay = None, (), 1000
             self.agents, self.agent, self.more, self.completed = (), None, False, None
@@ -210,6 +295,20 @@ class AgentFeed(QObject):
                 self.cleared.emit()
             if isValid(self):
                 self.changed.emit()
+        elif office != self._office:
+            # A queued turn can become the head before the last worker
+            # completion is read. Keep exactly that same-chat handoff.
+            same_chat = office and self._office and office[0] == self._office[0]
+            self._previous = self._office[1] if same_chat else None
+            self._office = office
+            self._timer.stop()
+            self._read, self._seen, self._delay = None, (), 1000
+            self.ready = False
+            if not same_chat:
+                self.generation += 1
+                self.withdrawals = frozenset()
+                self.agents, self.agent, self.more, self.completed = (), None, False, None
+            self.changed.emit()
         return isValid(self) and self.available and self._visible
 
     def refresh(self):
@@ -226,6 +325,12 @@ class AgentFeed(QObject):
             return
         key, rev = self._key, _revision(self.s.data["subagents"])
         params = dict(chat=key[0], id=key[1]) if key else {}
+        scope = None
+        if self._office:
+            scope = (*self._office, self._previous)
+            params.update(officeChat=scope[0], officeTurn=scope[1])
+            if self._previous:
+                params["previousTurn"] = self._previous
         ticket = self._read = object()
 
         def finish(data):
@@ -245,8 +350,13 @@ class AgentFeed(QObject):
                 return
             current = _revision(self.s.data["subagents"])
             try:
-                self.agents, self.agent, self.more, self.completed = _snapshot(data, key)
+                rows, detail, more, completed = _snapshot(data, key)
+                self.agents, self.withdrawals = _supplement(data, rows, scope)
+                self.agent, self.more, self.completed = detail, more, completed
             except (KeyError, TypeError, ValueError):
+                self.withdrawals = frozenset()
+                self.agents, self.agent, self.more, self.completed = (), None, False, None
+                self.ready = False
                 self.error = tr("暂时无法读取子 Agent，请稍后重试")
                 self._timer.start(self._delay)
                 self._delay = min(30000, self._delay * 2)

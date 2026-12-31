@@ -638,6 +638,7 @@ class Recovery(Journal):
                             (_HIDDEN, tid))
             if self.db.execute("UPDATE subagents SET task=?,activity=?,result='',events='[]' "
                                "WHERE chat=? AND turn=?", (_HIDDEN, _HIDDEN, cid, tid)).rowcount:
+                agents.withdraw_turn(self.db, cid, tid)
                 self.store._agent_rev = uid()
             row = self._change(row, done=None, total=None)
         elif "tools" in outcome or concealed:
