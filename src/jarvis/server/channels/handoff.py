@@ -43,6 +43,23 @@ _STATUS = {"running": "执行中", "waiting_user": "待回答或核对", "waitin
 _DEVICES = {"windows": "Windows", "mac": "Mac", "server": "服务器"}
 _SIZE = 8
 
+# Forks retain the desktop turn's device and content, including phone
+# answers, but assign new turn IDs without copying the owner's receipts.
+# Restrict the JSON inspection to branches. Ordinary chats use only indexes.
+_UNOWNED_BRANCH = """
+    SELECT 1 FROM branches b JOIN turns x ON x.chat=b.chat
+    LEFT JOIN channel_dispatch d ON d.turn=x.id
+    WHERE b.chat=c.id AND d.turn IS NULL AND x.device IN ('windows','mac')
+      AND CASE WHEN NOT json_valid(x.content) THEN 1 ELSE
+        EXISTS(SELECT 1 FROM json_each(x.content,'$.replies') a
+               WHERE CASE WHEN a.type='object' THEN json_extract(a.value,'$.device') END
+                     IN ('dingtalk','weixin'))
+        OR EXISTS(SELECT 1 FROM json_each(x.content,'$.steers') a
+                  WHERE CASE WHEN a.type='object' THEN json_extract(a.value,'$.device') END
+                        IN ('dingtalk','weixin'))
+      END
+"""
+
 
 def classic(text):
     return _LEGACY.get(text.casefold(), text)
@@ -71,6 +88,16 @@ def prepare(db):
     db.execute("""CREATE TABLE IF NOT EXISTS channel_resolution(
         turn TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE, proof BLOB NOT NULL)""")
     db.execute("CREATE INDEX IF NOT EXISTS by_phone_recent ON chats(updated DESC,id) WHERE archived=0")
+
+
+def review_focus(db, channel):
+    # Revalidate a pre-upgrade selection before publishing the live binding.
+    # Copied turn prefixes are immutable, so this check need not parse the
+    # branch on each status poll. Keep a tombstone to prevent fallback.
+    db.execute(f"""
+        UPDATE channel_focus SET chat=NULL,turn=NULL WHERE channel=? AND EXISTS(
+            SELECT 1 FROM chats c WHERE c.id=channel_focus.chat AND EXISTS({_UNOWNED_BRANCH}))
+    """, (channel,))
 
 
 def _label(text):
@@ -178,6 +205,7 @@ class Handoff:
                 SELECT id FROM turns WHERE chat=c.id ORDER BY created DESC,rowid DESC LIMIT 1
             ) WHERE c.archived=0 AND {where}
             AND EXISTS(SELECT 1 FROM turns WHERE chat=c.id AND device IN ('windows','mac'))
+            AND NOT EXISTS({_UNOWNED_BRANCH})
             AND NOT EXISTS(SELECT 1 FROM channel_focus f WHERE f.chat=c.id
                            AND (f.channel<>? OR f.peer<>? OR f.generation<>?))
             AND NOT EXISTS(SELECT 1 FROM turns x LEFT JOIN channel_dispatch d ON d.turn=x.id
@@ -262,8 +290,10 @@ class Handoff:
             route = self.route(peer)
             plan = dict(action=verb, chat=cid, turn=tid, route=route)
             if verb in ("answer", "choose"):
+                question = self._question(cid, tid)
                 plan["response"] = questions.prepare(peer, (route or "").partition(":")[0], cid, tid,
-                                                     self._question(cid, tid), verb, args)
+                                                     question, verb, args)
+                plan["form"] = questions.signature(question)
             elif verb == "question":
                 check(not args, "查看当前问题请发送 /问题。")
             elif verb == "resume":
@@ -385,22 +415,29 @@ class Handoff:
             authorize()
             check(chat == cid, STALE)
             if turn == tid:
-                # In-place recovery owns no new dispatch. Save only a proof of
-                # this exact confirmation in the task control transaction.
+                # In-place recovery owns no new dispatch.
                 bound()
-                db.execute("INSERT INTO channel_resolution(turn,proof) VALUES(?,?)", (tid, proof))
             else:
                 self.session.record(db, peer, rid, route, chat, turn)
+            # Bind the approval to the *source* in the task-control transaction.
+            # A successor may itself be paused and require another confirmation.
+            db.execute("INSERT INTO channel_resolution(turn,proof) VALUES(?,?)", (tid, proof))
 
         # A crash between Store commit and channel-queue commit must recover
         # the already accepted successor without launching a second one.
         with self.store.lock:
             authorize()
-            old = self.store.db.execute(f"""
-                SELECT r.turn FROM {self.session._table} r JOIN channel_dispatch d ON d.turn=r.turn
-                WHERE r.request_id=? AND r.peer=? AND r.chat=? AND d.generation=? AND d.ticket=?
-            """, (rid, peer, cid, self.generation, (route or "").partition(":")[0])).fetchone()
+            old = plan["confirmation"] and self.store.db.execute(f"""
+                SELECT r.turn,s.proof FROM {self.session._table} r
+                JOIN channel_dispatch d ON d.turn=r.turn AND d.peer=r.peer
+                JOIN task_controls c ON c.device=d.channel AND c.request_id=r.request_id AND c.result=r.turn
+                JOIN task_center t ON t.id=? AND t.chat=r.chat AND t.successor=r.turn
+                LEFT JOIN channel_resolution s ON s.turn=t.id
+                WHERE r.request_id=? AND r.peer=? AND r.chat=? AND d.channel=? AND d.generation=? AND d.ticket=?
+            """, (tid, rid, peer, cid, self.channel, self.generation, (route or "").partition(":")[0])).fetchone()
             if old:
+                # Older servers recorded only the task control and successor.
+                check(old["proof"] is None or old["proof"] == proof, changed)
                 return self._resumed(peer, cid, old["turn"])
             if plan["confirmation"] and self.store.db.execute("""
                 SELECT 1 FROM channel_resolution r JOIN task_controls c ON c.result=r.turn
@@ -486,7 +523,8 @@ class Handoff:
             check(action in ("answer", "choose"), STALE)
             question = self._question(cid, tid)
             response = plan["response"]
-            check(question and question["id"] == response["id"] and response["chat"] == cid, questions.EXPIRED)
+            check(question and question["id"] == response["id"] and response["chat"] == cid
+                  and plan.get("form") == questions.signature(question), questions.EXPIRED)
             if plan["route"]:
                 # A desktop-authored turn can contain an answer submitted by
                 # this phone without changing turns.device. Reserve it before
@@ -497,7 +535,7 @@ class Handoff:
                         VALUES(?,?,?,?,?)
                     """, (tid, self.channel, peer, self.generation, plan["route"].partition(":")[0]))
             try:
-                self.store.answer(response, self.channel)
+                self.store.answer(dict(response, expectedTurn=tid), self.channel)
             except ValueError:
                 raise PhoneError("未能提交回答。请发送 /问题 核对后重试。") from None
             return Reply("回答已提交。发送 /状态 查看进度。")

@@ -126,6 +126,8 @@ class Gateway:
             db.execute("ALTER TABLE pending ADD COLUMN receipt_pending INTEGER NOT NULL DEFAULT 0")
         if "target_chat" not in columns:
             db.execute("ALTER TABLE pending ADD COLUMN target_chat TEXT")
+        if "target_turn" not in columns:
+            db.execute("ALTER TABLE pending ADD COLUMN target_turn TEXT")
         if "file_task" not in columns:
             db.execute("ALTER TABLE pending ADD COLUMN file_task TEXT")
         if "file_claim" not in columns:
@@ -214,7 +216,7 @@ class Gateway:
             if self.db.execute("SELECT 1 FROM pending WHERE command=1 AND body IS NULL").fetchone():
                 return False
             command, text = True, None
-        target = task = control = route = None
+        target = observed = task = control = route = None
         try:
             # A switch is a queue barrier. Until it succeeds a follow-up may
             # belong to either conversation. Never guess, even in one poll.
@@ -256,6 +258,11 @@ class Gateway:
                     with self.store.lock:
                         target, waiting = self.session.destination(self.peer, after_stop=after_stop)
                         route = self.session.handoff.route(self.peer)
+                        if target and not route:
+                            # A default chat may also be open on the desktop.
+                            # Capture its visible head at receipt, before a
+                            # queued text or attachment waits for a worker.
+                            observed = self.store._head_id(target)
                     if waiting:
                         command, text, task = _QUESTION_BLOCKED, None, None
                 if verb == "continue" and not command:
@@ -269,9 +276,10 @@ class Gateway:
             control = dict(action="blocked", error=str(error))
         receipt = not command or (command == mobile.COMMAND and task["action"] not in ("error", "list", "clear"))
         self.db.execute("INSERT INTO pending(rid,body,command,hook,expires,receipt_pending,target_chat,file_task,"
-                        "handoff,route) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        "handoff,route,target_turn) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                         (rid, text.strip() if command and text else text, command, hook, expires, receipt, target,
-                         json.dumps(task) if task else None, json.dumps(control) if control else None, route))
+                         json.dumps(task) if task else None, json.dumps(control) if control else None, route,
+                         observed))
         if text == "/停止":
             self._stop_waiting.set()
         return True
@@ -597,12 +605,13 @@ class Gateway:
                     prompt = json.loads(row["handoff"])["prompt"]
                 # Recover a committed attachment turn even after its temporary
                 # media descriptor expired. Never download a file for a replay.
-                accepted = self.session.submit(self.peer, rid, prompt, recover_only=True) if task else None
+                destination = dict(expected_chat=row["target_chat"], expected_route=row["route"],
+                                   expected_turn=row["target_turn"])
+                accepted = self.session.submit(self.peer, rid, prompt, recover_only=True, **destination) if task else None
                 if not accepted:
                     options = {"files": self.inbox.inputs(row, task)} if fresh and task else {}
                     accepted = self.session.submit(
-                        self.peer, rid, prompt, recover_only=not fresh, expected_chat=row["target_chat"],
-                        expected_route=row["route"],
+                        self.peer, rid, prompt, recover_only=not fresh, **destination,
                         can_start=lambda: (self._authorized() and not self._stop_waiting.is_set()
                                            and self.valid(row["hook"], row["expires"])), **options)
                 if accepted:
@@ -617,14 +626,18 @@ class Gateway:
                             route = row["route"].partition(":")[0] + ":" + turn
                             db.execute("UPDATE pending SET route=? WHERE route=? AND (command=0 OR rid=?)",
                                        (route, row["route"], rid))
-                        # Messages received together before the first turn
-                        # was created belong to it, up to the next reset.
-                        db.execute("""
-                            UPDATE pending AS p SET target_chat=? WHERE p.rowid>? AND p.command=0
-                            AND p.chat IS NULL AND coalesce(p.target_chat,'')='' AND NOT EXISTS (
-                                SELECT 1 FROM pending r WHERE r.body='/新对话' AND r.rowid BETWEEN ? AND p.rowid
-                            )
-                        """, (chat, row["rowid"], row["rowid"]))
+                        else:
+                            # Advance only siblings of this phone submission,
+                            # including the first batch in a new chat. Leave
+                            # newer desktop heads and reset boundaries intact.
+                            db.execute("""
+                                UPDATE pending AS p SET target_chat=?,target_turn=?
+                                WHERE p.rowid>? AND p.command=0 AND p.chat IS NULL AND p.route IS NULL
+                                AND (coalesce(p.target_chat,'')='' OR (p.target_chat=? AND p.target_turn IS ?))
+                                AND NOT EXISTS (
+                                    SELECT 1 FROM pending r WHERE r.body='/新对话' AND r.rowid BETWEEN ? AND p.rowid
+                                )
+                            """, (chat, turn, row["rowid"], chat, row["target_turn"], row["rowid"]))
                     return
                 if self._stop_waiting.is_set():
                     return  # The durable stop owns cancellation and its count.

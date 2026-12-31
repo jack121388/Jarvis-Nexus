@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .handoff import Handoff, STALE
+from .handoff import Handoff, STALE, review_focus
 from .phone_questions import check
 from ..values import require, validate_request_id
 
@@ -57,6 +57,7 @@ def set_peer(store, channel, peer, *, stop=None, generation=""):
                 store.db.execute("BEGIN IMMEDIATE")
                 store.db.execute("DELETE FROM channel_focus WHERE channel=? AND (generation<>? OR peer IS NOT ?)",
                                  (channel, generation, peer))
+                review_focus(store.db, channel)
                 table = _CHANNELS[channel][0]
                 if peer and store._has_table(table):
                     store.db.execute(f"""UPDATE {table} SET current=0 WHERE peer=? AND current=1 AND EXISTS(
@@ -165,6 +166,8 @@ class Session:
         return _current(self.store.db, self._table, self._channel, peer)
 
     def _current(self, peer):
+        if self.handoff.live is not None:
+            self.handoff.authorize(peer)
         focus = self.handoff.selected(peer)
         if focus:
             return focus["chat"], focus["turn"]
@@ -194,7 +197,7 @@ class Session:
 
     def submit(self, peer: str, rid: str, text: str, *, recover_only=False,
                expected_chat=_CURRENT_CHAT, can_start=None, files=None,
-               expected_route=_CURRENT_CHAT) -> tuple[str, str] | None:
+               expected_route=_CURRENT_CHAT, expected_turn=None) -> tuple[str, str] | None:
         validate_request_id(peer)
         validate_request_id(rid)
         require(isinstance(text, str) and text.strip(), "请输入消息。")
@@ -205,14 +208,26 @@ class Session:
             # Check before selecting a destination. A duplicate may arrive
             # after a reset, a subsequent turn, or a restart.
             previous = store.db.execute(f"""
-                SELECT r.chat,r.turn,
+                SELECT r.chat,r.turn,d.ticket,d.channel,d.peer,d.generation,
                        CASE WHEN json_valid(t.content) THEN json_extract(t.content,'$.text') END AS prompt
                 FROM {self._table} r LEFT JOIN turns t
                   ON t.id=r.turn AND t.chat=r.chat AND t.device=? AND r.peer=?
+                LEFT JOIN channel_dispatch d ON d.turn=r.turn
                 WHERE r.request_id=?
             """, (self._channel, peer, rid)).fetchone()
             if previous:
-                require(previous["prompt"] == text, "无法重复提交这条消息。")
+                # Pre-handoff receipts have no dispatch. Newer receipts must
+                # still belong to this binding, even when the peer ID survives
+                # a credential rotation. Never revive a different selection.
+                ticket = previous["ticket"]
+                require(previous["prompt"] == text and (
+                    ticket is None or (previous["channel"] == self._channel and previous["peer"] == peer
+                                       and previous["generation"] == self.handoff.generation)),
+                    "无法重复提交这条消息。")
+                if expected_route is not _CURRENT_CHAT:
+                    check((ticket or "") == (expected_route or "").partition(":")[0], STALE)
+                if expected_chat is not _CURRENT_CHAT and expected_chat:
+                    check(previous["chat"] == expected_chat, STALE)
                 return previous["chat"], previous["turn"]
             if recover_only:
                 return None
@@ -226,6 +241,13 @@ class Session:
             req = dict(text=text, requestId=rid)
             if current:
                 cid, tid = current
+                head = tid if route else store._head_id(cid)
+                if not route and expected_chat is not _CURRENT_CHAT and expected_turn is None:
+                    # Upgraded queues have a chat ID but no observed head.
+                    # A matching phone receipt is the only known destination.
+                    expected_turn = tid
+                if not route and expected_turn is not None:
+                    check(head == expected_turn, STALE)
                 active = store.running.get(cid)
                 if active and active.pending_question():
                     raise SessionBusy("消息已排队。请先发送 /问题 回答当前问题。")
@@ -233,19 +255,19 @@ class Session:
                         or store.db.execute("SELECT 1 FROM chat_compactions WHERE chat=? AND state='running'",
                                             (cid,)).fetchone()):
                     raise SessionBusy("消息已排队，正在等待原对话空闲。请在 Jarvis 桌面端查看任务和待发消息。")
-                req["chat"] = cid
+                req.update(chat=cid, expectedTurn=head)
                 if route:
                     chat = store._chat(cid)
-                    req.update(expectedTurn=tid, target=chat["target"] or "auto",
+                    req.update(target=chat["target"] or "auto",
                                model=chat["model"] or "", effort=chat["effort"] or "")
-                    # A follow-up from a phone is not approval to implement
-                    # a desktop proposal. Keep the selected turn in plan mode.
-                    plan = store.db.execute("""
-                        SELECT CASE WHEN json_valid(content) THEN json_extract(content,'$.collaboration') END
-                        FROM turns WHERE id=? AND chat=?
-                    """, (tid, cid)).fetchone()
-                    if plan and plan[0] == "plan":
-                        req["collaboration"] = "plan"
+                # A desktop can also enter plan mode in a phone's default
+                # chat. Continuing a discussion never authorizes implementation.
+                plan = store.db.execute("""
+                    SELECT CASE WHEN json_valid(content) THEN json_extract(content,'$.collaboration') END
+                    FROM turns WHERE id=? AND chat=?
+                """, (head, cid)).fetchone()
+                if plan and plan[0] == "plan":
+                    req["collaboration"] = "plan"
             else:
                 req["project"] = store.unscoped
 
@@ -269,8 +291,6 @@ class Session:
                 return None
             if files:
                 req["files"] = files
-                if current:
-                    req["expectedTurn"] = store._head_id(current[0])
             else:
                 store.send(req, self._channel, on_accept=bind)
         if files:
