@@ -632,9 +632,10 @@ class OfficeView(QWidget):
             if self.hasFocus() or self._focus or self._device_focus or self._phone_focus or self._object_focus:
                 self._select(0)
             popup = QRectF(self.device_popup.geometry()) if self.device_popup.isVisible() else None
-            # Shrink speech and badges with a small room. Above natural
-            # size they stay at normal UI size, even during a close-up.
-            self._label_scale = k = min(1., projection.m11())
+            # Keep text at UI size while a narrow panel can still fit a
+            # line above the back row. Below that, scale the label space
+            # independently of the floor, including its pointer targets.
+            self._label_scale = k = min(1., 1.8 * projection.m11())
             painter.scale(k, k)
             labels = QTransform.fromScale(1 / k, 1 / k)
             projection = projection * labels

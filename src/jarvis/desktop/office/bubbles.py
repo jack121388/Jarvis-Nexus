@@ -168,6 +168,7 @@ class Bubbles:
         self._limited_height = {}
         self._visitors = {}
         self._phone_top = float("inf")
+        self._floor_scale = 1.
         self._active = ()
         self._shown = set()
         self._withdrawals = frozenset()
@@ -309,7 +310,7 @@ class Bubbles:
                         # Reduce padding before taking away a line of text.
                         card.box.setHeight(card.line * card.rows + 4)
                     place(card, min(head.y() - 5 if dense else bottom, self._phone_top))
-                    if card.rows > 1:
+                    if card.rows > 1 or self._floor_scale < 1:
                         self._fit_aisle(card, *lane)
                     if bounds.contains(card.box) and self._clear_of_staff(card):
                         return card
@@ -325,6 +326,8 @@ class Bubbles:
             card.box.setHeight(18)
             baseline = max(bounds.top() + 18, min(head.y() - 3.5, self._phone_top))
             place(card, baseline)
+            if self._floor_scale < 1:
+                self._fit_aisle(card, *lane)
             if self._clear_of_staff(card):
                 return card
             # Never discard the only report while someone crosses its tip.
@@ -393,18 +396,48 @@ class Bubbles:
             card = self._card(speech, pixels, min(21 * pixels, right - left), 1)
             card.box.setHeight(round(pixels * 1.5))
             place(card, head.y() - 4)
-            # A single device can hold the entire workforce. Let the body
-            # extend toward an empty aisle, keeping the tip above the head.
-            if speech.face.width() < 12:
-                width = card.box.width()
-                span = card.box.adjusted(-width, 0, width, 0)
-                row = [r.center() for r in self._faces if span.intersects(r)]
-                candidates = [card.box]
-                for x in (head.x() + 18 - width, head.x() - 18):
-                    x = _clamp(x, left, right - width)
-                    candidates.append(card.box.translated(x - card.box.left(), 0))
-                card.box = min(candidates, key=lambda box: sum(box.contains(pt) for pt in row))
-                card.crowded = any(card.box.contains(pt) for pt in row)
+            return self._fit_row(card, left, right, pixels)
+        return card
+
+    def _fit_row(self, card, left, right, pixels):
+        """Keep a compact desk update clear of the next row of heads."""
+        head = card.speech.head
+
+        def line(size, height, bottom, lo, hi):
+            update = self._card(card.speech, size, min(21 * size, hi - lo), 1)
+            update.box.setHeight(height or update.line)
+            x = _clamp(head.x() - update.box.width() / 2, lo, hi - update.box.width())
+            update.box.moveBottomLeft(QPointF(x, bottom))
+            update.tip = card.tip
+            return update
+
+        # A single device can hold the whole workforce. Try a gap near
+        # this desk first. If all aisles are occupied, shrink just this
+        # line with the floor and check again against the shorter strip.
+        size = pixels
+        for compact in (False, True):
+            if compact:
+                scale = max(.55, self._floor_scale)
+                size = round(pixels * scale)
+                card = line(size, None, head.y() - 3 * scale, left, right)
+                card.tip = QPointF(head.x(), head.y() - scale)
+            box = card.box
+            # Leave room for pointer rounding and the offset from eyes to centre.
+            top, bottom = box.top() - 1.5, box.bottom() + 1.5
+            row = [pt.x() for pt in (r.center() for r in self._faces)
+                   if top <= pt.y() <= bottom and left < pt.x() < right]
+            if not any(box.left() - 1 <= x <= box.right() + 1 for x in row):
+                return card
+            edges = [left, *sorted(row), right]
+            gaps = [(a + 4, b - 4) for a, b in zip(edges, edges[1:])
+                    if b - a >= min(84, box.width()) + 8 and a - 96 < head.x() < b + 96]
+            if gaps:
+                lo, hi = min(gaps, key=lambda gap: (gap[1] - gap[0] < box.width(),
+                                                    abs(_clamp(head.x(), *gap) - head.x())))
+                return line(size, box.height(), box.bottom(), lo, hi)
+        # Suppress the second activity card in a packed row. Reports
+        # follow their own placement and presentation clock.
+        card.crowded = True
         return card
 
     def _employees(self, pair, bounds, scale):
@@ -430,7 +463,8 @@ class Bubbles:
             split = _clamp((a.box.right() + b.box.left()) / 2, lo, hi)
             first = self._employee(a.speech, bounds, left, split - 3)
             second = self._employee(b.speech, bounds, split + 3, right)
-            if first and second and not ((first.overflow and not a.overflow) or (second.overflow and not b.overflow)):
+            if (first and second and not first.crowded and not second.crowded
+                    and not (first.overflow and not a.overflow) and not (second.overflow and not b.overflow)):
                 return [first, second]
         return cards[:1]
 
@@ -592,6 +626,7 @@ class Bubbles:
         if scale is None:
             scale = min(bounds.width() / 720, bounds.height() / 400)
         boss = None
+        self._floor_scale = min(1., scale)
         workers, documents = [], {}
         self._faces = []
         self._visitors = {}
@@ -607,7 +642,8 @@ class Bubbles:
                 self._visitors[item.key] = item.portrait
             if item.key == "boss" and item.text:
                 boss = item
-            elif item.text and item.head.y() >= bounds.top() + (22 if item.speaking or item.reporting else 38):
+            elif item.text and item.head.y() >= bounds.top() + (
+                    22 if item.speaking or item.reporting or item.face is not None else 38):
                 workers.append(item)
         self._limited_height = {c.speech.key: c.box.height() for c in self._cards
                                 if turn_id == self._turn_id and c.overflow
