@@ -432,6 +432,7 @@ class Store:
                             "SELECT 1 FROM task_center WHERE id=?", (row["id"],)).fetchone():
                         task["_legacyInterrupted"] = True
                     task["state"] = "stopped"
+                    deliveries.recover(self.db, row["chat"], row["id"], task)
                     _finish_tools(task)
                     self.db.execute("UPDATE turns SET content=? WHERE id=?", (json.dumps(task), row["id"]))
                     self._finish(row["chat"], row["id"], "stopped")
@@ -1792,6 +1793,7 @@ class Store:
                     and t["state"] in ("error", "stopped")):
                 linked.append(len(copies))
                 history.append(entry)
+            deliveries.detach(t)
             _strip_legacy_fields(t)
             copies.append((uid(), row["created"], row["device"], json.dumps(t, ensure_ascii=False)))
 
@@ -2566,6 +2568,8 @@ class Store:
                     message(kind, data)
                 elif kind == 'tool':
                     tool = _record_tool(turn, data, tool_starts)
+                    if deliveries.restricted_tool(tool):
+                        reports.conceal()
                     if self.tasks and data.get("kind"):
                         self.tasks.tool(cancel, tool)
                 elif kind in ("agent_tool", "agent_hidden") and self.tasks:
@@ -2594,7 +2598,8 @@ class Store:
                     turn['diff'] = data.get('text', '')[:180000]
                 else:
                     return
-                if hidden or withdrawal or kind == 'plan' or time.monotonic() >= deadline:
+                if (hidden or withdrawal or kind == 'plan' or (kind == 'tool' and not reports.current)
+                        or time.monotonic() >= deadline):
                     flush()
                 else:
                     defer()
@@ -2649,6 +2654,8 @@ class Store:
                     if writable and not cancel.is_set():
                         with suppress(Exception):
                             evidence = deliveries.begin(self, cid, tid, cwd)
+                            if evidence:
+                                reports.bind(self, cid, tid, turn, evidence, flush)
                     if not cancel.is_set():
                         self.engine.run(cwd=cwd, thread_id=remote, text=packet["text"], model=turn["model"] or None,
                                         effort=turn["effort"] or None, images=packet["images"], emit=emit,
@@ -2676,17 +2683,23 @@ class Store:
                         detail.encode("utf-8")
                         error = detail
         finally:
+            # Seal every worker window, including failed or stopped parents.
+            # File evidence is optional and must never override the answer.
+            with self.lock:
+                reports.finish()
+            if evidence and not evidence.ended:
+                with suppress(Exception):
+                    evidence.finish()
+            state = "stopped" if cancel.is_set() and not cancel.terminal else outcome
             if snapshot:
                 # Snapshotting cannot change a confirmed model outcome. Do not
                 # hold the Store lock while checking the project's filesystem.
                 with suppress(Exception):
-                    state = "stopped" if cancel.is_set() and not cancel.terminal else outcome
                     snapshot.finish(tid, dict(turn, state=state, error=error))
             items = []
-            if outcome == "done" and (not cancel.is_set() or cancel.terminal):
-                with suppress(Exception):
-                    items = deliveries.record(self, cid, tid, dict(turn, state="done"), cwd,
-                                              evidence=evidence, reports=reports)
+            with suppress(Exception):
+                items = deliveries.record(self, cid, tid, dict(turn, state=state), cwd,
+                                          evidence=evidence, reports=reports)
             with self.changed:
                 turn["state"], turn["error"] = outcome, error
                 turn["duration"] = round(time.monotonic() - started, 2)
@@ -2696,8 +2709,10 @@ class Store:
                     turn["_localOnly"] = True
                 _finish_tools(turn)
                 wake.notify()  # A late stream flush must not overwrite the frozen result.
-                if items and turn["state"] == "done" and reports.current:
-                    turn["_deliveries"] = items
+                try:
+                    deliveries.seal(self, cid, tid, turn, items, evidence, reports)
+                except Exception:
+                    turn.pop("_deliveries", None)
                 self._end_turn(cid, cancel, turn)
                 # Retain ownership until commit. A watch or snapshot can complete
                 # the same write during backoff, even after a long external lock.

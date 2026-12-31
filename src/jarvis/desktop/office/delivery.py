@@ -1,4 +1,4 @@
-"""Native, session-bound files for a completed task or conversation history."""
+"""Native, session-bound files for completed tasks and verified worker results."""
 from __future__ import annotations
 
 from collections import Counter
@@ -38,6 +38,16 @@ def latest(session):
     return _summary(session)[0]
 
 
+def row_count(row):
+    """A stopped or failed parent can expose only explicit, worker-only deliveries."""
+    amount = row.get("deliveryCount")
+    state = row.get("state")
+    if (type(amount) is int and 0 < amount <= 16
+            and (state == "done" or state in ("error", "stopped") and row.get("workerDeliveries") is True)):
+        return amount
+    return 0
+
+
 def count(session, turn_id=""):
     """Snapshot only. Older deliveries need not have a mounted chat row."""
     tid, n = _summary(session)
@@ -45,9 +55,8 @@ def count(session, turn_id=""):
         return n
     if tid and data.identifier(turn_id):
         for row in reversed(session.data.get("turns", ())):
-            if row.get("id") == turn_id and row.get("state") == "done":
-                amount = row.get("deliveryCount")
-                return amount if type(amount) is int and 0 < amount <= 16 else 0
+            if row.get("id") == turn_id:
+                return row_count(row)
     return 0
 
 
@@ -56,13 +65,15 @@ def available(session, turn_id=""):
 
 
 def _cross_revision(session, cid):
-    if cid == session.cid:
-        return None
-    chat = next((row for row in session.data["chats"] if row["id"] == cid), {})
+    # A receipt can be open from a page that has since left the current
+    # history window. Observe the server's withdrawal stamp on every page.
+    chat = next((row for row in session.data.get("chats", ()) if row["id"] == cid), {})
     stamp = chat.get("deliveryRevision")
+    if data.identifier(stamp):
+        return stamp
     # Older servers have no per-chat revocation signal. Only trust the
-    # original state revision, including unchanged presence heartbeats.
-    return stamp if data.identifier(stamp) else session.data.get("rev")
+    # original state revision when a different conversation is open.
+    return None if cid == session.cid else session.data.get("rev")
 
 
 def display(window, turn_id="", *, chat="", project="", parent=None, receipts=()):
@@ -248,7 +259,7 @@ class _Files(QDialog):
             if not self.history_active:
                 turns.add(self.tid)
             if any(row.get("id") in turns and row.get("state") != "running"
-                   and (row.get("state") != "done" or not row.get("deliveryCount"))
+                   and not row_count(row)
                    for row in self.s.data.get("turns", ())):
                 self.reject()
                 return False
@@ -320,6 +331,8 @@ class _Files(QDialog):
             if not self.items:
                 self._clear(tr("暂无交付文件"))
                 return
+            if turn and (self.receipts or reply.get("workerDeliveries") is True):
+                self.head.setText(tr("员工任务") + " · " + tr("交付文件"))
             names = Counter(it.name.casefold() for it in self.items)
             with QSignalBlocker(self.rows):
                 for number, item in enumerate(self.items, 1):

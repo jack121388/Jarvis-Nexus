@@ -521,20 +521,21 @@ class _Turn(QWidget):
         self.controls.setVisible(not running)
 
     def _sync_delivery(self):
-        amount = self.record.get("deliveryCount")
-        if self.record.get("state") != "done" or type(amount) is not int or not 0 < amount <= 16:
+        from ..office.delivery import display, row_count
+
+        amount = row_count(self.record)
+        if not amount:
             if self.delivered:
                 self.delivered.hide()
             return
         if not self.delivered:
-            from ..office.delivery import display
             from ..tasks._center_view import Button
 
             def target():
                 s = self.w.s
                 if (self.owner.rows.get(self.tid) is self and self.cid == self.owner.cid == s.cid
                         and not s.loading and not self.w._locked and not self.w._closed):
-                    return s.api, s.navigation, s.connection_epoch, s.pid, self.record.get("deliveryCount")
+                    return s.api, s.navigation, s.connection_epoch, s.pid, row_count(self.record)
 
             self.delivered = Button("交付文件", "download", "accent")
             self.delivered.setObjectName("turnDeliveries")
@@ -542,7 +543,10 @@ class _Turn(QWidget):
             _Click(self.delivered, target, lambda: display(self.w, self.tid))
             self.tools.addWidget(self.delivered)
         title = tr("交付文件") + f" · {amount}"
+        if self.record.get("workerDeliveries") is True:
+            title = tr("员工任务") + " · " + title
         self.delivered.setText(title)
+        self.delivered.setToolTip(title)
         self.delivered.setAccessibleName(title)
         self.delivered.show()
 

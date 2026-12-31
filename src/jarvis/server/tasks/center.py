@@ -295,6 +295,8 @@ class Tasks(Recovery):
                 body = body_of(data)
                 if amount := deliveries.count(body):
                     item["deliveryCount"] = amount
+                    if body.get("state") != "done":
+                        item["workerDeliveries"] = True
                 result = public(body.get("answer") or body.get("proposed"), 8192)
                 if not history:
                     history = _saved_logs(body)

@@ -1,4 +1,4 @@
-"""Immutable receipts saved in the successful turn, never a second file store."""
+"""Immutable receipts for final answers and independently verified worker results."""
 from __future__ import annotations
 
 import json
@@ -10,6 +10,7 @@ from typing import NamedTuple
 from ..codex.engine import _HIDDEN
 from ..values import require, uid, validate_request_id
 from . import _delivery_downloads as downloads, _delivery_files as files, _snapshot_files as safety
+from ._delivery_checkpoints import Checkpoint, recover
 from ._delivery_downloads import begin
 from .journal import public, worker_id
 
@@ -19,15 +20,19 @@ _ID = re.compile("[a-f0-9]{32}")
 _HASH = re.compile("[a-f0-9]{64}")
 # Match the partial index exactly. Unreadable legacy messages must not block startup.
 _PRESENT = ("CASE WHEN json_valid(content) THEN CASE WHEN json_extract(content,'$.state')='done' "
+            "OR (json_extract(content,'$.state') IN ('error','stopped') "
+            "AND json_extract(content,'$._deliveries[0].workerTurn')=id) "
             "THEN json_array_length(content,'$._deliveries') END END BETWEEN 1 AND "
             + str(files.MAX_FILES))
-_SELECT = ("SELECT id, json_extract(content,'$._deliveries') AS records FROM turns "
+_SELECT = ("SELECT id, json_extract(content,'$.state') AS state, "
+           "json_extract(content,'$._deliveries') AS records FROM turns "
            "WHERE chat=? AND " + _PRESENT)
 _ORDER = " ORDER BY created DESC,rowid DESC"
 
 
 def install(db):
-    db.execute("CREATE INDEX IF NOT EXISTS by_delivery ON turns(chat,created) WHERE " + _PRESENT)
+    # Older servers can keep using their completed-only partial index on rollback.
+    db.execute("CREATE INDEX IF NOT EXISTS by_delivery_v2 ON turns(chat,created) WHERE " + _PRESENT)
 
 
 class _Claim(NamedTuple):
@@ -46,11 +51,27 @@ class Reports:
         self.excluded = set()
         self.current = True
         self.ended = None
+        self._checkpoint = None
+
+    def bind(self, store, cid, tid, turn, evidence, flush):
+        self._checkpoint = Checkpoint(self, store, cid, tid, turn, evidence, flush)
 
     def conceal(self):
         self.current = False
+        if self._checkpoint:
+            self._checkpoint.clear()
 
     def observe(self, row):
+        key = row["id"]
+        old = self.answers.get(key)
+        excluded = len(self.excluded)
+        self._observe(row)
+        new = self.answers.get(key)
+        if (self._checkpoint and self.current and (len(self.excluded) != excluded or
+                old != new and ((old and old[2]) or (new and new[2])))):
+            self._checkpoint.changed(key, new)
+
+    def _observe(self, row):
         if self.ended is not None:
             # The writer will reject receipts prepared during a late correction.
             self.conceal()
@@ -74,7 +95,8 @@ class Reports:
             self.answers[key] = text, at, row["status"] == "done"
 
     def finish(self):
-        self.ended = time.time_ns()
+        if self.ended is None:
+            self.ended = time.time_ns()
 
     def claims(self, tid, deadline):
         claims = {}
@@ -99,12 +121,25 @@ class Reports:
         return {path: claim for path, claim in claims.items() if claim}
 
 
-def record(store, cid, tid, turn, cwd, *, evidence=None, reports=None):
+def restricted_tool(tool):
+    try:
+        return safety.redacted(dict(tools=[tool]))
+    except (AttributeError, TypeError, ValueError):
+        return True
+
+
+def record(store, cid, tid, turn, cwd, *, evidence=None, reports=None, skip=()):
     """Prepare metadata outside the write transaction. Store commits it with the final answer."""
-    answer = turn.get("answer")
-    if (turn.get("state") != "done" or not isinstance(answer, str) or safety.redacted(turn)
+    state, answer = turn.get("state"), turn.get("answer", "")
+    if (state not in ("done", "error", "stopped") or not isinstance(answer, str)
+            or safety.redacted(turn) or answer == _HIDDEN
             or reports and not reports.current):
         return []
+    if state != "done":
+        # Never use a partial parent message as evidence of a delivered file.
+        if public(answer, 8192) == _HIDDEN:
+            return []
+        answer = ""
     deadline = time.monotonic() + 4
     paths = list(files.nominated(cwd, answer))
     requested = list(files.nominated(cwd, answer, downloads=True)) if evidence and "](" in answer else []
@@ -114,6 +149,8 @@ def record(store, cid, tid, turn, cwd, *, evidence=None, reports=None):
     claims = {}
     if reports and reports.answers and evidence and public(answer, 8192) != _HIDDEN:
         claims = reports.claims(tid, deadline)
+        for path in skip:
+            claims.pop(path, None)
     if not paths and not requested and not claims:
         return []
     known = {}
@@ -186,7 +223,45 @@ def record(store, cid, tid, turn, cwd, *, evidence=None, reports=None):
         with store.lock:
             if not downloads.consistent(store, evidence, cid, tid, row["project"], turn):
                 result = [it for it in result if "worker" not in it]
+    if state != "done":
+        result = [dict(item, workerTurn=tid) for item in result if "worker" in item]
     return result
+
+
+def seal(store, cid, tid, turn, items, evidence, reports):
+    """Replace latent checkpoints under Store.lock. The parent may have stopped during I/O."""
+    turn.pop("_deliveries", None)
+    if not items or not reports.current or safety.redacted(turn) or turn.get("answer") == _HIDDEN:
+        return
+    if any("worker" in item or item.get("downloadOnly") for item in items):
+        if not evidence or not downloads.consistent(store, evidence, cid, tid, evidence.capture.project, turn):
+            items = [item for item in items if "worker" not in item and not item.get("downloadOnly")]
+    if turn.get("state") in ("error", "stopped"):
+        items = [dict(item, workerTurn=tid) for item in items if "worker" in item]
+    if turn.get("state") in ("done", "error", "stopped") and _valid(items):
+        turn["_deliveries"] = items
+
+
+def detach(turn):
+    """A fork has no matching worker execution or future withdrawal stream."""
+    items = turn.get("_deliveries")
+    if not items:
+        return
+    retained = [item for item in items if "workerTurn" not in item] if _valid(items) else []
+    if retained and turn.get("state") == "done":
+        turn["_deliveries"] = retained
+    else:
+        turn.pop("_deliveries", None)
+
+
+def reconcile(turn, outcome):
+    """Only keep receipts recorded before interruption. Never rebuild from the disk or answer."""
+    if not turn.get("_deliveries"):
+        return
+    if (outcome.get("hidden") or outcome.get("concealed") or turn.get("answer") == _HIDDEN
+            or any(restricted_tool(tool) for tool in outcome.get("tools", ()))
+            or safety.redacted(turn) or not count(turn)):
+        turn.pop("_deliveries", None)
 
 
 def _valid(items):
@@ -195,6 +270,7 @@ def _valid(items):
     try:
         return (all(isinstance(it, dict) and _ID.fullmatch(it["id"])
                     and ("worker" not in it or _ID.fullmatch(it["worker"]))
+                    and ("workerTurn" not in it or "worker" in it and _ID.fullmatch(it["workerTurn"]))
                     and type(it["size"]) is int
                     and (downloads.valid(it) if "downloadOnly" in it else
                          files.eligible(it["path"]) and 0 <= it["size"] <= files.LIMIT)
@@ -208,7 +284,14 @@ def _valid(items):
 
 def count(body):
     items = body.get("_deliveries")
-    return len(items) if body.get("state") == "done" and _valid(items) else 0
+    if not _valid(items):
+        return 0
+    if body.get("state") == "done":
+        return len(items)
+    if (body.get("state") in ("stopped", "error") and all("workerTurn" in it for it in items)
+            and len({it["workerTurn"] for it in items}) == 1):
+        return len(items)
+    return 0
 
 
 def publish(body):
@@ -216,8 +299,11 @@ def publish(body):
     n = count(body)
     body.pop("_deliveries", None)
     body.pop("deliveryCount", None)
+    body.pop("workerDeliveries", None)
     if n:
         body["deliveryCount"] = n
+        if body.get("state") != "done":
+            body["workerDeliveries"] = True
 
 
 def _items(row):
@@ -226,7 +312,8 @@ def _items(row):
             items = json.loads(row["records"])
         except (TypeError, ValueError, RecursionError):
             return []
-        if _valid(items):
+        if (count(dict(state=row["state"], _deliveries=items))
+                and all(it.get("workerTurn", row["id"]) == row["id"] for it in items)):
             return items
     return []
 
@@ -260,7 +347,10 @@ def _page(db, cid, pid, turn, before, include_downloads=False):
                 fields.update(downloadOnly=True, kind=entry["kind"], chunkSize=downloads.CHUNK)
             items.append(dict(turn=row["id"], name=entry["path"].rsplit("/", 1)[-1], **fields,
                               **{k: entry[k] for k in ("id", "at", "size", "sha256")}))
-    return dict(chat=cid, project=pid, items=items, before=rows[_PAGE - 1]["id"] if len(rows) > _PAGE else "")
+    result = dict(chat=cid, project=pid, items=items, before=rows[_PAGE - 1]["id"] if len(rows) > _PAGE else "")
+    if turn and items and rows[0]["state"] != "done":
+        result["workerDeliveries"] = True
+    return result
 
 
 def _get(db, cid, turn, key):
