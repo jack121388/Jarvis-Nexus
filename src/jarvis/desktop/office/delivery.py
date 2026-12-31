@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QLabel, QListW
                                QPlainTextEdit, QSizePolicy, QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 from shiboken6 import isValid
 
+from .._selection import bind_selection, selected_row
 from ..chat.attachments import _Click, _ImageView
 from ..design import icon, tool
 from ..i18n import bind, tr
@@ -122,7 +123,7 @@ class _Files(QDialog):
         self.rows.setSpacing(2)
         self.rows.setMinimumWidth(126)
         self.rows.setIconSize(QSize(19, 19))
-        self.rows.currentRowChanged.connect(self._select)
+        bind_selection(self.rows, self._select)
         left.addWidget(self.rows, 1)
         paging = QHBoxLayout()
         back, forward = ("right", "left") if self.isRightToLeft() else ("left", "right")
@@ -246,6 +247,7 @@ class _Files(QDialog):
             return
         self.rows.setEnabled(True)
         stop = self._new()
+        previous = self.selected
         self.selected = None
         self.name.clear()
         self.meta.clear()
@@ -288,7 +290,9 @@ class _Files(QDialog):
                     row = QListWidgetItem(icon(glyph, 19, "accent"), title, self.rows)
                     row.setSizeHint(QSize(1, self.rows.fontMetrics().height() * 2 + 16))
                     row.setToolTip(title + " · " + size_text(item.size))
-            self.rows.setCurrentRow(0)
+            index = next((i for i, item in enumerate(self.items)
+                          if previous and (item.turn, item.id) == (previous.turn, previous.id)), 0)
+            self.rows.setCurrentRow(index)
 
         def failed(error):
             # Older servers strictly validate the set of keys for a list.
@@ -318,11 +322,24 @@ class _Files(QDialog):
         for widget in (self.prev, self.next, self.number, *self.zoom):
             widget.hide()
 
-    def _select(self, index):
-        if not self._check() or not 0 <= index < len(self.items):
+    def _current(self):
+        index = selected_row(self.rows)
+        return self.items[index] if 0 <= index < len(self.items) else None
+
+    def _select(self):
+        if not self._check():
+            return
+        if not self.rows.isEnabled() and self.selected:
+            with QSignalBlocker(self.rows):
+                self.rows.setCurrentRow(self.items.index(self.selected))
             return
         self._new()
-        self.selected = item = self.items[index]
+        self.selected = item = self._current()
+        if item is None:
+            self.name.clear()
+            self.meta.clear()
+            self._clear("")
+            return
         self.name.setText(item.name)
         self.meta.setText(date_text(item.at, True) + "   ·   " + size_text(item.size))
         if item.downloadOnly:
@@ -422,7 +439,8 @@ class _Files(QDialog):
                          preview_data.Result("无法渲染此 PDF，可另存原件"))
 
     def _choose(self):
-        if not self._check() or not self.selected or self.picker or not self.save.isEnabled():
+        if (not self._check() or not self.selected or self.selected is not self._current()
+                or self.picker or not self.save.isEnabled()):
             return
         picker = self.picker = QFileDialog(self, tr("另存为"))
         picker.setAcceptMode(QFileDialog.AcceptSave)
@@ -438,7 +456,7 @@ class _Files(QDialog):
             selected = picker.selectedFiles()
             picker.deleteLater()
             if (stop.is_set() or not self._check() or code != QDialog.Accepted
-                    or self.selected is not item or len(selected) != 1):
+                    or self.selected is not item or item is not self._current() or len(selected) != 1):
                 return
             if item.downloadOnly and Path(selected[0]).suffix.lower() != Path(item.name).suffix.lower():
                 self.note.setText(tr("请保留原文件的扩展名"))

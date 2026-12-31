@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import QDateTime, Qt, Signal
+from PySide6.QtCore import QDateTime, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QInputMethodEvent, QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QHBoxLayout, QLabel, QListWidget,
@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QSplitter, QVBoxLayout, QWidget,
 )
 
+from .._selection import bind_selection, selected_row
 from ..i18n import bind, tr
 from ..design import protect_ime, tool
 from ..services import local_drafts as storage
@@ -376,13 +377,14 @@ class _History(_Dialog):
         buttons.addStretch()
         buttons.addWidget(_button(tr("关闭"), self.reject))
         self.body.addLayout(buttons)
-        self.entries.currentRowChanged.connect(self._select)
+        bind_selection(self.entries, self._select)
         self.ticket = None
+        self._changing = False
         self.index = -1
         self.rows = []
 
     def _copy(self):
-        if 0 <= self.index < len(self.rows):
+        if 0 <= self.index < len(self.rows) and selected_row(self.entries) == self.index:
             QApplication.clipboard().setText(self.rows[self.index]["id"])
             bind(self.copy, 'text', "已复制")
 
@@ -402,11 +404,14 @@ class _History(_Dialog):
         self.w.s.api.get("history", dict(project=self.pid, **params), done, failed)
 
     def reload(self):
-        if not self.current() or not self.preview.can_leave():
+        if not self.current() or self._changing or not self.preview.can_leave():
             return
+        index = selected_row(self.entries)
+        previous = self.rows[index]["id"] if 0 <= index < len(self.rows) else None
         self.index = -1
         self.rows = []
-        self.entries.clear()
+        with QSignalBlocker(self.entries):
+            self.entries.clear()
         self.copy.setEnabled(False)
         bind(self.heading, 'text', "正在读取提交历史…")
         self.subject.clear()
@@ -422,17 +427,49 @@ class _History(_Dialog):
             self.heading.setText(tr("当前分支最近 30 次提交") if result.get("truncated") else
                                  tr("当前分支 · {} 次提交", len(self.rows)) if self.rows else tr("尚无提交"))
             if self.rows:
-                self.entries.setCurrentRow(0)
+                self.entries.setCurrentRow(next((i for i, row in enumerate(self.rows) if row["id"] == previous), 0))
 
         self._request({}, show)
 
-    def _select(self, index):
-        if index == self.index or not 0 <= index < len(self.rows):
+    def _select(self):
+        # An accessible Select can clear the old row before selecting its
+        # replacement. Prompt only once about an unfinished annotation.
+        if selected_row(self.entries) < 0 and self.index >= 0 and self.preview.diff.has_draft():
+            self.copy.setEnabled(False)
+            QTimer.singleShot(0, self, self._switch)
+        else:
+            self._switch()
+
+    def _switch(self):
+        if self._changing or not self.current():
             return
-        if not self.preview.can_leave():
-            self.entries.setCurrentRow(self.index)
+        index = selected_row(self.entries)
+        if index == self.index or index >= len(self.rows):
+            self.copy.setEnabled(0 <= index < len(self.rows))
+            return
+        self.copy.setDown(False)
+        ticket = self.ticket
+        self._changing = True
+        try:
+            leave = self.preview.can_leave()
+        finally:
+            self._changing = False
+        if not self.current() or self.ticket is not ticket:
+            return
+        if not leave or index != selected_row(self.entries):
+            with QSignalBlocker(self.entries):
+                self.entries.setCurrentRow(self.index)
+            self.copy.setEnabled(self.index >= 0)
             return
         self.index = index
+        if index < 0:
+            self.ticket = None
+            self.copy.setEnabled(False)
+            self.subject.clear()
+            self.meta.clear()
+            self.preview.reset()
+            self.report("")
+            return
         entry = self.rows[index]
         oid = entry["id"]
         self.copy.setEnabled(True)

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from .._selection import bind_selection, selected_item
 from ..design import confirm_action, icon, protect_ime, tool
 from ..i18n import bind, tr
 from ..services.changes import version
@@ -160,7 +161,7 @@ class Page(QWidget):
         self.rows.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.rows.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.rows.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.rows.currentItemChanged.connect(self._selected_row)
+        bind_selection(self.rows, self._selected_row)
         self.rows.itemActivated.connect(self._focus_detail)
         bind(self.rows, "accessibleName", "任务列表")
         self.result_stack = QStackedWidget()
@@ -463,7 +464,9 @@ class Page(QWidget):
 
     def _target(self):
         task = self.detail.task
-        if (task and not self._writing and self._fresh and self._context
+        item = selected_item(self.rows)
+        if (task and item and item.data(ROLE)["id"] == self._selected
+                and not self._writing and self._fresh and self._context
                 and self._context == self._session() and task["id"] == self._selected):
             return (self._context, self._generation, self._selected, task["version"],
                     tuple(task["actions"]), task["review"], task["status"], task["turn"],
@@ -540,7 +543,9 @@ class Page(QWidget):
             return True
         self._missing = bool(wanted and wanted not in positions)
         self._anchor = wanted if self._missing else ""
-        index = positions.get(wanted, -1 if self._missing or not rows else 0)
+        # Default to the first result only on initial load. Polling must not
+        # re-arm actions after an explicit deselection.
+        index = positions.get(wanted, -1 if self._missing or not rows or self.rows.count() else 0)
         with QSignalBlocker(self.rows):
             bar = self.rows.verticalScrollBar()
             pos = bar.value()
@@ -562,13 +567,14 @@ class Page(QWidget):
                 self.rows.scrollToItem(self.rows.item(index))
             else:
                 bar.setValue(pos)
-        self._selected_row(self.rows.currentItem())
+        self._selected_row()
         if rows and self._focus_results and self.search.hasFocus():
             self.rows.setFocus(Qt.ShortcutFocusReason)
         self._focus_results = False
         return True
 
-    def _selected_row(self, item):
+    def _selected_row(self):
+        item = selected_item(self.rows)
         row = item.data(ROLE) if item else {}
         tid = row.get("id", "")
         if tid != self._selected:
@@ -581,6 +587,8 @@ class Page(QWidget):
             if not self.detail.task or self.detail.task["version"] != row["version"]:
                 self._fresh = False
             self._read(dict(action="detail", id=tid), self._detail)
+        else:
+            self._later.pop("detail", None)
         self._render()
 
     def _detail(self, reply):

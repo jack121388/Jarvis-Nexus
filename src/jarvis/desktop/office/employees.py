@@ -11,6 +11,7 @@ from shiboken6 import isValid
 
 from ...agent_names import (EMPLOYEE_TOOLS, MAX_AVATAR, MAX_INSTRUCTIONS, MAX_NAME_LENGTH, MAX_NAMES,
                             MAX_SPECIALTIES, OCCUPATIONS, clean_employee_text, clean_name, name_key)
+from .._selection import bind_selection, selected_row
 from ..design import MenuFilter, color, confirm_action, icon, tool
 from ..i18n import bind, labeled, tr
 from ..remote.access import scope_of
@@ -117,6 +118,7 @@ class _Editor(QDialog):
         self.snapshot = self.pending = None
         self.closed = self.stale = False
         self.rows, self.notice = [], ()
+        self._profile = -1
         self.generation = 0
         self.setObjectName("employeeProfilesDialog")
         self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
@@ -216,7 +218,7 @@ class _Editor(QDialog):
         footer.addWidget(self.save)
         self.main.addLayout(footer)
 
-        self.listing.currentRowChanged.connect(self._select)
+        bind_selection(self.listing, self._selection_changed)
         self.query.textChanged.connect(self._filter)
         self.form.edited.connect(self._edited)
         self.form.instructions.compositionChanged.connect(self._render)
@@ -261,7 +263,7 @@ class _Editor(QDialog):
     def _context(self):
         s = self.s
         return (_binding(self.w), s.connection_epoch, s.navigation, s.pid, s.cid, s.data.get("employeeRevision"),
-                self.generation, self.listing.currentRow())
+                self.generation, selected_row(self.listing))
 
     def _draft_context(self):
         compose = self.w.compose
@@ -324,7 +326,7 @@ class _Editor(QDialog):
         newer = self._superseded(revision)
         idle = self.pending is None
         editing = idle and ready
-        selected = self.listing.currentRow() >= 0
+        selected = selected_row(self.listing) >= 0
         dirty, issue = self._dirty(), self._issue()
         current = editing and online and _revision(revision) and not (self.stale or newer or self.form.composing())
         self.rail.setEnabled(editing)
@@ -381,7 +383,18 @@ class _Editor(QDialog):
         item.setIcon(self.icons[row["avatar"]])
         item.setSizeHint(QSize(1, max(54, self.listing.fontMetrics().height() * 2 + 10)))
 
-    def _select(self, index):
+    def _selection_changed(self):
+        if self.closed:
+            return
+        if self.pending or self.form.composing():
+            # A focus-free selection must not redirect an unfinished IME commit.
+            with QSignalBlocker(self.listing):
+                self.listing.setCurrentRow(self._profile)
+            return
+        self._select()
+
+    def _select(self):
+        index = self._profile = selected_row(self.listing)
         self.generation += 1
         row = self.rows[index] if index >= 0 else _blank()
         self.form.fill(row, self.snapshot["devices"] if self.snapshot else [])
@@ -389,7 +402,7 @@ class _Editor(QDialog):
 
     def _filter(self, text):
         query = name_key(text)
-        first, selected = -1, self.listing.currentRow()
+        first, selected = -1, selected_row(self.listing)
         with QSignalBlocker(self.listing):
             for i, row in enumerate(self.rows):
                 hidden = bool(query and query not in name_key(row["name"]))
@@ -398,12 +411,12 @@ class _Editor(QDialog):
                     first = i
             if selected < 0 or self.listing.item(selected).isHidden():
                 self.listing.setCurrentRow(first)
-        if self.listing.currentRow() != selected:
-            self._select(self.listing.currentRow())
+        if selected_row(self.listing) != selected:
+            self._select()
 
     def _edited(self):
-        index = self.listing.currentRow()
-        if self.closed or self.pending or index < 0:
+        index = selected_row(self.listing)
+        if self.closed or self.pending or index < 0 or index != self._profile:
             return
         row = dict(self.form.fields(), id=self.rows[index]["id"])
         self.rows[index], issue = _normalize(row)
@@ -426,8 +439,8 @@ class _Editor(QDialog):
         self.form.name.setFocus(Qt.OtherFocusReason)
 
     def _remove(self):
-        index = self.listing.currentRow()
-        if index < 0 or not self.remove.isEnabled() or self.form.composing():
+        index = selected_row(self.listing)
+        if index < 0 or index != self._profile or not self.remove.isEnabled() or self.form.composing():
             return
         row, before = self.rows[index], self._context()
         if row != _blank():
@@ -443,14 +456,15 @@ class _Editor(QDialog):
         with QSignalBlocker(self.listing):
             self.listing.takeItem(index)
             self.listing.setCurrentRow(min(index, len(self.rows) - 1))
-        self._select(self.listing.currentRow())
+        self._select()
 
     def _address(self):
         self.sync()
-        if self.closed or not self.address.isEnabled():
+        index = selected_row(self.listing)
+        if self.closed or index < 0 or index != self._profile or not self.address.isEnabled():
             return
         from .actions import address
-        row = self.rows[self.listing.currentRow()]
+        row = self.rows[index]
         if not address(self.w, row["name"]):
             self.notice = ("请核对当前草稿和员工名单后重试",)
             self._render()
@@ -466,7 +480,7 @@ class _Editor(QDialog):
                                                 tr("重新载入"), cancel=tr("继续编辑")):
             return
         if isValid(self) and not self.closed and self.reload.isEnabled() and before == self._context():
-            index = self.listing.currentRow()
+            index = selected_row(self.listing)
             self._request({"action": "read"}, "", self.rows[index]["id"] if index >= 0 else "")
 
     def load(self, name=""):
@@ -476,7 +490,7 @@ class _Editor(QDialog):
         self.sync()
         if self.closed or not self.save.isEnabled():
             return
-        index = self.listing.currentRow()
+        index = selected_row(self.listing)
         self._request(dict(action="save", revision=self.snapshot["revision"], inventory=self.snapshot["inventory"],
                            employees=list(self.rows)), self.rows[index]["name"] if index >= 0 else "")
 
@@ -536,7 +550,7 @@ class _Editor(QDialog):
                 if row["id"] == employee_id or name_key(row["name"]) == name_key(name):
                     index = i
             self.listing.setCurrentRow(index)
-        self._select(index)
+        self._select()
 
     def reject(self):
         if self.form.composing():

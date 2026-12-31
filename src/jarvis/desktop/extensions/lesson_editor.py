@@ -5,8 +5,10 @@ from PySide6.QtCore import QRegularExpression, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QSizePolicy, QVBoxLayout, QWidget
 
+from .._selection import bind_selection, selected_item, selected_row
 from ..design import protect_ime
 from ..i18n import bind, tr
+from ..shell.actions import NewChatGuard
 from ..tasks._center_view import Button, Caption
 from ..workflows._editor_fields import Choice, label
 from ..workflows._flow_panel import control
@@ -62,6 +64,7 @@ class StepEditor(QWidget):
         super().__init__()
         self.app = None
         self.steps = []
+        self._step = -1
         body = QVBoxLayout(self)
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(6)
@@ -98,7 +101,9 @@ class StepEditor(QWidget):
         form.addStretch()
         content.addLayout(form, 6)
         body.addLayout(content, 1)
-        self.list.currentRowChanged.connect(self._select)
+        bind_selection(self.list, self._selection_changed)
+        for button in (self.add, self.up, self.down, self.delete):
+            NewChatGuard(button, lambda: (self.app, selected_item(self.list)))
         self.action.currentIndexChanged.connect(self._change_action)
         self.mode.currentIndexChanged.connect(self._change_mode)
         self.integer.textChanged.connect(self._edit)
@@ -113,7 +118,7 @@ class StepEditor(QWidget):
         choices(self.action, teaching.ACTIONS.get(self.app, {}), self.action.currentData())
         choices(self.mode, {"fixed": "固定值", "parameter": "运行参数"}, self.mode.currentData())
         choices(self.toggle, _TOGGLE, self.toggle.currentData())
-        self._refresh(self.list.currentRow() if index is None else index)
+        self._refresh(selected_row(self.list) if index is None else index)
 
     def _refresh(self, index):
         with QSignalBlocker(self.list):
@@ -122,7 +127,7 @@ class StepEditor(QWidget):
                 self.list.addItem(QListWidgetItem())
                 self._caption(i)
             self.list.setCurrentRow(index if self.steps else -1)
-        self._select(self.list.currentRow())
+        self._select()
 
     def _caption(self, i):
         item = self.list.item(i)
@@ -131,7 +136,15 @@ class StepEditor(QWidget):
         item.setToolTip(text)
         item.setData(Qt.AccessibleTextRole, text)
 
-    def _select(self, i):
+    def _selection_changed(self):
+        if self.integer._ime_guard.composing or self.parameter._ime_guard.composing:
+            with QSignalBlocker(self.list):
+                self.list.setCurrentRow(self._step)
+            return
+        self._select()
+
+    def _select(self):
+        i = self._step = selected_row(self.list)
         active = 0 <= i < len(self.steps)
         self.title.setText(tr("步骤 {} / {}", i + 1, len(self.steps)) if active else tr("工作流步骤"))
         self.add.setEnabled(bool(self.app) and len(self.steps) < MAX_STEPS)
@@ -164,7 +177,7 @@ class StepEditor(QWidget):
         self.hint.setText(tr(hint))
 
     def _add(self):
-        i = self.list.currentRow() + 1
+        i = selected_row(self.list) + 1
         if not self.app or len(self.steps) >= MAX_STEPS:
             return
         if self.app == "calculator":
@@ -182,45 +195,45 @@ class StepEditor(QWidget):
         return values[0] if values else ""
 
     def _move(self, offset):
-        i = self.list.currentRow()
+        i = selected_row(self.list)
         if 0 <= i < len(self.steps) and 0 <= i + offset < len(self.steps):
             self.steps.insert(i + offset, self.steps.pop(i))
             self._refresh(i + offset)
             self.changed.emit()
 
     def _delete(self):
-        i = self.list.currentRow()
+        i = selected_row(self.list)
         if 0 <= i < len(self.steps):
             self.steps.pop(i)
             self._refresh(min(i, len(self.steps) - 1))
             self.changed.emit()
 
     def _change_action(self):
-        i = self.list.currentRow()
+        i = selected_row(self.list)
         key = self.action.currentData()
         if i >= 0 and key:
             self.steps[i] = {"action": key, "value": self._default(key)}
             self._caption(i)
-            self._select(i)
+            self._select()
             self.changed.emit()
 
     def _change_mode(self):
-        i = self.list.currentRow()
+        i = selected_row(self.list)
         if i < 0:
             return
         step = self.steps[i]
         parameter = self.mode.currentData() == "parameter"
         step["value"] = "${p" + str(i + 1) + "}" if parameter else self._default(step["action"])
         self._caption(i)
-        self._select(i)
+        self._select()
         if parameter:
             self.parameter.setFocus()
             self.parameter.selectAll()
         self.changed.emit()
 
     def _edit(self):
-        i = self.list.currentRow()
-        if i < 0:
+        i = selected_row(self.list)
+        if i < 0 or i != self._step:
             return
         step = self.steps[i]
         if self.mode.currentData() == "parameter":

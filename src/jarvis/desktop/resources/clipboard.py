@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from .._selection import bind_selection, selected_item
 from ..design import MenuFilter, confirm_action, icon, tool
 from ..i18n import tr
 from .browser_data import display
@@ -120,7 +121,7 @@ class Page(QWidget):
         self.history.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.history.setIconSize(QSize(20, 20))
         self.history.setMinimumWidth(145)
-        self.history.currentItemChanged.connect(self._preview)
+        bind_selection(self.history, self._preview)
         self.query = MenuFilter(self.history)
         self.query.addAction(icon("search", 16, "muted"), QLineEdit.LeadingPosition)
         self.query.setClearButtonEnabled(True)
@@ -296,15 +297,16 @@ class Page(QWidget):
             self._preview()
 
     def _key(self):
-        item = self.history.currentItem()
+        item = selected_item(self.history)
         return item.data(Qt.UserRole) if item else None
 
-    def _filter(self, *_args, recent=False):
+    def _filter(self, text=None, *, recent=False):
         selected = None if recent else self._key()
         query = self.query.text().strip().casefold()
         with QSignalBlocker(self.history):
+            keep_empty = text is None and not recent and self.history.count() and selected is None
+            row = -1 if keep_empty else 0
             self.history.clear()
-            row = 0
             for key, entry in self._records.items():
                 kind, source = entry["kind"], entry["source"]
                 origin = tr("本机") if source == self.hub.role else role_name(source)
@@ -329,8 +331,9 @@ class Page(QWidget):
     def _preview(self, *_args):
         key = self._key()
         entry = self._records.get(key)
-        self.body.setCurrentWidget(self.split if entry else self.empty)
-        if not entry:
+        self.body.setCurrentWidget(self.split if self.history.count() else self.empty)
+        self.remove.setEnabled(bool(entry))
+        if not self.history.count():
             if self.bridge.paused():
                 self.empty.setText(tr("剪贴板已暂停"))
             elif self.query.text().strip():
@@ -413,25 +416,32 @@ class Page(QWidget):
     def _send_now(self):
         self.bridge.capture(self.target.currentData())
 
+    def _preview_key(self):
+        key = self._key()
+        return key if key == self._shown else None
+
     def _send(self):
-        if self._key() and self.send.isEnabled():
-            self.bridge.send(self._key(), self.target.currentData())
+        key = self._preview_key()
+        if key and self.send.isEnabled():
+            self.bridge.send(key, self.target.currentData())
 
     def _copy(self):
-        if self._key() and self.copy.isEnabled():
-            self.bridge.copy(self._key())
+        key = self._preview_key()
+        if key and self.copy.isEnabled():
+            self.bridge.copy(key)
 
     def _download(self):
-        key = self._key()
+        key = self._preview_key()
         if key and self.download.isEnabled():
             directory = QFileDialog.getExistingDirectory(self, tr("选择文件保存位置"))
-            if directory and isValid(self) and not self._closed and key in self._records:
+            if (directory and isValid(self) and not self._closed
+                    and key == self._preview_key() and self.download.isEnabled()):
                 self.bridge.download(key, directory)
 
     def _remove(self):
-        key = self._key()
+        key = self._preview_key()
         if key and confirm_action(self, tr("删除记录"), tr("从本机历史中删除所选记录？"), tr("删除")):
-            if not self._closed and key in self._records:
+            if isValid(self) and not self._closed and key == self._preview_key() and key in self._records:
                 self.bridge.remove(key)
 
     def _clear(self):

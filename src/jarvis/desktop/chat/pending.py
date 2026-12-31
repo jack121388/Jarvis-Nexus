@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from .._selection import bind_selection, selected_row
 from ..i18n import bind, tr
 from ..design import confirm_action, icon, tool
 from ..services._task_state import badge
@@ -292,7 +293,7 @@ class _Queue(QDialog):
         bind(self.list, 'accessibleName', "待发消息列表")
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setTextElideMode(Qt.TextElideMode.ElideRight)
-        self.list.currentRowChanged.connect(self._choose)
+        bind_selection(self.list, self._selection_changed)
         box.addWidget(self.list, 3)
 
         bar = QHBoxLayout()
@@ -439,25 +440,36 @@ class _Queue(QDialog):
             chosen = self._base.get("id")
             dirty = self._dirty()
             self._items = rows
-            self.list.blockSignals(True)
-            self.list.clear()
-            index = -1 if chosen else 0
-            for i, row in enumerate(rows):
-                summary = attachment_count(row.get("files"), compact=True)
-                target, _, hint = queue_devices(row)
-                label = "   ".join(filter(None, (str(i + 1), _state(row, paused), target, summary, _preview(row))))
-                item = QListWidgetItem(label)
-                item.setToolTip(hint)
-                item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, hint)
-                self.list.addItem(item)
-                if row["id"] == chosen:
-                    index = i
-            self.list.setCurrentRow(index)
-            self.list.blockSignals(False)
+            with QSignalBlocker(self.list):
+                index = -1 if chosen or self.list.count() else 0
+                self.list.clear()
+                for i, row in enumerate(rows):
+                    summary = attachment_count(row.get("files"), compact=True)
+                    target, _, hint = queue_devices(row)
+                    label = "   ".join(filter(None, (str(i + 1), _state(row, paused), target, summary, _preview(row))))
+                    item = QListWidgetItem(label)
+                    item.setToolTip(hint)
+                    item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, hint)
+                    self.list.addItem(item)
+                    if row["id"] == chosen:
+                        index = i
+                self.list.setCurrentRow(index)
             # Never substitute the next message into the user's open edit.
             if not dirty:
                 self._choose(index)
         self._controls()
+
+    def _selection_changed(self):
+        if self._closed:
+            return
+        if self._busy or self._dirty():
+            # A programmatic selection can bypass the disabled list. Keep the
+            # draft (or in-flight edit) on its original message, even after a reorder.
+            index = next((i for i, row in enumerate(self._items) if row["id"] == self._base.get("id")), -1)
+            with QSignalBlocker(self.list):
+                self.list.setCurrentRow(index)
+            return
+        self._choose(selected_row(self.list))
 
     def _choose(self, index):
         row = self._items[index] if 0 <= index < len(self._items) else {}
@@ -476,10 +488,13 @@ class _Queue(QDialog):
         if self._dirty() and not self._confirm(tr("放弃本地编辑并载入当前队列内容？"), tr("放弃并载入"), cancel=tr("继续编辑")):
             return
         if self._active() and selected == self._context("reload"):
-            self._choose(self.list.currentRow())
+            self._choose(selected_row(self.list))
             self._sync()
 
     def _current(self):
+        index = selected_row(self.list)
+        if not 0 <= index < len(self._items) or self._items[index]["id"] != self._base.get("id"):
+            return {}
         return next((q for q in self._rows() if q["id"] == self._base.get("id")), {})
 
     def _edit_key(self, row):
@@ -516,8 +531,9 @@ class _Queue(QDialog):
         self.save.setVisible(dirty)
         self.save.setEnabled(writable and valid and not self.editor.editing_candidate())
         self.remove.setEnabled(eligible and not locked and not dirty and bool(row.get("version")))
+        index = selected_row(self.list)
         for b, step in ((self.up, -1), (self.down, 1)):
-            other = self.list.currentRow() + step
+            other = index + step
             b.setEnabled(writable and not dirty and 0 <= other < len(self._items)
                          and movable(self._items[other]))
         files = row.get("files") or []
@@ -635,7 +651,7 @@ class _Queue(QDialog):
         self._post("edit")
 
     def _neighbor(self, action):
-        index = self.list.currentRow() + (-1 if action == "up" else 1)
+        index = selected_row(self.list) + (-1 if action == "up" else 1)
         return self._items[index] if 0 <= index < len(self._items) else {}
 
     def _context(self, action=None):

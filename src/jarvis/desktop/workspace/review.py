@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from .._selection import bind_selection, selected_item
 from ..i18n import bind, labeled, labels, tr
 from ..design import color, icon, tool
 from . import ActionBar, ActionButton
@@ -153,7 +154,7 @@ class Review(QWidget):
         for i in range(4):
             head.setSectionResizeMode(i, QHeaderView.ResizeMode.Stretch if i == 1
                                       else QHeaderView.ResizeMode.ResizeToContents)
-        self.files.currentItemChanged.connect(self._pick)
+        bind_selection(self.files, self._pick)
         self.files.itemDoubleClicked.connect(self._open)
 
         self.title = _FileTitle()
@@ -494,7 +495,7 @@ class Review(QWidget):
                     self._frozen.add(key)
         self._keys = list(self._shown)
         target = locate or self._place["paths"].get(self._source)
-        index = -1 if locate else 0
+        index = -1 if locate or (target is None and self._source in self._place["paths"]) else 0
         scroll = self.files.verticalScrollBar().value()
         with QSignalBlocker(self.files):
             self.files.clear()
@@ -548,7 +549,9 @@ class Review(QWidget):
         def scroll():
             if page is not self._page or self._origin != self._navigation() or key != self._key:
                 return
-            self.files.scrollToItem(self.files.currentItem())
+            if self._selected_key() != key:
+                return
+            self.files.scrollToItem(selected_item(self.files))
             if page.has_draft():
                 self._scroll_selection()
             else:
@@ -559,9 +562,13 @@ class Review(QWidget):
         # Let the splitter and the column widths settle before scrolling.
         QTimer.singleShot(0, self, scroll)
 
+    def _selected_key(self):
+        item = selected_item(self.files)
+        i = self.files.indexOfTopLevelItem(item) if item else -1
+        return self._keys[i] if 0 <= i < len(self._keys) else None
+
     def _pick(self, *, position=None):
-        i = self.files.indexOfTopLevelItem(self.files.currentItem())
-        self._key = self._keys[i] if i >= 0 else None
+        self._key = self._selected_key()
         file = self._shown.get(self._key)
         key = self._source, self._key
         saved = self._positions.pop(key, None)
@@ -576,9 +583,10 @@ class Review(QWidget):
             self.pages.removeWidget(view)
             view.deleteLater()
         self._file = file
-        self.title.set_name(self.files.currentItem().text(1) if file else "")
-        if file:
+        self.title.set_name(selected_item(self.files).text(1) if file else "")
+        if self._shown:
             self._place["paths"][self._source] = self._key
+        if file:
             if key not in self._documents:
                 page = DiffView(self.w)
                 self.pages.addWidget(page)
@@ -646,8 +654,9 @@ class Review(QWidget):
             self.open_file.setFixedWidth(self.open_file.fontMetrics().horizontalAdvance(caption) + 14 if turn else 30)
             self.open_file.setAccessibleName(caption or tr("打开当前文件"))
         self.open_file.setVisible(bool(self._current_path()))
-        self.open_file.setEnabled(self._online())
+        self.open_file.setEnabled(bool(file) and self._online())
         self.copy_path.setVisible(bool(path))
+        self.copy_path.setEnabled(bool(path))
         self.file_action.setVisible(bool(file and action))
         self.file_action.setText(word + tr("文件"))
         self.file_action.setEnabled(enabled)
@@ -707,7 +716,7 @@ class Review(QWidget):
     def _open(self, item=None, *args):
         if not self._online() or self._origin != self._navigation():
             return
-        if item is not None and item is not self.files.currentItem():
+        if self._key != self._selected_key() or (item is not None and item is not selected_item(self.files)):
             return
         path = self._current_path()
         if path:
@@ -717,13 +726,14 @@ class Review(QWidget):
             self.w.show_panel("files", path, *location)
 
     def _copy(self):
-        if self._file:
+        if self._file and self._key == self._selected_key():
             QApplication.clipboard().setText(self._file["path"])
             self.w.notify(tr("已复制文件路径"))
 
     def _stage(self, part):
         control = self.part_action if part else self.file_action
-        if control.isEnabled() and self._file and self._online() and self._context == (self.s.pid, self.s.cid):
+        if (control.isEnabled() and self._file and self._key == self._selected_key()
+                and self._online() and self._context == (self.s.pid, self.s.cid)):
             action = _OPERATIONS[self._source[1]][0]
             self.git.stage(self.s.pid, self._snapshot, self._file, action, self._hunk if part else None)
             self._controls()

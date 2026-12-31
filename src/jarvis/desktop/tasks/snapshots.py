@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from .._selection import bind_selection, selected_row
 from ..design import color, icon, tool
 from ..i18n import bind, project_name, tr
 from ._center_view import Button, Caption, stamp
@@ -98,7 +99,7 @@ class Page(QWidget):
         self.files.setMinimumWidth(150)
         self.files.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.files.setUniformItemSizes(True)
-        self.files.currentRowChanged.connect(self._pick)
+        bind_selection(self.files, self._pick)
         bind(self.files, "accessibleName", "快照中的文件改动")
         self.splitter.addWidget(self.files)
         pane = QWidget()
@@ -169,9 +170,6 @@ class Page(QWidget):
 
     def _empty(self, hint):
         self._hint, self._detail, self._patch = hint, None, None
-        self.preview.clear()
-        self.title.clear()
-        self.summary.clear()
         with QSignalBlocker(self.files):
             self.files.clear()
         self._render()
@@ -314,7 +312,7 @@ class Page(QWidget):
     def _display_files(self):
         with QSignalBlocker(self.files):
             self.files.clear()
-            selected = 0
+            selected = -1 if self._selected is None else 0
             for i, row in enumerate(self._detail["files"]):
                 done = row["restored"]
                 mark = tr("已回退") if done else tr(STATUS[row["status"]])
@@ -333,16 +331,23 @@ class Page(QWidget):
             self.files.setCurrentRow(selected)
 
     def _current(self):
-        i = self.files.currentRow()
+        i = selected_row(self.files)
         if self._detail and 0 <= i < len(self._detail["files"]):
             return self._detail["files"][i]
 
     def _pick(self):
+        if self._writing:
+            with QSignalBlocker(self.files):
+                index = next((i for i, f in enumerate(self._detail["files"]) if f["id"] == self._selected), -1)
+                self.files.setCurrentRow(index)
+            return
         row = self._current()
-        self._patch = None
+        self._patch = self._ticket = None
+        # An explicit clear should survive a redraw. A task with no files
+        # still needs its initial selection when changes arrive later.
+        self._selected = row["id"] if row else (None if self.files.count() else "")
         self._render()
         if row:
-            self._selected = row["id"]
             self._post(dict(action="diff", task=self._detail["task"], file=row["id"]), self._show_diff)
 
     def _show_diff(self, data):
@@ -355,7 +360,7 @@ class Page(QWidget):
 
     def _render(self):
         row, delta = self._current(), self._patch
-        self.stack.setCurrentWidget(self.splitter if row else self.message)
+        self.stack.setCurrentWidget(self.splitter if self._detail and self._detail["files"] else self.message)
         self.message.setText(tr(self._hint))
         notes = []
         if row and self._hint:
@@ -381,6 +386,11 @@ class Page(QWidget):
             self.summary.setText(" · ".join(info))
             if text != self.preview.toPlainText():
                 self.preview.setPlainText(text)
+        else:
+            self.title.clear()
+            self.title.setToolTip("")
+            self.summary.clear()
+            self.preview.clear()
         self.note.setText("  ·  ".join(notes))
         self.note.setVisible(bool(notes))
         policy = self._settings
@@ -398,8 +408,9 @@ class Page(QWidget):
         self.next.setEnabled(ready and self._offset + len(self._rows) < self._total)
         self.retention.setEnabled(ready and bool(self._settings))
         self.open_task.setEnabled(ready and bool(self.task.currentData()))
-        allow = (ready and self._detail and self._detail["state"] == "ready" and self._patch)
-        self.revert.setEnabled(bool(allow and self._current() and not self._current()["restored"]))
+        row = self._current()
+        allow = (ready and row and row["id"] == self._selected and self._detail["state"] == "ready" and self._patch)
+        self.revert.setEnabled(bool(allow and not row["restored"]))
         self.revert_all.setEnabled(bool(allow and any(not x["restored"] for x in self._detail["files"])))
 
     def _open(self):
@@ -426,6 +437,8 @@ class Page(QWidget):
         if not (self.revert if single else self.revert_all).isEnabled():
             return
         scope, task, row = self._scope, self._detail, self._current()
+        if not row or row["id"] != self._selected or not self._patch:
+            return
         rows = [row] if single else [x for x in task["files"] if not x["restored"]]
         self._prompt = True
         approved = confirm(self, self.task.currentText(), rows, single, task["limited"])
@@ -436,7 +449,7 @@ class Page(QWidget):
         if task is not self._detail or self._session() != scope:
             self.refresh()
             return
-        if not approved:
+        if not approved or row is not self._current() or not self._patch:
             return
         req = dict(action="restore", task=task["task"], version=task["version"], confirm=True)
         if single:

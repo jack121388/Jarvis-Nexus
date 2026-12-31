@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from .. import i18n
+from .._selection import bind_selection, selected_row
 from ..design import color, icon, tool
 from ..i18n import bind, tr
 from ._center_view import ROLE, Button, Caption, Reader, device
@@ -100,8 +101,8 @@ class Page(QWidget):
         self.events.setMouseTracking(True)
         self.events.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.events.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.events.currentItemChanged.connect(self._selection)
-        self.events.itemActivated.connect(lambda: self.detail.setFocus())
+        bind_selection(self.events, self._selection)
+        self.events.itemActivated.connect(lambda: self._current() and self.detail.setFocus())
         bind(self.events, "accessibleName", "操作时间线")
         splitter.addWidget(self.events)
         pane = QWidget()
@@ -421,8 +422,8 @@ class Page(QWidget):
             top = bar.value()
             with QSignalBlocker(self.events):
                 self.events.clear()
+                selected = -1 if self._items and not current else 0
                 self._items = items
-                selected = 0
                 for i, item in enumerate(items):
                     entry = QListWidgetItem()
                     self._describe(entry, item)
@@ -437,11 +438,13 @@ class Page(QWidget):
         self._status()
 
     def _current(self):
-        index = self.events.currentRow()
+        index = selected_row(self.events)
         return self._items[index] if 0 <= index < len(self._items) else None
 
     def _selection(self):
         item = self._current()
+        for button in (self.focus_chat, self.focus_one, self.open_task):
+            button.setDown(False)
         self.focus_chat.setEnabled(bool(item and item["chat"] != self.chat.currentData()))
         self.focus_one.setEnabled(bool(item and item["task"] != self.task.text().lower()))
         self.open_task.setEnabled(bool(item))
