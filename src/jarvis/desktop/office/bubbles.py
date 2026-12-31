@@ -165,6 +165,11 @@ class Bubbles:
     def hit(self, point):
         return next((c.speech.key for c in self._cards if c.box.contains(point)), "")
 
+    def presented(self):
+        """Visit timers count only displayed speech, pausing while it is read."""
+        return {(c.speech.key, c.speech.text) for c in self._cards
+                if c.speech.speaking and c.speech.key != self._reading}
+
     def visible_reply(self, bounds):
         # Only the cards left after clipping, staff placement and popover
         # avoidance count. A scrolled preview never exposes the whole reply.
@@ -305,7 +310,7 @@ class Bubbles:
             return min((card, line), key=lambda c: overlap(c.box))
         card = place(self._card(speech, pixels, min(21 * pixels, right - left), min(space, 4)), bottom)
         if speech.moving and not speech.speaking:
-            # A passing greeting can yield for the few frames where two
+            # A passing update can yield for the few frames where two
             # faces cross. Reports and conversations never use this path.
             self._fit_aisle(card, left, right)
             if self._clear_of_staff(card) and self._clear_tail(card):
@@ -509,7 +514,10 @@ class Bubbles:
         pinned = bool(workers and (workers[0].moving or workers[0].key in (selected, self._reading)))
         turn = max(0, floor((t - self._since) / 3.3))
         if len(workers) > 2:
-            fixed = int(pinned)
+            # Pending conversations get the next free slot. Without this
+            # rule a report can be hidden behind an entire room of idle
+            # status cards while the boss is receiving another colleague.
+            fixed = 2 if workers[1].speaking else int(pinned)
             index = fixed + turn % (len(workers) - fixed)
             workers = workers[:fixed] + workers[index:] + workers[fixed:index]
             turn = 0

@@ -3,12 +3,13 @@
 from dataclasses import dataclass, field, replace
 from math import hypot
 
-from ...agent_names import name_key
+from ...agent_names import MAX_AVATAR, name_key
 from ..i18n import tr
 from .model import Device, Snapshot, Worker
 
 
 _REPORT_X = 454
+_ENDED = ("error", "stopped", "unknown")
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,8 @@ class Desk:
     key: str = ""
     busy: bool = False
     occupied: bool = False
+    online: bool = True
+    overloaded: bool = False
 
 
 @dataclass
@@ -96,7 +99,8 @@ def _places(zone):
         lane = zone.cx + (2 * (col // 2) + 1 - cols / 2) * pitch
         x = lane + direction * pitch * 2 / 7
         y = 278 - (rows - 1 - row) * step
-        yield Desk(x, y, scale, direction, lane, zone.device.key, slot, slot + 1)
+        yield Desk(x, y, scale, direction, lane, zone.device.key, slot, slot + 1,
+                   online=zone.device.online, overloaded=zone.device.overloaded)
 
 
 def _layout(devices, workers, previous, busy):
@@ -124,7 +128,7 @@ def _layout(devices, workers, previous, busy):
         owners.update(zip(free, waiting))
         for slot, worker in owners.items():
             places[slot].key = worker.key
-            places[slot].busy = worker.status == "running"
+            places[slot].busy = device.online and worker.status == "running"
         desks.extend(places)
     return zones, desks
 
@@ -209,6 +213,7 @@ class _Completion:
     turn: str
     updated: float
     published: bool
+    status: str = "done"
 
 
 @dataclass
@@ -222,7 +227,30 @@ class _Actor:
     leaving: bool = False
     signal: tuple = ()
     exit_x: float = 0.
-    arriving: bool = False
+    default_style: int = 1
+    seat_time: float = 0.
+    brisk: bool = False
+
+    def assign(self, worker):
+        # A completion without the temporary tool hint belongs at the last
+        # observed machine, even if the turn default is somewhere else.
+        if (self.worker.turn == worker.turn and self.worker.observed_device
+                and not worker.observed_device):
+            worker = replace(worker, device=self.worker.device, observed_device=True)
+        self.worker = worker
+        # An automatic portrait follows a named employee across conversations.
+        # Anonymous workers keep their local slot while the roster reorders.
+        style = self.default_style
+        if worker.employee_id:
+            style = 1 + int(worker.employee_id[:8], 16) % MAX_AVATAR
+        self.person.style = worker.avatar or style
+
+    def caption(self):
+        if self.worker.status == "done":
+            return tr("已完成")
+        if self.leaving and self.worker.status not in _ENDED:
+            return ""
+        return self.worker.text
 
     def publish(self, text):
         visit = self.visits[-1]
@@ -315,11 +343,13 @@ class _Stage:
         self._order = 0
         self._last = 0.
         self._gap = 0.
+        self.presented = None
 
     def _add(self, worker, fresh=False):
         self._style += 1
         person = Person(worker.key, worker.name, self._style)
-        actor = _Actor(worker, person)
+        actor = _Actor(worker, person, default_style=self._style, seat_time=0. if fresh else .36)
+        actor.assign(worker)
         self._actors[worker.key] = actor
         if fresh and worker.peer:
             actor.signal = (worker.turn, worker.peer, worker.peer_at or worker.updated)
@@ -332,10 +362,10 @@ class _Stage:
         peer = worker.peer or "boss"
         stamp = (worker.turn, peer, worker.peer_at or worker.updated)
         last = actor.visits[-1] if actor.visits else None
-        # A follow-up can finish while the same worker's previous completion
-        # is still waiting. Only upgrade a live visit from this turn.
+        # A public send can still be waiting in line when this worker
+        # finishes. Only merge the same receipt or a verbatim duplicate.
         if (final and last and not last.final and last.turn == worker.turn and last.peer == peer
-                and (not worker.peer_at or actor.signal == stamp)):
+                and (actor.signal == stamp or not worker.peer_at and worker.text and last.text == worker.text)):
             last.final = True
             actor.publish(worker.text)
             actor.signal = stamp
@@ -373,52 +403,74 @@ class _Stage:
             self._visit(actor, worker)
             job.published = True
 
+    def _withhold(self, blocked):
+        """Withdraw a suspended or queued caption if its visibility changed."""
+        def hidden(turn, key):
+            return (turn, "") in blocked or (turn, key) in blocked
+
+        for key, actor in tuple(self._actors.items()):
+            if hidden(actor.worker.turn, key):
+                del self._actors[key]
+                continue
+            kept = [v for v in actor.visits if not hidden(v.turn, key) and not hidden(v.turn, v.peer)]
+            if kept != actor.visits:
+                actor.visits, actor.hold = kept, 0.
+        self._queue = [v for v in self._queue if v.key in self._actors and not hidden(v.turn, v.key)]
+        if self.presented is not None:
+            self.presented = set()
+
     def sync(self, snapshot: Snapshot, t, *, animate=True):
         previous = self._snapshot
-        if previous is None or snapshot.chat != previous.chat or not animate:
+        if (previous is None or snapshot.chat != previous.chat or snapshot.origin != previous.origin
+                or not animate):
             self.__init__()
             self._last = t
             self._snapshot = snapshot
-            if snapshot.busy and snapshot.turn:
+            if snapshot.turn and (snapshot.busy or snapshot.receiving or snapshot.workers):
                 self._live_turns[snapshot.turn] = t
             for worker in snapshot.workers:
                 self._add(worker, fresh=True)
             # Historical completions must not play on open or reconnect.
-            self._finished = {w.key: _Completion(w.turn, w.updated, True) for w in snapshot.reports}
+            self._finished = {w.key: _Completion(w.turn, w.updated, True, w.status)
+                              for w in (*snapshot.reports, *snapshot.endings)}
             self._arrange(fresh=True)
             return
         if snapshot == previous:
             return
+        # The chat watch can advance before the separately polled agent
+        # list. Expire old handoffs even if the following turn runs for
+        # a long time. Visits already on the floor remain scheduled.
+        if snapshot.turn != previous.turn and previous.turn in self._live_turns:
+            self._live_turns[previous.turn] = t
+        self._live_turns = {turn: end for turn, end in self._live_turns.items()
+                            if turn == snapshot.turn or t - end < 8.}
         if snapshot.turn != previous.turn:
-            # The chat watch can advance before the separately polled agent
-            # list. Keep the last observed job, plus any jobs that handed
-            # off during the server's eight-second public signal window.
-            if previous.turn in self._live_turns:
-                self._live_turns[previous.turn] = t
-            self._live_turns = {turn: end for turn, end in self._live_turns.items()
-                                if t - end < 8.}
             self._finished = {key: job for key, job in self._finished.items()
                               if key in self._actors or job.turn in self._live_turns
                               or job.turn in (previous.turn, snapshot.turn)}
-        if snapshot.busy and snapshot.turn:
+        if snapshot.turn and (snapshot.busy or snapshot.receiving or snapshot.workers):
             self._live_turns[snapshot.turn] = t
         self._snapshot = snapshot
+        if blocked := snapshot.withheld - previous.withheld:
+            self._withhold(blocked)
         for actor in self._actors.values():
             actor.leaving = True
         for worker in snapshot.workers:
             actor = self._actors.get(worker.key) or self._add(worker)
-            actor.worker = worker
+            if actor.worker.turn != worker.turn or actor.worker.status in (*_ENDED, "done"):
+                actor.seat_time, actor.brisk = .36, False
+            actor.assign(worker)
             actor.leaving = False
             actor.exit_x = 0.
             self._finished.pop(worker.key, None)
 
         # The feed is newest-first. Process the whole batch before choosing a
         # speaker, including short tasks that were never observed as running.
-        events = (*snapshot.workers, *snapshot.reports)
+        events = (*snapshot.workers, *snapshot.reports, *snapshot.endings)
         for worker in sorted(reversed(events), key=lambda w: w.peer_at or w.updated):
             key = worker.key
             actor = self._actors.get(key)
-            if worker.status != "done":
+            if worker.status != "done" and worker.status not in _ENDED:
                 if worker.peer:
                     self._visit(actor, worker)
                 continue
@@ -427,31 +479,45 @@ class _Stage:
             # A follow-up may start and finish between two polls. Only a
             # start after the previous completion proves it is another job.
             job = self._finished.get(key)
-            same_job = job and job.turn == worker.turn and worker.started <= job.updated
-            if (not same_job and worker.turn != snapshot.turn and worker.turn not in self._live_turns
+            same_job = (job and job.turn == worker.turn and job.status == worker.status
+                        and worker.started <= job.updated)
+            if (worker.turn != snapshot.turn and worker.turn not in self._live_turns
                     and not (actor and actor.worker.turn == worker.turn)):
                 continue
-            # A nickname can arrive with the result, or a resumed worker can
-            # finish under a new alias between polls. Keep the chair and visits.
-            if actor:
-                current = actor.worker
-                latest = job or current
-                if (worker.turn in (latest.turn, snapshot.turn) and worker.updated >= latest.updated
-                        and (worker.name != current.name or worker.assigned_name != current.assigned_name)):
-                    actor.worker = replace(current, name=worker.name, assigned_name=worker.assigned_name)
             if same_job:
-                self._result(actor, worker, job)
+                if actor and worker.updated >= actor.worker.updated:
+                    actor.assign(worker)
+                if worker.status == "done":
+                    self._result(actor, worker, job)
                 continue
-            self._finished[key] = _Completion(worker.turn, worker.updated, bool(worker.text))
-            if not actor:
-                actor = self._add(worker)
+            self._finished[key] = _Completion(worker.turn, worker.updated, bool(worker.text), worker.status)
+            # Unresolved metadata alone is not evidence that work took place.
+            if not actor and worker.status in _ENDED and (worker.status == "unknown" or not worker.started):
+                continue
+            fast = not actor or actor.worker.turn != worker.turn or bool(actor.seat_time)
+            actor = actor or self._add(worker)
+            actor.assign(worker)
             actor.leaving = True
-            self._visit(actor, worker)
+            actor.brisk = fast or bool(worker.started and 0 <= worker.updated - worker.started <= 3)
+            if worker.status == "done":
+                self._visit(actor, worker)
+            else:
+                # A failed delivery may revoke an earlier success before its
+                # queued report is shown. Preserve unrelated visits.
+                last = actor.visits[-1] if actor.visits else None
+                if (job and job.status == "done" and worker.started <= job.updated and last
+                        and last.final and last.turn == job.turn == worker.turn):
+                    actor.visits.pop()
+                    if last.peer == "boss":
+                        self._queue.remove(last)
+                    if not actor.visits:
+                        actor.hold = 0.
+                actor.seat_time = .85
 
         # A delayed nested result may arrive after its recipient walked out.
         # Bring back only that listener, without replaying their own report.
         missing = {(v.turn, v.peer) for a in self._actors.values() for v in a.visits
-                   if v.final and v.peer != "boss" and v.peer not in self._actors}
+                   if v.peer != "boss" and v.peer not in self._actors}
         if missing:
             for worker in snapshot.reports:
                 if (worker.turn, worker.key) in missing:
@@ -468,7 +534,10 @@ class _Stage:
             worker = actor.worker
             if worker.device not in keys:
                 worker = replace(worker, device="server")
-            workers.append(replace(worker, status="idle") if actor.leaving else worker)
+            if actor.leaving:
+                replay = actor.seat_time > 0 and worker.status == "done" and (worker.started or worker.text)
+                worker = replace(worker, status="running" if replay else "idle")
+            workers.append(worker)
         self.zones, self.desks = _layout(snapshot.devices, workers, self._homes, snapshot.busy)
         homes = {d.key: d for d in self.desks if d.key}
         boss = Person("boss", tr("老板 · 当前会话"), 0)
@@ -495,7 +564,6 @@ class _Stage:
                 person.x = 720 + gap if right else -gap
                 person.y, person.scale = 318, max(.56, home.scale)
                 actor.aisle = person.x
-                actor.arriving = True
             elif person.pose in ("work", "idle") and old.device == home.device:
                 # Reflow a seated person with their own chair. Only changing
                 # devices should send them across the room.
@@ -548,6 +616,10 @@ class _Stage:
         home = self._homes[person.key]
         desk = ((home.lane, 318), (home.lane, home.y), (home.x, home.y)), "sit", home.scale
         visit = actor.visits[0] if actor.visits else None
+        # Preserve a brief seated frame even when entry, work and completion
+        # arrive together. Only real terminal states replay this transition.
+        if actor.seat_time > 0 and (not actor.leaving or visit or actor.worker.status in _ENDED):
+            return desk
         if person.key in plan.hosts:
             # Stay at (or return to) the desk while receiving a colleague.
             return desk
@@ -578,6 +650,10 @@ class _Stage:
         person.reporting = False
         home = self._homes[person.key]
         goal, action, scale = self._route(actor, plan)
+        if actor.leaving and actor.seat_time <= 0:
+            home.busy = False
+        if actor.brisk:
+            speed = max(speed, 3.4)
         if (person.x, person.y) != goal[-1]:
             if not actor.walk or actor.walk.goal != goal:
                 if person.direction in (0, 2) or person.pose == "talk":
@@ -590,17 +666,11 @@ class _Stage:
                 speed = max(speed, 1.9)
             if not actor.walk.advance(person, dt * speed):
                 actor.aisle = actor.walk.aisle
-                if action == "exit":
-                    person.text = tr("我先走啦。")
-                elif action == "talk":
-                    person.text = tr("我来汇报一下。") if actor.visits[0].peer == "boss" else tr("我去和同事对一下。")
-                elif action == "stand":
-                    person.text = ""
-                else:
-                    person.text = tr("我来看看。") if actor.arriving else tr("我回工位了。")
+                # Take the actual activity with the worker. A result is
+                # quoted only at its destination. Never invent dialogue.
+                person.text = "" if action in ("stand", "exit") else actor.caption()
                 return
         actor.walk = None
-        actor.arriving = False
         person.scale = scale
         if action == "exit":
             return "exit"
@@ -608,7 +678,8 @@ class _Stage:
             actor.exit_x = 0.
             person.sit(home)
             actor.aisle = home.lane
-            person.text = "" if actor.leaving else actor.worker.text
+            person.text = actor.caption() if not actor.leaving or actor.seat_time > 0 else ""
+            actor.seat_time = max(0., actor.seat_time - dt)
             return
         home.occupied = False
         person.direction = -1
@@ -625,12 +696,16 @@ class _Stage:
                 return
         person.pose = "talk"
         person.reporting = visit.peer == "boss"
-        person.text = visit.text or (tr("我这部分做完了。") if actor.leaving else tr("我来同步一下进度。"))
-        if person.reporting and self._snapshot.thinking:
-            self.people[0].text = tr("原来是这样。") if visit.text and actor.leaving else tr("好，我听着呢。")
-        actor.hold += dt
-        # Never compress a report to zero frames, even after a slow paint.
-        if actor.hold >= max(.95, min(3.6, 1.9 + len(person.text) * .04) / (1 + .17 * plan.pending)):
+        person.text = visit.text or (tr("已完成") if visit.final else tr("发送协作消息"))
+        # During a popup, a zoom away, or contention for a bubble slot,
+        # only the employee whose words reached the screen consumes time.
+        if self.presented is None or (person.key, person.text) in self.presented:
+            actor.hold += dt
+        # Accelerate travel first. Preserve at least one readable phase
+        # per visit regardless of batch size or a stalled event loop.
+        duration = min(4.5, 1.45 + len(person.text) * .055)
+        pace = 1. + min(1.35, .13 * max(0, plan.pending - 1)) + (.27 if actor.brisk else 0.)
+        if actor.hold >= max(1.15 if visit.text else .85, duration / pace):
             actor.visits.pop(0)
             actor.hold = 0.
             if visit.peer == "boss":
@@ -672,7 +747,8 @@ class _Stage:
         # A sleeping window or a delayed event loop must not skip a scene.
         dt = min(.12, max(0., t - self._last))
         self._last = t
-        if any(a.walk or a.visits or a.leaving or a.person.pose == "talk" for a in self._actors.values()):
+        if any(a.walk or a.visits or a.leaving or a.seat_time or a.person.pose == "talk"
+               for a in self._actors.values()):
             self._advance(dt)
             return True
 
@@ -699,6 +775,9 @@ class Engine:
     def step(self, t):
         if self._stage.step(t):
             self._project()
+
+    def presented(self, visible):
+        self._stage.presented = visible
 
     def _project(self):
         width, height, gutter = self._room

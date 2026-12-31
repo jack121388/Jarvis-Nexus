@@ -6,7 +6,7 @@ from contextlib import suppress
 from PySide6.QtCore import QObject, QTimer, Signal
 from shiboken6 import isValid
 
-from ...agent_names import clean_name
+from ...agent_names import MAX_AVATAR, OCCUPATIONS, clean_name
 from ..i18n import tr
 
 
@@ -22,10 +22,19 @@ def _revision(data):
         return rev
 
 
+def _origin(session):
+    api = getattr(session, "api", None)
+    identity = (getattr(api, "base", ""), session.data.get("device"),
+                session.data.get("initialProject"), session.data.get("desktopScope"))
+    return api, identity, getattr(session, "_binding", None)
+
+
 def _row(data):
     row = {k: data[k] for k in _FIELDS}
     timestamp = data["updated"]
-    if (data.get("isSecret", False) is not False
+    if (data.get("isSecret", False) is not False or data.get("moderation")
+            or data.get("hidden") or data.get("isHidden") or data.get("private") or data.get("isPrivate")
+            or data.get("visibility") in ("private", "hidden", "secret", "internal")
             or not all(isinstance(v, str) for v in row.values())
             or not all(_ID.fullmatch(row[k]) for k in ("chat", "turn", "id"))
             or row["parentId"] and not _ID.fullmatch(row["parentId"])
@@ -39,6 +48,18 @@ def _row(data):
     if alias and alias == row["name"]:
         with suppress(ValueError):
             row["alias"] = row["name"] = clean_name(alias)
+    # Only accept the public appearance assigned to this alias. A device
+    # preference is not evidence that the worker actually ran a tool there.
+    employee = data.get("employeeId")
+    if "alias" in row and isinstance(employee, str) and _ID.fullmatch(employee):
+        row["employeeId"] = employee
+        avatar = data.get("avatar")
+        if type(avatar) is int and 0 <= avatar <= MAX_AVATAR:
+            row["avatar"] = avatar
+        if data.get("occupation") in OCCUPATIONS:
+            row["occupation"] = data["occupation"]
+        if data.get("preferredDevice") in ("auto", "server", "windows", "mac"):
+            row["preferredDevice"] = data["preferredDevice"]
     started = data.get("started")
     if type(started) in (float, int) and 0 < started <= timestamp:
         row["started"] = started
@@ -98,6 +119,7 @@ class AgentFeed(QObject):
         self.agents, self.agent, self.more, self.completed = (), None, False, None
         self.available = self.ready = self._visible = False
         self.error = ""
+        self.generation = 0
         self._scope = self._key = self._read = None
         self._seen = ()
         self._delay = 1000
@@ -123,6 +145,12 @@ class AgentFeed(QObject):
     @property
     def loading(self):
         return self._visible and self._read is not None
+
+    def current(self, session):
+        """Session.changed can reach a consumer before this feed has reset."""
+        if self.s is not session or not self.available or self.error:
+            return False
+        return self._scope == (_origin(session), getattr(session, "connection_epoch", 0), "")
 
     def set_visible(self, visible):
         self._visible = visible
@@ -155,9 +183,8 @@ class AgentFeed(QObject):
         if not isValid(self):
             return False
         s = self.s
-        api = getattr(s, "api", None)
-        identity = (getattr(api, "base", ""), s.data.get("device"), s.data.get("initialProject"))
-        binding = getattr(s, "_binding", None)
+        origin = _origin(s)
+        api, _, binding = origin
         rev = _revision(s.data.get("subagents"))
         issue = ""
         revoked = getattr(s, "authorization_lost", False)
@@ -169,9 +196,9 @@ class AgentFeed(QObject):
             issue = tr("连接服务器后可查看子 Agent")
         elif rev is None:
             issue = tr("请升级服务器以查看子 Agent")
-        origin = api, identity, binding
         scope = origin, getattr(s, "connection_epoch", 0), issue
         if self._scope != scope:
+            self.generation += 1
             reset = self._scope is not None and (self._scope[0] != origin or revoked)
             self._scope = scope
             self._timer.stop()
