@@ -2,7 +2,9 @@
 
 import json
 
+from ...resources.protocol import ResourceError
 from ..values import uid
+from .steps import recipe_checkpoint
 from .store import TERMINAL, journal_object
 from .validation import document
 
@@ -12,6 +14,7 @@ _STEP_CODES = frozenset("""
     unsupported health_ok health_unavailable backup_ok sync_ok verify_ok checksum file_conflict
     file_changed file_unavailable file_unsupported file_limit file_io recipe_approval recipe_running
     recipe_failed recipe_ok recipe_timeout recipe_unverified notice_pending notice_unavailable completed service_disabled
+    recipe_absent recipe_cancel_upgrade
     service_approval service_busy service_backoff service_unverified service_pending service_uncertain
     service_restarted service_healthy service_revoked
     github_event_required github_fetch_unavailable github_fetch_limited github_source_invalid
@@ -27,7 +30,13 @@ def submitted(row):
     if row["action"] not in ("build", "test") or not row["verify"]:
         return False
     checkpoint = journal_object(row["checkpoint"])
-    return checkpoint is None or checkpoint.get("sent", False) is not False
+    if checkpoint is None:
+        return True
+    try:
+        return recipe_checkpoint(checkpoint, "snapshot" in checkpoint)[1]
+    except ResourceError:
+        # A truncated intent cannot establish that no call was sent.
+        return True
 
 
 def _result(value, verifying):
@@ -56,8 +65,8 @@ def record(repo, row, result, now, *, verifying=False, admitted=True):
         status, code, report = "waiting_user", "uncertain", {}
     if (status == "waiting_user" and code not in _STOPPED and submitted(row)
             and repo.run(row["run"])["control"] == "cancel"):
-        # Lost transport, invalid receipt or missing history: only status reads
-        # are permitted from this point. Keep the scope across process restarts.
+        # Keep the scope across restarts until the host supplies a terminal
+        # receipt or durably refuses a missing attempt.
         status, code, delay = "waiting_device", "checking", 15
     due, ended = None, None
     verify = bool(row["verify"] or admitted)

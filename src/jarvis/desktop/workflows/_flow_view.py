@@ -34,6 +34,8 @@ _REASON = {
     "recipe_running": "正在运行已批准的操作", "recipe_failed": "构建或测试未通过", "recipe_ok": "构建或测试通过",
     "recipe_timeout": "执行设备已报告超时，结果待复核。未重复运行。",
     "recipe_unverified": "执行设备已停止此操作，结果仍待复核。未重复运行。",
+    "recipe_absent": "执行设备上没有这次操作的记录。可复核结果，或取消运行以阻止迟到的请求启动。",
+    "recipe_cancel_upgrade": "请更新执行设备上的 Jarvis。升级后会自动核对取消结果，核对前使用同一目录的其他任务会等待。",
     "github_event_required": "缺少触发本次运行的 GitHub 提交，无法执行此步骤。",
     "github_fetch_unavailable": "暂时无法获取本次 GitHub 提交的源码。",
     "github_fetch_limited": "GitHub 限制了源码下载请求，请稍后重试。",

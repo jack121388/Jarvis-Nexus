@@ -95,7 +95,8 @@ class _Scope:
     def call(self, role, action, params, data=b""):
         self.check()
         if getattr(self.ctx, "draining", False) and (
-                action not in ("recipes.status", "recipes.status_pinned") or data):
+                action not in ("recipes.status", "recipes.status_pinned",
+                               "recipes.retire", "recipes.retire_pinned") or data):
             raise ResourceError("uncertain")
         if role not in self.pins:
             raise ResourceError("denied")
@@ -225,17 +226,28 @@ def _submit_recipe(scope, verifying, seq, sent, snapshot=None):
         return dict(status="waiting_user" if snapshot else "failed", code=code)
 
     params = recipe_request(scope.params, ctx.key, seq, snapshot)
-    status, _ = scope.call(scope.role, "recipes.status" + suffix, params)
-    result = _recipe_receipt(status)
+    draining = getattr(ctx, "draining", False)
+    try:
+        status, _ = scope.call(scope.role, "recipes.status" + suffix, params)
+        result = _recipe_receipt(status)
+        if result is None and draining and verifying and sent:
+            # A crash can leave a persisted dispatch intent before the call
+            # reaches the host. Absence alone never releases the workspace.
+            retired, _ = scope.call(scope.role, "recipes.retire" + suffix, params)
+            result = _recipe_receipt(retired)
+    except ResourceError as exc:
+        if draining and exc.code == "unsupported":
+            return dict(status="waiting_device", code="recipe_cancel_upgrade", delay=60)
+        raise
     if result is not None:
         # Only a definite failure plus a fresh, explicit retry grants a new key.
-        if verifying and ctx.retry and not getattr(ctx, "draining", False) and result["status"] == "failed":
+        if verifying and ctx.retry and not draining and result["status"] == "failed":
             save(seq + 1, False)
             return dict(status="ready")
         return result
     if sent:
         # Lost host storage can erase a receipt even after a successful run.
-        raise ResourceError("uncertain")
+        return dict(status="waiting_user", code="recipe_absent")
     if verifying:
         return dict(status="ready")
     options = {field: value for field, value in params.items() if field != "key"}

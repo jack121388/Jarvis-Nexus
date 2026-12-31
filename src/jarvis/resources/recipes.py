@@ -24,13 +24,14 @@ _DB = "recipes.sqlite3"
 _RUN_SECONDS = 90
 _INSPECT_SECONDS = 20
 _ACTIONS = {"check": {"root", "recipe"}, "run": {"root", "recipe", "key"},
-            "status": {"root", "recipe", "key"}, "capabilities": set()}
+            "status": {"root", "recipe", "key"}, "retire": {"root", "recipe", "key"},
+            "capabilities": set()}
 _READ = ("artifacts", "artifact_read")
 _V1 = ("run_v1", *_READ)
 for _method in _V1:
     _ACTIONS[_method] = _ACTIONS["run"] | {"context"}
 _ACTIONS["artifact_read"] |= {"id", "offset", "limit"}
-_PINNED = {method + "_pinned": method for method in ("check", "run", "status", *_V1)}
+_PINNED = {method + "_pinned": method for method in ("check", "run", "status", "retire", *_V1)}
 _REVISION = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _KEY = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 _TOKEN = re.compile(r"[0-9a-f]{32}")
@@ -336,6 +337,9 @@ class Service:
         key = _sha(*session[:2], params["key"])
         scope = (_sha(root, recipe, "github", pin["origin"], pin["commit"], pin["digest"])
                  if pin else _sha(root, recipe))
+        if action == "retire":
+            require(_TOKEN.fullmatch(params["key"]))
+            return self._retire(session, key, scope)
         ticket = artifacts.ticket(params, *session[:2]) if action in _V1 else None
         with self._database(prune=action in _READ) as db:
             previous = self._receipt(db, key, scope)
@@ -363,6 +367,30 @@ class Service:
         finally:
             with self._lock:
                 self._active = ""
+            self._slot.release()
+
+    @staticmethod
+    def _reserve(db, key, scope):
+        # Both dispatch and retirement use the same durable record. Even
+        # older releases recognize this as an interrupted, non-repeatable job.
+        require(db.execute("SELECT count(*) FROM receipts").fetchone()[0] < 262144, "limit")
+        db.execute("INSERT INTO receipts VALUES (?,?,'uncertain','interrupted',0)", (key, scope))
+
+    def _retire(self, session, key, scope):
+        """Close a missing attempt without ever starting it or replacing a real result."""
+        require(self._slot.acquire(blocking=False), "busy")
+        try:
+            with self._database(write=True) as db:
+                self._live(session)
+                previous = self._receipt(db, key, scope)
+                if previous:
+                    return previous
+                # A delayed run must recheck this key in its own write
+                # transaction before launching, even if it saw no receipt earlier.
+                self._reserve(db, key, scope)
+                self._live(session)
+                return _result("uncertain", "interrupted")
+        finally:
             self._slot.release()
 
     def _receipt(self, db, key, scope):
@@ -402,9 +430,7 @@ class Service:
                     vault.match(db, key, ticket)
                 return prior
             require(grant == self._grant(db, session, str(path), recipe), "changed")
-            # Never evict an old key and silently make it runnable again.
-            require(db.execute("SELECT count(*) FROM receipts").fetchone()[0] < 262144, "limit")
-            db.execute("INSERT INTO receipts VALUES (?,?,'uncertain','interrupted',0)", (key, scope))
+            self._reserve(db, key, scope)
             if ticket:
                 vault.reserve(db, key, ticket, grant)
             self._active = key
