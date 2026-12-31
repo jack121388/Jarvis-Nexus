@@ -12,6 +12,11 @@ import threading
 import time
 
 
+# Check the running version as well as the schema. Older servers ignore this
+# ledger after a rollback and their 'uncertain' receipts have no claim time.
+CLAIM_LEDGER_VERSION = 1
+
+
 def notice_id(peer, key):
     # Reserve a namespace for opted-in task alerts. A queued alert can outlive
     # both the quiet hours configuration and its owner's consent.
@@ -26,6 +31,9 @@ def prepare(db):
     db.execute("""CREATE TABLE IF NOT EXISTS notice_replies(
         turn TEXT NOT NULL, question TEXT NOT NULL, at INTEGER NOT NULL,
         PRIMARY KEY(turn,question))""")
+    # Keep the original five-column notices layout for older positional INSERTs.
+    db.execute("""CREATE TABLE IF NOT EXISTS notice_claims(
+        id TEXT PRIMARY KEY NOT NULL, claimed INTEGER NOT NULL)""")
 
 
 def replied(db, turn, question=""):
@@ -200,31 +208,60 @@ class Delivery:
                     return
                 row = dict(row, body=text)
             # Death or timeout here must not replay a possibly delivered notice.
+            # Record activity independently of enqueue time, which anchors TTL.
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
             if db.execute("UPDATE notices SET body=NULL,status='uncertain' WHERE id=? AND status='queued'",
                           (row["id"],)).rowcount:
+                db.execute("INSERT INTO notice_claims(id,claimed) VALUES(?,?)", (row["id"], int(time.time())))
                 return row, self.context
+
+    def _send(self):
+        claim = self._claim()
+        if not claim:
+            return
+        row, context = claim
+        status = "uncertain"
+        try:
+            if authorized(self.gateway) and self.gateway.valid(*context):
+                result = self.deliver(*context, row["body"])
+                if result in ("accepted", "failed"):
+                    status = result
+        except Exception:
+            # Never report a provider URL, credential or notice text.
+            pass
+        return row["id"], status
+
+    def _finish(self, token, status):
+        g = self.gateway
+        with g.lock, g.db as db:
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
+            db.execute("UPDATE notices SET status=? WHERE id=? AND peer=? AND status='uncertain'",
+                       (status, token, g.peer))
+            db.execute("DELETE FROM notice_claims WHERE id=?", (token,))
 
     def _run(self):
         g = self.gateway
+        starting = True
+        receipt = None
         while not g.ending():
             self.wake.clear()
             try:
-                claim = self._claim()
-                if claim:
-                    row, context = claim
-                    status = "uncertain"
-                    try:
-                        if authorized(g) and g.valid(*context):
-                            status = self.deliver(*context, row["body"])
-                    except Exception:
-                        # Never report a provider URL, credential or notice text.
-                        pass
-                    if status not in ("accepted", "failed"):
-                        status = "uncertain"
+                if starting:
+                    # Only the exclusive channel worker may retire interrupted
+                    # claims. CLI readers also run prepare() during live sends.
                     with g.lock, g.db as db:
-                        db.execute("UPDATE notices SET status=? WHERE id=? AND peer=?",
-                                   (status, row["id"], g.peer))
-                    g.report("sent" if status == "accepted" else "send_failed")
+                        db.execute("DELETE FROM notice_claims")
+                    starting = False
+                if receipt is None:
+                    receipt = self._send()
+                if receipt is not None:
+                    # A storage failure retries only this write, never the send.
+                    self._finish(*receipt)
+                    accepted = receipt[1] == "accepted"
+                    receipt = None
+                    g.report("sent" if accepted else "send_failed")
             except sqlite3.Error:
                 g.report("storage_error")
             self.wake.wait(2)
