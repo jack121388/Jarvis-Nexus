@@ -1,468 +1,468 @@
 {
   "schema": 1,
-  "version": "2.4.0",
+  "version": "2.5.0",
   "notes": {
     "zh-CN": [
-      "OmniGen 图片与静音视频",
-      "服务器接入 OmniGen 后，可用文字生成图片或静音视频。生成可能收费，提交前需核价并逐次确认。",
-      "可从聊天输入或选中文字创建工作流草稿，保留原输入和附件。",
-      "远程桌面支持本机缩放。改进硬件监控，电源计划可延后 10 分钟。",
-      "改进文档搜索、长对话阅读和更新续传，加强配对信息保护。"
+      "跨设备构建与任务恢复",
+      "可以在同一工作流里安排 Windows 和 Mac 分别构建或测试项目。",
+      "可选择保留构建产物和报告，下载时自动核对完整性。",
+      "工作流步骤超时后会提示复核，避免重复执行结果不明的操作。",
+      "办公室按顺序显示员工汇报。改进手机渠道状态显示与设备配对。"
     ],
     "en-US": [
-      "Images and silent videos with OmniGen",
-      "Once the server is connected to OmniGen, you can create images or silent videos from text. Charges may apply. Check the price and confirm each request before submitting it.",
-      "Create a workflow draft from your chat input or selected text. Your original text and attachments stay in place.",
-      "Zoom the remote desktop locally, view improved hardware readings and postpone scheduled power actions by 10 minutes.",
-      "Improved document search, reading in long chats and resumable update downloads. Pairing information is better protected."
+      "Cross-device builds and task recovery",
+      "Use one workflow to build or test projects independently on Windows and Mac.",
+      "You can keep build artifacts and reports. Their integrity is checked automatically during download.",
+      "If a workflow step times out, you’ll be asked to review the result to avoid repeating an operation whose outcome is unclear.",
+      "The office shows staff updates in order. Mobile channel status messages and device pairing have been improved."
     ],
     "zh-TW": [
-      "OmniGen 圖片與無聲影片",
-      "伺服器連線至 OmniGen 後，即可用文字生成圖片或無聲影片。生成內容可能需要付費，每次提交前都必須核價並個別確認。",
-      "可用聊天中輸入或選取的文字建立工作流程草稿，原本輸入的內容和附件都會保留。",
-      "遠端桌面支援縮放，僅影響本機畫面。硬體監控功能已改善，電源排程可延後 10 分鐘。",
-      "改善文件搜尋、長篇對話的閱讀體驗和更新檔續傳功能，並加強保護配對資訊。"
+      "跨裝置建置與任務復原",
+      "可在同一個工作流程中，安排 Windows 和 Mac 分別建置或測試專案。",
+      "可選擇保留建置產物和報告，下載時會自動驗證完整性。",
+      "工作流程步驟逾時後，系統會提示您複核結果，避免重複執行結果不明的操作。",
+      "「辦公室」會依序顯示員工回報。改善手機通道的狀態顯示和裝置配對。"
     ],
     "zh-HK": [
-      "OmniGen 圖片及無聲影片",
-      "服務器連接至 OmniGen 後，即可用文字生成圖片或無聲影片。生成內容可能會收費，每次提交前均須核價並獨立確認。",
-      "可用聊天中輸入或選取的文字建立工作流程草稿，原有輸入及附件均會保留。",
-      "遙距桌面支援縮放，只影響本機畫面。硬件監測功能已改善，電源排程可延後 10 分鐘。",
-      "改善文件搜尋、長篇對話的閱讀體驗及更新檔案續傳功能，並加強保護配對資料。"
+      "跨設備構建及任務恢復",
+      "可在同一個工作流程中安排 Windows 和 Mac 分別構建或測試項目。",
+      "可選擇保留構建產物及報告，下載時會自動驗證完整性。",
+      "工作流程步驟逾時後，系統會提示你覆核結果，避免重複執行結果不明的操作。",
+      "「辦公室」會依次顯示員工匯報。改善手機渠道的狀態顯示及設備配對。"
     ],
     "ja-JP": [
-      "OmniGen の画像と音声なしの動画",
-      "サーバーが OmniGen に接続されると、テキストから画像や音声なしの動画を生成できます。料金がかかる場合があるため、送信前に毎回、料金を確認して個別に生成を承認する必要があります。",
-      "チャットの入力内容や選択したテキストからワークフローの下書きを作成できます。元の入力内容と添付ファイルはそのまま残ります。",
-      "リモートデスクトップの表示を、このデバイス上だけで拡大・縮小できるようになりました。ハードウェア監視を改善し、予約済みの電源操作を 10 分延期できるようにしました。",
-      "ドキュメント検索、長いチャットの読みやすさ、更新ファイルのダウンロード再開を改善し、ペアリング情報の保護を強化しました。"
+      "デバイスをまたぐビルドとタスクの復旧",
+      "同じワークフロー内で、Windows と Mac にそれぞれプロジェクトのビルドやテストを割り当てられるようになりました。",
+      "ビルド成果物とレポートの保存を選択できます。ダウンロード時に整合性が自動で検証されます。",
+      "ワークフローのステップがタイムアウトすると、結果の確認を求められます。結果が不明な操作の重複実行を防げます。",
+      "オフィスではスタッフの報告が順番に表示されます。モバイルチャンネルの状態表示とデバイスのペアリングを改善しました。"
     ],
     "ko-KR": [
-      "OmniGen 이미지 및 소리 없는 동영상",
-      "서버가 OmniGen에 연결되면 텍스트로 이미지나 소리 없는 동영상을 생성할 수 있습니다. 요금이 부과될 수 있으므로 제출하기 전에 매번 요금을 확인하고 각 요청을 개별적으로 승인해야 합니다.",
-      "채팅 입력 내용이나 선택한 텍스트로 워크플로 초안을 만들 수 있습니다. 기존 입력 내용과 첨부 파일은 그대로 유지됩니다.",
-      "원격 데스크톱을 확대하거나 축소해도 이 장치의 화면에만 적용됩니다. 하드웨어 모니터링을 개선했으며 예약된 전원 작업을 10분 연기할 수 있습니다.",
-      "문서 검색, 긴 대화 읽기, 업데이트 파일 이어받기를 개선하고 페어링 정보 보호를 강화했습니다."
+      "장치 간 빌드와 작업 복구",
+      "하나의 워크플로에서 Windows와 Mac이 각각 프로젝트를 빌드하거나 테스트하도록 설정할 수 있습니다.",
+      "빌드 산출물과 보고서의 보관 여부를 선택할 수 있습니다. 다운로드할 때 무결성이 자동으로 검증됩니다.",
+      "워크플로 단계의 실행 시간이 초과되면 결과 검토를 요청합니다. 결과가 불분명한 동작을 반복하는 일을 방지할 수 있습니다.",
+      "사무실에 직원들의 보고가 순서대로 표시됩니다. 모바일 채널 상태 표시와 장치 페어링을 개선했습니다."
     ],
     "am": [
-      "የOmniGen ምስሎችና ድምፅ አልባ ቪዲዮዎች",
-      "ሰርቨሩ ከOmniGen ጋር ከተገናኘ በኋላ ከጽሑፍ ምስሎችን ወይም ድምፅ አልባ ቪዲዮዎችን ማመንጨት ይችላሉ። ማመንጨት ክፍያ ሊያስከትል ይችላል። እያንዳንዱን ጥያቄ ከመላክዎ በፊት ዋጋውን መፈተሽና ለየብቻ ማረጋገጥ አለብዎት።",
-      "በውይይቱ ውስጥ ከጻፉት ወይም ከመረጡት ጽሑፍ የስራ ፍሰት ረቂቅ መፍጠር ይችላሉ። ዋናው ጽሑፍና አባሪዎቹ እንዳሉ ይቆያሉ።",
-      "የርቀት ዴስክቶፕን ዕይታ በዚህ መሣሪያ ብቻ ማሳደግና ማሳነስ ይቻላል። የሃርድዌር ክትትል ተሻሽሏል። የታቀዱ የኃይል ተግባራትን በ10 ደቂቃ ማራዘም ይችላሉ።",
-      "የሰነድ ፍለጋ፣ ረጅም ውይይቶችን ማንበብ እና የዝማኔ ውርዶችን ከቆሙበት መቀጠል ተሻሽለዋል። የመሣሪያ ማጣመሪያ መረጃ ጥበቃም ተጠናክሯል።"
+      "በተለያዩ መሣሪያዎች ላይ ፕሮጀክቶችን መገንባትና የተቋረጡ ስራዎችን ከቆሙበት ማስቀጠል",
+      "በአንድ የስራ ፍሰት ውስጥ በWindows እና Mac ላይ ፕሮጀክቶችን ለየብቻ ለመገንባት ወይም ለመፈተን ማቀድ ይችላሉ።",
+      "የግንባታ ውጤቶችንና ሪፖርቶችን ማቆየት ይችላሉ። ሲያወርዱ ሙሉነታቸው በራስ-ሰር ይረጋገጣል።",
+      "የስራ ፍሰት ደረጃ ጊዜው ሲያልቅ ውጤቱን እንዲፈትሹ ይጠየቃሉ። ይህም ውጤቱ ግልጽ ያልሆነ ተግባር በድጋሚ እንዳይፈጸም ይረዳል።",
+      "«ቢሮ» የሰራተኞችን ሪፖርቶች በቅደም ተከተል ያሳያል። የስልክ ሰርጥ ሁኔታ አቀራረብና መሣሪያዎችን ማጣመር ተሻሽለዋል።"
     ],
     "ar": [
-      "الصور ومقاطع الفيديو بلا صوت باستخدام OmniGen",
-      "عند توصيل الخادم بخدمة OmniGen، يمكنك توليد صور أو مقاطع فيديو بلا صوت من النص. قد تُفرض رسوم على التوليد. تحقّق من السعر وأكّد كل طلب على حدة قبل إرساله.",
-      "يمكنك إنشاء مسودة مسار عمل من النص الذي كتبته في الدردشة أو من النص المحدد. يبقى النص الأصلي والمرفقات دون تغيير.",
-      "يمكنك تكبير عرض سطح المكتب البعيد وتصغيره على هذا الجهاز فقط. تحسّنت مراقبة الأجهزة، ويمكنك تأجيل إجراءات الطاقة المجدولة لمدة 10 دقائق.",
-      "حسّنّا البحث في المستندات وقراءة المحادثات الطويلة واستئناف تنزيل التحديثات. وعزّزنا حماية معلومات إقران الأجهزة."
+      "البناء عبر الأجهزة واستعادة المهام",
+      "يمكنك استخدام مسار عمل واحد لبناء المشاريع أو اختبارها على كل من Windows وMac بشكل مستقل.",
+      "يمكنك اختيار الاحتفاظ بمخرجات البناء والتقارير. يجري التحقق من سلامتها تلقائيًا أثناء التنزيل.",
+      "عند انتهاء مهلة خطوة في مسار العمل، سيُطلب منك مراجعة النتيجة لتجنّب تكرار إجراء لم تتضح نتيجته.",
+      "يعرض «المكتب» تقارير أعضاء الفريق بالترتيب. حسّنّا عرض حالة قناة الهاتف وإقران الأجهزة."
     ],
     "bg-BG": [
-      "Изображения и видеоклипове без звук с OmniGen",
-      "След свързване на сървъра с OmniGen можете да генерирате изображения или видеоклипове без звук от текст. Възможно е да се начисляват такси. Преди изпращане проверявайте цената и потвърждавайте всяка заявка поотделно.",
-      "Можете да създадете чернова на работен процес от въведения в чата текст или от избран текст. Първоначалният текст и прикачените файлове се запазват.",
-      "Вече можете да променяте мащаба на отдалечения работен плот само в локалния изглед. Наблюдението на хардуера е подобрено. Планираните действия по захранването могат да се отлагат с 10 минути.",
-      "Подобрени са търсенето на документи, четенето на дълги разговори и възобновяването на изтеглянията на актуализации. Данните за сдвояване са по-добре защитени."
+      "Компилиране на различни устройства и възстановяване на задачи",
+      "В един работен процес можете да планирате независимо компилиране или тестване на проекти в Windows и Mac.",
+      "Можете да изберете да запазвате артефактите и отчетите от компилацията. При изтегляне целостта им се проверява автоматично.",
+      "Ако времето за изпълнение на стъпка от работния процес изтече, ще получите подкана да проверите резултата, за да не се повтаря действие с неясен резултат.",
+      "В изгледа „Офис“ отчетите на служителите се показват по ред. Подобрени са показването на състоянието на мобилния канал и сдвояването на устройства."
     ],
     "bn-BD": [
-      "OmniGen দিয়ে ছবি ও শব্দহীন ভিডিও",
-      "সার্ভার OmniGen-এর সঙ্গে যুক্ত হলে লেখা থেকে ছবি বা শব্দহীন ভিডিও তৈরি করতে পারবেন। এতে খরচ হতে পারে। জমা দেওয়ার আগে মূল্য যাচাই করে প্রতিটি অনুরোধ আলাদাভাবে নিশ্চিত করতে হবে।",
-      "চ্যাটে আপনার লেখা বা নির্বাচিত অংশ থেকে ওয়ার্কফ্লোর খসড়া তৈরি করতে পারেন। মূল লেখা ও সংযুক্তি আগের মতোই থাকবে।",
-      "রিমোট ডেস্কটপে জুম করলে শুধু এই ডিভাইসের দৃশ্য বদলায়। হার্ডওয়্যার পর্যবেক্ষণ উন্নত হয়েছে। পাওয়ার-সংক্রান্ত নির্ধারিত কাজ 10 মিনিট পিছিয়ে দেওয়া যায়।",
-      "নথি খোঁজা, দীর্ঘ চ্যাট পড়া ও আপডেট ডাউনলোড যেখানে থেমেছিল সেখান থেকে আবার শুরু করার সুবিধা উন্নত হয়েছে। ডিভাইস পেয়ার করার তথ্যের সুরক্ষা জোরদার করা হয়েছে।"
+      "একাধিক ডিভাইসে বিল্ড ও কাজ পুনরুদ্ধার",
+      "একই ওয়ার্কফ্লোতে Windows ও Mac-এ আলাদাভাবে প্রকল্প বিল্ড বা টেস্ট করার ব্যবস্থা করতে পারেন।",
+      "চাইলে বিল্ডের ফাইল ও রিপোর্ট রেখে দিতে পারেন। ডাউনলোডের সময় এগুলো অক্ষত আছে কি না স্বয়ংক্রিয়ভাবে যাচাই করা হয়।",
+      "ওয়ার্কফ্লোর কোনো ধাপের সময়সীমা পেরিয়ে গেলে ফলাফল পর্যালোচনা করতে বলা হবে, যাতে ফলাফল অনিশ্চিত এমন কাজ আবার চালানো না হয়।",
+      "অফিসে কর্মীদের রিপোর্ট ক্রমানুসারে দেখানো হয়। মোবাইল চ্যানেলের অবস্থা দেখানো ও ডিভাইস পেয়ারিং উন্নত করা হয়েছে।"
     ],
     "bs-BA": [
-      "Slike i videozapisi bez zvuka uz OmniGen",
-      "Ako je server povezan s uslugom OmniGen, iz teksta možete generisati slike ili videozapise bez zvuka. Generisanje se može naplatiti. Prije slanja morate provjeriti cijenu i zasebno potvrditi svaki zahtjev.",
-      "Skicu radnog toka možete kreirati iz teksta unesenog u razgovor ili odabranog teksta. Izvorni unos i prilozi ostaju sačuvani.",
-      "Zumiranje udaljene radne površine utječe samo na lokalni prikaz. Poboljšano je praćenje hardvera, a zakazane radnje napajanja možete odgoditi za 10 minuta.",
-      "Poboljšani su pretraga dokumenata, čitanje dugih razgovora i nastavak prekinutog preuzimanja ažuriranja. Podaci o uparivanju bolje su zaštićeni."
+      "Izgradnja na više uređaja i nastavak zadataka",
+      "U istom radnom toku možete nezavisno graditi ili testirati projekte na računarima sa sistemom Windows i računarima Mac.",
+      "Možete odabrati čuvanje artefakata izgradnje i izvještaja. Njihov integritet automatski se provjerava pri preuzimanju.",
+      "Ako istekne vrijeme za korak radnog toka, dobit ćete zahtjev da provjerite rezultat kako se ne bi ponovila radnja čiji je ishod nepoznat.",
+      "U odjeljku „Ured“ izvještaji zaposlenika prikazuju se redom. Poboljšani su prikaz stanja mobilnog kanala i uparivanje uređaja."
     ],
     "ca-ES": [
-      "Imatges i vídeos sense àudio amb OmniGen",
-      "Quan el servidor estigui connectat a OmniGen, podreu generar imatges o vídeos sense àudio a partir de text. La generació pot tenir un cost. Abans d’enviar cada sol·licitud, cal comprovar-ne el preu i confirmar-la per separat.",
-      "Podeu crear un esborrany de flux de treball amb el text escrit al xat o amb el text seleccionat. Es conserven el text original i els fitxers adjunts.",
-      "El zoom de l’escriptori remot només afecta la vista local. S’ha millorat el monitoratge del maquinari i es poden ajornar 10 minuts les accions d’energia programades.",
-      "S’han millorat la cerca de documents, la lectura de xats llargs i la represa de les baixades d’actualitzacions. S’ha reforçat la protecció de les dades d’aparellament."
+      "Compilació entre dispositius i recuperació de tasques",
+      "Podeu configurar un sol flux de treball per compilar o provar projectes de manera independent al Windows i al Mac.",
+      "Podeu conservar els artefactes de compilació i els informes. Se’n comprova automàticament la integritat durant la baixada.",
+      "Si s’esgota el temps d’espera d’un pas del flux de treball, se us demanarà que reviseu el resultat per evitar repetir una operació de resultat incert.",
+      "L’Oficina mostra els informes de l’equip per ordre. S’han millorat la visualització de l’estat del canal mòbil i l’aparellament de dispositius."
     ],
     "cs-CZ": [
-      "Obrázky a videa bez zvuku se službou OmniGen",
-      "Pokud je server připojen ke službě OmniGen, můžete z textu generovat obrázky nebo videa bez zvuku. Generování může být zpoplatněno. Před odesláním každého požadavku je nutné ověřit cenu a požadavek samostatně potvrdit.",
-      "Z rozepsané zprávy v chatu nebo z vybraného textu můžete vytvořit koncept pracovního postupu. Původní text i přílohy zůstanou zachovány.",
-      "Přiblížení vzdálené plochy mění pouze místní zobrazení. Vylepšili jsme sledování hardwaru. Naplánované akce napájení lze odložit o 10 minut.",
-      "Vylepšili jsme vyhledávání v dokumentech, čtení dlouhých konverzací a obnovení přerušeného stahování aktualizací. Údaje o párování jsou lépe chráněné."
+      "Sestavování na více zařízeních a obnovení úkolů",
+      "V jednom pracovním postupu můžete nezávisle naplánovat sestavení nebo testování projektů v systému Windows a na počítači Mac.",
+      "Můžete si zvolit, zda se mají uchovávat artefakty sestavení a zprávy. Při stahování se automaticky kontroluje jejich integrita.",
+      "Pokud vyprší časový limit kroku pracovního postupu, zobrazí se výzva ke kontrole výsledku, abyste neopakovali operaci s nejasným výsledkem.",
+      "V části Kancelář se hlášení zaměstnanců objevují postupně. Vylepšili jsme zobrazování stavu mobilního kanálu a párování zařízení."
     ],
     "da-DK": [
-      "Billeder og videoer uden lyd med OmniGen",
-      "Når serveren er tilsluttet OmniGen, kan du generere billeder eller videoer uden lyd ud fra tekst. Det kan koste penge. Kontrollér prisen, og bekræft hver anmodning særskilt, inden du sender den.",
-      "Opret en kladde til en arbejdsgang ud fra den tekst, du har skrevet i chatten, eller den markerede tekst. Din oprindelige tekst og dine vedhæftede filer bevares.",
-      "Zoom på fjernskrivebordet påvirker kun den lokale visning. Vi har forbedret hardwareovervågningen. Planlagte strømhandlinger kan udskydes med 10 minutter.",
-      "Vi har forbedret dokumentsøgningen, læsningen af lange chats og genoptagelsen af afbrudte downloads af opdateringer. Oplysninger om parring er nu bedre beskyttet."
+      "Builds på tværs af enheder og gendannelse af opgaver",
+      "I samme arbejdsgang kan du planlægge at bygge eller teste projekter uafhængigt af hinanden på Windows og Mac.",
+      "Du kan vælge at gemme buildartefakter og rapporter. Deres integritet kontrolleres automatisk under download.",
+      "Hvis et trin i en arbejdsgang overskrider tidsgrænsen, bliver du bedt om at kontrollere resultatet. Så undgår du at gentage en handling med et ukendt udfald.",
+      "I »Kontor« kan du se medarbejdernes rapporter i rækkefølge. Vi har forbedret visningen af mobilkanalens status og parringen af enheder."
     ],
     "de-DE": [
-      "Bilder und Videos ohne Ton mit OmniGen",
-      "Sobald der Server mit OmniGen verbunden ist, kannst du aus Text Bilder oder Videos ohne Ton generieren. Dabei können Kosten anfallen. Prüfe vor dem Absenden jeweils den Preis und bestätige jede Anfrage einzeln.",
-      "Erstelle aus deiner Chateingabe oder dem ausgewählten Text einen Workflow-Entwurf. Deine ursprüngliche Eingabe und deine Anhänge bleiben erhalten.",
-      "Der Zoom für den Remotedesktop ändert nur die lokale Ansicht. Wir haben die Hardwareüberwachung verbessert. Geplante Energieaktionen lassen sich um 10 Minuten verschieben.",
-      "Wir haben die Dokumentensuche, das Lesen langer Chats und das Fortsetzen unterbrochener Update-Downloads verbessert. Kopplungsdaten sind jetzt besser geschützt."
+      "Geräteübergreifende Builds und Wiederherstellung von Aufgaben",
+      "In einem Workflow kannst du Projekte unter Windows und auf dem Mac unabhängig voneinander erstellen oder testen lassen.",
+      "Du kannst Build-Artefakte und Berichte aufbewahren. Beim Herunterladen wird ihre Integrität automatisch geprüft.",
+      "Wenn ein Workflow-Schritt das Zeitlimit überschreitet, wirst du gebeten, das Ergebnis zu prüfen. So vermeidest du, eine Aktion mit unklarem Ausgang zu wiederholen.",
+      "Im Büro erscheinen die Berichte der Mitarbeitenden der Reihe nach. Wir haben die Statusanzeige des mobilen Kanals und die Gerätekopplung verbessert."
     ],
     "el-GR": [
-      "Εικόνες και βίντεο χωρίς ήχο με το OmniGen",
-      "Μόλις ο διακομιστής συνδεθεί στο OmniGen, θα μπορείτε να δημιουργείτε εικόνες ή βίντεο χωρίς ήχο από κείμενο. Ενδέχεται να υπάρξουν χρεώσεις. Ελέγξτε την τιμή και επιβεβαιώστε κάθε αίτημα ξεχωριστά πριν το υποβάλετε.",
-      "Δημιουργήστε προσχέδιο ροής εργασίας από το κείμενο που γράψατε στη συνομιλία ή από επιλεγμένο κείμενο. Το αρχικό κείμενο και τα συνημμένα σας παραμένουν στη θέση τους.",
-      "Το ζουμ στην απομακρυσμένη επιφάνεια εργασίας επηρεάζει μόνο την τοπική προβολή. Βελτιώθηκε η παρακολούθηση υλικού και μπορείτε να αναβάλετε προγραμματισμένες ενέργειες τροφοδοσίας για 10 λεπτά.",
-      "Βελτιώθηκαν η αναζήτηση εγγράφων, η ανάγνωση μεγάλων συνομιλιών και η συνέχιση λήψεων ενημερώσεων μετά από διακοπή. Τα στοιχεία ζεύξης προστατεύονται καλύτερα."
+      "Μεταγλώττιση σε πολλές συσκευές και ανάκτηση εργασιών",
+      "Στην ίδια ροή εργασίας μπορείτε να μεταγλωττίζετε ή να δοκιμάζετε έργα ανεξάρτητα σε Windows και Mac.",
+      "Μπορείτε να επιλέξετε τη διατήρηση των αρχείων μεταγλώττισης και των αναφορών. Η ακεραιότητά τους ελέγχεται αυτόματα κατά τη λήψη.",
+      "Αν λήξει το χρονικό όριο ενός βήματος της ροής εργασίας, θα σας ζητηθεί να ελέγξετε το αποτέλεσμα για να μην επαναλάβετε μια ενέργεια με αβέβαιη έκβαση.",
+      "Το Γραφείο εμφανίζει τις αναφορές των μελών της ομάδας με τη σειρά. Βελτιώθηκαν η εμφάνιση της κατάστασης του καναλιού για κινητά και η σύζευξη συσκευών."
     ],
     "es-ES": [
-      "Imágenes y vídeos sin audio con OmniGen",
-      "Cuando el servidor esté conectado a OmniGen, podrás generar imágenes o vídeos sin audio a partir de texto. La generación puede tener un coste. Antes de enviar cada solicitud, debes comprobar el precio y confirmarla por separado.",
-      "Puedes crear un borrador de flujo de trabajo con el texto escrito en el chat o con el texto seleccionado. Se conservan el texto original y los archivos adjuntos.",
-      "El escritorio remoto permite ajustar el zoom solo en la vista local. Se ha mejorado la supervisión del hardware y puedes posponer 10 minutos las acciones de energía programadas.",
-      "Se han mejorado la búsqueda de documentos, la lectura de chats largos y la reanudación de descargas de actualizaciones. Se ha reforzado la protección de los datos de emparejamiento."
+      "Compilación entre dispositivos y recuperación de tareas",
+      "Puedes configurar un único flujo de trabajo para compilar o probar proyectos de forma independiente en Windows y Mac.",
+      "Puedes conservar los artefactos de compilación y los informes. Su integridad se comprueba automáticamente al descargarlos.",
+      "Si se agota el tiempo de espera de un paso del flujo de trabajo, se te pedirá que revises el resultado para evitar repetir la operación mientras haya dudas.",
+      "La Oficina muestra los informes del personal en orden. Se han mejorado la visualización del estado del canal móvil y el emparejamiento de dispositivos."
     ],
     "es-419": [
-      "Imágenes y videos sin audio con OmniGen",
-      "Cuando el servidor esté conectado a OmniGen, podrás generar imágenes o videos sin audio a partir de texto. La generación puede tener un costo. Consulta el precio y confirma cada solicitud por separado antes de enviarla.",
-      "Crea un borrador de flujo de trabajo a partir del texto que escribiste en el chat o del texto seleccionado. Se conservan el texto original y los archivos adjuntos.",
-      "El zoom del escritorio remoto solo afecta la vista local. Se mejoró el monitoreo del hardware y ahora puedes posponer 10 minutos las acciones de energía programadas.",
-      "Se mejoraron la búsqueda de documentos, la lectura de chats largos y la reanudación de las descargas de actualizaciones. Se reforzó la protección de los datos de vinculación."
+      "Compilación en varios dispositivos y recuperación de tareas",
+      "En un mismo flujo de trabajo, puedes compilar o probar proyectos de forma independiente en Windows y Mac.",
+      "Puedes conservar los artefactos de compilación y los informes. Al descargarlos, se comprueba su integridad automáticamente.",
+      "Si se agota el tiempo de espera de un paso del flujo de trabajo, se te pedirá que revises el resultado para evitar repetir una operación sin saber cómo terminó.",
+      "La Oficina muestra en orden los informes de los miembros del equipo. Se mejoraron la visualización del estado del canal móvil y la vinculación de dispositivos."
     ],
     "et-EE": [
-      "OmniGen – pildid ja helita videod",
-      "Kui server on ühendatud teenusega OmniGen, saad tekstist luua pilte või helita videoid. Loomine võib olla tasuline. Enne iga päringu esitamist tuleb kontrollida hinda ja anda eraldi kinnitus.",
-      "Loo töövoo mustand vestlusse sisestatud või valitud tekstist. Algne tekst ja manused jäävad alles.",
-      "Kaugtöölaua suumimine mõjutab ainult kohalikku vaadet. Täiustati riistvara jälgimist. Ajastatud toitetoiminguid saab 10 minutit edasi lükata.",
-      "Täiustati dokumendiotsingut, pikkade vestluste lugemist ja katkestatud värskenduste allalaadimise jätkamist. Sidumisandmed on paremini kaitstud."
+      "Seadmetevaheline koostamine ja ülesannete taastamine",
+      "Samas töövoos saad lasta Windows- ja Mac-arvutil projekte üksteisest sõltumatult koostada või testida.",
+      "Soovi korral saad säilitada koosteartefaktid ja aruanded. Allalaadimisel kontrollitakse automaatselt nende terviklust.",
+      "Kui töövoo sammu ajalimiit saab täis, palutakse sul tulemust kontrollida, et vältida teadmata tulemusega toimingu kordamist.",
+      "Vaates „Kontor“ kuvatakse töötajate ülevaated järjekorras. Täiustati mobiilikanali oleku kuvamist ja seadmete sidumist."
     ],
     "fa": [
-      "تصویر و ویدیوی بدون صدا با OmniGen",
-      "پس از اتصال سرور به OmniGen می‌توانید از متن، تصویر یا ویدیوی بدون صدا تولید کنید. تولید ممکن است هزینه داشته باشد. پیش از ارسال هر درخواست باید قیمت را استعلام و آن درخواست را جداگانه تأیید کنید.",
-      "می‌توانید از متن واردشده در گفت‌وگو یا متن انتخابی، پیش‌نویس گردش کار بسازید. متن اصلی و پیوست‌ها حفظ می‌شوند.",
-      "اکنون می‌توانید نمای دسکتاپ راه دور را فقط روی این دستگاه بزرگ یا کوچک کنید. پایش سخت‌افزار بهبود یافته است و می‌توانید اجرای برنامه‌های زمان‌بندی‌شدهٔ انرژی را 10 دقیقه به تعویق بیندازید.",
-      "جست‌وجوی اسناد، خواندن گفت‌وگوهای طولانی و ادامهٔ دانلود به‌روزرسانی‌ها از محل توقف بهبود یافته است. از اطلاعات جفت‌سازی بهتر محافظت می‌شود."
+      "ساخت پروژه‌ها روی چند دستگاه و بازیابی کارها",
+      "در یک گردش کار می‌توانید ساخت یا آزمایش پروژه‌ها را جداگانه در Windows و Mac برنامه‌ریزی کنید.",
+      "می‌توانید خروجی‌های ساخت و گزارش‌ها را نگه دارید. هنگام دانلود، یکپارچگی آن‌ها به‌طور خودکار بررسی می‌شود.",
+      "اگر مهلت اجرای مرحله‌ای از گردش کار پایان یابد، از شما خواسته می‌شود نتیجه را بررسی کنید تا عملیاتی با نتیجهٔ نامشخص تکرار نشود.",
+      "در نمای «دفتر کار»، گزارش‌های کارکنان به‌ترتیب نمایش داده می‌شوند. نمایش وضعیت کانال گوشی و جفت‌سازی دستگاه‌ها بهبود یافته است."
     ],
     "fi-FI": [
-      "OmniGen-kuvat ja äänettömät videot",
-      "Kun palvelin on yhdistetty OmniGen-palveluun, voit luoda tekstistä kuvia tai äänettömiä videoita. Luominen voi olla maksullista. Tarkista hinta ja vahvista jokainen pyyntö erikseen ennen lähettämistä.",
-      "Luo työnkulun luonnos keskusteluun kirjoittamastasi tai valitsemastasi tekstistä. Alkuperäinen teksti ja liitteet säilyvät.",
-      "Etätyöpöydän zoomaus vaikuttaa vain paikalliseen näkymään. Laitteiston valvontaa on parannettu, ja ajastettuja virtatoimintoja voi siirtää 10 minuuttia myöhemmäksi.",
-      "Asiakirjahakua, pitkien keskustelujen lukemista ja keskeytyneiden päivityslatausten jatkamista on parannettu. Pariliitostiedot on suojattu entistä paremmin."
+      "Koonti eri laitteilla ja tehtävien palautus",
+      "Samassa työnkulussa voit määrittää Windows- ja Mac-laitteet koostamaan tai testaamaan projekteja toisistaan riippumatta.",
+      "Voit halutessasi säilyttää koontituotokset ja raportit. Niiden eheys tarkistetaan automaattisesti latauksen aikana.",
+      "Jos työnkulun vaiheen aikaraja ylittyy, sinua pyydetään tarkistamaan tulos, jotta et toista toimintoa, jonka tulos on epäselvä.",
+      "Toimisto-näkymässä henkilöstön raportit näkyvät järjestyksessä. Mobiilikanavan tilan näyttöä ja laitteiden pariliitosten muodostamista on parannettu."
     ],
     "fr-FR": [
-      "Images et vidéos sans son avec OmniGen",
-      "Une fois le serveur connecté à OmniGen, vous pouvez générer des images ou des vidéos sans son à partir de texte. Des frais peuvent s’appliquer. Vérifiez le prix et confirmez chaque demande séparément avant de l’envoyer.",
-      "Créez un brouillon de flux de travail à partir du texte saisi dans la conversation ou d’une sélection. Le texte d’origine et les pièces jointes sont conservés.",
-      "Le zoom du Bureau à distance agit uniquement sur l’affichage local. Le suivi du matériel a été amélioré. Vous pouvez reporter de 10 minutes les actions d’alimentation programmées.",
-      "La recherche dans les documents, la lecture des longues conversations et la reprise des téléchargements de mises à jour ont été améliorées. Les données d’appairage sont mieux protégées."
+      "Compilation sur plusieurs appareils et reprise des tâches",
+      "Un même flux de travail permet de compiler ou de tester des projets indépendamment sur Windows et Mac.",
+      "Vous pouvez conserver les artefacts de compilation et les rapports. Leur intégrité est vérifiée automatiquement lors du téléchargement.",
+      "Si une étape du flux de travail dépasse le délai prévu, vous êtes invité à vérifier le résultat pour éviter de répéter une opération dont l’issue est incertaine.",
+      "Le Bureau affiche les comptes rendus des membres de l’équipe dans l’ordre. L’affichage de l’état du canal mobile et l’appairage des appareils ont été améliorés."
     ],
     "fr-CA": [
-      "Images et vidéos sans son avec OmniGen",
-      "Lorsque le serveur est connecté à OmniGen, vous pouvez générer des images ou des vidéos sans son à partir d’un texte. Des frais peuvent s’appliquer. Vérifiez le prix et confirmez chaque demande séparément avant de la transmettre.",
-      "Créez un brouillon de flux de travail à partir du texte entré dans la conversation ou du texte sélectionné. Le texte d’origine et les pièces jointes sont conservés.",
-      "Le zoom du Bureau à distance modifie uniquement l’affichage local. Le suivi du matériel a été amélioré. Vous pouvez reporter de 10 minutes les actions d’alimentation programmées.",
-      "La recherche dans les documents, la lecture des longues conversations et la reprise des téléchargements de mises à jour ont été améliorées. Les renseignements de jumelage sont mieux protégés."
+      "Compilation sur plusieurs appareils et reprise des tâches",
+      "Un même flux de travail permet de compiler ou de tester des projets séparément sur Windows et Mac.",
+      "Vous pouvez conserver les artefacts de compilation et les rapports. Leur intégrité est vérifiée automatiquement lors du téléchargement.",
+      "Si le délai d’une étape du flux de travail expire, vous serez invité à vérifier le résultat pour éviter de répéter une opération dont l’issue est incertaine.",
+      "Le Bureau affiche les comptes rendus des membres de l’équipe dans l’ordre. L’affichage de l’état du canal mobile et le jumelage des appareils ont été améliorés."
     ],
     "gu-IN": [
-      "OmniGen વડે ચિત્રો અને અવાજ વિનાના વિડિયો",
-      "સર્વર OmniGen સાથે કનેક્ટ થયા પછી તમે લખાણ પરથી ચિત્રો અથવા અવાજ વિનાના વિડિયો બનાવી શકશો. ખર્ચ થઈ શકે છે. સુપરત કરતાં પહેલાં કિંમત ચકાસવી અને દરેક વિનંતીની અલગથી પુષ્ટિ કરવી જરૂરી છે.",
-      "ચૅટમાં તમે લખેલા અથવા પસંદ કરેલા લખાણ પરથી વર્કફ્લોનો ડ્રાફ્ટ બનાવી શકો છો. મૂળ લખાણ અને જોડાણો જળવાઈ રહે છે.",
-      "રિમોટ ડેસ્કટૉપ પર ઝૂમ કરવાથી ફક્ત આ ઉપકરણ પરનું દૃશ્ય બદલાય છે. હાર્ડવેર મોનિટરિંગ સુધાર્યું છે અને પાવર સંબંધિત નક્કી કરેલી ક્રિયાઓ 10 મિનિટ પાછળ ઠેલી શકાય છે.",
-      "દસ્તાવેજો શોધવા, લાંબી ચૅટ વાંચવા અને અપડેટનું ડાઉનલોડ જ્યાં અટક્યું ત્યાંથી ફરી શરૂ કરવાની સુવિધાઓ સુધારી છે. ઉપકરણોના પેરિંગની માહિતીનું રક્ષણ વધાર્યું છે."
+      "એકથી વધુ ઉપકરણો પર બિલ્ડ અને કાર્ય પુનઃપ્રાપ્તિ",
+      "એક જ વર્કફ્લોમાં Windows અને Mac પર અલગથી પ્રોજેક્ટ બિલ્ડ કે ટેસ્ટ કરવાની ગોઠવણ કરી શકાય છે.",
+      "તમે બિલ્ડની ફાઇલો અને રિપોર્ટ રાખવાનું પસંદ કરી શકો છો. ડાઉનલોડ વખતે તે અખંડ છે કે નહીં તેની આપમેળે ચકાસણી થાય છે.",
+      "વર્કફ્લોના કોઈ પગલાની સમયમર્યાદા પૂરી થાય ત્યારે પરિણામની સમીક્ષા કરવા જણાવાશે, જેથી જે ક્રિયાનું પરિણામ અસ્પષ્ટ હોય તે ફરી ન થાય.",
+      "ઓફિસમાં કર્મચારીઓના રિપોર્ટ ક્રમમાં દેખાય છે. મોબાઇલ ચૅનલની સ્થિતિનું પ્રદર્શન અને ઉપકરણોનું પેરિંગ સુધાર્યાં છે."
     ],
     "hi-IN": [
-      "OmniGen से छवियाँ और बिना आवाज़ वाले वीडियो",
-      "सर्वर के OmniGen से कनेक्ट होने पर टेक्स्ट से छवियाँ या बिना आवाज़ वाले वीडियो बना सकते हैं। शुल्क लग सकता है। सबमिट करने से पहले हर अनुरोध की कीमत जाँचकर अलग से पुष्टि करनी होगी।",
-      "चैट में लिखे या चुने हुए टेक्स्ट से वर्कफ़्लो का ड्राफ़्ट बनाएँ। आपका मूल टेक्स्ट और अटैचमेंट जस के तस रहेंगे।",
-      "रिमोट डेस्कटॉप में अब सिर्फ़ इस उपकरण के व्यू को ज़ूम कर सकते हैं। हार्डवेयर की निगरानी में सुधार हुआ है। पावर की तय कार्रवाई को 10 मिनट के लिए टाल सकते हैं।",
-      "दस्तावेज़ खोजने, लंबी चैट पढ़ने और रुके हुए अपडेट डाउनलोड जारी रखने में सुधार किया गया। पेयरिंग की जानकारी अब ज़्यादा सुरक्षित है।"
+      "अलग-अलग उपकरणों पर बिल्ड और कार्य की बहाली",
+      "एक ही वर्कफ़्लो में Windows और Mac पर स्वतंत्र रूप से प्रोजेक्ट बिल्ड या टेस्ट करने की व्यवस्था कर सकते हैं।",
+      "आप चाहें तो बिल्ड फ़ाइलें और रिपोर्ट रख सकते हैं। डाउनलोड करते समय अपने आप जाँच होती है कि फ़ाइलें पूरी हैं और उनमें कोई बदलाव नहीं हुआ है।",
+      "वर्कफ़्लो के किसी चरण की समय सीमा समाप्त होने पर परिणाम की समीक्षा करने को कहा जाएगा। इससे उन कार्रवाइयों को दोहराने से बचेंगे जिनका परिणाम स्पष्ट नहीं है।",
+      "कार्यालय में कर्मचारियों की रिपोर्ट क्रम से दिखती हैं। मोबाइल चैनल की स्थिति दिखाने और उपकरणों की पेयरिंग में सुधार किया गया है।"
     ],
     "hi-Latn": [
-      "OmniGen se images aur bina awaaz ke videos",
-      "Server ke OmniGen se connect hone par aap text se images ya bina awaaz ke videos bana sakte hain. Charge lag sakta hai. Submit karne se pehle har request ki keemat check karke alag se confirm karna hoga.",
-      "Chat mein likhe ya chune hue text se workflow ka draft banaayein. Aapka original text aur attachments waise hi rahenge.",
-      "Remote desktop mein ab sirf is device ke view ko zoom kar sakte hain. Hardware monitoring mein sudhaar hua hai. Scheduled power action ko 10 minute ke liye taal sakte hain.",
-      "Documents dhoondhna, lambi chats padhna aur ruke hue update downloads jaari rakhna ab aasaan hai. Pairing ki jaankaari ab zyada surakshit hai."
+      "Alag-alag devices par build aur task recovery",
+      "Ek hi workflow mein Windows aur Mac dono par alag se projects build ya test karne ka kaam tay kar sakte hain.",
+      "Aap chahein to build files aur reports rakh sakte hain. Download karte waqt unki integrity apne aap check hoti hai.",
+      "Workflow ka koi step timeout hone par aapse nateeja review karne ko kaha jaayega. Isse aise actions dobara chalaane se bachenge jinka nateeja saaf nahi hai.",
+      "Office mein staff ki reports ab kram se dikhti hain. Mobile channel ka status dikhaane aur device pairing mein sudhaar hua hai."
     ],
     "hr-HR": [
-      "Slike i videozapisi bez zvuka uz OmniGen",
-      "Ako je poslužitelj povezan s uslugom OmniGen, iz teksta možete generirati slike ili videozapise bez zvuka. Generiranje se može naplatiti. Prije slanja morate provjeriti cijenu i zasebno potvrditi svaki zahtjev.",
-      "Skicu radnog tijeka možete stvoriti iz teksta unesenog u razgovor ili odabranog teksta. Izvorni unos i privitci ostaju sačuvani.",
-      "Zumiranje udaljene radne površine utječe samo na lokalni prikaz. Poboljšan je nadzor hardvera, a zakazane radnje napajanja možete odgoditi za 10 minuta.",
-      "Poboljšani su pretraživanje dokumenata, čitanje dugih razgovora i nastavak prekinutih preuzimanja ažuriranja. Podaci o uparivanju bolje su zaštićeni."
+      "Izgradnja na više uređaja i nastavak zadataka",
+      "U istom radnom tijeku možete neovisno graditi ili testirati projekte na računalima sa sustavom Windows i računalima Mac.",
+      "Možete odabrati čuvanje artefakata izgradnje i izvješća. Njihova se cjelovitost automatski provjerava pri preuzimanju.",
+      "Ako istekne vrijeme za korak radnog tijeka, od vas će se tražiti da provjerite rezultat kako se ne bi ponovila radnja čiji je ishod nepoznat.",
+      "U odjeljku „Ured” izvješća zaposlenika prikazuju se redom. Poboljšani su prikaz stanja mobilnog kanala i uparivanje uređaja."
     ],
     "hu-HU": [
-      "OmniGen-képek és hang nélküli videók",
-      "Ha a szerver csatlakozik az OmniGen-szolgáltatáshoz, szövegből képeket vagy hang nélküli videókat generálhatsz. A generálás díjköteles lehet. Elküldés előtt minden kérésnél ellenőrizni kell az árat, és külön meg kell erősíteni a kérést.",
-      "A csevegésbe beírt vagy kijelölt szövegből munkafolyamat-piszkozatot hozhatsz létre. Az eredeti szöveg és a mellékletek megmaradnak.",
-      "A távoli asztal nagyítása csak a helyi nézetet érinti. Javult a hardverfigyelés, és az ütemezett energiagazdálkodási műveleteket 10 perccel elhalaszthatod.",
-      "Javult a dokumentumkeresés, a hosszú beszélgetések olvasása és a frissítések megszakadt letöltésének folytatása. A párosítási adatok erősebb védelmet kaptak."
+      "Összeállítás több eszközön és feladatok helyreállítása",
+      "Egyetlen munkafolyamatban állíthatod be, hogy a Windows és a Mac egymástól függetlenül állítson össze vagy teszteljen projekteket.",
+      "Igény szerint megőrizheted az összeállítás kimeneti fájljait és jelentéseit. Letöltéskor automatikusan ellenőrizzük a sértetlenségüket.",
+      "Ha egy lépés túllépi az időkorlátot, a munkafolyamat az eredmény ellenőrzését kéri, hogy ne ismételj meg bizonytalan kimenetelű műveletet.",
+      "Az Iroda nézetben sorrendben jelennek meg a munkatársak beszámolói. Javítottuk a mobilcsatorna állapotának megjelenítését és az eszközök párosítását."
     ],
     "hy-AM": [
-      "OmniGen-ի պատկերներ և անձայն տեսանյութեր",
-      "Երբ սերվերը միացված լինի OmniGen-ին, տեքստից կարող եք ստեղծել պատկերներ կամ անձայն տեսանյութեր։ Ստեղծման համար կարող է վճար գանձվել։ Յուրաքանչյուր հարցում ուղարկելուց առաջ պետք է ստուգել գինը և առանձին հաստատել այն։",
-      "Զրույցում մուտքագրված կամ ընտրված տեքստից կարող եք ստեղծել աշխատանքային հոսքի սևագիր։ Սկզբնական տեքստն ու կցորդները պահպանվում են։",
-      "Հեռակա աշխատասեղանի պատկերը կարող եք մեծացնել կամ փոքրացնել։ Փոփոխությունն ազդում է միայն այս սարքի տեսքի վրա։ Բարելավվել է սարքավորման մոնիտորինգը։ Սնուցման պլանավորված գործողությունները կարելի է հետաձգել 10 րոպեով։",
-      "Բարելավվել են փաստաթղթերի որոնումը, երկար զրույցների ընթերցումը և թարմացումների ներբեռնման վերսկսումը։ Զուգակցման տվյալներն ավելի լավ են պաշտպանված։"
+      "Կառուցում տարբեր սարքերում և առաջադրանքների վերսկսում",
+      "Նույն աշխատանքային հոսքում կարող եք առանձին պլանավորել նախագծերի կառուցումը կամ փորձարկումը Windows-ում և Mac-ում։",
+      "Ցանկության դեպքում կարող եք պահել կառուցման ֆայլերն ու հաշվետվությունները։ Ներբեռնելիս դրանց ամբողջականությունն ավտոմատ ստուգվում է։",
+      "Եթե աշխատանքային հոսքի որևէ քայլի ժամանակը սպառվի, ձեզ կառաջարկվի վերանայել արդյունքը, որպեսզի անորոշ արդյունքով գործողությունը չկրկնվի։",
+      "«Գրասենյակ» բաժնում աշխատակիցների զեկույցները ցուցադրվում են հերթականությամբ։ Բարելավվել են բջջային կապուղու վիճակի ցուցադրումը և սարքերի զուգակցումը։"
     ],
     "id-ID": [
-      "Gambar dan video tanpa suara dengan OmniGen",
-      "Setelah server terhubung ke OmniGen, Anda dapat membuat gambar atau video tanpa suara dari teks. Pembuatan media mungkin dikenai biaya. Periksa harga dan konfirmasikan setiap permintaan secara terpisah sebelum mengirimnya.",
-      "Buat draf alur kerja dari teks di kolom obrolan atau teks yang dipilih. Teks asli dan lampiran tetap ada.",
-      "Anda dapat memperbesar atau memperkecil tampilan desktop jarak jauh secara lokal. Pemantauan perangkat keras ditingkatkan dan tindakan daya terjadwal dapat ditunda 10 menit.",
-      "Pencarian dokumen, pengalaman membaca obrolan panjang, dan kemampuan melanjutkan unduhan pembaruan telah ditingkatkan. Informasi penyandingan perangkat kini lebih terlindungi."
+      "Build lintas perangkat dan pemulihan tugas",
+      "Dalam satu alur kerja, Anda dapat menjadwalkan build atau pengujian proyek secara terpisah di Windows dan Mac.",
+      "Anda dapat memilih untuk menyimpan artefak build dan laporan. Integritasnya diperiksa secara otomatis saat diunduh.",
+      "Jika langkah alur kerja melewati batas waktu, Anda akan diminta meninjau hasilnya agar operasi dengan hasil yang belum jelas tidak dijalankan ulang.",
+      "Kantor menampilkan laporan staf secara berurutan. Tampilan status saluran seluler dan penyandingan perangkat telah ditingkatkan."
     ],
     "is-IS": [
-      "Myndir og hljóðlaus myndskeið með OmniGen",
-      "Þegar þjónninn hefur verið tengdur við OmniGen geturðu búið til myndir eða hljóðlaus myndskeið úr texta. Gjald kann að vera tekið. Athuga þarf verðið og staðfesta hverja beiðni fyrir sig áður en hún er send.",
-      "Búðu til drög að verkflæði úr textanum í innsláttarreit spjallsins eða völdum texta. Upprunalegi textinn og viðhengin haldast óbreytt.",
-      "Nú geturðu breytt aðdrætti fjarskjáborðsins á þessu tæki án þess að breyta fjarskjánum. Vöktun vélbúnaðar hefur verið bætt og hægt er að fresta tímasettum aflaðgerðum um 10 mínútur.",
-      "Leit í skjölum hefur verið bætt og auðveldara er að lesa löng samtöl og halda áfram niðurhali uppfærslna. Upplýsingar um pörun eru betur varðar."
+      "Smíði á mörgum tækjum og endurheimt verka",
+      "Nú geturðu skipulagt smíði eða prófun verkefna á Windows og Mac óháð hvoru öðru í sama verkflæði.",
+      "Þú getur valið að geyma úttaksskrár úr smíði og skýrslur. Heilleiki þeirra er sannreyndur sjálfkrafa við niðurhal.",
+      "Ef tímamörk skrefs í verkflæði renna út færðu beiðni um að fara yfir niðurstöðuna. Þannig má forðast að endurtaka aðgerð þegar niðurstaðan er óljós.",
+      "Í skjámyndinni „Skrifstofa“ birtast skýrslur starfsfólks í réttri röð. Birting stöðu farsímarásarinnar og pörun tækja hafa verið bættar."
     ],
     "it-IT": [
-      "Immagini e video senza audio con OmniGen",
-      "Se il server è collegato a OmniGen, puoi generare immagini o video senza audio a partire da un testo. La generazione può comportare costi. Verifica il prezzo e conferma ogni singola richiesta prima di inviarla.",
-      "Puoi creare la bozza di un flusso di lavoro dal testo inserito nella chat o da quello selezionato. Il testo originale e gli allegati restano nella chat.",
-      "Lo zoom sul desktop remoto agisce solo sulla vista locale. Il monitoraggio hardware è migliorato e puoi posticipare di 10 minuti le azioni di alimentazione programmate.",
-      "Migliorate la ricerca nei documenti, la lettura delle chat lunghe e la ripresa dei download degli aggiornamenti. I dati di associazione sono più protetti."
+      "Compilazioni su più dispositivi e ripristino delle attività",
+      "Ora puoi usare un unico flusso di lavoro per compilare o testare progetti in modo indipendente su Windows e Mac.",
+      "Puoi scegliere di conservare artefatti di compilazione e report. La loro integrità viene verificata automaticamente durante il download.",
+      "Se un passaggio del flusso di lavoro supera il tempo limite, ti verrà chiesto di verificarne il risultato per evitare di ripetere un’operazione dall’esito incerto.",
+      "La vista Ufficio mostra in ordine gli aggiornamenti dei membri del team. Abbiamo migliorato la visualizzazione dello stato del canale mobile e l’abbinamento dei dispositivi."
     ],
     "ka-GE": [
-      "OmniGen-ის გამოსახულებები და უხმო ვიდეოები",
-      "სერვერის OmniGen-თან დაკავშირების შემდეგ ტექსტიდან შეგიძლიათ შექმნათ გამოსახულებები ან უხმო ვიდეოები. გენერაცია შეიძლება ფასიანი იყოს. გაგზავნამდე თითოეული მოთხოვნის ფასი უნდა გადაამოწმოთ და მოთხოვნა ცალკე დაადასტუროთ.",
-      "ჩატში შეყვანილი ან მონიშნული ტექსტიდან შეგიძლიათ შექმნათ სამუშაო პროცესის მონახაზი. თავდაპირველი ტექსტი და დანართები შენარჩუნდება.",
-      "დისტანციური სამუშაო მაგიდის მასშტაბის შეცვლა მხოლოდ ამ მოწყობილობაზე ნაჩვენებ ხედზე მოქმედებს. გაუმჯობესდა აპარატურის მონიტორინგი. კვების დაგეგმილი მოქმედებების გადადება 10 წუთით შეგიძლიათ.",
-      "გაუმჯობესდა დოკუმენტების ძიება, გრძელი ჩატების კითხვა და განახლებების შეწყვეტილი ჩამოტვირთვის გაგრძელება. დაწყვილების ინფორმაცია უკეთ არის დაცული."
+      "სხვადასხვა მოწყობილობაზე აგება და დავალებების აღდგენა",
+      "ერთ სამუშაო პროცესში შეგიძლიათ დაგეგმოთ პროექტების ერთმანეთისგან დამოუკიდებლად აგება ან ტესტირება Windows-სა და Mac-ზე.",
+      "სურვილისამებრ შეგიძლიათ შეინახოთ აგების ფაილები და ანგარიშები. ჩამოტვირთვისას მათი მთლიანობა ავტომატურად მოწმდება.",
+      "თუ სამუშაო პროცესის ნაბიჯის შესრულების დრო ამოიწურება, სისტემა შედეგის გადამოწმებას გთხოვთ, რათა არ განმეორდეს მოქმედება, რომლის შედეგიც გაურკვეველია.",
+      "განყოფილებაში „ოფისი“ თანამშრომლების ანგარიშები თანმიმდევრობით გამოჩნდება. გაუმჯობესდა მობილური არხის სტატუსის ჩვენება და მოწყობილობების დაწყვილება."
     ],
     "kk": [
-      "OmniGen кескіндері мен дыбыссыз бейнелері",
-      "Сервер OmniGen қызметіне қосылғаннан кейін мәтіннен кескін немесе дыбыссыз бейне жасауға болады. Ақы алынуы мүмкін. Әр сұрауды жібермес бұрын бағасын тексеріп, жеке растау қажет.",
-      "Чатқа енгізілген немесе таңдалған мәтіннен жұмыс процесінің нобайын жасауға болады. Бастапқы мәтін мен тіркемелер сақталады.",
-      "Қашықтағы жұмыс үстелінің масштабын өзгерту тек осы құрылғыдағы көрініске әсер етеді. Жабдықты бақылау жақсартылды. Жоспарланған қуат әрекетін 10 минутқа кейінге қалдыруға болады.",
-      "Құжаттарды іздеу, ұзақ чаттарды оқу және жаңартуларды жүктеуді үзілген жерінен жалғастыру жақсартылды. Жұптастыру деректерін қорғау күшейтілді."
+      "Құрылғылар арасында жобаларды құрастыру және тапсырмаларды қалпына келтіру",
+      "Бір жұмыс процесінде Windows және Mac жүйелерінің әрқайсысында жобаларды бөлек құрастыруды немесе сынауды жоспарлауға болады.",
+      "Құрастыру файлдары мен есептерді сақтауды таңдауға болады. Жүктеп алу кезінде олардың тұтастығы автоматты түрде тексеріледі.",
+      "Жұмыс процесінің қадамы уақыт шегінен асса, нәтижесі белгісіз әрекетті қайталамау үшін нәтижені қайта тексеру сұралады.",
+      "«Кеңсе» экранында қызметкерлердің есептері ретімен көрсетіледі. Мобильді арнаның күйін көрсету және құрылғыларды жұптастыру жақсартылды."
     ],
     "kn-IN": [
-      "OmniGen ಮೂಲಕ ಚಿತ್ರಗಳು ಮತ್ತು ಧ್ವನಿ ಇಲ್ಲದ ವೀಡಿಯೊಗಳು",
-      "ಸರ್ವರ್ OmniGen ಗೆ ಸಂಪರ್ಕಗೊಂಡ ನಂತರ ಪಠ್ಯದಿಂದ ಚಿತ್ರಗಳು ಅಥವಾ ಧ್ವನಿ ಇಲ್ಲದ ವೀಡಿಯೊಗಳನ್ನು ರಚಿಸಬಹುದು. ಶುಲ್ಕ ಅನ್ವಯಿಸಬಹುದು. ಸಲ್ಲಿಸುವ ಮೊದಲು ಪ್ರತಿ ವಿನಂತಿಯ ದರ ಪರಿಶೀಲಿಸಿ ಪ್ರತ್ಯೇಕವಾಗಿ ದೃಢೀಕರಿಸಬೇಕು.",
-      "ಚಾಟ್‌ನಲ್ಲಿ ಟೈಪ್ ಮಾಡಿದ ಅಥವಾ ಆಯ್ಕೆಮಾಡಿದ ಪಠ್ಯದಿಂದ ವರ್ಕ್‌ಫ್ಲೋ ಕರಡು ರಚಿಸಬಹುದು. ಮೂಲ ಪಠ್ಯ ಮತ್ತು ಲಗತ್ತುಗಳು ಹಾಗೆಯೇ ಇರುತ್ತವೆ.",
-      "ರಿಮೋಟ್ ಡೆಸ್ಕ್‌ಟಾಪ್‌ನ ವೀಕ್ಷಣೆಯನ್ನು ಈ ಸಾಧನದಲ್ಲಿ ಮಾತ್ರ ಝೂಮ್ ಮಾಡಬಹುದು. ಹಾರ್ಡ್‌ವೇರ್ ಮೇಲ್ವಿಚಾರಣೆಯನ್ನು ಸುಧಾರಿಸಲಾಗಿದೆ. ನಿಗದಿತ ವಿದ್ಯುತ್ ಸಂಬಂಧಿತ ಕ್ರಿಯೆಯನ್ನು 10 ನಿಮಿಷ ಮುಂದೂಡಬಹುದು.",
-      "ಡಾಕ್ಯುಮೆಂಟ್ ಹುಡುಕಾಟ, ದೀರ್ಘ ಚಾಟ್‌ಗಳನ್ನು ಓದುವುದು ಮತ್ತು ನಿಂತಿದ್ದ ಅಪ್‌ಡೇಟ್ ಡೌನ್‌ಲೋಡ್‌ಗಳನ್ನು ಮುಂದುವರಿಸುವ ಸೌಲಭ್ಯವನ್ನು ಸುಧಾರಿಸಲಾಗಿದೆ. ಜೋಡಣೆಯ ಮಾಹಿತಿಗೆ ಹೆಚ್ಚಿನ ರಕ್ಷಣೆ ನೀಡಲಾಗಿದೆ."
+      "ಹಲವು ಸಾಧನಗಳಲ್ಲಿ ಬಿಲ್ಡ್ ಮತ್ತು ಕಾರ್ಯಗಳ ಮರುಸ್ಥಾಪನೆ",
+      "ಒಂದೇ ವರ್ಕ್‌ಫ್ಲೋದಲ್ಲಿ Windows ಮತ್ತು Mac ನಲ್ಲಿ ಸ್ವತಂತ್ರವಾಗಿ ಯೋಜನೆಗಳನ್ನು ಬಿಲ್ಡ್ ಮಾಡಲು ಅಥವಾ ಪರೀಕ್ಷಿಸಲು ನಿಗದಿಪಡಿಸಬಹುದು.",
+      "ಬಿಲ್ಡ್ ಫೈಲ್‌ಗಳು ಮತ್ತು ವರದಿಗಳನ್ನು ಉಳಿಸಿಕೊಳ್ಳುವ ಆಯ್ಕೆ ಈಗ ಲಭ್ಯವಿದೆ. ಡೌನ್‌ಲೋಡ್ ಮಾಡುವಾಗ ಅವುಗಳ ಸಮಗ್ರತೆಯನ್ನು ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಪರಿಶೀಲಿಸಲಾಗುತ್ತದೆ.",
+      "ವರ್ಕ್‌ಫ್ಲೋ ಹಂತದ ಸಮಯ ಮೀರಿದರೆ ಫಲಿತಾಂಶ ಪರಿಶೀಲಿಸಲು ಸೂಚಿಸಲಾಗುತ್ತದೆ. ಇದರಿಂದ ಫಲಿತಾಂಶ ಖಚಿತವಾಗದ ಕ್ರಿಯೆಯನ್ನು ಮತ್ತೆ ನಡೆಸುವುದನ್ನು ತಪ್ಪಿಸಬಹುದು.",
+      "ಕಚೇರಿಯಲ್ಲಿ ಸಿಬ್ಬಂದಿಯ ವರದಿಗಳು ಕ್ರಮವಾಗಿ ಕಾಣಿಸುತ್ತವೆ. ಮೊಬೈಲ್ ಚಾನಲ್‌ನ ಸ್ಥಿತಿ ಪ್ರದರ್ಶನ ಮತ್ತು ಸಾಧನಗಳ ಜೋಡಣೆಯನ್ನು ಸುಧಾರಿಸಲಾಗಿದೆ."
     ],
     "lt": [
-      "„OmniGen“ paveikslėliai ir vaizdo įrašai be garso",
-      "Jei serveris prijungtas prie „OmniGen“, iš teksto galite generuoti paveikslėlius arba vaizdo įrašus be garso. Generavimas gali būti mokamas. Prieš pateikdami kiekvieną užklausą patikrinkite kainą ir atskirai patvirtinkite užklausą.",
-      "Darbo eigos juodraštį galite sukurti iš pokalbyje įvesto arba pažymėto teksto. Pradinis tekstas ir priedai išliks.",
-      "Nuotolinio darbalaukio mastelio keitimas veikia tik vietinį rodinį. Patobulinta aparatinės įrangos stebėsena. Suplanuotus maitinimo veiksmus galima atidėti 10 minučių.",
-      "Patobulinta dokumentų paieška, ilgų pokalbių skaitymas ir nutrūkusio naujinimų atsisiuntimo tęsimas. Susiejimo duomenys apsaugoti geriau."
+      "Projektų kūrimas keliuose įrenginiuose ir užduočių atkūrimas",
+      "Vienoje darbo eigoje galite numatyti, kad „Windows“ ir „Mac“ įrenginiai savarankiškai kurtų arba testuotų projektus.",
+      "Galite pasirinkti saugoti sukurtus failus ir ataskaitas. Atsisiunčiant jų vientisumas tikrinamas automatiškai.",
+      "Pasibaigus darbo eigos veiksmui skirtam laikui, jūsų bus paprašyta patikrinti rezultatą, kad nekartotumėte veiksmo, kurio baigtis neaiški.",
+      "Rodinyje „Biuras“ darbuotojų ataskaitos rodomos iš eilės. Patobulintas mobiliojo kanalo būsenos rodymas ir įrenginių susiejimas."
     ],
     "lv-LV": [
-      "OmniGen attēli un videoklipi bez skaņas",
-      "Kad serveris ir savienots ar OmniGen, no teksta var ģenerēt attēlus vai videoklipus bez skaņas. Par ģenerēšanu var tikt piemērota maksa. Pirms iesniegšanas pārbaudiet cenu un apstipriniet katru pieprasījumu atsevišķi.",
-      "Izveidojiet darbplūsmas melnrakstu no tērzēšanā ievadītā vai atlasītā teksta. Sākotnējais teksts un pielikumi tiek saglabāti.",
-      "Attālās darbvirsmas tālummaiņa ietekmē tikai vietējo skatu. Uzlabota aparatūras pārraudzība. Ieplānotās barošanas darbības var atlikt par 10 minūtēm.",
-      "Uzlabota dokumentu meklēšana, garu sarunu lasīšana un atjauninājumu lejupielādes atsākšana. Savienošanas pārī dati ir labāk aizsargāti."
+      "Būvēšana vairākās ierīcēs un uzdevumu atkopšana",
+      "Vienā darbplūsmā var ieplānot projektu būvēšanu vai testēšanu atsevišķi Windows un Mac ierīcēs.",
+      "Varat saglabāt būvējuma artefaktus un pārskatus. Lejupielādes laikā to integritāte tiek pārbaudīta automātiski.",
+      "Ja darbplūsmas solim iestājas taimauts, saņemsiet aicinājumu pārbaudīt rezultātu, lai neatkārtotu darbību ar nezināmu iznākumu.",
+      "Skatā “Birojs” darbinieku ziņojumi tiek rādīti secībā. Uzlabots mobilā kanāla statusa attēlojums un ierīču savienošana pārī."
     ],
     "mk-MK": [
-      "Слики и видеа без звук со OmniGen",
-      "Ако серверот е поврзан со OmniGen, од текст може да генерирате слики или видеа без звук. Генерирањето може да се наплати. Пред испраќањето мора да ја проверите цената и одделно да го потврдите секое барање.",
-      "Може да создадете скица на работен тек од текстот внесен во разговорот или од избраниот текст. Првичниот внес и прилозите се задржуваат.",
-      "Зумирањето на оддалечената работна површина влијае само на локалниот приказ. Подобрено е следењето на хардверот, а закажаните дејства за напојување може да ги одложите за 10 минути.",
-      "Подобрени се пребарувањето документи, читањето долги разговори и продолжувањето на прекинатите преземања на ажурирања. Податоците за спарување се подобро заштитени."
+      "Градење на повеќе уреди и продолжување на задачите",
+      "Во ист работен тек може независно да градите или тестирате проекти на Windows и Mac.",
+      "Може да изберете да се чуваат артефактите од градењето и извештаите. Нивниот интегритет автоматски се проверува при преземањето.",
+      "Ако истече времето за чекор од работниот тек, ќе добиете барање да го проверите резултатот за да не се повтори дејство со непознат исход.",
+      "Во делот „Канцеларија“ извештаите на вработените се прикажуваат по ред. Подобрени се приказот на состојбата на мобилниот канал и спарувањето на уредите."
     ],
     "ml": [
-      "OmniGen ചിത്രങ്ങളും ശബ്ദമില്ലാത്ത വീഡിയോകളും",
-      "സെർവർ OmniGen സേവനവുമായി കണക്‌റ്റ് ചെയ്താൽ ടെക്സ്റ്റിൽ നിന്ന് ചിത്രങ്ങളോ ശബ്ദമില്ലാത്ത വീഡിയോകളോ സൃഷ്ടിക്കാം. നിരക്ക് ഈടാക്കിയേക്കാം. സമർപ്പിക്കുന്നതിന് മുമ്പ് ഓരോ അഭ്യർഥനയുടെയും നിരക്ക് പരിശോധിച്ച് പ്രത്യേകം സ്ഥിരീകരിക്കണം.",
-      "ചാറ്റിൽ ടൈപ്പ് ചെയ്തതോ തിരഞ്ഞെടുത്തതോ ആയ ടെക്സ്റ്റിൽ നിന്ന് വർക്ക്ഫ്ലോ കരട് സൃഷ്ടിക്കാം. ആദ്യത്തെ ടെക്സ്റ്റും അറ്റാച്ച്മെന്റുകളും അതേപടി തുടരും.",
-      "റിമോട്ട് ഡെസ്‌ക്‌ടോപ്പിന്റെ ഈ ഉപകരണത്തിലെ കാഴ്ച മാത്രം സൂം ചെയ്യാം. ഹാർഡ്‌വെയർ നിരീക്ഷണം മെച്ചപ്പെടുത്തി. ഷെഡ്യൂൾ ചെയ്ത പവർ പ്രവർത്തനങ്ങൾ 10 മിനിറ്റ് നീട്ടിവയ്ക്കാം.",
-      "രേഖകൾ തിരയുന്നതും നീണ്ട ചാറ്റുകൾ വായിക്കുന്നതും മുടങ്ങിയ അപ്ഡേറ്റ് ഡൗൺലോഡുകൾ തുടരുന്നതും മെച്ചപ്പെടുത്തി. പെയറിങ് വിവരങ്ങളുടെ സുരക്ഷ വർധിപ്പിച്ചു."
+      "വിവിധ ഉപകരണങ്ങളിലെ ബിൽഡും ജോലികൾ വീണ്ടെടുക്കലും",
+      "ഒരേ വർക്ക്ഫ്ലോയിൽ Windows, Mac എന്നിവയിൽ സ്വതന്ത്രമായി പ്രോജക്റ്റുകൾ ബിൽഡ് ചെയ്യാനോ പരീക്ഷിക്കാനോ ക്രമീകരിക്കാം.",
+      "വേണമെങ്കിൽ ബിൽഡ് ഫയലുകളും റിപ്പോർട്ടുകളും സൂക്ഷിക്കാം. ഡൗൺലോഡ് ചെയ്യുമ്പോൾ അവയുടെ സമഗ്രത സ്വയമേവ പരിശോധിക്കും.",
+      "വർക്ക്ഫ്ലോയിലെ ഒരു ഘട്ടത്തിന്റെ സമയപരിധി കഴിഞ്ഞാൽ ഫലം അവലോകനം ചെയ്യാൻ നിർദേശിക്കും. ഫലം വ്യക്തമല്ലാത്ത പ്രവർത്തനം ആവർത്തിക്കുന്നത് ഇതുവഴി ഒഴിവാക്കാം.",
+      "ഓഫീസിൽ ജീവനക്കാരുടെ റിപ്പോർട്ടുകൾ ക്രമത്തിൽ കാണാം. മൊബൈൽ ചാനലിന്റെ നില പ്രദർശിപ്പിക്കുന്നതും ഉപകരണങ്ങളുടെ പെയറിങ്ങും മെച്ചപ്പെടുത്തി."
     ],
     "mn": [
-      "OmniGen зураг ба дуугүй видео",
-      "Серверийг OmniGen үйлчилгээнд холбосны дараа текстээс зураг эсвэл дуугүй видео үүсгэх боломжтой. Төлбөр гарч болзошгүй. Илгээхээсээ өмнө үнийг шалгаж, хүсэлт бүрийг тусад нь баталгаажуулна.",
-      "Чатад бичсэн эсвэл сонгосон текстээр ажлын урсгалын ноорог үүсгэх боломжтой. Анхны текст болон хавсралтууд хэвээр үлдэнэ.",
-      "Алсын ажлын ширээний харагдацыг зөвхөн энэ төхөөрөмж дээр томруулж, багасгах боломжтой боллоо. Техник хангамжийн хяналтыг сайжруулж, товлосон тэжээлийн үйлдлийг 10 минутаар хойшлуулах боломж нэмлээ.",
-      "Баримт бичгийн хайлт, урт чат унших болон шинэчлэлтийн таталтыг тасарсан хэсгээс үргэлжлүүлэх боломжийг сайжруулж, төхөөрөмж холбох мэдээллийн хамгаалалтыг чангатгалаа."
+      "Төхөөрөмж дамнан төсөл бүтээх ба даалгавар сэргээх",
+      "Нэг ажлын урсгалаар Windows болон Mac дээр төслүүдийг тус тусад нь бүтээх эсвэл турших боломжтой боллоо.",
+      "Бүтээсэн файл болон тайланг хадгалахаар сонгож болно. Татах үед бүрэн бүтэн байдлыг нь автоматаар шалгана.",
+      "Ажлын урсгалын алхмын хугацаа хэтэрвэл үр дүнг шалгахыг сануулна. Ингэснээр үр дүн нь тодорхойгүй үйлдлийг давтан хийхээс сэргийлнэ.",
+      "Оффис хэсэгт ажилтнуудын тайланг дарааллаар нь харуулна. Гар утасны сувгийн төлөвийг харуулах арга болон төхөөрөмж хослуулах үйлдлийг сайжрууллаа."
     ],
     "mr-IN": [
-      "OmniGen प्रतिमा आणि ध्वनी नसलेले व्हिडिओ",
-      "सर्व्हर OmniGen शी जोडल्यावर मजकुरावरून प्रतिमा किंवा ध्वनी नसलेले व्हिडिओ तयार करता येतात. शुल्क लागू शकते. प्रत्येक विनंती सादर करण्यापूर्वी शुल्क तपासून स्वतंत्रपणे पुष्टी करावी लागते.",
-      "चॅटमध्ये लिहिलेल्या किंवा निवडलेल्या मजकुरावरून कार्यप्रवाहाचा मसुदा तयार करता येतो. मूळ मजकूर आणि जोडलेल्या फाइली कायम राहतात.",
-      "रिमोट डेस्कटॉपचे दृश्य फक्त या साधनावर झूम करता येते. हार्डवेअरचे निरीक्षण सुधारले आहे. वीजपुरवठ्याशी संबंधित नियोजित क्रिया 10 मिनिटांनी पुढे ढकलता येतात.",
-      "दस्तऐवज शोधणे, लांब चॅट वाचणे आणि अपडेटचे डाउनलोड थांबलेल्या ठिकाणापासून पुन्हा सुरू करणे यात सुधारणा केली आहे. साधनांच्या पेअरिंगशी संबंधित माहितीचे संरक्षण वाढवले आहे."
+      "विविध साधनांवरील बिल्ड आणि कार्यांची पुनर्प्राप्ती",
+      "एकाच कार्यप्रवाहात Windows आणि Mac वर स्वतंत्रपणे प्रकल्प बिल्ड करण्याचे किंवा चाचणी घेण्याचे नियोजन करता येते.",
+      "बिल्डच्या फाइली आणि अहवाल ठेवायचे की नाही हे निवडता येते. डाउनलोड करताना त्यांची अखंडता आपोआप तपासली जाते.",
+      "कार्यप्रवाहातील एखाद्या टप्प्याची वेळ संपल्यास निकाल पुन्हा तपासण्याची सूचना मिळेल. त्यामुळे निकाल स्पष्ट नसलेली क्रिया पुन्हा करणे टाळता येईल.",
+      "कार्यालयात कर्मचाऱ्यांचे अहवाल क्रमाने दिसतात. मोबाइल चॅनेलची स्थिती दाखवण्याची पद्धत आणि साधनांचे पेअरिंग सुधारले आहे."
     ],
     "ms-MY": [
-      "Imej dan video tanpa audio dengan OmniGen",
-      "Setelah pelayan disambungkan kepada OmniGen, anda boleh menjana imej atau video tanpa audio daripada teks. Caj mungkin dikenakan. Semak harga dan sahkan setiap permintaan secara berasingan sebelum menghantarnya.",
-      "Cipta draf aliran kerja daripada input sembang atau teks yang dipilih. Teks asal dan lampiran dikekalkan.",
-      "Anda boleh mengezum paparan desktop jauh secara setempat. Pemantauan perkakasan telah ditambah baik dan tindakan kuasa berjadual boleh ditangguhkan selama 10 minit.",
-      "Carian dokumen, pembacaan sembang panjang dan penyambungan semula muat turun kemas kini telah ditambah baik. Maklumat gandingan peranti kini lebih terlindung."
+      "Binaan merentas peranti dan pemulihan tugas",
+      "Dalam satu aliran kerja, anda boleh menjadualkan binaan atau ujian projek secara berasingan pada Windows dan Mac.",
+      "Anda boleh memilih untuk menyimpan artifak binaan dan laporan. Keutuhannya disemak secara automatik semasa muat turun.",
+      "Jika langkah aliran kerja tamat masa, anda akan diminta menyemak hasilnya untuk mengelakkan pengulangan operasi yang hasilnya belum pasti.",
+      "Pejabat memaparkan laporan kakitangan mengikut turutan. Paparan status saluran mudah alih dan penggandingan peranti telah ditambah baik."
     ],
     "my-MM": [
-      "OmniGen ဖြင့် ဖန်တီးသည့် ပုံများနှင့် အသံမပါသော ဗီဒီယိုများ",
-      "ဆာဗာကို OmniGen နှင့် ချိတ်ဆက်ပြီးမှ စာသားဖြင့် ပုံ သို့မဟုတ် အသံမပါသော ဗီဒီယို ဖန်တီးနိုင်သည်။ အခကြေးငွေ ကောက်ခံနိုင်သည်။ တောင်းဆိုချက်တစ်ခုစီကို မပေးပို့မီ ဈေးနှုန်းစစ်ပြီး သီးခြားအတည်ပြုရမည်။",
-      "စကားဝိုင်းတွင် ရိုက်ထားသည့်စာ သို့မဟုတ် ရွေးထားသည့်စာသားမှ အလုပ်စဉ်မူကြမ်း ဖန်တီးနိုင်သည်။ မူလစာနှင့် ပူးတွဲဖိုင်များကို ထိန်းသိမ်းထားသည်။",
-      "အဝေးသုံး ဒက်စ်တော့ကို ဒီကိရိယာပေါ်တွင်သာ ချဲ့ကြည့်၊ ချုံ့ကြည့်နိုင်သည်။ ဟာ့ဒ်ဝဲစောင့်ကြည့်မှု ပိုကောင်းလာပြီး ပါဝါအစီအစဉ်ကို 10 မိနစ် နောက်ဆုတ်နိုင်သည်။",
-      "စာရွက်စာတမ်းရှာဖွေမှု၊ စကားဝိုင်းအရှည်များ ဖတ်ရှုမှုနှင့် အပ်ဒိတ်ဒေါင်းလုဒ်ကို ရပ်ခဲ့သည့်နေရာမှ ဆက်လုပ်နိုင်မှုတို့ကို ပိုမိုကောင်းမွန်စေပြီး ကိရိယာချိတ်တွဲမှု အချက်အလက်များကို ပိုမိုကာကွယ်ထားသည်။"
+      "စက်များအကြား ပရောဂျက်တည်ဆောက်မှုနှင့် လုပ်ငန်းပြန်လည်ဆောင်ရွက်မှု",
+      "အလုပ်စဉ်တစ်ခုတည်းတွင် Windows နှင့် Mac တို့၌ ပရောဂျက်များကို သီးခြားစီ တည်ဆောက်ရန် သို့မဟုတ် စမ်းသပ်ရန် စီစဉ်နိုင်သည်။",
+      "တည်ဆောက်မှုရလဒ်ဖိုင်နှင့် အစီရင်ခံစာများကို သိမ်းထားရန် ရွေးချယ်နိုင်သည်။ ဒေါင်းလုဒ်လုပ်ချိန်တွင် ဖိုင်များ ပျက်စီးပြောင်းလဲမှု ရှိမရှိ အလိုအလျောက် စစ်ဆေးသည်။",
+      "အလုပ်စဉ်အဆင့်တစ်ခု သတ်မှတ်ချိန် ကျော်သွားလျှင် ရလဒ်မသေချာသည့် လုပ်ဆောင်ချက်ကို ထပ်မလုပ်မိစေရန် ရလဒ်ပြန်စစ်ဖို့ သတိပေးမည်။",
+      "ရုံးခန်းတွင် ဝန်ထမ်းများ၏ တင်ပြချက်များကို အစဉ်လိုက် ပြသသည်။ ဖုန်းချန်နယ်အခြေအနေ ပြသမှုနှင့် ကိရိယာချိတ်တွဲမှုကို ပိုမိုကောင်းမွန်အောင် ပြင်ဆင်ထားသည်။"
     ],
     "nb-NO": [
-      "Bilder og video uten lyd med OmniGen",
-      "Når tjeneren er koblet til OmniGen, kan du generere bilder eller videoer uten lyd fra tekst. Generering kan koste penger. Du må sjekke prisen og bekrefte hver forespørsel for seg før du sender den inn.",
-      "Lag et utkast til en arbeidsflyt fra det du har skrevet i chatten, eller fra merket tekst. Den opprinnelige teksten og vedleggene beholdes.",
-      "Du kan nå zoome lokalt på det eksterne skrivebordet. Maskinvareovervåkingen er forbedret, og planlagte strømhandlinger kan utsettes i 10 minutter.",
-      "Det er enklere å søke i dokumenter, lese lange samtaler og gjenoppta nedlasting av oppdateringer. Informasjon om sammenkobling er bedre beskyttet."
+      "Bygging på tvers av enheter og gjenoppretting av oppgaver",
+      "Du kan bruke samme arbeidsflyt til å bygge eller teste prosjekter uavhengig av hverandre på Windows og Mac.",
+      "Du kan velge å beholde byggartefakter og rapporter. Integriteten kontrolleres automatisk under nedlasting.",
+      "Hvis et trinn i arbeidsflyten overskrider tidsgrensen, blir du bedt om å kontrollere resultatet. Slik unngår du å gjenta en handling med uklart utfall.",
+      "I Kontor vises oppdateringer fra medarbeiderne i rekkefølge. Statusvisningen for mobilkanalen og sammenkoblingen av enheter er forbedret."
     ],
     "nl-NL": [
-      "Afbeeldingen en video’s zonder geluid met OmniGen",
-      "Zodra de server verbonden is met OmniGen, kun je uit tekst afbeeldingen of video’s zonder geluid genereren. Dit kan geld kosten. Je moet de prijs controleren en elke aanvraag apart bevestigen voordat je deze indient.",
-      "Maak een workflowconcept van je chattekst of de geselecteerde tekst. Je oorspronkelijke invoer en bijlagen blijven behouden.",
-      "Je kunt nu lokaal in- en uitzoomen op het externe bureaublad. De hardwarebewaking is verbeterd en je kunt geplande energieacties 10 minuten uitstellen.",
-      "Je kunt makkelijker in documenten zoeken, lange chats lezen en het downloaden van updates hervatten. Koppelingsgegevens zijn beter beschermd."
+      "Builds op meerdere apparaten en taakherstel",
+      "Je kunt projecten in één workflow afzonderlijk laten bouwen of testen op Windows en Mac.",
+      "Je kunt buildartefacten en rapporten bewaren. De integriteit wordt tijdens het downloaden automatisch gecontroleerd.",
+      "Als een workflowstap de tijdslimiet overschrijdt, krijg je het verzoek om het resultaat te controleren. Zo voorkom je dat een actie met een onduidelijke uitkomst wordt herhaald.",
+      "In Kantoor verschijnen de updates van medewerkers op volgorde. De statusweergave van het mobiele kanaal en het koppelen van apparaten zijn verbeterd."
     ],
     "pa": [
-      "OmniGen ਚਿੱਤਰ ਅਤੇ ਬਿਨਾਂ ਆਵਾਜ਼ ਵਾਲੀਆਂ ਵੀਡੀਓ",
-      "ਸਰਵਰ ਦੇ OmniGen ਨਾਲ ਕਨੈਕਟ ਹੋਣ ਮਗਰੋਂ ਲਿਖਤ ਤੋਂ ਚਿੱਤਰ ਜਾਂ ਬਿਨਾਂ ਆਵਾਜ਼ ਵਾਲੀਆਂ ਵੀਡੀਓ ਬਣਾ ਸਕਦੇ ਹੋ। ਫ਼ੀਸ ਲੱਗ ਸਕਦੀ ਹੈ। ਹਰ ਬੇਨਤੀ ਸਪੁਰਦ ਕਰਨ ਤੋਂ ਪਹਿਲਾਂ ਕੀਮਤ ਜਾਂਚ ਕੇ ਵੱਖਰੇ ਤੌਰ ’ਤੇ ਪੁਸ਼ਟੀ ਕਰਨੀ ਪਵੇਗੀ।",
-      "ਚੈਟ ਦੀ ਇੰਪੁੱਟ ਜਾਂ ਚੁਣੀ ਲਿਖਤ ਤੋਂ ਵਰਕਫਲੋ ਦਾ ਖਰੜਾ ਬਣਾ ਸਕਦੇ ਹੋ। ਮੂਲ ਇੰਪੁੱਟ ਅਤੇ ਨੱਥੀ ਫ਼ਾਈਲਾਂ ਬਰਕਰਾਰ ਰਹਿੰਦੀਆਂ ਹਨ।",
-      "ਰਿਮੋਟ ਡੈਸਕਟਾਪ ਦਾ ਦ੍ਰਿਸ਼ ਸਿਰਫ਼ ਇਸ ਜੰਤਰ ਉੱਤੇ ਜ਼ੂਮ ਕਰ ਸਕਦੇ ਹੋ। ਹਾਰਡਵੇਅਰ ਦੀ ਨਿਗਰਾਨੀ ਵਿੱਚ ਸੁਧਾਰ ਹੋਇਆ ਹੈ। ਤੈਅ ਕੀਤੀਆਂ ਪਾਵਰ ਕਾਰਵਾਈਆਂ 10 ਮਿੰਟ ਲਈ ਮੁਲਤਵੀ ਕਰ ਸਕਦੇ ਹੋ।",
-      "ਦਸਤਾਵੇਜ਼ ਖੋਜਣ, ਲੰਬੀਆਂ ਚੈਟਾਂ ਪੜ੍ਹਨ ਅਤੇ ਅੱਪਡੇਟਾਂ ਦੇ ਡਾਊਨਲੋਡ ਰੁਕਣ ਵਾਲੀ ਥਾਂ ਤੋਂ ਮੁੜ ਜਾਰੀ ਕਰਨ ਵਿੱਚ ਸੁਧਾਰ ਕੀਤਾ ਹੈ। ਜੰਤਰਾਂ ਦੀ ਪੇਅਰਿੰਗ ਬਾਰੇ ਜਾਣਕਾਰੀ ਦੀ ਸੁਰੱਖਿਆ ਵਧਾਈ ਹੈ।"
+      "ਵੱਖ-ਵੱਖ ਜੰਤਰਾਂ ਉੱਤੇ ਬਿਲਡ ਅਤੇ ਟਾਸਕਾਂ ਦੀ ਬਹਾਲੀ",
+      "ਇੱਕੋ ਵਰਕਫਲੋ ਵਿੱਚ Windows ਅਤੇ Mac ਉੱਤੇ ਪ੍ਰੋਜੈਕਟਾਂ ਨੂੰ ਵੱਖਰੇ ਤੌਰ ’ਤੇ ਬਿਲਡ ਕਰਨ ਜਾਂ ਟੈਸਟ ਕਰਨ ਦਾ ਪ੍ਰਬੰਧ ਕਰ ਸਕਦੇ ਹੋ।",
+      "ਬਿਲਡ ਦੀਆਂ ਫ਼ਾਈਲਾਂ ਅਤੇ ਰਿਪੋਰਟਾਂ ਸੰਭਾਲ ਕੇ ਰੱਖਣ ਦੀ ਚੋਣ ਕਰ ਸਕਦੇ ਹੋ। ਡਾਊਨਲੋਡ ਵੇਲੇ ਆਪਣੇ ਆਪ ਜਾਂਚ ਹੁੰਦੀ ਹੈ ਕਿ ਸਮੱਗਰੀ ਪੂਰੀ ਅਤੇ ਬਿਨਾਂ ਬਦਲਾਅ ਦੇ ਹੈ।",
+      "ਵਰਕਫਲੋ ਦੇ ਕਿਸੇ ਪੜਾਅ ਦਾ ਸਮਾਂ ਮੁੱਕਣ ਉੱਤੇ ਨਤੀਜੇ ਦੀ ਸਮੀਖਿਆ ਕਰਨ ਲਈ ਕਿਹਾ ਜਾਵੇਗਾ ਤਾਂ ਜੋ ਅਸਪਸ਼ਟ ਨਤੀਜੇ ਵਾਲੀ ਕਾਰਵਾਈ ਮੁੜ ਕਰਨ ਤੋਂ ਬਚਿਆ ਜਾ ਸਕੇ।",
+      "ਦਫ਼ਤਰ ਵਿੱਚ ਮੁਲਾਜ਼ਮਾਂ ਦੀਆਂ ਰਿਪੋਰਟਾਂ ਕ੍ਰਮਵਾਰ ਦਿਖਾਈ ਦਿੰਦੀਆਂ ਹਨ। ਮੋਬਾਈਲ ਚੈਨਲ ਦੀ ਸਥਿਤੀ ਦਿਖਾਉਣ ਦੇ ਤਰੀਕੇ ਅਤੇ ਜੰਤਰਾਂ ਦੀ ਪੇਅਰਿੰਗ ਵਿੱਚ ਸੁਧਾਰ ਹੋਇਆ ਹੈ।"
     ],
     "pl-PL": [
-      "Obrazy i filmy bez dźwięku w usłudze OmniGen",
-      "Jeśli serwer jest połączony z usługą OmniGen, możesz generować obrazy lub filmy bez dźwięku na podstawie tekstu. Generowanie może być płatne. Przed wysłaniem każdego żądania trzeba sprawdzić cenę i osobno potwierdzić żądanie.",
-      "Z tekstu wpisanego na czacie lub z zaznaczonego fragmentu możesz utworzyć wersję roboczą przepływu pracy. Oryginalny tekst i załączniki pozostaną na czacie.",
-      "Powiększanie pulpitu zdalnego zmienia tylko widok lokalny. Usprawniliśmy monitorowanie sprzętu. Zaplanowane akcje zasilania można przesunąć o 10 minut.",
-      "Usprawniliśmy wyszukiwanie dokumentów, czytanie długich rozmów i wznawianie pobierania aktualizacji. Wzmocniliśmy ochronę danych parowania."
+      "Kompilacja na wielu urządzeniach i odzyskiwanie zadań",
+      "W jednym przepływie pracy możesz niezależnie zaplanować kompilowanie lub testowanie projektów w systemie Windows i na komputerze Mac.",
+      "Możesz zdecydować, czy zachować artefakty kompilacji i raporty. Podczas pobierania ich integralność jest sprawdzana automatycznie.",
+      "Po przekroczeniu limitu czasu kroku przepływu pracy pojawi się prośba o sprawdzenie wyniku. Pozwala to uniknąć powtórzenia operacji, której wynik jest nieznany.",
+      "W widoku „Biuro” raporty pracowników pojawiają się po kolei. Usprawniliśmy wyświetlanie stanu kanału mobilnego i parowanie urządzeń."
     ],
     "pt-BR": [
-      "Imagens e vídeos sem áudio com o OmniGen",
-      "Quando o servidor estiver conectado ao OmniGen, você poderá gerar imagens ou vídeos sem áudio a partir de texto. A geração pode ter custo. Antes de enviar cada solicitação, confira o preço e confirme a solicitação separadamente.",
-      "Crie um rascunho de fluxo de trabalho com o texto digitado no chat ou com o texto selecionado. O texto original e os anexos são mantidos.",
-      "O zoom da área de trabalho remota afeta apenas a visualização local. Melhoramos o monitoramento do hardware e agora é possível adiar as ações de energia agendadas em 10 minutos.",
-      "Melhoramos a busca de documentos, a leitura de conversas longas e a retomada de downloads de atualizações. Reforçamos a proteção dos dados de pareamento."
+      "Compilação entre dispositivos e recuperação de tarefas",
+      "Em um único fluxo de trabalho, você pode configurar o Windows e o Mac para compilar ou testar projetos de forma independente.",
+      "Você pode manter os artefatos de compilação e os relatórios. A integridade deles é verificada automaticamente durante o download.",
+      "Se uma etapa do fluxo de trabalho atingir o tempo limite, você receberá um aviso para revisar o resultado e evitar repetir uma operação com desfecho incerto.",
+      "O Escritório mostra os informes da equipe em ordem. Melhoramos a exibição do status do canal móvel e o pareamento de dispositivos."
     ],
     "pt-PT": [
-      "Imagens e vídeos sem áudio com o OmniGen",
-      "Assim que o servidor estiver ligado ao OmniGen, poderá gerar imagens ou vídeos sem áudio a partir de texto. A geração pode ter custos. Antes de submeter cada pedido, tem de verificar o preço e confirmar o pedido em separado.",
-      "Crie um rascunho de fluxo de trabalho a partir do texto introduzido na conversa ou do texto selecionado. O texto original e os anexos são mantidos.",
-      "O zoom do ambiente de trabalho remoto só afeta a vista local. A monitorização do hardware foi melhorada e já é possível adiar as ações de energia agendadas em 10 minutos.",
-      "Melhorámos a pesquisa de documentos, a leitura de conversas longas e a retoma de transferências de atualizações. Reforçámos a proteção dos dados de emparelhamento."
+      "Compilação entre dispositivos e recuperação de tarefas",
+      "Num único fluxo de trabalho, pode configurar o Windows e o Mac para compilar ou testar projetos de forma independente.",
+      "Pode manter os artefactos de compilação e os relatórios. A respetiva integridade é verificada automaticamente durante a transferência.",
+      "Se o tempo limite de um passo do fluxo de trabalho expirar, ser-lhe-á pedido que reveja o resultado para evitar repetir uma operação com desfecho incerto.",
+      "O Escritório apresenta os relatórios da equipa por ordem. Melhorámos a apresentação do estado do canal móvel e o emparelhamento de dispositivos."
     ],
     "ro-RO": [
-      "Imagini și videoclipuri fără sunet cu OmniGen",
-      "Dacă serverul este conectat la OmniGen, poți genera imagini sau videoclipuri fără sunet din text. Generarea poate implica costuri. Verifică prețul și confirmă separat fiecare solicitare înainte de trimitere.",
-      "Poți crea ciorna unui flux de lucru din textul introdus în conversație sau din textul selectat. Textul inițial și atașamentele se păstrează.",
-      "Zoomul pentru desktopul la distanță afectează doar vizualizarea locală. Am îmbunătățit monitorizarea hardware și poți amâna cu 10 minute acțiunile de alimentare programate.",
-      "Am îmbunătățit căutarea în documente, citirea conversațiilor lungi și reluarea descărcării actualizărilor. Datele de asociere sunt mai bine protejate."
+      "Compilare pe mai multe dispozitive și recuperarea sarcinilor",
+      "În același flux de lucru, poți programa compilarea sau testarea independentă a proiectelor pe Windows și Mac.",
+      "Poți alege să păstrezi artefactele de compilare și rapoartele. Integritatea lor se verifică automat la descărcare.",
+      "Dacă un pas din fluxul de lucru depășește timpul alocat, ți se va cere să verifici rezultatul pentru a evita repetarea unei operații cu rezultat incert.",
+      "În secțiunea Birou, rapoartele membrilor echipei apar în ordine. Am îmbunătățit afișarea stării canalului mobil și asocierea dispozitivelor."
     ],
     "ru-RU": [
-      "Изображения и видео без звука в OmniGen",
-      "Если сервер подключён к OmniGen, по тексту можно создавать изображения или видео без звука. Генерация может быть платной. Перед отправкой каждого запроса нужно проверить стоимость и отдельно подтвердить этот запрос.",
-      "Создавайте черновики рабочих процессов из текста, набранного в чате, или из выделенного фрагмента. Исходный текст и вложения останутся в чате.",
-      "Изменение масштаба удалённого рабочего стола влияет только на локальное отображение. Улучшен мониторинг оборудования. Запланированные действия с питанием можно отложить на 10 минут.",
-      "Улучшены поиск документов, чтение длинных переписок и возобновление загрузки обновлений. Усилена защита данных сопряжения."
+      "Сборка на нескольких устройствах и восстановление задач",
+      "В одном рабочем процессе можно независимо планировать сборку или тестирование проектов в Windows и на Mac.",
+      "Можно включить хранение артефактов сборки и отчётов. При скачивании их целостность проверяется автоматически.",
+      "Если время выполнения шага рабочего процесса истечёт, вам предложат проверить результат, чтобы не повторить операцию с неизвестным исходом.",
+      "В разделе «Офис» отчёты сотрудников отображаются по порядку. Улучшены отображение состояния мобильного канала и сопряжение устройств."
     ],
     "sk-SK": [
-      "Obrázky a videá bez zvuku v službe OmniGen",
-      "Po pripojení servera k službe OmniGen môžete z textu generovať obrázky alebo videá bez zvuku. Generovanie môže byť spoplatnené. Pred odoslaním každej požiadavky treba overiť cenu a požiadavku samostatne potvrdiť.",
-      "Z rozpísanej správy v čete alebo z vybraného textu môžete vytvoriť koncept pracovného postupu. Pôvodný text aj prílohy zostanú zachované.",
-      "Zmena mierky vzdialenej pracovnej plochy ovplyvní len miestne zobrazenie. Vylepšili sme monitorovanie hardvéru. Plánované akcie napájania môžete odložiť o 10 minút.",
-      "Vylepšili sme vyhľadávanie v dokumentoch, čítanie dlhých konverzácií a obnovovanie prerušeného sťahovania aktualizácií. Údaje o párovaní sú lepšie chránené."
+      "Zostavovanie na viacerých zariadeniach a obnovenie úloh",
+      "V jednom pracovnom postupe môžete naplánovať nezávislé zostavovanie alebo testovanie projektov v systéme Windows a na počítači Mac.",
+      "Môžete si vybrať, či chcete uchovať artefakty zostavenia a správy. Pri sťahovaní sa ich integrita automaticky overí.",
+      "Ak krok pracovného postupu prekročí časový limit, zobrazí sa výzva na kontrolu výsledku. Predídete tak opakovaniu akcie s nejasným výsledkom.",
+      "V zobrazení Kancelária sa hlásenia zamestnancov uvádzajú v poradí. Vylepšili sme zobrazenie stavu mobilného kanála a párovanie zariadení."
     ],
     "sl-SI": [
-      "Slike in videoposnetki brez zvoka s storitvijo OmniGen",
-      "Če je strežnik povezan s storitvijo OmniGen, lahko iz besedila ustvarite slike ali videoposnetke brez zvoka. Ustvarjanje je lahko plačljivo. Pred pošiljanjem morate preveriti ceno in potrditi vsako zahtevo posebej.",
-      "Osnutek poteka dela lahko ustvarite iz vnosa v klepetu ali izbranega besedila. Izvirni vnos in priloge se ohranijo.",
-      "Povečava oddaljenega namizja vpliva le na lokalni prikaz. Izboljšano je spremljanje strojne opreme, načrtovana dejanja napajanja pa lahko preložite za 10 minut.",
-      "Izboljšali smo iskanje dokumentov, branje dolgih pogovorov in nadaljevanje prekinjenih prenosov posodobitev. Podatki o seznanjanju so bolje zaščiteni."
+      "Gradnja v več napravah in nadaljevanje nalog",
+      "V istem poteku dela lahko neodvisno gradite ali preizkušate projekte v računalnikih s sistemom Windows in računalnikih Mac.",
+      "Izberete lahko hranjenje artefaktov gradnje in poročil. Njihova celovitost se med prenosom samodejno preveri.",
+      "Če se čas za izvedbo koraka poteka dela izteče, boste pozvani k pregledu rezultata, da ne bi ponovili dejanja z nejasnim izidom.",
+      "V pogledu »Pisarna« so poročila zaposlenih prikazana po vrsti. Izboljšana sta prikaz stanja mobilnega kanala in seznanjanje naprav."
     ],
     "so-SO": [
-      "Sawirro iyo muuqaallo aan cod lahayn oo laga sameeyo OmniGen",
-      "Haddii seerfarku ku xiran yahay OmniGen, waxaad qoraal ka samayn kartaa sawirro ama muuqaallo aan cod lahayn. Abuuristu kharash ayay yeelan kartaa. Hubi qiimaha oo si gaar ah u xaqiiji codsi kasta ka hor intaadan gudbin.",
-      "Waxaad qabyoqoraal habraac shaqo ka samayn kartaa qoraalka aad gelisay wada sheekaysiga ama qoraalka aad dooratay. Qoraalkii hore iyo lifaaqyadu way sii joogayaan.",
-      "Weynaynta ama yaraynta miiska shaqada ee fog waxay saamaynaysaa oo keliya muuqaalka qalabkan. La socodka qalabka waa la hagaajiyay, hawlaha korontada ee jadwalaysanna 10 daqiiqo ayaa dib loo dhigi karaa.",
-      "Waxaa la hagaajiyay raadinta dukumentiyada, akhrinta wada sheekaysiyada dhaadheer iyo ka sii wadidda soo dejinta cusboonaysiinta halkii ay ka joogsatay. Xogta isku lammaaninta si ka wanaagsan ayaa loo ilaaliyaa."
+      "Dhisidda mashaariicda ee qalabyo kala duwan iyo soo celinta hawlaha",
+      "Hal habraac shaqo ayaad ku qorshayn kartaa in mashaariic si kala madax bannaan loogu dhiso ama loogu tijaabiyo Windows iyo Mac.",
+      "Waxaad dooran kartaa inaad kaydiso faylasha la dhisay iyo warbixinnada. Inta la soo dejinayo si toos ah ayaa loo hubiyaa inay dhammaystiran yihiin oo aanay isbeddelin.",
+      "Haddii waqtigii loo qabtay tallaabo ka mid ah habraaca shaqada uu dhammaado, waxaa lagaa codsanayaa inaad hubiso natiijada si aan loogu celin hawl aan la hubin sida ay ku dhammaatay.",
+      "Qaybta Xafiis waxay siday u kala horreeyaan u muujisaa warbixinnada xubnaha kooxda. Waxaa la hagaajiyay muujinta xaaladda kanaalka taleefanka iyo lammaanaynta qalabka."
     ],
     "sq-AL": [
-      "Imazhe dhe video pa zë me OmniGen",
-      "Nëse serveri është lidhur me OmniGen, mund të gjenerosh imazhe ose video pa zë nga teksti. Gjenerimi mund të ketë kosto. Verifiko çmimin dhe konfirmo veçmas çdo kërkesë para se ta dërgosh.",
-      "Mund të krijosh një draft të rrjedhës së punës nga teksti i shkruar në bisedë ose nga teksti i zgjedhur. Teksti fillestar dhe bashkëngjitjet mbeten të paprekura.",
-      "Zmadhimi i desktopit në distancë ndikon vetëm te pamja lokale. Është përmirësuar monitorimi i pajisjeve dhe mund t’i shtysh me 10 minuta veprimet e planifikuara të energjisë.",
-      "Janë përmirësuar kërkimi në dokumente, leximi i bisedave të gjata dhe rifillimi i shkarkimit të përditësimeve. Të dhënat e çiftimit mbrohen më mirë."
+      "Kompilime në disa pajisje dhe rikuperimi i detyrave",
+      "Në të njëjtën rrjedhë pune, mund të planifikosh kompilimin ose testimin e projekteve në mënyrë të pavarur në Windows dhe Mac.",
+      "Mund të zgjedhësh të ruash artefaktet e kompilimit dhe raportet. Integriteti i tyre kontrollohet automatikisht gjatë shkarkimit.",
+      "Kur një hap i rrjedhës së punës tejkalon kohën e caktuar, do të të kërkohet të verifikosh rezultatin për të shmangur përsëritjen e një veprimi me rezultat të paqartë.",
+      "Te «Zyrë», raportet e anëtarëve të ekipit shfaqen sipas radhës. Janë përmirësuar shfaqja e gjendjes së kanalit celular dhe çiftimi i pajisjeve."
     ],
     "sr-RS": [
-      "Слике и видео-снимци без звука уз OmniGen",
-      "Ако је сервер повезан са сервисом OmniGen, на основу текста можете генерисати слике или видео-снимке без звука. Генерисање се може наплатити. Пре слања сваког захтева морате проверити цену и засебно га потврдити.",
-      "Скицу радног тока можете направити од текста унетог у разговор или од изабраног текста. Првобитни текст и прилози остају у разговору.",
-      "Увећање удаљене радне површине мења само приказ на овом уређају. Побољшан је надзор хардвера. Заказане радње напајања можете одложити за 10 минута.",
-      "Побољшани су претрага докумената, читање дугих разговора и наставак прекинутог преузимања ажурирања. Подаци о упаривању су боље заштићени."
+      "Изградња на више уређаја и наставак задатака",
+      "У једном радном току можете независно заказати изградњу или тестирање пројеката на систему Windows и рачунару Mac.",
+      "Можете одабрати да сачувате артефакте изградње и извештаје. Њихов интегритет се аутоматски проверава при преузимању.",
+      "Ако истекне време за корак радног тока, добићете захтев да проверите резултат како не бисте поновили радњу чији исход није познат.",
+      "Одељак „Канцеларија“ приказује извештаје запослених редом. Побољшани су приказ стања мобилног канала и упаривање уређаја."
     ],
     "sv-SE": [
-      "Bilder och videor utan ljud med OmniGen",
-      "När servern är ansluten till OmniGen kan du generera bilder eller videor utan ljud från text. Det kan kosta pengar. Du måste kontrollera priset och bekräfta varje begäran separat innan du skickar den.",
-      "Skapa ett utkast till ett arbetsflöde från det du har skrivit i chatten eller från markerad text. Den ursprungliga texten och bilagorna finns kvar.",
-      "Nu kan du zooma lokalt på fjärrskrivbordet. Maskinvaruövervakningen har förbättrats och du kan skjuta upp schemalagda strömåtgärder 10 minuter.",
-      "Det är lättare att söka i dokument, läsa långa chattar och återuppta hämtning av uppdateringar. Parkopplingsinformationen har fått bättre skydd."
+      "Byggen på flera enheter och återställning av uppgifter",
+      "I samma arbetsflöde kan du låta Windows och Mac bygga eller testa projekt oberoende av varandra.",
+      "Du kan välja att behålla byggartefakter och rapporter. Deras integritet kontrolleras automatiskt vid nedladdning.",
+      "Om ett steg i arbetsflödet överskrider tidsgränsen uppmanas du att granska resultatet. Då undviker du att upprepa en åtgärd med oklart resultat.",
+      "I Kontor visas medarbetarnas rapporter i ordning. Statusvisningen för mobilkanalen och parkopplingen av enheter har förbättrats."
     ],
     "sw-TZ": [
-      "Picha na video zisizo na sauti kwa kutumia OmniGen",
-      "Seva ikiunganishwa na OmniGen, unaweza kutumia maandishi kuunda picha au video isiyo na sauti. Unaweza kutozwa ada. Kagua bei na uthibitishe kila ombi kivyake kabla ya kuliwasilisha.",
-      "Unaweza kuunda rasimu ya mtiririko wa kazi kutokana na maandishi uliyoingiza kwenye mazungumzo au uliyochagua. Maandishi ya awali na viambatisho vinabaki kama vilivyo.",
-      "Unaweza kukuza au kupunguza mwonekano wa eneo-kazi la mbali kwenye kifaa hiki tu. Ufuatiliaji wa maunzi umeboreshwa na unaweza kuahirisha vitendo vya nishati vilivyoratibiwa kwa dakika 10.",
-      "Tumeboresha utafutaji wa hati, usomaji wa mazungumzo marefu na uwezo wa kuendelea kupakua masasisho baada ya kukatika. Taarifa za kuoanisha vifaa zinalindwa zaidi."
+      "Ujenzi wa programu kwenye vifaa mbalimbali na urejeshaji wa kazi",
+      "Katika mtiririko mmoja wa kazi, unaweza kupanga Windows na Mac zijenge au zijaribu miradi kila moja kivyake.",
+      "Unaweza kuchagua kuhifadhi faili za matokeo ya ujenzi na ripoti. Uadilifu wa faili hizo hukaguliwa kiotomatiki wakati wa kupakua.",
+      "Muda wa hatua ya mtiririko wa kazi ukiisha, utaombwa ukague matokeo ili kuepuka kurudia kitendo ambacho matokeo yake hayajulikani.",
+      "Ofisi huonyesha taarifa za wafanyakazi kwa mpangilio. Tumeboresha uonyeshaji wa hali ya chaneli ya simu na uoanishaji wa vifaa."
     ],
     "ta-IN": [
-      "OmniGen படங்களும் ஒலியில்லா வீடியோக்களும்",
-      "சேவையகம் OmniGen உடன் இணைக்கப்பட்டிருந்தால், உரையிலிருந்து படங்களையோ ஒலியில்லா வீடியோக்களையோ உருவாக்கலாம். கட்டணம் விதிக்கப்படலாம். சமர்ப்பிக்கும் முன் கட்டணத்தைச் சரிபார்த்து ஒவ்வொரு கோரிக்கையையும் தனித்தனியாக உறுதிப்படுத்த வேண்டும்.",
-      "உரையாடலில் உள்ளிட்ட அல்லது தேர்ந்தெடுத்த உரையிலிருந்து பணிப்பாய்வு வரைவை உருவாக்கலாம். அசல் உள்ளீடும் இணைப்புகளும் அப்படியே இருக்கும்.",
-      "தொலைநிலை டெஸ்க்டாப் காட்சியின் அளவை இந்தச் சாதனத்தில் மட்டும் மாற்றலாம். வன்பொருள் கண்காணிப்பு மேம்படுத்தப்பட்டுள்ளது. திட்டமிட்ட மின்சாரச் செயல்களை 10 நிமிடங்கள் தள்ளிவைக்கலாம்.",
-      "ஆவணத் தேடல், நீண்ட உரையாடல்களைப் படித்தல் மற்றும் புதுப்பிப்புகளின் பதிவிறக்கத்தை விட்ட இடத்திலிருந்து தொடரும் வசதி மேம்படுத்தப்பட்டுள்ளன. சாதனங்களை இணைக்கும் தகவலுக்கான பாதுகாப்பு வலுப்படுத்தப்பட்டுள்ளது."
+      "சாதனங்களுக்கிடையே கட்டமைத்தலும் பணிகளை மீட்டெடுத்தலும்",
+      "ஒரே பணிப்பாய்வில் Windows மற்றும் Mac இல் திட்டங்களைத் தனித்தனியாகக் கட்டமைக்கவோ சோதிக்கவோ ஏற்பாடு செய்யலாம்.",
+      "கட்டமைப்பு வெளியீடுகளையும் அறிக்கைகளையும் வைத்திருக்கத் தேர்வு செய்யலாம். பதிவிறக்கும்போது அவற்றின் முழுமை தானாகச் சரிபார்க்கப்படும்.",
+      "பணிப்பாய்வின் ஒரு படிக்கான நேரம் முடிந்தால், முடிவை மறுஆய்வு செய்யும்படி கேட்கப்படும். இதனால் முடிவு தெரியாத செயலை மீண்டும் இயக்குவதைத் தவிர்க்கலாம்.",
+      "அலுவலகத்தில் ஊழியர்களின் அறிக்கைகள் வரிசையாகக் காட்டப்படும். மொபைல் சேனல் நிலைக் காட்சியும் சாதன இணைசேர்ப்பும் மேம்படுத்தப்பட்டுள்ளன."
     ],
     "te-IN": [
-      "OmniGen చిత్రాలు, ఆడియో లేని వీడియోలు",
-      "సర్వర్‌ను OmniGen కు కనెక్ట్ చేసిన తర్వాత టెక్స్ట్ నుంచి చిత్రాలు లేదా ఆడియో లేని వీడియోలు సృష్టించవచ్చు. ఛార్జీలు వర్తించవచ్చు. సమర్పించే ముందు ధరను తనిఖీ చేసి ప్రతి అభ్యర్థనను విడిగా నిర్ధారించాలి.",
-      "చాట్‌లో టైప్ చేసిన లేదా ఎంచుకున్న టెక్స్ట్ నుంచి వర్క్‌ఫ్లో డ్రాఫ్ట్‌ను సృష్టించవచ్చు. అసలు ఇన్‌పుట్, అటాచ్‌మెంట్‌లు అలాగే ఉంటాయి.",
-      "రిమోట్ డెస్క్‌టాప్‌ను ఈ పరికరంలో మాత్రమే జూమ్ చేయవచ్చు. హార్డ్‌వేర్ పర్యవేక్షణ మెరుగైంది. షెడ్యూల్ చేసిన పవర్ చర్యలను 10 నిమిషాలు వాయిదా వేయవచ్చు.",
-      "డాక్యుమెంట్‌ల శోధన, పొడవైన చాట్‌లను చదవడం, అప్‌డేట్‌ల డౌన్‌లోడ్‌ను ఆగిన చోటు నుంచి కొనసాగించే సదుపాయం మెరుగయ్యాయి. పరికరాల పెయిరింగ్ సమాచారానికి రక్షణ పెరిగింది."
+      "పరికరాల మధ్య బిల్డ్‌లు, పనుల పునరుద్ధరణ",
+      "ఒకే వర్క్‌ఫ్లోలో Windows, Mac లో ప్రాజెక్ట్‌లను విడివిడిగా బిల్డ్ చేయడానికి లేదా పరీక్షించడానికి ఏర్పాటు చేయవచ్చు.",
+      "బిల్డ్ ఫైల్‌లు, నివేదికలు ఉంచాలా వద్దా అని ఎంచుకోవచ్చు. డౌన్‌లోడ్ చేసేటప్పుడు వాటి సమగ్రతను ఆటోమేటిక్‌గా తనిఖీ చేస్తాం.",
+      "వర్క్‌ఫ్లోలో ఏదైనా దశకు సమయం ముగిస్తే ఫలితాన్ని సమీక్షించమని అడుగుతాం. దీంతో ఫలితం తెలియని చర్యను మళ్లీ అమలు చేయకుండా ఉండవచ్చు.",
+      "కార్యాలయంలో సిబ్బంది నివేదికలు వరుసగా కనిపిస్తాయి. మొబైల్ ఛానల్ స్థితిని చూపే విధానాన్ని, పరికరాలను జత చేసే ప్రక్రియను మెరుగుపరిచాం."
     ],
     "th-TH": [
-      "ภาพและวิดีโอแบบไม่มีเสียงจาก OmniGen",
-      "เมื่อเซิร์ฟเวอร์เชื่อมต่อกับ OmniGen แล้ว คุณจะสร้างภาพหรือวิดีโอแบบไม่มีเสียงจากข้อความได้ การสร้างสื่ออาจมีค่าใช้จ่าย โปรดตรวจสอบราคาและยืนยันคำขอแต่ละครั้งแยกกันก่อนส่ง",
-      "สร้างแบบร่างเวิร์กโฟลว์จากข้อความที่พิมพ์ในแชทหรือข้อความที่เลือก โดยเก็บข้อความเดิมและไฟล์แนบไว้",
-      "ซูมเดสก์ท็อประยะไกลได้เฉพาะในมุมมองบนอุปกรณ์นี้ ปรับปรุงการตรวจสอบฮาร์ดแวร์ และเลื่อนกำหนดการด้านพลังงานออกไปได้ 10 นาที",
-      "ปรับปรุงการค้นหาเอกสาร การอ่านแชทยาว และการดาวน์โหลดอัปเดตต่อจากจุดเดิม พร้อมเพิ่มการปกป้องข้อมูลการจับคู่"
+      "การบิลด์ข้ามอุปกรณ์และการกู้คืนงาน",
+      "กำหนดให้ Windows และ Mac บิลด์หรือทดสอบโปรเจกต์แยกกันได้ในเวิร์กโฟลว์เดียว",
+      "เลือกเก็บไฟล์ผลลัพธ์จากการบิลด์และรายงานได้ ระบบจะตรวจสอบความสมบูรณ์ของไฟล์โดยอัตโนมัติเมื่อดาวน์โหลด",
+      "เมื่อขั้นตอนของเวิร์กโฟลว์หมดเวลา ระบบจะแจ้งให้คุณตรวจสอบผลลัพธ์ เพื่อหลีกเลี่ยงการดำเนินการซ้ำในกรณีที่ยังไม่ทราบผล",
+      "สำนักงานแสดงรายงานของพนักงานตามลำดับ ปรับปรุงการแสดงสถานะช่องทางมือถือและการจับคู่อุปกรณ์"
     ],
     "tl": [
-      "Mga larawan at video na walang tunog gamit ang OmniGen",
-      "Kapag nakakonekta na sa OmniGen ang server, puwede kang gumawa ng larawan o video na walang tunog mula sa teksto. Maaaring may singil ito. Suriin ang presyo at hiwalay na kumpirmahin ang bawat kahilingan bago ito isumite.",
-      "Gumawa ng draft ng workflow mula sa na-type mo sa chat o sa napiling teksto. Mananatili ang orihinal na input at mga attachment.",
-      "Puwede nang mag-zoom sa remote desktop sa device na ito lang. Pinahusay ang pagsubaybay sa hardware at puwede nang ipagpaliban nang 10 minuto ang mga nakaiskedyul na pagkilos sa power.",
-      "Pinahusay ang paghahanap ng dokumento, pagbabasa ng mahahabang pag-uusap at pagpapatuloy ng pag-download ng mga update. Mas protektado na ang impormasyon sa pagpapares ng mga device."
+      "Pag-build sa iba’t ibang device at pagbawi ng mga gawain",
+      "Sa iisang workflow, puwede mong itakdang mag-build o sumubok ng mga proyekto nang magkahiwalay sa Windows at Mac.",
+      "Puwede mong piliing panatilihin ang mga build artifact at ulat. Awtomatikong sinusuri ang integridad ng mga ito habang dina-download.",
+      "Kapag nag-time out ang isang hakbang sa workflow, hihilinging suriin mo ang resulta para maiwasang maulit ang pagkilos na hindi tiyak ang kinalabasan.",
+      "Sa Opisina, sunod-sunod nang ipinapakita ang mga ulat ng mga miyembro ng team. Pinahusay ang pagpapakita ng status ng channel sa mobile at ang pagpapares ng mga device."
     ],
     "tr-TR": [
-      "OmniGen ile resimler ve sessiz videolar",
-      "Sunucu OmniGen hizmetine bağlandıktan sonra metinden resim veya sessiz video üretebilirsiniz. Ücret alınabilir. Her isteği göndermeden önce fiyatı kontrol edip ayrı ayrı onaylamanız gerekir.",
-      "Sohbete yazdığınız metinden veya seçili metinden iş akışı taslağı oluşturabilirsiniz. İlk metniniz ve ekleriniz korunur.",
-      "Uzak masaüstünde yakınlaştırma yalnızca bu cihazdaki görünümü etkiler. Donanım izleme iyileştirildi. Planlanmış güç işlemlerini 10 dakika erteleyebilirsiniz.",
-      "Belge arama, uzun sohbetlerde okuma ve güncelleme indirmelerine kaldığı yerden devam etme özellikleri iyileştirildi. Eşleştirme bilgileri artık daha iyi korunuyor."
+      "Cihazlar arası derleme ve görev kurtarma",
+      "Aynı iş akışında Windows ve Mac üzerinde birbirinden bağımsız proje derleme veya test adımları planlayabilirsiniz.",
+      "Derleme çıktılarını ve raporları saklamayı seçebilirsiniz. İndirme sırasında bütünlükleri otomatik olarak doğrulanır.",
+      "Bir iş akışı adımı zaman aşımına uğradığında sonucu gözden geçirmeniz istenir. Böylece sonucu belirsiz bir işlemi tekrarlamaktan kaçınabilirsiniz.",
+      "Ofis görünümünde çalışanların raporları sırayla gösterilir. Mobil kanal durumunun gösterimi ve cihaz eşleştirme iyileştirildi."
     ],
     "uk-UA": [
-      "Зображення та відео без звуку в OmniGen",
-      "Після підключення сервера до OmniGen ви зможете генерувати зображення або відео без звуку за текстовим описом. За генерування може стягуватися плата. Перед надсиланням кожного запиту потрібно перевірити ціну й окремо підтвердити запит.",
-      "З введеного в чаті або виділеного тексту можна створити чернетку робочого процесу. Початковий текст і вкладення залишаться в чаті.",
-      "Зміна масштабу віддаленого робочого стола впливає лише на його відображення на цьому пристрої. Покращено моніторинг обладнання. Заплановані дії з живленням можна відкласти на 10 хвилин.",
-      "Покращено пошук документів, читання довгих чатів і відновлення перерваного завантаження оновлень. Посилено захист даних про створення пари."
+      "Збирання на різних пристроях і відновлення завдань",
+      "В одному робочому процесі можна запланувати незалежне збирання або тестування проєктів у Windows і на Mac.",
+      "За бажанням можна зберігати артефакти збирання та звіти. Під час завантаження їхня цілісність перевіряється автоматично.",
+      "Якщо крок робочого процесу перевищить ліміт часу, вам запропонують перевірити результат. Це допоможе не повторювати дію, наслідки якої ще невідомі.",
+      "У розділі «Офіс» звіти працівників відображаються по черзі. Покращено відображення стану мобільного каналу та спарювання пристроїв."
     ],
     "ur": [
-      "OmniGen سے تصاویر اور بے آواز ویڈیوز",
-      "سرور کے OmniGen سے منسلک ہونے کے بعد آپ متن سے تصاویر یا بے آواز ویڈیوز بنا سکتے ہیں۔ اس پر فیس لگ سکتی ہے۔ ہر درخواست بھیجنے سے پہلے قیمت معلوم کرنا اور الگ سے تصدیق کرنا ضروری ہے۔",
-      "آپ چیٹ میں درج متن یا منتخب حصے سے ورک فلو کا مسودہ بنا سکتے ہیں۔ اصل متن اور منسلک فائلیں برقرار رہتی ہیں۔",
-      "ریموٹ ڈیسک ٹاپ کا منظر اب صرف اس آلے پر زوم کیا جا سکتا ہے۔ ہارڈویئر کی نگرانی بہتر بنائی گئی ہے۔ پاور کی طے شدہ کارروائی 10 منٹ کے لیے مؤخر کی جا سکتی ہے۔",
-      "دستاویزات کی تلاش، طویل گفتگو پڑھنے اور اپ ڈیٹس کا ڈاؤن لوڈ وہیں سے جاری رکھنے کی سہولت بہتر بنائی گئی ہے جہاں وہ رکا تھا۔ آلات کی پیئرنگ کی معلومات اب زیادہ محفوظ ہیں۔"
+      "مختلف آلات پر بلڈ اور کاموں کی بحالی",
+      "ایک ہی ورک فلو میں آپ Windows اور Mac کے لیے پروجیکٹس کی بلڈ یا ٹیسٹنگ کا شیڈول الگ الگ طے کر سکتے ہیں۔",
+      "آپ بلڈ کی فائلیں اور رپورٹیں محفوظ رکھنے کا انتخاب کر سکتے ہیں۔ ڈاؤن لوڈ کے دوران ان کی سالمیت خودکار طور پر چیک ہوتی ہے۔",
+      "ورک فلو کے کسی مرحلے کا وقت ختم ہونے پر آپ سے نتیجے کا جائزہ لینے کو کہا جائے گا تاکہ ایسی کارروائی دوبارہ نہ ہو جس کا نتیجہ واضح نہیں۔",
+      "«دفتر» میں عملے کی رپورٹیں ترتیب سے دکھائی جاتی ہیں۔ موبائل چینل کی حالت کی نمائش اور آلات کی پیئرنگ بہتر بنائی گئی ہے۔"
     ],
     "vi-VN": [
-      "Hình ảnh và video không có âm thanh với OmniGen",
-      "Khi máy chủ đã kết nối với OmniGen, bạn có thể tạo hình ảnh hoặc video không có âm thanh từ văn bản. Việc tạo nội dung có thể mất phí. Hãy kiểm tra giá và xác nhận riêng từng yêu cầu trước khi gửi.",
-      "Bạn có thể tạo bản nháp quy trình làm việc từ nội dung đang nhập trong cuộc trò chuyện hoặc văn bản đã chọn. Nội dung gốc và tệp đính kèm vẫn được giữ nguyên.",
-      "Bạn có thể thu phóng màn hình máy tính từ xa chỉ trên thiết bị này. Tính năng giám sát phần cứng đã được cải thiện và bạn có thể lùi lịch thực hiện thao tác nguồn điện thêm 10 phút.",
-      "Đã cải thiện tính năng tìm kiếm tài liệu, trải nghiệm đọc các cuộc trò chuyện dài và khả năng tiếp tục tải bản cập nhật bị gián đoạn. Thông tin ghép đôi được bảo vệ tốt hơn."
+      "Dựng dự án trên nhiều thiết bị và khôi phục công việc",
+      "Trong cùng một quy trình làm việc, bạn có thể thiết lập để Windows và Mac dựng hoặc kiểm thử dự án một cách độc lập.",
+      "Bạn có thể chọn lưu giữ tệp đầu ra của bản dựng và báo cáo. Hệ thống tự động kiểm tra tính toàn vẹn khi tải xuống.",
+      "Nếu một bước trong quy trình làm việc hết thời gian chờ, bạn sẽ được nhắc xem xét kết quả để tránh lặp lại thao tác chưa rõ kết quả.",
+      "Văn phòng hiển thị báo cáo của các thành viên theo thứ tự. Đã cải thiện cách hiển thị trạng thái kênh di động và tính năng ghép đôi thiết bị."
     ]
   }
 }
