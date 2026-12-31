@@ -7,6 +7,7 @@ import sqlite3
 import time
 
 from ..values import require, validate_request_id
+from . import deliveries
 from .journal import ACTIVE, CHILD, MOBILE, OUTCOME, PEERS, ROLES, STATES, body_of, public, tool_code
 from .recovery import Recovery, _CHANGED, _UNCERTAIN, _UNBOUND
 
@@ -274,6 +275,8 @@ class Tasks(Recovery):
             data = self.db.execute("SELECT content FROM turns WHERE id=?", (tid,)).fetchone()
             if data:
                 body = body_of(data)
+                if amount := deliveries.count(body):
+                    item["deliveryCount"] = amount
                 result = public(body.get("answer") or body.get("proposed"), 8192)
                 if not history:
                     history = _saved_logs(body)
