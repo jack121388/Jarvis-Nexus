@@ -6,6 +6,7 @@ import re
 
 from ...resources import protocol
 from ..values import require, uid
+from ._workflow_wake import WakeRequests
 from .validation import document, identifier
 
 
@@ -173,14 +174,19 @@ def _run_summary(flow, run, viewer):
 class Repository:
     def __init__(self, store):
         self.store, self.db = store, store.db
+        self.wakes = WakeRequests(store)
         with store.lock:
             self.db.executescript(_SCHEMA)
 
     @contextmanager
     def write(self):
-        with self.store._interactive_write(reject=False), self.db:
-            self.db.execute("BEGIN IMMEDIATE")
-            yield
+        with self.store._interactive_write(reject=False):
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                yield
+            # A power-service guard must never acquire Store.lock. Publish
+            # withdrawals here, after a successful commit and before unlocking.
+            self.wakes.refresh()
 
     def flow(self, fid):
         row = self.db.execute("SELECT * FROM workflows WHERE id=?", (identifier(fid),)).fetchone()

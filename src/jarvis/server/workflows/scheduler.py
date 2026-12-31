@@ -167,6 +167,7 @@ class Scheduler:
         self._sweep = time.monotonic() + 5
 
     def _steps(self, now):
+        self.repo.wakes.reconsider(now)
         running = [job for job in self._jobs.values() if job.run]
         if len(running) >= 4 or any(job.exclusive for job in running):
             return

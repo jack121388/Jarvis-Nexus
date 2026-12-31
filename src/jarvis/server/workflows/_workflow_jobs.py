@@ -400,3 +400,8 @@ class Step(Lease):
                     result = dict(status="waiting_user", code="uncertain")
                 state.record(self.repo, row, result, now,
                              verifying=self.verifying, admitted=self.admitted)
+            # The committed first wait is the one-shot boundary. A parked
+            # step, a receipt check or a restored wait must never replay it.
+            if (not self.admitted and row["status"] == "queued" and row["role"] != "auto"
+                    and result.get("code") == "offline"):
+                self.repo.wakes.offer(self)
