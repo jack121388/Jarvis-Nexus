@@ -1057,6 +1057,10 @@ class Store:
             turns, pending = [], []
             question = None
             for c in chats:
+                if task_state:
+                    # A desktop can have a delivery open outside its current
+                    # conversation. Send only a revocation stamp, never receipts.
+                    c["deliveryRevision"] = self._version("delivery", c["id"], None)
                 channel = self.channel_origins.get(c["id"])
                 if channel:
                     c.update(channel=channel, channelCurrent=c["id"] in channel_targets)

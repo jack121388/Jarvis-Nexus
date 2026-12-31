@@ -615,6 +615,7 @@ class Recovery(Journal):
         turn = body_of(self.db.execute("SELECT content FROM turns WHERE id=?", (tid,)).fetchone())
         require(turn, _UNCERTAIN)
         previous = turn.get("state")
+        had_delivery = previous == "done" and bool(turn.get("_deliveries"))
         turn.pop("_localOnly", None)
         # A read-only reconciliation can change the answer even when its
         # terminal state is unchanged. Event retention must not lose this.
@@ -654,6 +655,10 @@ class Recovery(Journal):
             _finish_tools(turn)
             row = self.recovered_tools(row, turn["tools"], concealed)
         self.db.execute("UPDATE turns SET content=? WHERE id=?", (json.dumps(turn), tid))
+        if had_delivery and (turn["state"] != "done" or not turn.get("_deliveries")):
+            # Other desktops may be previewing this turn from Task Center.
+            # If this write rolls back they can reopen the same receipt.
+            self.store._generations["delivery", cid] = uid()
         if previous != turn["state"]:
             self.store._finish(cid, tid, turn["state"])
         if status == "completed":

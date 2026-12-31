@@ -21,6 +21,7 @@ from ..resources.browser_view import _GLYPHS, date_text, size_text
 from ..tasks._center_view import Button, Caption
 from . import _delivery_data as data
 from ._delivery_dialog import Download
+from ._delivery_reader import MarkdownReader
 
 
 def _summary(s):
@@ -54,6 +55,16 @@ def available(session, turn_id=""):
     return count(session, turn_id) > 0
 
 
+def _cross_revision(session, cid):
+    if cid == session.cid:
+        return None
+    chat = next((row for row in session.data["chats"] if row["id"] == cid), {})
+    stamp = chat.get("deliveryRevision")
+    # Older servers have no per-chat revocation signal. Only trust the
+    # original state revision, including unchanged presence heartbeats.
+    return stamp if data.identifier(stamp) else session.data.get("rev")
+
+
 def display(window, turn_id="", *, chat="", project="", parent=None, receipts=()):
     """Task Center may explicitly target another conversation in the same live session."""
     s = window.s
@@ -84,6 +95,7 @@ class _Files(QDialog):
         super().__init__(parent)
         self.w, self.s, self.context = window, window.s, context
         self.cid, self.pid, self.tid = cid, pid, tid
+        self.revision = _cross_revision(self.s, cid)
         self.receipts = frozenset(receipts)
         self.items, self.before, self.trail = [], "", [""]
         self.stop, self.closed = Event(), False
@@ -141,10 +153,21 @@ class _Files(QDialog):
         preview = QWidget()
         right = QVBoxLayout(preview)
         right.setContentsMargins(6, 0, 0, 0)
+        title = QHBoxLayout()
+        details = QVBoxLayout()
+        details.setSpacing(3)
         self.name = Caption()
         self.meta = Caption(muted=True)
-        right.addWidget(self.name)
-        right.addWidget(self.meta)
+        details.addWidget(self.name)
+        details.addWidget(self.meta)
+        title.addLayout(details, 1)
+        self.mode = Button("原文", "code")
+        self.mode.setObjectName("deliveryMode")
+        self.mode.setMaximumWidth(160)
+        self.mode.clicked.connect(self._toggle_mode)
+        self.mode.hide()
+        title.addWidget(self.mode)
+        right.addLayout(title)
         self.stack = QStackedWidget()
         self.info = QLabel()
         self.info.setTextFormat(Qt.PlainText)
@@ -156,8 +179,9 @@ class _Files(QDialog):
         self.text.setTabChangesFocus(True)
         self.text.setUndoRedoEnabled(False)
         self.text.setAcceptDrops(False)
+        self.reader = MarkdownReader()
         self.image = _ImageView()
-        for view in (self.info, self.text, self.image):
+        for view in (self.info, self.text, self.image, self.reader):
             view.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
             bind(view, "accessibleName", "结果预览")
             self.stack.addWidget(view)
@@ -205,16 +229,16 @@ class _Files(QDialog):
         self.debounce.stop()
         if self.picker is not None:
             self.picker.reject()
-        self.result = self.selected = None
+        self.selected = None
         self.items.clear()
         self.rows.clear()
-        self.image.display(None)
-        self.text.clear()
+        self._clear("")
 
     def _check(self):
         if not isValid(self) or self.closed:
             return False
-        if not isValid(self.w) or self.context != data.context(self.w, self.cid, self.pid):
+        if (not isValid(self.w) or self.context != data.context(self.w, self.cid, self.pid)
+                or self.revision != _cross_revision(self.s, self.cid)):
             self.reject()
             return False
         if self.cid == self.s.cid:
@@ -336,7 +360,8 @@ class _Files(QDialog):
         self.stack.setCurrentWidget(self.info)
         self.image.display(None)
         self.text.clear()
-        for widget in (self.prev, self.next, self.number, *self.zoom):
+        self.reader.clear()
+        for widget in (self.mode, self.prev, self.next, self.number, *self.zoom):
             widget.hide()
 
     def _current(self):
@@ -406,6 +431,17 @@ class _Files(QDialog):
                     pass
         QThreadPool.globalInstance().start(run)
 
+    def _toggle_mode(self):
+        if self._check() and not self.mode.isHidden() and self.selected is self._current():
+            self._show_mode(self.stack.currentWidget() is self.text)
+
+    def _show_mode(self, reading):
+        self.stack.setCurrentWidget(self.reader if reading else self.text)
+        label, glyph = ("原文", "code") if reading else ("阅读", "paper")
+        self.mode.setIcon(icon(glyph, 16, "fg"))
+        for field in ("text", "toolTip", "accessibleName"):
+            bind(self.mode, field, label)
+
     def _loaded(self, stop, result):
         if stop.is_set() or not self._check():
             return
@@ -415,10 +451,15 @@ class _Files(QDialog):
         self.result = replace(result, image=None)
         self.save.setEnabled(True)
         note = "  ·  ".join(filter(None, (result.detail, tr(result.message))))
+        self.mode.hide()
         if result.pages:
-            self.stack.setCurrentWidget(self.text)
-            self.text.setPlainText(result.pages[self.index][1])
-            sheet = result.pages[self.index][0]
+            sheet, text = result.pages[self.index]
+            self.text.setPlainText(text)
+            if result.syntax in ("md", "markdown") and self.reader.present(text):
+                self._show_mode(True)
+                self.mode.show()
+            else:
+                self.stack.setCurrentWidget(self.text)
             if sheet and sheet.isprintable() and not any(c in sheet for c in "<>"):
                 self.name.setText(self.selected.name + "  ·  " + sheet)
             else:
