@@ -38,6 +38,14 @@ _KINDS = {
 # Avoid eating a suffix or an English word inside a literal filename.
 _KIND = re.compile("|".join(rf"(?P<{key}>(?<![a-z0-9.])(?:{pattern})(?![a-z0-9]))"
                             for key, pattern in _KINDS.items()))
+# Protect literal field values before looking for dates, types and colors.
+# Unquoted values stop at punctuation, whitespace or a trailing file type.
+_LITERAL = re.compile(
+    r"(?:(文件名|正文|内容|文中|里面)(?:中|里(?:面)?)?\s*(?:包含|含有?|有|提到|写着|写有)了?"
+    r"""|(?:包含|含有|提到)了?(?=\s*["'“‘]))\s*"""
+    r"""(?:"([^"]+)"|'([^']+)'|“([^”]+)”|‘([^’]+)’|"""
+    r"""([^\s,，。！？!?、"'“”‘’]+?)(?=的\s*(?:文件|""" + "|".join(_KINDS.values()) +
+    r")|[\s,，。！？!?、]|$))")
 _COLORS = {
     "dark": "深色 暗色 暗黑 深底 暗底 dark", "light": "浅色 亮色 浅底 light",
     "black": "黑色 黑底 纯黑色 纯黑 深黑色 黑 black", "white": "白色 白底 纯白色 纯白 白 white",
@@ -50,7 +58,7 @@ _ALIASES = {word: tag for tag, words in _COLORS.items() for word in words.split(
 _COLOR = re.compile(r"(?<![a-z])(?:(?:背景(?:颜色|色)?|底色)\s*[是为:]?\s*|"
                     r"[以用](?=\S{1,4}[为做当]背景))?(" +
                     "|".join(sorted(_ALIASES, key=len, reverse=True)) +
-                    r")(?![a-z])(?:[ -]*(?:[的为做当]?背景色?|底色|底图|底|back(?:ground|drop)))?")
+                    r")(?![a-z])(?:[ -]*(?:[的为做当]?背景色?|的?主题(?![是为])|底色|底图|底|back(?:ground|drop)))?")
 _CN_NUMBER = r"(?:[0-9]{1,2}|[一二三]?十[一二三四五六七八九]?|[一二三四五六七八九])"
 _END_DAY = re.compile(rf"({_CN_NUMBER})\s*[日号]")
 _DATE = re.compile(
@@ -225,9 +233,18 @@ class Query:
         if text.startswith('"') and text.endswith('"') and len(text) > 2:
             self._term(_FIELDS, text[1:-1])
             return
+
+        def literal(match):
+            phrase = next(value for value in match.groups()[1:] if value is not None).strip()
+            if not phrase:
+                return match[0]
+            self._term(("name",) if match[1] == "文件名" else ("body",), phrase)
+            return " "
+
         # Keep dots inside filenames. A sentence-ending period must not
         # turn into a required substring after removing the date or type.
         text = text.rstrip(".") or text
+        text = _LITERAL.sub(literal, text)
         if match := _DATE.search(text):
             tail, other = text[match.end():], None
             if separator := re.match(r"\s*(?:至|到|~|—|through|to)\s*", tail):
@@ -261,7 +278,7 @@ class Query:
         text = re.sub(r"^(?:(?:请|麻烦|给我|帮我|帮忙|我想|我要|我|找出|找到|找找|搜搜|"
                       r"(?:查找|搜索|找)(?:一?下)?|[搜查]一?下|"
                       r"please |find |show |search |look for |me |for )\s*)+", "", text.strip())
-        text = re.sub(r"(?:那一?|这一?|一)(?:个|份|张|本|套|些)|关于|包含|带有|"
+        text = re.sub(r"(?:那一?|这一?|一)(?:个|份|张|本|套|些)|关于|主题[是为]|包含|带有|"
                       r"\b(?:the|a|an|with|that|my)\b", " ", text)
         for word in re.split(r"[\s,，。！？!?、]+", text):
             word = word.strip("的了“”\"'")

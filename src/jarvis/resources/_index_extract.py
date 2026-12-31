@@ -22,6 +22,7 @@ _XML = re.compile(
 _PARTS = {
     "slideLayout": "slideLayouts/slideLayout",
     "slideMaster": "slideMasters/slideMaster",
+    "notesSlide": "notesSlides/notesSlide",
     "theme": "theme/theme",
     "themeOverride": "theme/theme(?:Override)?",
 }
@@ -158,6 +159,8 @@ class _Office:
         listing = root.find("./{*}sldIdLst")
         if listing is None:
             return None
+        if not len(listing):
+            return set()
         ids = {value for slide in listing[:4096] if _local(slide.tag) == "sldId"
                for key, value in slide.attrib.items() if key.endswith("}id")}
         if not ids:
@@ -214,15 +217,14 @@ class _Office:
             self.pages[member] = result
         return self.pages[member]
 
-    def _slides(self, member, root):
+    def _slides(self, member, root, links=None):
         if member.endswith("presentation.xml"):
             self.active = self._active_slides(root)
             for item in root:
                 if _local(item.tag) == "sldSz":
                     self.width, self.height = integer(item.get("cx", "0")), integer(item.get("cy", "0"))
             return
-        if (root.get("show") in ("0", "false", "off")
-                or self.active is not None and member not in self.active):
+        if root.get("show") in ("0", "false", "off"):
             return
 
         backgrounds = layers(root, self.width, self.height)
@@ -236,7 +238,8 @@ class _Office:
                     self.tags.update(tags or ())
                     return
 
-        links = self._links(member)
+        if links is None:
+            links = self._links(member)
         layout = links.get("slideLayout", "")
         layout_links, layout_bg, layout_map, layout_shows_master = self._page(layout)
         master = layout_links.get("slideMaster", "")
@@ -310,12 +313,29 @@ class _Office:
                     return i, len(name), name
             return 9, len(name), name
 
+        has_notes = any(name.startswith("ppt/notesSlides/") for name in names)
+        linked_notes = set()
         for name in sorted(names, key=order)[:256]:
+            # Detached parts can still contain deleted titles, notes and
+            # picture descriptions. Apply the slide list to all searchable
+            # fields, while keeping hidden slides in document text.
+            if self.active is not None:
+                if name.startswith("ppt/slides/") and name not in self.active:
+                    continue
+                if name.startswith("ppt/notesSlides/") and name not in linked_notes:
+                    continue
             try:
                 root = self._xml(name)
                 if name.startswith("ppt/") and not name.startswith("ppt/notes"):
                     try:
-                        self._slides(name, root)
+                        # Follow each slide's actual notes relationship. Its
+                        # number need not match the slide number.
+                        links = None
+                        if self.active is not None and has_notes:
+                            links = self._links(name)
+                            if note := links.get("notesSlide"):
+                                linked_notes.add(note)
+                        self._slides(name, root, links)
                     except _ERRORS:
                         pass  # Broken styling must not discard the slide text.
                     if "/slides/" not in name:

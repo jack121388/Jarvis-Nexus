@@ -12,7 +12,8 @@ from .protocol import ResourceError
 
 
 _PRESENTATIONS = ("pptx", "pptm", "ppsx", "potx")
-_PRESENTATION_GENERATION = 1
+# Generation 2 omits detached slides and their notes from searchable text.
+_PRESENTATION_GENERATION = 2
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS state(
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
