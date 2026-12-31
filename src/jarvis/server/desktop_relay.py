@@ -19,6 +19,7 @@ from .values import require, validate_request_id
 
 
 _PEERS = ("mac", "windows")
+_VIEWERS = (*_PEERS, "linux")
 _WAIT = 45
 # A visible prompt checks in every 1.7 seconds. Tolerate two missed checks.
 _OFFER_LEASE = 6
@@ -127,15 +128,25 @@ class _Call:
         if self.stop.is_set():
             raise _Closed(self.reason)
 
+    def revalidate(self):
+        try:
+            self._authorize()
+        except Exception:
+            self.finish("denied")
+
     def monitor(self):
         # Keep checking both socket peers after the direct link is up.
         # A valid media path never substitutes for current authorization.
         while not self.stop.wait(2):
-            try:
-                self._authorize()
-            except Exception:
-                self.finish("denied")
-                return
+            self.revalidate()
+
+    def _prepare_grants(self):
+        self._authorize()
+        grants = _grants(self.viewer, self.host)
+        # Issuing ICE credentials reads local policy and can race revocation.
+        # Recheck before sending ready or launching the managed desktop.
+        self._authorize()
+        return grants
 
     def pump(self, source, dest):
         while not self.stop.is_set():
@@ -158,8 +169,7 @@ class _Call:
             status = desktop_linux.status()
             if status != "ready":
                 raise _Closed(status)
-            self._authorize()
-            outgoing, incoming = _grants(viewer)
+            outgoing, incoming = self._prepare_grants()
             viewer.write(remote.message("ready", control=self.control, direct=outgoing))
             self.ready.set()
             desktop_linux.serve(viewer.sock, self.control, self.stop, direct=incoming)
@@ -171,8 +181,7 @@ class _Call:
             if remaining <= 0 or (self.id is None and remaining < _WAIT - 9):
                 raise _Closed("timeout" if self.id else "offline")
             _allowed(viewer.read(0.15, self.stop) is None)
-        self._authorize()
-        outgoing, incoming = _grants(viewer, self.host)
+        outgoing, incoming = self._prepare_grants()
         self.flow = remote.SignalFlow(outgoing, viewer=True)
         self.deadline = time.monotonic() + 30
         self.host.write(remote.message("ready", control=self.control, direct=incoming))
@@ -190,7 +199,7 @@ class _Call:
 
 
 class DesktopHub:
-    """One Mac, one Windows PC and one server. A device can join one call."""
+    """One desktop call at a time. A Linux workstation can only be the viewer."""
 
     def __init__(self, gate):
         self.gate = gate
@@ -211,7 +220,17 @@ class DesktopHub:
             if call and ((call.viewer.device == device and call.viewer.pin == pin)
                          or (call.target == device and call.target_pin == pin)):
                 call.finish("denied")
+            elif call and call.viewer.device == "linux":
+                # Removing the sponsor must also stop a call to the server.
+                call.revalidate()
             self.changed.notify_all()
+
+    def revalidate_linux(self):
+        # A revoke response may race a fresh pairing. Only end the old grant.
+        with self.changed:
+            if self.call and self.call.viewer.device == "linux":
+                self.call.revalidate()
+                self.changed.notify_all()
 
     def close(self):
         with self.changed:
@@ -227,10 +246,13 @@ class DesktopHub:
 
     def _pending(self, device, pin):
         c = self.call
-        return (c and c.target == device and c.target_pin == pin and c.host is None and not c.stop.is_set()
-                and time.monotonic() < c.deadline)
+        if not c or c.target != device or c.target_pin != pin or c.host or c.stop.is_set():
+            return False
+        if c.viewer.device == "linux":
+            c.revalidate()
+        return not c.stop.is_set() and time.monotonic() < c.deadline
 
-    def _listen(self, device, pin, deadline):
+    def _listen(self, device, pin, deadline, *, linux=False):
         # A restarted client can leave an old long poll behind. Issuing its
         # HTTP response does not mean a prompt was displayed. Wait for a
         # check or a decision before offering again to this same device.
@@ -241,6 +263,9 @@ class DesktopHub:
                 break
             if self._pending(device, pin):
                 call = self.call
+                if call.viewer.device == "linux" and not linux:
+                    # A legacy listener cannot consent to this kind of caller.
+                    return {}
                 if now >= call.reoffer_at:
                     remaining = int(call.deadline - now)
                     if remaining < 1:
@@ -281,14 +306,15 @@ class DesktopHub:
                     self.call.finish(req.get("reason", "declined"))
                     self.changed.notify_all()
                 return {}
-            require(req == {"action": "listen"})
+            linux = req == {"action": "listen", "linuxViewer": 1} and type(req["linuxViewer"]) is int
+            require(linux or req == {"action": "listen"})
             if self.closed or self.listeners.get(device) == pin:
                 return {}
             self.listeners[device] = pin
             now = time.monotonic()
             self.seen[device] = pin, now
             try:
-                return self._listen(device, pin, now + 20)
+                return self._listen(device, pin, now + 20, linux=linux)
             finally:
                 if self.listeners.get(device) == pin:
                     del self.listeners[device]
@@ -299,9 +325,10 @@ class DesktopHub:
                 raise _Closed("updated")
             if not peer.check():
                 raise _Closed("denied")
-            _allowed(type(req.get("control")) is bool and len(req) == 3)
+            _allowed(type(req.get("control")) is bool)
             if req.get("role") == "viewer":
-                _allowed(req.get("target") in (*_PEERS, "server") and req["target"] != peer.device)
+                _allowed(peer.device in _VIEWERS and len(req) == 3
+                         and req.get("target") in (*_PEERS, "server") and req["target"] != peer.device)
                 if not peer.direct:
                     raise _Closed("updated")
                 if self.call:
@@ -314,10 +341,14 @@ class DesktopHub:
                 self.call = _Call(peer, req["target"], req["control"], target_pin)
                 self.changed.notify_all()
             else:
-                _allowed(req.get("role") == "host")
+                _allowed(peer.device in _PEERS and req.get("role") == "host")
                 validate_request_id(req.get("id"))
                 if not self._pending(peer.device, peer.pin) or self.call.id != req["id"]:
                     raise _Closed("superseded")
+                if self.call.viewer.device == "linux":
+                    _allowed(len(req) == 4 and req.get("viewer") == "linux")
+                else:
+                    _allowed(len(req) == 3)
                 if not peer.direct:
                     # Only a current offer to this host may end the caller's
                     # wait. A late response to an obsolete offer is harmless.
@@ -330,13 +361,20 @@ class DesktopHub:
             return self.call
 
     def stream(self, handler, device, req):
-        require(device in _PEERS and isinstance(req, dict))
+        require(device in _VIEWERS and isinstance(req, dict))
         require(handler.request_version == "HTTP/1.1"
                 and handler.headers.get_all("Connection", []) == ["Upgrade"]
                 and handler.headers.get_all("Upgrade", []) == ["Jarvis-Desktop/1"])
         ip = handler.client_address[0]
         require(ip == handler.connection.getpeername()[0])
         direct = handler.headers.get_all(remote.DIRECT_HEADER, []) == [remote.DIRECT_CAPABILITY]
+        if device == "linux":
+            # Deny a host role, a second target or an old transport before 101.
+            require(direct and len(handler.client_address) == 3 and req.get("role") == "viewer"
+                    and set(req) == {"role", "target", "control"} and type(req["control"]) is bool
+                    and req["target"] in (*_PEERS, "server"))
+            if not self.gate.linux_allows(handler.client_address, req["target"]):
+                return handler.respond({"error": "设备未授权或连接已更新，请重新连接"}, code=403)
         # A standing grant is local to one approved device registration. Check
         # it against the current gate, including when enrollment changed while
         # an old HTTP listener was waiting.
@@ -349,6 +387,7 @@ class DesktopHub:
         def authorized():
             gate = handler.server.gate
             return (gate.authorize(handler.client_address, handler.headers, write=True) == device
+                    and (device != "linux" or gate.linux_allows(handler.client_address, req["target"]))
                     and (scope is None or scope == gate.desktop_scope(device, handler.client_address)))
 
         handler.close_connection = True

@@ -486,14 +486,43 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
+    def _post_length(self, limit):
+        lengths = self.headers.get_all("Content-Length", [])
+        require(len(lengths) == 1 and lengths[0].isdecimal() and
+                0 < int(lengths[0]) <= limit, "请求体过大或长度错误")
+        require(self.headers.get_content_type() == "application/json")
+        return int(lengths[0])
+
     def route(self, write):
         unread = write
         self._responding = False
         device = None
         try:
-            gate, store = self.server.gate, self.server.store
+            gate = self.server.gate
             self.close_connection = True
             device = gate.authorize(self.client_address, self.headers, write=write)
+            if device == "linux":
+                # A viewer has no workspace or device link. Dispatch its complete
+                # allowlist here, before parsing any general API route or query.
+                # Check the wire target too: http.server folds leading slashes.
+                target = "/api/desktop/stream" if write else "/api/linux-viewer"
+                if (len(self.client_address) != 3 or not isinstance(self.connection, ssl.SSLSocket)
+                        or self.path != target or self.requestline.split() != [self.command, target, "HTTP/1.1"]):
+                    return self.respond({"error": "设备未授权或连接已更新，请重新连接"}, code=403)
+                require("Transfer-Encoding" not in self.headers)
+                if not write:
+                    require(self.headers.get_all("Content-Length", []) in ([], ["0"]))
+                    return self.respond(gate.linux_view(self.client_address))
+                length = self._post_length(1024)
+                body = self.rfile.read(length)
+                unread = False
+                require(len(body) == length, "请求体不完整，请重试")
+                if not gate.valid(self.client_address, device):
+                    return self.respond({"error": "设备未授权或连接已更新，请重新连接"}, code=403)
+                req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
+                return self.server.desktops.stream(self, device, req)
+
+            store = self.server.store
             dest = urlsplit(self.path)
             require(not dest.netloc and not dest.scheme and not self.headers.get("Transfer-Encoding"))
             path = dest.path
@@ -501,11 +530,7 @@ class Handler(BaseHTTPRequestHandler):
                          keep_blank_values=path in ("/api/search", "/api/state", "/api/turns", "/api/outline",
                                                     "/api/prompts", "/api/agents"))
             if write:
-                lengths = self.headers.get_all("Content-Length", [])
-                require(len(lengths) == 1 and lengths[0].isdecimal() and
-                        0 < int(lengths[0]) <= LIMIT, "请求体过大或长度错误")
-                require(self.headers.get_content_type() == "application/json")
-                length = int(lengths[0])
+                length = self._post_length(LIMIT)
                 feature = path in ("/api/tasks", "/api/timeline", "/api/snapshots", "/api/notifications",
                                    "/api/workflows", "/api/employees", "/api/deliveries",
                                    "/api/exchange", "/api/models")
@@ -514,8 +539,11 @@ class Handler(BaseHTTPRequestHandler):
                              "/api/exchange": 81920, "/api/models": 5 << 20}.get(path, 65536)
                     require(self.path == path and length <= limit and device in ("windows", "mac"))
                 if path in ("/api/channels", "/api/desktop", "/api/desktop/stream",
-                            "/api/link/invite", "/api/link/revoke", "/api/link/stream"):
+                            "/api/link/invite", "/api/link/revoke", "/api/link/stream", "/api/linux-viewer"):
                     require(self.path == path and length <= 1024)
+                if path == "/api/linux-viewer":
+                    require(device in ("windows", "mac") and "Transfer-Encoding" not in self.headers
+                            and self.requestline.split() == ["POST", path, "HTTP/1.1"])
                 body = self.rfile.read(length)
                 unread = False
                 require(len(body) == length, "请求体不完整，请重试")
@@ -526,6 +554,15 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/api/link/stream":
                     req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
                     return self.server.links.stream(self, device, req)
+                if path == "/api/linux-viewer":
+                    req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
+                    require(isinstance(req, dict))
+                    result = gate.linux_manage(self.client_address, req)
+                    if result is None:
+                        return self.respond({"error": "设备登记已变化，请刷新后重试"}, code=409)
+                    if req.get("action") == "revoke":
+                        self.server.desktops.revalidate_linux()
+                    return self.respond(result)
                 if path == "/api/link/revoke":
                     req = json.loads(body.decode(), object_pairs_hook=_unique_fields)
                     pin = gate.revoke(self.client_address, req)
@@ -678,6 +715,8 @@ class Handler(BaseHTTPRequestHandler):
                     options["recent"] = int(q["recent"][0])
                     options["focus"] = q.get("focus", [None])[0]
                 data = store.snapshot(q.get("chat", [None])[0], after=q.get("after", [None])[0], **options)
+                if device in ("mac", "windows"):
+                    data = dict(data, linuxViewer=1)
                 return self.respond(dict(**data, token=gate.token(device, self.client_address), device=device,
                                          **gate.presence(self.client_address),
                                          serverVersion=updates.VERSION, api=API_VERSION,
