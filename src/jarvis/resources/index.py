@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import deque
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
@@ -28,6 +28,7 @@ _MAX_ENTRIES = 160_000
 _MAX_DIRS = 12_000
 _MAX_DEPTH = 32
 _MAX_PATH = 4096
+_MAX_SECONDS = 30 * 60
 _REFRESH = 15 * 60
 _CPU_TIME = getattr(time, "thread_time", time.monotonic)
 _NETWORK_FS = {b"nfs", b"nfs4", b"smbfs", b"smb3", b"cifs", b"ceph", b"afs",
@@ -162,10 +163,14 @@ class _Scan:
             self._yield_worker()
         if now >= self.next_disk_check:
             self.next_disk_check = now + 5
-            if shutil.disk_usage(self.session.store.root).free < 256 << 20:
+            try:
+                free = shutil.disk_usage(self.session.store.root).free
+            except OSError:
+                raise ResourceError("io") from None
+            if free < 256 << 20:
                 raise ResourceError("io")
         if (self.visited >= _MAX_ENTRIES or self.files >= _MAX_FILES or
-                now - self.started > 30 * 60):
+                now - self.started > _MAX_SECONDS):
             self.limited = True
             return False
         return True
@@ -199,16 +204,36 @@ class _Scan:
                              category, ext, normalize(path.name), body, text if text != body else "",
                              normalize(description), " " + " ".join(sorted(tags)) + " "))
 
-    def _walk(self, root, expected):
-        pending = deque([(root, expected, 0)])
+    def _defer(self, folders):
+        # Running out of time or directory entries is not evidence that
+        # everything beyond this point disappeared. Keep only rows in the
+        # unvisited branches, within the same hard file cap. Every result
+        # still passes _pinned, including during a partial refresh.
+        if not folders or not self.stale or self.files >= _MAX_FILES:
+            return
+        count = self.db.execute("SELECT count(*) FROM documents").fetchone()[0]
+        room = _MAX_FILES - (count - len(self.stale))
+        for key, raw in self.db.execute("SELECT id,path FROM documents"):
+            if room <= 0:
+                break
+            if time.monotonic() - self.slice > .04:
+                self._yield_worker()
+            if key in self.stale and not folders.isdisjoint(Path(raw).parents):
+                self.stale.remove(key)
+                room -= 1
+
+    def _walk(self, pending):
         while pending:
             self._guard()
-            path, ident, depth = pending.popleft()
+            root, path, ident, depth = pending.popleft()
             try:
-                with _approved(path, ident, root) as folder, folder.scan() as scan:
+                # A queued subdirectory can outlive the root's original
+                # handle. Recheck that grant before opening the branch.
+                base = _approved(root, self.config["roots"][str(root)], root) if depth else nullcontext()
+                with base, _approved(path, ident, root) as folder, folder.scan() as scan:
                     for child in scan:
                         if not self._pace():
-                            return False
+                            return {path, *(item[1] for item in pending)}
                         self.visited += 1
                         try:
                             _safe_name(child.name)
@@ -223,7 +248,7 @@ class _Scan:
                                     self.skipped += 1
                                     continue
                                 self.directories += 1
-                                pending.append((target, identity(info), depth + 1))
+                                pending.append((root, target, identity(info), depth + 1))
                             else:
                                 self._file(root, folder, target, info)
                         except (OSError, ValueError, ResourceError):
@@ -234,9 +259,11 @@ class _Scan:
                     raise
                 self._guard()
                 self.skipped += 1
-        return True
 
     def run(self):
+        # Visit every selected top-level folder before descending into the
+        # first deep tree. A newly added root needn't wait for all its peers.
+        pending = deque()
         for raw, expected in self.config["roots"].items():
             self._guard()
             try:
@@ -244,9 +271,10 @@ class _Scan:
             except (OSError, ValueError, ResourceError):
                 self.skipped += 1
                 continue
-            if not self._walk(path, expected):
-                break
+            pending.append((path, path, expected, 0))
+        deferred = self._walk(pending)
         self._flush()
+        self._defer(deferred)
         while self.stale:
             self.replaced = [self.stale.pop() for _ in range(min(len(self.stale), 64))]
             self._flush()
@@ -267,6 +295,7 @@ class _Session:
         self.changed = threading.Event()
         self.changed.set()
         self.lock = threading.Lock()
+        self.rescan = False
         self.running, self.error = False, ""
         self.searches = threading.BoundedSemaphore(2)
 
@@ -280,7 +309,12 @@ class _Session:
     def scan(self, force=False):
         with self.lock:
             if force or not self.running:
+                self.rescan = False
                 self.changed.set()
+            else:
+                # Coalesce manual requests without interrupting a long scan.
+                # Files already visited may have changed in the meantime.
+                self.rescan = True
 
     def run(self):
         while not self.stop.is_set():
@@ -299,6 +333,9 @@ class _Session:
                 self.error = "io"
             finally:
                 with self.lock:
+                    if self.rescan:
+                        self.changed.set()
+                        self.rescan = False
                     self.running = False
             if not self.stop.is_set():
                 self.changed.wait(_REFRESH)
@@ -306,9 +343,14 @@ class _Session:
     def status(self, db, can_configure):
         from ._index_read import available
 
+        # Sample worker activity before reading the committed state. A scan
+        # finishing between these reads may cost one extra poll, never a
+        # false idle result paired with an earlier timestamp or count.
+        with self.lock:
+            running, error = self.running or self.changed.is_set(), self.error
         state = self.store.state(db)
         state.update(roots=list(state["roots"]), count=db.execute("SELECT count(*) FROM documents").fetchone()[0],
-                     running=self.running or self.changed.is_set(), can_configure=can_configure, error=self.error,
+                     running=running, can_configure=can_configure, error=error,
                      ocrAvailable=available())
         return state
 

@@ -25,7 +25,8 @@ _TYPES = {
 }
 _EXTENSIONS = {ext: kind for kind, names in _TYPES.items() for ext in names.split()}
 _KINDS = {
-    "presentation": (r"幻灯片|演示文稿|演示稿|简报|投影片|ppt[xm]?|power[ -]?point|"
+    "presentation": (r"幻灯片|演示文稿|演示稿|简报|投影片|"
+                     r"(?:ppt[xm]?|power[ -]?point)(?:[ -]+(?:presentations?|(?:slide[ -]*)?decks?|slides?))?|"
                      r"presentations?|(?:(?:pitch|slide)[ -]*)?decks?|slides?"),
     "spreadsheet": r"电子表格|表格|excel|xlsx?|spreadsheets?",
     "document": r"文档|文稿|word|docx?|documents?",
@@ -63,10 +64,11 @@ _DATE = re.compile(
     r"(?<![a-z])(?:today|yesterday|(?:this|last)\s+(?:week|month|year))(?![a-z]))")
 _RANGE_KEYS = {f"{kind}_{end}" for kind in ("created", "modified") for end in ("from", "to")}
 _FIELDS = ("name", "body", "description")
-_PRODUCTS = ("产品介绍", "产品简介", "产品演示", "产品概述", "产品展示", "产品说明", "product overview",
-             "product introduction", "product pitch", "product presentation")
+_PRODUCTS = ("产品介绍", "产品简介", "产品演示", "产品概述", "产品展示", "产品说明")
 # Two-line slide titles are stored with a single space between paragraphs.
-_PRODUCTS += tuple("产品 " + phrase[2:] for phrase in _PRODUCTS if phrase.startswith("产品"))
+_PRODUCTS += tuple("产品 " + phrase[2:] for phrase in _PRODUCTS)
+_PRODUCTS += tuple("product" + sep + word for sep in (" ", "-", "_")
+                   for word in ("overview", "intro", "pitch", "presentation"))
 
 
 def classify(path):
@@ -223,6 +225,9 @@ class Query:
         if text.startswith('"') and text.endswith('"') and len(text) > 2:
             self._term(_FIELDS, text[1:-1])
             return
+        # Keep dots inside filenames. A sentence-ending period must not
+        # turn into a required substring after removing the date or type.
+        text = text.rstrip(".") or text
         if match := _DATE.search(text):
             tail, other = text[match.end():], None
             if separator := re.match(r"\s*(?:至|到|~|—|through|to)\s*", tail):
@@ -243,14 +248,19 @@ class Query:
             text = re.sub(r"(?:修改|更改|编辑|更新|保存|创建|新建|生成|制作|完成)(?:时间|过)?|[做写改][过的了]|"
                           r"\b(?:(?:(?:i|we) )?(?:modified|edited|updated|created|made)|"
                           r"from|in|during|on)\b", " ", text)
-        text = re.sub(r"\bproduct[ -](?:pitch|introduction|overview)\b", " 产品介绍 ", text)
+        text = re.sub(r"\bproduct[ -](?:pitch|intro(?:duction)?|overview)\b", " 产品介绍 ", text)
         if match := _KIND.search(text):
             self._add("kind=?", match.lastgroup)
-            text = text[:match.start()] + " " + text[match.end():]
+            prefix, suffix = text[:match.start()], text[match.end():]
+            if match.lastgroup == "presentation":
+                prefix = re.sub(r"\bproduct[ -]+$", " 产品介绍 ", prefix)
+            text = prefix + " " + suffix
         text = self._colors(text)
+        text = re.sub(r"^(?:(?:can|could|would) you )?(?:please )?(?:help (?:me|us) )?"
+                      r"(?=(?:find|show|search|look for)\b)", "", text.strip())
         text = re.sub(r"^(?:(?:请|麻烦|给我|帮我|帮忙|我想|我要|我|找出|找到|找找|搜搜|"
                       r"(?:查找|搜索|找)(?:一?下)?|[搜查]一?下|"
-                      r"please |find |show |search |me |for )\s*)+", "", text.strip())
+                      r"please |find |show |search |look for |me |for )\s*)+", "", text.strip())
         text = re.sub(r"(?:那一?|这一?|一)(?:个|份|张|本|套|些)|关于|包含|带有|"
                       r"\b(?:the|a|an|with|that|my)\b", " ", text)
         for word in re.split(r"[\s,，。！？!?、]+", text):

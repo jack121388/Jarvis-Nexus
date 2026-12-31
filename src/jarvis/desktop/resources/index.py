@@ -46,6 +46,8 @@ _DEVICE = re.compile(
 _ENGLISH_DEVICE = re.compile(
     r"\bon\s+(?:(?:my|the)\s+)?(?:(?P<mac>mac(?:book|os)?)|(?P<windows>windows)"
     r"|(?P<server>server)|(?P<local>this computer))\b", re.I)
+_SCAN_POLL = 1800
+_IDLE_POLL = 60_000
 
 
 def _scope(text, local, selected):
@@ -805,7 +807,7 @@ class Page(QWidget):
         self.closed = False
         self.availability, self.busy, self.states, self.errors = {}, {}, {}, {}
         self.bindings, self.inflight = {}, set()
-        self.tickets, self.generation = {}, 0
+        self.tickets = {}
         self.filters = {}
         box = QVBoxLayout(self)
         box.setSpacing(9)
@@ -849,7 +851,7 @@ class Page(QWidget):
         row.addWidget(self.more)
         box.addWidget(self.footer)
 
-        self.poll = QTimer(self, interval=1800)
+        self.poll = QTimer(self, interval=_SCAN_POLL)
         self.poll.timeout.connect(self.poll_running)
         self.shortcut = QShortcut(QKeySequence.Find, self)
         self.shortcut.setContext(Qt.WidgetWithChildrenShortcut)
@@ -910,9 +912,17 @@ class Page(QWidget):
                     self.request(role)
 
     def poll_running(self):
+        if self.closed or not self.isVisible():
+            return
         for role, state in list(self.states.items()):
-            if state["running"]:
+            if state["running"] or (self.poll.interval() == _IDLE_POLL and self._watch(role)):
                 self.request(role)
+
+    def _watch(self, role):
+        # An existing, visible search can follow an index refresh. Never
+        # send it to a device that appeared later or whose grant changed.
+        return (self.isVisible() and role in self.targets and role not in self.failures
+                and bool(self.states.get(role, {}).get("roots")))
 
     def request(self, role, action="status", params=None):
         if self.closed or self.availability.get(role, "offline"):
@@ -942,9 +952,17 @@ class Page(QWidget):
             elif action == "status":
                 self.states.pop(role, None)
                 self.errors[role] = error
-            if (not value and action == "status") or (value and old and (
-                    old["revision"] != value["revision"] or old.get("ocrEnabled") and not value.get("ocrEnabled"))):
+            if (not value and action == "status") or (value and old and any(
+                    old.get(key) != value.get(key) for key in ("revision", "roots", "content", "ocrEnabled"))):
                 self.discard(role, error or "changed")
+            elif value and old and role in self.targets:
+                # The new timestamp can arrive just before the worker goes
+                # idle, or while the page is hidden. Wait for both signals.
+                if old["running"] or value["last_scan"] != old["last_scan"]:
+                    self.pending_refresh.add(role)
+                if (role in self.pending_refresh and not value["running"] and not value["error"]
+                        and value["last_scan"] and self._watch(role)):
+                    self.refresh_results(role)
             self.updated.emit(role, action, error)
             self.render()
             if error and action != "status":
@@ -963,7 +981,8 @@ class Page(QWidget):
         self.query.setFocus()
 
     def invalidate(self):
-        self.generation += 1
+        self.lookups, self.restore = {}, None
+        self.pending_refresh = set()
         self._initial_selection = True
         self.targets, self.waiting, self.seen = [], set(), set()
         self.params, self.cursors, self.failures = {}, {}, {}
@@ -976,6 +995,10 @@ class Page(QWidget):
         """Drop results from a revoked or reconfigured device without losing other hits."""
         if role not in self.targets:
             return
+        self.lookups.pop(role, None)
+        self.pending_refresh.discard(role)
+        if self.restore and self.restore[0] == role:
+            self.restore = None
         self.waiting.discard(role)
         self.cursors.pop(role, None)
         self.failures[role] = reason
@@ -988,6 +1011,20 @@ class Page(QWidget):
                 if item.role == role:
                     self.seen.discard((role, item.entry["path"]))
                     self.list.takeItem(row)
+
+    def refresh_results(self, role):
+        """Replace one host's first page, invalidating its old cursor and in-flight response."""
+        current = selected_item(self.list)
+        keep = None
+        if current and current.role == role:
+            keep = role, current.entry["path"], current.entry["version"]
+        self.discard(role)
+        if keep:
+            self.restore = keep
+        self.failures.pop(role, None)
+        self.cursors[role] = ""
+        self.waiting.add(role)
+        self.lookup(role)
 
     def search(self):
         if self.closed:
@@ -1031,17 +1068,18 @@ class Page(QWidget):
             self.devices_changed()
             return
         self.inflight.add(role)
-        generation, call = self.generation, self.hub.call
+        ticket = self.lookups[role] = object()
+        call = self.hub.call
         params = dict(self.params, cursor=self.cursors[role])
         self.hub.submit(self, lambda: _find(call, role, params),
-                        lambda result: self.received(generation, role, result),
-                        lambda code: self.received(generation, role, None, code))
+                        lambda result: self.received(ticket, role, result),
+                        lambda code: self.received(ticket, role, None, code))
 
-    def received(self, generation, role, result, code=""):
+    def received(self, ticket, role, result, code=""):
         self.inflight.discard(role)
         if self.closed or role not in self.waiting:
             return
-        if generation != self.generation:
+        if self.lookups.get(role) is not ticket:
             self.lookup(role)
             return
         if self.hub.binding(role) != self.bindings.get(role):
@@ -1054,16 +1092,24 @@ class Page(QWidget):
         else:
             # A newly arrived device page can sort ahead of the visible rows.
             top = self.list.itemAt(1, 1) if self.list.verticalScrollBar().value() else None
+            selected = None
             for item in result["items"]:
                 key = role, item["path"]
                 if key not in self.seen:
                     self.seen.add(key)
-                    self.list.addItem(_Hit(role, item))
+                    hit = _Hit(role, item)
+                    self.list.addItem(hit)
+                    if self.restore == (*key, item["version"]):
+                        selected = hit
             if result["next"]:
                 self.cursors[role] = result["next"]
             self.list.sortItems()
+            if selected is not None:
+                self.list.setCurrentItem(selected)
             if top:
                 self.list.scrollToItem(top, QListWidget.PositionAtTop)
+        if self.restore and self.restore[0] == role:
+            self.restore = None
         if not self.waiting and self.list.count() and self._initial_selection:
             self.list.setCurrentRow(0)
         self.render()
@@ -1117,6 +1163,10 @@ class Page(QWidget):
             message = tr("正在读取索引…")
         elif not any(self.states.get(r, {}).get("roots") for r in selected):
             message = tr("在“管理索引”中添加文件夹，扫描完成后即可搜索。")
+        elif self.targets and any(self.states.get(r, {}).get("running") for r in selected):
+            message = tr("正在更新索引，扫描完成后会自动刷新搜索结果。")
+        elif self.targets and not any(self.states.get(r, {}).get("content") for r in selected):
+            message = tr("没有找到匹配的文件。当前仅索引文件名。要搜索正文或幻灯片背景，请在来源设备上开启内容索引。")
         elif self.targets:
             message = tr("没有找到匹配的文件。请尝试其他关键词，或检查索引目录和筛选条件。")
         else:
@@ -1126,15 +1176,18 @@ class Page(QWidget):
         self.list.setVisible(bool(self.list.count()))
         self.footer.setVisible(bool(self.list.count() or self.cursors and not self.waiting))
         self.more.setVisible(bool(self.cursors and not self.waiting))
-        if self.isVisible() and any(state["running"] for state in self.states.values()):
-            if not self.poll.isActive():
-                self.poll.start()
+        running = any(state["running"] for state in self.states.values())
+        if self.isVisible() and (running or any(self._watch(role) for role in self.targets)):
+            interval = _SCAN_POLL if running else _IDLE_POLL
+            if not self.poll.isActive() or self.poll.interval() != interval:
+                self.poll.start(interval)
         else:
             self.poll.stop()
         self.selection()
 
     def _selected(self):
         # Later pages must not replace a cleared or revoked selection.
+        self.restore = None
         self._initial_selection = False
         self.selection()
 
