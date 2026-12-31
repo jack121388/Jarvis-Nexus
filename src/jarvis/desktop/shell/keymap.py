@@ -174,6 +174,16 @@ class Keymap(QObject):
             QApplication.instance().commitDataRequest.connect(self._session_quit)
         window.installEventFilter(self)
         self._bind()
+        if self._menu is not None:
+            QApplication.instance().focusWindowChanged.connect(self._sync_window_actions)
+            self._sync_window_actions()
+
+    def _sync_window_actions(self, _window=None):
+        # macOS resolves menu shortcuts before a modeless dialog can handle them.
+        # Keep application Quit available while the dialog owns its local keys.
+        enabled = QApplication.activeWindow() is self.w
+        for action in self._actions.values():
+            action.setEnabled(enabled)
 
     def _confirming_quit(self):
         # Re-entering closeAllWindows can skip a window already handling Close.
