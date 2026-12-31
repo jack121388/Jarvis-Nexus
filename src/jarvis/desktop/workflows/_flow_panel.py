@@ -42,6 +42,7 @@ def arrows(prev, next_, rtl):
 
 class Panel(QWidget):
     action = Signal(str)
+    artifacts = Signal(str)
     link = Signal(str)
     page = Signal(int)
     selected = Signal(str)
@@ -50,6 +51,7 @@ class Panel(QWidget):
         super().__init__()
         self.device = ""
         self.flow = self.run = None
+        self._builds = ()
         self._items = []
         self._total = self._offset = 0
         self._loaded = False
@@ -101,10 +103,18 @@ class Panel(QWidget):
             self.buttons[key] = button
             actions.addWidget(button)
         actions.addStretch()
+        self.outputs = Button("产物与报告", "download")
+        self.outputs.hide()
+        _Click(self.outputs, target, lambda: self.artifacts.emit(""))
+        actions.addWidget(self.outputs)
         box.addLayout(actions)
         self.refresh_language()
 
     def _link(self, url):
+        if (self.sender() is self.record and self.tabs.currentIndex() == 1
+                and any(url.toString() == "flow:" + build.link for build in self._builds)):
+            self.artifacts.emit(url.path())
+            return
         if url.scheme() == "flow" and url.path() in (
                 "latest", "task", "placement", "maintenance", "recipes", "notifications"):
             self.link.emit(url.path())
@@ -142,6 +152,8 @@ class Panel(QWidget):
 
     def clear_run(self):
         self.run = None
+        self._builds = ()
+        self.outputs.hide()
         self.record.show_text("", "")
 
     def display(self, row):
@@ -152,7 +164,7 @@ class Panel(QWidget):
 
     def inspect(self, row):
         self.run = row
-        self.record.show_text(row["id"], evidence(row, self.device), formatted=True)
+        self.record.show_text(row["id"], evidence(row, self.device, self._builds), formatted=True)
 
     def history(self, reply, rid):
         self._loaded = True
@@ -171,8 +183,13 @@ class Panel(QWidget):
             self.runs.setCurrentIndex(self.runs.findData(rid))
             self.runs.setToolTip(self.runs.currentText())
 
-    def render(self, ready, has_target, error, fetch_supported=False):
+    def render(self, ready, has_target, error, fetch_supported=False, builds=()):
         history = self.tabs.currentIndex() == 1
+        self.outputs.setVisible(bool(builds))
+        if builds != self._builds:
+            self._builds = builds
+            if self.run:
+                self.inspect(self.run)
         subject = self.run if history else self.flow
         current = self.flow.get("latest") if self.flow else None
         self.manage.setVisible(bool(not history and current and current["actions"]))

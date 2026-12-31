@@ -17,6 +17,7 @@ from ..design import confirm_action, icon, protect_ime
 from ..i18n import bind, tr
 from ..remote.access import scope_of
 from ..tasks._center_view import Button, Caption
+from . import _artifacts
 from . import _flow_model as model
 from ._editor_rules import matches, requires_fetch, supports_fetch
 from ._editor_summary import FETCH_UPGRADE
@@ -61,6 +62,7 @@ class Page(QWidget):
         super().__init__(parent)
         self.w, self.s = window, window.s
         self.closed = self._modal = False
+        self._outputs = None
         self._owner, self._context = self._identity(), self._session()
         self._generation = 0
         self._pending, self._later = {}, {}
@@ -152,6 +154,7 @@ class Page(QWidget):
 
         self.detail = Panel(self._target)
         self.detail.action.connect(self._action)
+        self.detail.artifacts.connect(self._open_outputs)
         self.detail.link.connect(self._link)
         self.detail.tabs.currentChanged.connect(self._tab)
         self.detail.selected.connect(self._select_run)
@@ -187,11 +190,15 @@ class Page(QWidget):
             item = self.rows.item(i)
             self._describe(item, item.data(Qt.UserRole))
         self.detail.refresh_language()
+        if self._outputs:
+            self._outputs.refresh_language()
         self._render()
 
     def refresh_theme(self):
         self.rows.viewport().update()
         self.detail.refresh_theme()
+        if self._outputs:
+            self._outputs.refresh_theme()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -248,10 +255,12 @@ class Page(QWidget):
         owner = self._identity()
         if (not self._restricted() and self.s.online and self.s.api.token
                 and all(owner[:5]) and owner[2] in ("windows", "mac")):
-            return owner, self.s.connection_epoch, supports_fetch(self.s.data)
+            return owner, self.s.connection_epoch, supports_fetch(self.s.data), _artifacts.grant(self.s)
 
     def _invalidate(self):
         self._generation += 1
+        if self._outputs:
+            self._outputs.shutdown()
         self._later.clear()
         self._fresh = False
 
@@ -297,6 +306,8 @@ class Page(QWidget):
         elif context == self._context:
             return
         else:
+            if self._outputs and not self._draft:
+                self._status = _STALE
             self._invalidate()
             self._pending.clear()
             if self._writing:
@@ -427,9 +438,37 @@ class Page(QWidget):
             hint = tr("选择工作流查看配置和运行历史")
         self.explanation.setText(hint)
         self.right.setCurrentWidget(self.detail if self.detail.flow else self.explanation)
-        self.detail.render(ready, bool(self._target()), bool(self._error), supported)
+        builds = self._builds()
+        self.detail.render(ready, bool(self._target()), bool(self._error), supported, builds)
+        if self._outputs:
+            self._outputs.check()
         if self._draft:
             self.detail.buttons["save"].setEnabled(False)
+
+    def _builds(self):
+        if (self._history() and self._target() and self._context[-1]
+                and self.detail.flow["reason"] not in ("changed", "denied")
+                and self.detail.run["reason"] != "changed"
+                and self.detail.run["definition"] == self.detail.flow["definition"]):
+            return _artifacts.builds(self.detail.run, self.s.data)
+        return ()
+
+    def _open_outputs(self, link):
+        from ._artifacts_dialog import Artifacts
+
+        builds = self._builds()
+        if self._modal or not builds or link and not any(b.link == link for b in builds):
+            return
+        dialog = self._outputs = Artifacts(self, builds, link)
+        self._modal = True
+
+        def finished():
+            self._outputs = None
+            self._modal = False
+
+        dialog.finished.connect(finished)
+        dialog.open()
+        dialog.load()
 
     def _read(self, body, apply):
         """Only one outstanding read per endpoint. Coalesce quick selections."""

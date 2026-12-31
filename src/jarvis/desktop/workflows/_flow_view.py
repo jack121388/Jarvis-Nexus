@@ -32,6 +32,8 @@ _REASON = {
     "file_unsupported": "包含受保护、不可读取或不支持的文件", "file_limit": "文件数量、目录深度或大小超过限制",
     "file_io": "文件读写失败", "recipe_approval": "需要在目标设备上批准当前版本",
     "recipe_running": "正在运行已批准的操作", "recipe_failed": "构建或测试未通过", "recipe_ok": "构建或测试通过",
+    "recipe_timeout": "执行设备已报告超时，结果待复核。未重复运行。",
+    "recipe_unverified": "执行设备已停止此操作，结果仍待复核。未重复运行。",
     "github_event_required": "缺少触发本次运行的 GitHub 提交，无法执行此步骤。",
     "github_fetch_unavailable": "暂时无法获取本次 GitHub 提交的源码。",
     "github_fetch_limited": "GitHub 限制了源码下载请求，请稍后重试。",
@@ -86,8 +88,10 @@ def run_label(run):
 
 
 def _run_reason(run):
-    if run["status"] == "running" and run["reason"] in ("paused", "cancelled"):
-        return tr("正在暂停…" if run["reason"] == "paused" else "正在取消…")
+    if run["status"] == "running" and run["reason"] == "cancelled":
+        return tr("正在取消，等待确认已提交的操作停止。")
+    if run["status"] == "running" and run["reason"] == "paused":
+        return tr("正在暂停…")
     return reason(run["reason"])
 
 
@@ -183,13 +187,14 @@ def _report(step):
     return join(*values)
 
 
-def _steps(plan, run=None, approval=False):
+def _steps(plan, run=None, approval=False, builds=()):
     html = []
     if requires_fetch(plan):
         if not run:
             html.append(_block(tr(FETCH_ONLY), "permission"))
         html.append(_block(tr(FETCH_NOTE), "sideText"))
     outcomes = {s["id"]: s for s in run["steps"]} if run else {}
+    links = {build.step: build.link for build in builds}
     for step in plan["steps"]:
         sid = step["id"]
         html.append(_block(join(step["name"], sid), heading=True))
@@ -202,6 +207,10 @@ def _steps(plan, run=None, approval=False):
             if detail and detail != status:
                 html.append(_block(detail, tone))
             html.append(_block(_report(record)))
+            if sid in links:
+                label = ("查看测试报告" if step["action"] == "test" else
+                         "查看编译报告" if step["params"]["recipe"] == "python-build" else "查看构建产物")
+                html.append(_block(tr(label), link=links[sid]))
             html.append(_block(_times(record), "muted"))
         html.append(_block(step_summary(step, github=plan["trigger"]["kind"] == "github"), "sideText"))
         if step["needs"]:
@@ -253,7 +262,7 @@ def summary(row, device):
     return "".join(html)
 
 
-def evidence(run, device=""):
+def evidence(run, device="", builds=()):
     plan = run["definition"]
     label, _, tone = state(run["status"])
     html = [_block(join(label, tr("已完成 {} 个步骤，共 {} 个", run["done"], run["total"])), tone, heading=True),
@@ -267,7 +276,7 @@ def evidence(run, device=""):
     if device:
         html.append(_links(plan, device))
     html.extend((_block(tr("本次运行的配置"), heading=True), _block(trigger_summary(plan["trigger"])),
-                 _steps(plan, run), _block(tr("最近执行日志"), heading=True)))
+                 _steps(plan, run, builds=builds), _block(tr("最近执行日志"), heading=True)))
     if not run["logs"]:
         html.append(_block(tr("暂无执行日志"), "muted"))
     for entry in run["logs"]:
@@ -300,7 +309,9 @@ def approve(parent, key, workflow, run):
         text += evidence(row)
     else:
         text += _block(trigger_summary(plan["trigger"]))
-        if key == "enable" and workflow["trigger"] in NOTES:
+        if key == "enable" and workflow["trigger"] == "task" and plan["trigger"].get("task"):
+            text += _block(tr("如果所选主任务已经完成，启用后可能立即运行一次。"), "permission")
+        elif key == "enable" and workflow["trigger"] in NOTES:
             text += _block(tr(NOTES[workflow["trigger"]]), "permission")
         text += _steps(plan, approval=key in ("enable", "run"))
     viewer.show_text(row["id"], text, formatted=True)
