@@ -12,7 +12,7 @@ import struct
 import threading
 import time
 
-from . import enrollment, setup
+from . import enrollment, setup, viewer_registry
 from ..resources import protocol
 
 
@@ -67,6 +67,7 @@ class Gate:
         if not path:
             raise ValueError("A protected device inventory is required")
         self.context = enrollment.server_context(path, setup.checked(config))
+        self._linux = viewer_registry.Registry(path, self._server, self._disconnect)
         self._refresh()
 
     def _refresh(self):
@@ -85,17 +86,21 @@ class Gate:
         self._replace(peers)
         return original, config
 
+    def _disconnect(self, pin):
+        for sock in self._connections.get(pin, ()):
+            # Wake blocked reads/writes without taking TLS ownership
+            # away from the HTTP handler or signaling pump.
+            with suppress(OSError):
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)
+
     def _replace(self, peers):
         if self._peers == peers:
             return
+        self._linux.inventory_changed(peers)
         for pin, device in self._peers.items():
             if peers.get(pin) != device:
                 self._last.pop(pin, None)
-                for sock in self._connections.get(pin, ()):
-                    # Wake blocked reads/writes without taking TLS ownership
-                    # away from the HTTP handler or signaling pump.
-                    with suppress(OSError):
-                        socket.socket.shutdown(sock, socket.SHUT_RDWR)
+                self._disconnect(pin)
         self._tokens = {
             pin: self._tokens[pin] if device == self._peers.get(pin) else secrets.token_urlsafe(32)
             for pin, device in peers.items()
@@ -111,6 +116,12 @@ class Gate:
             return
         pin = peer[2]
         with self._lock:
+            if pin == self._linux.pin:
+                # Reconcile an external revocation before tracking this socket.
+                # Close older streams, but leave the new request able to receive
+                # the explicit 403 from authorize() on a revoked certificate.
+                with suppress(PermissionError):
+                    self.identify(peer)
             sockets = self._connections.setdefault(pin, set())
             sockets.add(sock)
         try:
@@ -143,8 +154,10 @@ class Gate:
             return "dev"
         with self._lock:
             self._refresh()
-            if len(peer) < 3 or peer[2] not in self._peers:
+            if len(peer) < 3:
                 raise PermissionError
+            if peer[2] not in self._peers:
+                return self._linux.identify(peer, self._peers, seen=seen)
             if seen:
                 self._last[peer[2]] = time.monotonic()
             return self._peers[peer[2]]["id"]
@@ -159,6 +172,8 @@ class Gate:
         with self._lock:
             if self.identify(peer) != device:
                 raise PermissionError
+            if device == "linux":
+                return self._linux.token
             return self._tokens["dev" if self._dev else peer[2]]
 
     def desktop_scope(self, device, peer):
@@ -168,7 +183,51 @@ class Gate:
         with self._lock:
             if self.identify(peer) != device:
                 raise PermissionError
+            if device == "linux":
+                return None
             return self._scope(device, self._peers[peer[2]])
+
+    def linux_status(self, peer):
+        return self.linux_manage(peer, {"action": "status"})
+
+    def linux_manage(self, peer, request):
+        """Only an existing full desktop registration may sponsor or revoke."""
+        if self._dev:
+            raise PermissionError
+        with self._lock:
+            snapshot, _ = self._refresh()
+            if len(peer) < 3 or peer[2] not in self._peers:
+                raise PermissionError
+            if not isinstance(request, dict) or request.get("action") != "revoke":
+                return self._linux.manage(self._peers[peer[2]], request, self._peers)
+            record = self._linux.confirm_revoke(request, self._peers)
+        # Deployment or SSH enrollment may hold the directory lock. Keep
+        # servicing existing desktop sessions while comparing both snapshots.
+        if not record or not self._linux.revoke(snapshot, record):
+            return None
+        return self.linux_status(peer)
+
+    def linux_allows(self, peer, target):
+        """Revalidate both the viewer certificate and its sponsor for every call."""
+        try:
+            with self._lock:
+                return self.identify(peer) == "linux" and target in ("server", self._linux.sponsor)
+        except PermissionError:
+            return False
+
+    def linux_view(self, peer):
+        """Do not hold the enrollment lock across the server's readiness probe."""
+        from . import desktop_linux
+
+        if self.identify(peer) != "linux":
+            raise PermissionError
+        ready = desktop_linux.status() == "ready"
+        with self._lock:
+            if self.identify(peer, seen=True) != "linux":
+                raise PermissionError
+            sponsor = self._linux.sponsor
+            return dict(device="linux", sponsor=sponsor, token=self._linux.token,
+                        online={"server": ready, sponsor: self._online()[sponsor]})
 
     def _scope(self, device, entry):
         fields = ["Jarvis Desktop 2", self._server, device, entry["install"], entry["fingerprint"]]
@@ -235,7 +294,8 @@ class Gate:
         if self._dev:
             return None
         with self._lock:
-            self.identify(peer)
+            if self.identify(peer) not in setup.SYSTEMS:
+                raise PermissionError
             for pin, target in self._peers.items():
                 if pin != peer[2]:
                     return dict(id=target["id"], binding=self._binding(self._peers[peer[2]], target))
@@ -282,6 +342,8 @@ class Gate:
             raise ValueError("无法配对设备")
         with self._lock:
             owner = self.identify(peer)
+            if owner not in setup.SYSTEMS:
+                raise PermissionError
             invite = self._invitation
             if request.get("action") == "cancel" and set(request) == {"action", "id"}:
                 if invite and invite[0] == peer[2] and invite[1] == request["id"]:
@@ -299,16 +361,26 @@ class Gate:
             return dict(id=tag, ttl=_LIFETIME, secret=code, server=self._server, role=role)
 
     def _redeem(self, data):
-        if not isinstance(data, dict) or set(data) != {"id", "install", "secret"}:
+        if self._dev or not isinstance(data, dict) or set(data) != {"id", "install", "secret"}:
             raise ValueError
         secret = data.pop("secret")
         if not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", secret):
             raise ValueError
+        digest = hashlib.sha256(secret.encode()).digest()
+        if data["id"] == "linux":
+            with self._lock:
+                snapshot, _ = self._refresh()
+                claim = self._linux.consume(self._peers, data["install"], digest)
+            try:
+                return self._linux.issue(snapshot, claim, data["install"])
+            finally:
+                with self._lock:
+                    self._linux.issuing = None
         with self._lock:
             self._refresh()
             invite = self._invitation
             if (not invite or invite[2] != data["id"] or time.monotonic() >= invite[3]
-                    or not secrets.compare_digest(hashlib.sha256(secret.encode()).digest(), invite[4])):
+                    or not secrets.compare_digest(digest, invite[4])):
                 raise PermissionError
             self._invitation = None
         return setup.enroll(self._path, data, approver=invite[0])

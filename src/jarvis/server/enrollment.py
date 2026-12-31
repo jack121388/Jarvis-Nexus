@@ -224,6 +224,17 @@ def issue(parent, expected, role, install):
     """Called with the configuration directory locked by the enrollment writer."""
     if role not in ("windows", "mac"):
         raise ValueError
+    return _issue(parent, expected, role, install)
+
+
+def issue_viewer(parent, expected, install):
+    """A sponsored viewer must use the existing CA. It cannot bootstrap one."""
+    if not expected:
+        raise ValueError
+    return _issue(parent, expected, "linux", install)
+
+
+def _issue(parent, expected, role, install):
     with _identity(parent, expected) as (_, pin, ca, ca_key):
         key, cert = _leaf(ca, ca_key, role)
         credentials = dict(v=1, id=role, install=install, server=pin,
