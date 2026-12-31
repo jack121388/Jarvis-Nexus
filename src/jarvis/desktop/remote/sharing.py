@@ -10,6 +10,17 @@ from PySide6.QtWidgets import QApplication, QBoxLayout, QHBoxLayout, QLabel, QPu
 from .. import i18n
 from ..design import color, icon
 from ..i18n import tr
+from .access import scope_of
+
+
+def linux_available(session):
+    """Both the sponsor UI and listener require a current, scoped HTTPS session."""
+    data, api = session.data, session.api
+    return bool(session.online and not session._closed and not session.authorization_lost
+                and not api._closed and api.token and api.base.startswith("https://")
+                and data.get("device") in ("windows", "mac") and data.get("initialProject")
+                and scope_of(data) and type(data.get("remoteDesktop")) is int and data["remoteDesktop"] == 1
+                and type(data.get("linuxViewer")) is int and data["linuxViewer"] == 1)
 
 
 def platform():
@@ -47,7 +58,7 @@ class SharingBar(QWidget):
         info.setSpacing(10)
         layout.addLayout(info)
         badge = QLabel()
-        badge.setPixmap(icon(key, 18).pixmap(18, 18))
+        badge.setPixmap(icon("laptop" if key == "linux" else key, 18).pixmap(18, 18))
         info.addWidget(badge)
         self._notice = QLabel()
         self._notice.setTextFormat(Qt.PlainText)
@@ -71,7 +82,7 @@ class SharingBar(QWidget):
     def _translate(self):
         self._language = i18n._active
         self.setWindowTitle(tr("正在共享屏幕") + " · Jarvis")
-        peer = {"windows": tr("Windows"), "mac": tr("Mac")}[self._key]
+        peer = {"windows": tr("Windows"), "mac": tr("Mac"), "linux": "Linux"}[self._key]
         if self._control is None:
             self._notice.setText(peer + " · " + tr("正在检查远程桌面…"))
             self._stop.setText(tr("取消"))

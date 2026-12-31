@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication
 from ... import crossdesk, remote
 from ..shell.devices import device_status
 from . import access
-from .sharing import SharingBar, platform
+from .sharing import SharingBar, linux_available, platform
 from .stream import Stream
 from .viewer import Viewer, reason
 
@@ -137,6 +137,8 @@ class DesktopSharing(QObject):
             self._poll.stop()
             self._listening = None
             self._end("updated" if binding else "network")
+        elif self._bar and not self._host_allowed():
+            self._end("updated")
         if self._viewer:
             self._viewer.set_resources(self._resource_kinds(self._peer))
         if binding and not self._poll.isActive():
@@ -161,6 +163,9 @@ class DesktopSharing(QObject):
         if self._listening or self._stream or self._opening_offer or not self._valid() or not self.s.online:
             return
         stamp = self._listening = object()
+        body = {"action": "listen"}
+        if linux_available(self.s):
+            body["linuxViewer"] = 1
 
         def receive(req):
             if stamp is not self._listening:
@@ -168,8 +173,12 @@ class DesktopSharing(QObject):
             self._listening = None
             if not self._valid():
                 return
+            # Linux is an inbound viewer only. Require the explicit opt-in on
+            # this poll as well as the capability in the latest state.
+            linux = "linuxViewer" in body and linux_available(self.s)
             if not (isinstance(req, dict) and isinstance(req.get("id"), str)
-                    and re.fullmatch("[a-f0-9]{32}", req["id"]) and req.get("from") in _PEERS
+                    and re.fullmatch("[a-f0-9]{32}", req["id"])
+                    and (req.get("from") in _PEERS or (linux and req.get("from") == "linux"))
                     and req["from"] != self.s.data["device"] and type(req.get("control")) is bool
                     and type(req.get("remaining")) is int and 0 < req["remaining"] <= 45):
                 self._again(650 if req == {} else 4000)
@@ -194,7 +203,11 @@ class DesktopSharing(QObject):
                 return
             self._again()
 
-        self.s.api.post("desktop", {"action": "listen"}, receive, lambda _: receive(None))
+        self.s.api.post("desktop", body, receive, lambda _: receive(None))
+
+    def _host_allowed(self):
+        peer = self._opening_offer["from"] if self._opening_offer else self._peer
+        return self.sharing_enabled and (peer in _PEERS or (peer == "linux" and linux_available(self.s)))
 
     def _decline(self, offer, reason_code):
         if self._valid():
@@ -207,7 +220,7 @@ class DesktopSharing(QObject):
     def _receive_call(self, offer):
         if self._opening_offer is not offer:
             return
-        if not self.sharing_enabled or not self._bar or not self._bar.available():
+        if not self._host_allowed() or not self._bar or not self._bar.available():
             self._end("unready")
             return
         try:
@@ -223,6 +236,8 @@ class DesktopSharing(QObject):
             self._end(code)
             return
         request = {"role": "host", "id": offer["id"], "control": control, "scope": self._binding[-1]}
+        if offer["from"] == "linux":
+            request["viewer"] = "linux"
         self._start(offer["from"], request)
 
     def open(self, key):
@@ -419,7 +434,7 @@ class DesktopSharing(QObject):
             self._end("failed")
 
     def _prepare_share(self):
-        if not self._bar or not self.sharing_enabled:
+        if not self._bar or not self._host_allowed():
             self._end("declined")
             return False
         self._bar.ready(self._approved)
@@ -444,7 +459,7 @@ class DesktopSharing(QObject):
             self._end("screen")
 
     def _host_ready(self):
-        if not self._bar or not self.sharing_enabled or not self._bar.available():
+        if not self._bar or not self._host_allowed() or not self._bar.available():
             self._end("unready")
             return False
         screen = QApplication.primaryScreen()

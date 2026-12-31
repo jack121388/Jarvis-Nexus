@@ -18,6 +18,7 @@ from ..services.connection import read_server, save_server
 from ..services.session import quota_duration
 from .actions import NewChatGuard, _button, _change_connection, _channel, _login_state, _meter
 from .devices import device_name, device_status
+from .linux_viewer import LinuxViewer
 from .pairing import Pairing
 from .setting_controls import Page, caption, rule
 from .stop_task import WrappedLabel
@@ -156,6 +157,7 @@ class Devices(_Connections):
             row.title.setProperty("heading", True)
             self.devices[key] = row
         self.pairing = Pairing(self)
+        self.linux_viewer = LinuxViewer(self)
         self._sharing_rule = rule()
         self._sharing_rule.hide()
         self.content.addWidget(self._sharing_rule)
@@ -182,7 +184,7 @@ class Devices(_Connections):
         self.permissions = self.row("权限", settings, symbol="gear", divider=False)
         self.permissions.note.show()
         self.permissions.hide()
-        self.resource_note = caption("已启用共享，已配对设备可以管理这里的文件、查看资源和发起电源操作。", secondary=True)
+        self.resource_note = caption("已启用共享，已配对的 Windows 或 Mac 可以管理这里的文件、查看资源和发起电源操作。", secondary=True)
         self.resource_note.hide()
         self.content.addWidget(self.resource_note)
         self.content.addWidget(caption("剪贴板和文件索引需单独开启。", secondary=True))
@@ -207,6 +209,7 @@ class Devices(_Connections):
     def refresh(self):
         self._permission = None
         super().refresh()
+        self.linux_viewer.refresh()
 
     def _app_state(self, state):
         if state == Qt.ApplicationActive and self.isVisible():
@@ -341,6 +344,7 @@ class Devices(_Connections):
             self.address.setText(self.s.api.base)
             self._reset_copy()
         self.pairing.refresh_ui()
+        self.linux_viewer.refresh_ui()
         self._refresh_sharing()
         self.configure_button.setText(_login_state(self.s)[1])
         for key, row in self.devices.items():
