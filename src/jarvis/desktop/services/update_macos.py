@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 from xml.parsers.expat import ExpatError
 
 from .. import VERSION
+from .release import ReleaseError
 
 
 _IMAGE = "Jarvis-macOS-arm64.dmg"
@@ -36,6 +37,7 @@ app="$HOME/Applications/Jarvis.app"
 old=$4
 new=$5
 expected=$6
+mode=${7-install}
 private() {
     [ -d "$dir" ] && [ ! -L "$dir" ] && [ "$(/usr/bin/stat -f %u "$dir")" = "$owner" ]
 }
@@ -44,11 +46,16 @@ cleanup() {
     /bin/rm -f "$package" "$dir/Jarvis-macOS-arm64.dmg"
     /bin/rmdir "$dir"
 }
-trap cleanup EXIT
+[ "$mode" = resume ] || trap cleanup EXIT
 console() { [ "$(/usr/bin/stat -f %u /dev/console)" = "$owner" ]; }
 idle() {
     /usr/bin/pgrep -u "$owner" -x 'Jarvis|JarvisInstaller'
     [ "$?" -eq 1 ]
+}
+running() {
+    pid=$(/usr/bin/pgrep -u "$owner" -x Jarvis) || return 1
+    case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$(/bin/ps -ww -p "$pid" -o comm=)" = "$app/Contents/MacOS/Jarvis" ]
 }
 matches() {
     [ -f "$1" ] && [ ! -L "$1" ] &&
@@ -69,6 +76,10 @@ while kill -0 "$parent" 2>/dev/null; do
     count=$((count+1))
     /bin/sleep 1
 done
+if [ "$mode" = resume ]; then
+    resume "$old"
+    exit $?
+fi
 console && idle && valid "$app" "$old" || exit 1
 work=$(/usr/bin/mktemp -d "$HOME/Applications/.Jarvis-update-XXXXXXXX") ||
     { resume "$old"; exit 1; }
@@ -81,15 +92,32 @@ if ! /usr/bin/ditto "$app" "$backup" || ! valid "$backup" "$old" ||
     exit 1
 fi
 if /usr/sbin/installer -pkg "$package" -target CurrentUserHomeDirectory && valid "$app" "$new"; then
-    if ! console || ! idle || /usr/bin/open "$app"; then
-        /bin/rm -rf "$backup"
-        /bin/rmdir "$work"
-        exit 0
+    # LaunchServices can accept a request even if the client immediately crashes.
+    # Keep the backup until the same installed process survives startup.
+    console && idle || exit 1
+    if /usr/bin/open "$app"; then
+        count=0
+        while [ "$count" -lt 10 ]; do
+            /bin/sleep 1 || exit 1
+            console || exit 1
+            if running; then
+                first=$pid
+                /bin/sleep 10 || exit 1
+                console && valid "$app" "$new" || exit 1
+                if running && [ "$pid" = "$first" ]; then
+                    /bin/rm -rf "$backup"
+                    /bin/rmdir "$work"
+                    exit 0
+                fi
+                break
+            fi
+            count=$((count+1))
+        done
     fi
 fi
 # Recover only our verified bundle. If another instance starts or a different
 # build appears, leave the backup intact instead of replacing the other build.
-idle && valid "$backup" "$old" || exit 1
+console && idle && valid "$backup" "$old" || exit 1
 if valid "$app" "$old"; then
     /bin/rm -rf "$backup"
 else
@@ -99,7 +127,7 @@ else
         if /usr/bin/codesign --verify --strict --deep "$app"; then
             valid "$app" "$new" || exit 1
         fi
-        /bin/mv "$app" "$work/failed.app" || exit 1
+        console && idle && /bin/mv "$app" "$work/failed.app" || exit 1
     fi
     /bin/mv "$backup" "$app" && valid "$app" "$old" || exit 1
     if valid "$work/failed.app" "$new"; then
@@ -108,6 +136,7 @@ else
 fi
 /bin/rmdir "$work"
 resume "$old"
+exit 1
 """
 
 
@@ -200,7 +229,20 @@ def _inspect(env, package, version):
                  and not (component / "Scripts").exists())
         client, = (component / "Payload").iterdir()
         _require(client.name == "Jarvis.app")
-        return _bundle(env, client, _CLIENT, "Jarvis", version)
+        digest = _bundle(env, client, _CLIENT, "Jarvis", version)
+        # Run the authenticated payload in the update worker, before Qt can
+        # close. --check constructs the widget tree offline with test settings.
+        home = Path(folder) / "home"
+        home.mkdir(mode=0o700)
+        isolated = dict(env, HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(home),
+                        QT_QPA_PLATFORM="offscreen", PYINSTALLER_RESET_ENVIRONMENT="1")
+        try:
+            subprocess.run([client / "Contents/MacOS/Jarvis", "--check"], env=isolated, cwd=home,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=45, check=True)
+        except (OSError, subprocess.SubprocessError):
+            raise ReleaseError("Mac update failed its offline startup check", "verification") from None
+        return digest
 
 
 class _Handoff:
@@ -218,17 +260,19 @@ class _Handoff:
                 self.image.parent.rmdir()
         self.image = None
 
+    def _spawn(self, *args):
+        subprocess.Popen([*self.args, *args], env=self.env, cwd="/", start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
     def __call__(self):
         _require(self.image)
         try:
-            subprocess.Popen(self.args, env=self.env, cwd="/", start_new_session=True,
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self._spawn()
         except OSError:
             self.cancel()
-            with suppress(OSError):
-                subprocess.Popen(["/usr/bin/open", Path(self.env["HOME"]) / "Applications/Jarvis.app"],
-                                 cwd="/", env=self.env, start_new_session=True, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # _Installer invokes this after clearing the pending marker and
+            # dismissing the warning. Wait for our exit before reopening.
+            self.resume = lambda: self._spawn("resume")
             raise
         self.image = None  # The supervisor now owns the private downloads.
 
@@ -260,11 +304,15 @@ def prepare(installer: Path, digest: str, version: str) -> _Handoff:
     try:
         old = _bundle(env, app, _CLIENT, "Jarvis", VERSION)
         expected = _unpack(env, image, version)
-        _require(_digest(image) == digest)
-        new = _inspect(env, image.with_name(_PKG), version)
+        package = image.with_name(_PKG)
+        _require(_digest(image) == digest and _digest(package) == expected)
+        new = _inspect(env, package, version)
+        _require(_digest(package) == expected)
         return _Handoff(image, env, old, new, expected)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, ET.ParseError, ExpatError,
-            subprocess.SubprocessError):
+            subprocess.SubprocessError) as error:
         with suppress(OSError):
             image.with_name(_PKG).unlink()
+        if isinstance(error, ReleaseError):
+            raise
         raise OSError("Unable to prepare the Mac update") from None
