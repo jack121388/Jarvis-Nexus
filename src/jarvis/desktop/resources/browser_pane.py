@@ -35,6 +35,32 @@ def _caption(menu, text):
     return value.replace("&", "&&")
 
 
+class _DevicePicker(QComboBox):
+    def __init__(self):
+        super().__init__()
+        self._pending = None
+        selection = self.view().selectionModel()
+        selection.selectionChanged.connect(self._selected)
+        selection.currentChanged.connect(self._highlighted)
+
+    def _selected(self, selected, deselected):
+        # UI Automation's SelectionItem.Select changes only the popup's
+        # selection, leaving both the combo and its current row untouched.
+        rows = selected.indexes()
+        self._pending = (rows[0].data(Qt.UserRole) if len(rows) == 1 and self.view().isVisible()
+                         and not self.signalsBlocked() and deselected.isEmpty() else None)
+
+    def _highlighted(self):
+        # Hover and arrow keys move the current row. Escape must cancel them.
+        self._pending = None
+
+    def hidePopup(self):
+        role, self._pending = self._pending, None
+        super().hidePopup()
+        if role and (index := self.findData(role)) >= 0:
+            self.setCurrentIndex(index)
+
+
 class Pane(QWidget):
     def __init__(self, page):
         super().__init__(page)
@@ -57,11 +83,11 @@ class Pane(QWidget):
         layout.setContentsMargins(8, 8, 8, 6)
         layout.setSpacing(5)
         head = _row(layout)
-        self.devices = QComboBox()
+        self.devices = _DevicePicker()
         self.devices.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.devices.setMinimumWidth(74)
         bind(self.devices, "accessibleName", "选择设备")
-        self.devices.activated.connect(lambda i: self.device(self.devices.itemData(i)))
+        self.devices.currentIndexChanged.connect(self._select_device)
         head.addWidget(self.devices, 1)
         self.places = _button(head, "folderOpen", "磁盘、收藏和最近路径", self.locations)
         self.pin = _button(head, "pin", "收藏文件夹", self.toggle_pin, True)
@@ -167,6 +193,12 @@ class Pane(QWidget):
         self.view.viewport().update()
         self.view.setAccessibleName(tr("{} 的文件列表", role_name(self.role)) if self.role else tr("文件列表"))
         self.update_status()
+
+    def _select_device(self, index):
+        role = self.devices.itemData(index)
+        if role and role != self.role and not self.page.closed:
+            self.page.activate(self)
+            self.device(role)
 
     def _roles(self):
         roles = self.hub.roles()
