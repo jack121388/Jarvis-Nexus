@@ -365,9 +365,3 @@ class Service:
                                 (result["status"], result["code"], result["count"], key, scope))
             require(cursor.rowcount == 1, "uncertain")
         return result
-
-
-if __name__ == "__main__":
-    from ._recipe_setup import main
-
-    raise SystemExit(main(Service))

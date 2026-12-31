@@ -7,8 +7,8 @@ import os
 from pathlib import Path
 import sys
 
-from . import protocol
-from ._recipe_sources import RECIPES
+from ..resources import protocol
+from ..resources._recipe_sources import RECIPES
 
 
 class _Parser(argparse.ArgumentParser):
@@ -18,7 +18,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def _parse():
-    parser = _Parser(prog="python3 -m jarvis.resources.recipes", allow_abbrev=False,
+    parser = _Parser(prog="python3 -m jarvis.server.recipe_grants", allow_abbrev=False,
                      description="在本机查看、批准或撤销 Jarvis 服务器的构建和测试权限。")
     parser.add_argument("--config", type=Path, default=Path.home() / ".config/jarvis/server.json",
                         help="服务器登记文件")
@@ -68,7 +68,7 @@ def main(service_type):
             or not sys.stdin.isatty() or not sys.stdout.isatty()):
         print("请使用运行服务的普通账户，在 Linux 服务器终端操作。", file=sys.stderr)
         return 1
-    from ..server import setup
+    from . import setup
 
     os.umask(0o077)
     try:
@@ -89,3 +89,9 @@ def main(service_type):
     except (OSError, RuntimeError, TypeError, ValueError, KeyError, RecursionError):
         print("无法读取本机项目、服务器登记文件或数据目录。", file=sys.stderr)
     return 1
+
+
+if __name__ == "__main__":
+    from ..resources.recipes import Service
+
+    raise SystemExit(main(Service))

@@ -255,7 +255,7 @@ class Page(QWidget):
         commands.setAccessibleName(tr("服务器构建授权"))
         commands.setLayoutDirection(Qt.LeftToRight)
         commands.setPlainText('cd "$HOME/.local/lib/jarvis-server/runtime" && '
-                              '/usr/bin/python3 -BEs -m jarvis.resources.recipes --help')
+                              '/usr/bin/python3 -BEs -m jarvis.server.recipe_grants --help')
         body.addWidget(commands, 1)
         close = _button(dialog.accept)
         close.setText(tr("关闭"))
