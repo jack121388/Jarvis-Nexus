@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import sha256
 from html import escape
 from html.parser import HTMLParser
 import json
@@ -11,7 +12,7 @@ import struct
 import unicodedata
 import zlib
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QImage
 
 from ...resources.clipboard import LIMITS
@@ -19,6 +20,7 @@ from ...resources.protocol import ResourceError
 
 MAX_FILES = 32
 _HEADER = struct.Struct("!II")
+_ECHO_TEXT = str.maketrans({"\r": "\n", "\u2028": "\n", "\u2029": "\n", "\u00a0": " "})
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 # Native privacy marks take precedence. Text heuristics are an extra guard, never
 # a guarantee that an application did not put an unmarked secret on the clipboard.
@@ -118,6 +120,39 @@ class Clip:
     paths: tuple = ()
     versions: tuple = ()
     sizes: tuple = ()
+    pixels_digest: bytes = b""
+
+
+def echo_key(clip, paths=None):
+    """Match short-lived OS reflections even when other apps drop custom MIME formats."""
+    if clip.kind == "image":
+        return "image", clip.pixels_digest
+    if clip.kind == "files":
+        paths = paths or clip.paths
+    else:
+        text = clip.data.partition(b"\0")[0].decode()
+        text = unicodedata.normalize("NFC", text.replace("\r\n", "\n").translate(_ECHO_TEXT)).strip("\n")
+        # Some clipboard managers turn file URLs into a list of paths or URI text.
+        if (text.count("\n") < MAX_FILES
+                and (text.startswith(("file://", "/", '"')) or re.match(r"^[A-Za-z]:[\\/]", text))):
+            candidates = []
+            for line in text.split("\n", MAX_FILES):
+                if len(line) > 32768:
+                    break
+                path = line.strip('"')
+                if path.startswith("file://"):
+                    path = QUrl(path).toLocalFile()
+                    if re.match(r"^/[A-Za-z]:/", path):
+                        path = path[1:]
+                if not path.startswith("/") and not re.match(r"^[A-Za-z]:[\\/]", path):
+                    break
+                candidates.append(path)
+            else:
+                paths = candidates
+        if not paths:
+            return "text", sha256(text.encode()).digest()
+    names = sorted(unicodedata.normalize("NFC", path.replace("\\", "/")).casefold() for path in paths)
+    return "files", sha256("\0".join(names).encode()).digest()
 
 
 def text_clip(text, html=""):
@@ -151,16 +186,21 @@ def dimensions(width, height):
 def image_clip(image, encoded=None):
     width, height = image.width(), image.height()
     dimensions(width, height)
+    # Compare the decoded pixels. zlib versions on two systems can encode them differently.
+    pixels = image.convertToFormat(QImage.Format_RGBA8888)
+    if pixels.bytesPerLine() != width * 4:
+        pixels = pixels.copy()
+    _check(not pixels.isNull())
+    header = _HEADER.pack(width, height)
+    digest = sha256(header)
+    digest.update(pixels.constBits())
     if encoded is None:
         # Fixed RGBA rows carry no image metadata, thumbnails, paths or color profiles.
-        pixels = image.convertToFormat(QImage.Format_RGBA8888)
-        if pixels.bytesPerLine() != width * 4:
-            pixels = pixels.copy()
-        _check(not pixels.isNull())
-        encoded = _HEADER.pack(width, height) + zlib.compress(pixels.constBits(), 3)
+        encoded = header + zlib.compress(pixels.constBits(), 3)
     _check(len(encoded) <= LIMITS["image"], "too_large")
     thumb = image.scaled(min(width, 160), min(height, 120), Qt.KeepAspectRatio, Qt.SmoothTransformation)
-    return Clip("image", encoded, len(encoded), width=width, height=height, thumbnail=thumb)
+    return Clip("image", encoded, len(encoded), width=width, height=height, thumbnail=thumb,
+                pixels_digest=digest.digest())
 
 
 def image_of(data):
@@ -226,7 +266,16 @@ def prepare(role, snapshot, call):
     """Encode the immutable GUI snapshot and pin file references on a worker."""
     kind, value = snapshot
     if kind == "image":
-        return image_clip(value)
+        image, text, html = value
+        if text or html:
+            # A picture and a password/OTP can be alternate representations of one copy.
+            # Inspect the text on this worker but never attach it to the image.
+            try:
+                text_clip(text, html)
+            except ResourceError as exc:
+                if exc.code != "empty":
+                    raise
+        return image_clip(image)
     if kind == "files":
         rows = []
         for path in value:

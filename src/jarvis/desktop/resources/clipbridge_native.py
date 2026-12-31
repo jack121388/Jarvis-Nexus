@@ -109,6 +109,14 @@ def _public(mime):
         raise ResourceError("sensitive")
 
 
+def _text(mime):
+    text = mime.text() if mime.hasText() else ""
+    html = mime.html() if mime.hasHtml() else ""
+    if len(text) + len(html) > LIMITS["text"]:
+        raise ResourceError("too_large")
+    return text, html
+
+
 def snapshot(clipboard):
     """Materialize the owner's data immediately. QMimeData is invalid after the next change."""
     serial = sequence()
@@ -133,13 +141,9 @@ def snapshot(clipboard):
         if not isinstance(image, QImage) or image.isNull():
             raise ResourceError("invalid")
         dimensions(image.width(), image.height())
-        value = "image", QImage(image)
+        value = "image", (QImage(image), *_text(mime))
     elif mime.hasHtml() or mime.hasText():
-        text = mime.text() if mime.hasText() else ""
-        html = mime.html() if mime.hasHtml() else ""
-        if len(text) + len(html) > LIMITS["text"]:
-            raise ResourceError("too_large")
-        value = "text", (text, html)
+        value = "text", _text(mime)
     else:
         raise ResourceError("empty")
     if serial != sequence():

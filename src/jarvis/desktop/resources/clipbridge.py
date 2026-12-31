@@ -18,7 +18,7 @@ from ...resources.clipboard import DESKTOP, Grant
 from ...resources.protocol import ResourceError
 from ..i18n import tr
 from . import clipbridge_native as native
-from .clipbridge_content import Clip, file_name, image_of, incoming, prepare, verify_files
+from .clipbridge_content import Clip, echo_key, file_name, image_of, incoming, prepare, verify_files
 
 _RETENTION = 30 * 60
 _BYTES = 32 * 1024 * 1024
@@ -78,6 +78,7 @@ class Bridge(QObject):
         self._grant = self._saved = self._job = None
         self._report_after = 0.
         self._history = OrderedDict()
+        self._writes = OrderedDict()
         self._downloads = {}
         self._trimmed = QTimer(self, interval=0, singleShot=True)
         self._trimmed.timeout.connect(self.changed)
@@ -236,6 +237,12 @@ class Bridge(QObject):
             return
         self._serial = serial
         self._revision += 1
+        # A transport outage may begin and end between two periodic Hub.refresh calls.
+        # Content copied while offline must never be picked up by the delayed reader.
+        if not self._active(self._grant):
+            self._queued = False
+            self._debounce.stop()
+            return
         self._debounce.start()
 
     def _automatic(self):
@@ -282,6 +289,9 @@ class Bridge(QObject):
             if not automatic:
                 self._error("denied")
             return
+        # A slow image encoder or file metadata lookup must not expire this check.
+        observed = time.monotonic()
+        recent = tuple(key for key, until in self._writes.items() if until > observed) if automatic else ()
         try:
             snap = native.snapshot(self._clipboard)
         except ResourceError as exc:
@@ -292,8 +302,14 @@ class Bridge(QObject):
                 self._error("io")
             return
 
+        def encode(cancelled):
+            if not cancelled.is_set():
+                clip = prepare(self.hub.role, snap, self.hub.call)
+                if not recent or echo_key(clip) not in recent:
+                    return clip
+
         def prepared(clip):
-            if automatic and revision != self._revision:
+            if clip is None or (automatic and revision != self._revision):
                 return
             if role and not self._active(grant):
                 return
@@ -302,7 +318,7 @@ class Bridge(QObject):
             if role and not (automatic and repeat and time.monotonic() < record.synced_until):
                 self._send(record, grant, automatic)
 
-        self._run(lambda _cancelled: prepare(self.hub.role, snap, self.hub.call), prepared, automatic)
+        self._run(encode, prepared, automatic)
 
     def send(self, key, role):
         record = self._record(key)
@@ -360,7 +376,7 @@ class Bridge(QObject):
         finally:
             request.ready.set()
         if (grant.automatic and clip.kind != "files" and record.applied_revision != self._revision
-                and request.revision == self._revision
+                and request.revision == self._revision and not self.busy() and self._sequence() == self._serial
                 and not self._debounce.isActive() and not self._queued):
             self._write(record, image=image, automatic=True)
         elif not repeat:
@@ -369,7 +385,7 @@ class Bridge(QObject):
 
     def _remember(self, source, clip):
         self._trim()
-        digest = sha256(clip.data).digest()
+        digest = clip.pixels_digest or sha256(clip.data).digest()
         first = next(iter(self._history), None)
         repeat = False
         record = _Record(source, clip, digest)
@@ -402,6 +418,10 @@ class Bridge(QObject):
     def _expire(self):
         self.service.expire()
         self._trim()
+        now = time.monotonic()
+        for key, until in list(self._writes.items()):
+            if until <= now:
+                self._writes.pop(key)
 
     def _record(self, key):
         self._trim()
@@ -425,6 +445,7 @@ class Bridge(QObject):
     def clear(self):
         self._stop_job()
         self._history.clear()
+        self._writes.clear()
         if self._active(self._grant):
             # A payload queued before Clear must not reappear when the Qt loop resumes.
             self.service.revoke(self._peer)
@@ -461,6 +482,13 @@ class Bridge(QObject):
         self._queued = False
         self._debounce.stop()
         self._revision += 1
+        # Track what was actually published, including local destinations of downloaded
+        # files. A clipboard manager may re-publish these without the Jarvis marker.
+        key = echo_key(record.clip, paths)
+        self._writes[key] = time.monotonic() + 3
+        self._writes.move_to_end(key)
+        if len(self._writes) > 8:
+            self._writes.popitem(last=False)
         try:
             native.apply(self._clipboard, record.clip, image, paths, automatic)
         except (ResourceError, OSError, RuntimeError, ValueError, AttributeError):
@@ -543,6 +571,7 @@ class Bridge(QObject):
         self._trimmed.stop()
         self._watch(False)
         self._history.clear()
+        self._writes.clear()
         self._downloads.clear()
         self._grant = None
         self.service.close()
