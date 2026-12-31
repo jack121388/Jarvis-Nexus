@@ -31,6 +31,7 @@ class Workflows:
         from .scheduler import Scheduler
 
         self.store, self.db = store, store.db
+        self._artifact_scope = uid()
         self.repo = Repository(store)
         self.exchange = Exchange(self)
         self.dispatch = Dispatch(store)
@@ -61,6 +62,11 @@ class Workflows:
             document(req, 81920)
             action = req.get("action")
             require(type(action) is str, INVALID)
+            if action in ("artifacts", "artifact_read"):
+                from . import _artifacts
+
+                require(callable(authorize), _DENIED)
+                return _artifacts.handle(self, device, req, authorize)
             if action in ("maintenance", "placement"):
                 service = self.maintenance if action == "maintenance" else self.dispatch
                 return service.handle(device, req, authorize=lambda: _authorize(authorize))

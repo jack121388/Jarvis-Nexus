@@ -86,12 +86,17 @@ class _Scope:
 
     def save(self, state):
         self.check()
+        if getattr(self.ctx, "draining", False):
+            raise ResourceError("uncertain")
         self.ctx.save(dict(state))
         self.state = dict(state)
         self.check()
 
     def call(self, role, action, params, data=b""):
         self.check()
+        if getattr(self.ctx, "draining", False) and (
+                action not in ("recipes.status", "recipes.status_pinned") or data):
+            raise ResourceError("uncertain")
         if role not in self.pins:
             raise ResourceError("denied")
         result = self.hub.call(role, action, params, data)
@@ -130,18 +135,33 @@ def _recipe_receipt(value):
         return dict(status="running", code="recipe_running", delay=3)
     if status == "failed" and code == "recipe_failed":
         return dict(status="failed", code="recipe_failed")
+    if status == "uncertain" and code in ("timeout", "interrupted", "verification", "revoked"):
+        # This is a terminal receipt from the enrolled host, not a network
+        # timeout. It proves the worker stopped, never that replay is safe.
+        return dict(status="waiting_user",
+                    code="recipe_timeout" if code == "timeout" else "recipe_unverified")
     if status != "missing" or code:
         raise ResourceError("uncertain")
     return None
 
 
-def _recipe(scope, verifying):
-    ctx, state = scope.ctx, scope.state
+def recipe_checkpoint(state, pinned):
+    """The delivery reader and the executor must select the same attempt."""
+    if type(state) is not dict:
+        raise ResourceError("uncertain")
     seq, sent = state.get("sequence", 0), state.get("sent", False)
-    pinned = scope.params.get("fetch") == "github"
     fields = {"sequence", "sent", "snapshot"} if pinned else {"sequence", "sent"}
     if (type(seq) is not int or not 0 <= seq <= 2**31 - 1 or type(sent) is not bool
             or (state and (state.keys() != fields or pinned and type(state["snapshot"]) is not dict))):
+        raise ResourceError("uncertain")
+    return seq, sent
+
+
+def _recipe(scope, verifying):
+    ctx, state = scope.ctx, scope.state
+    pinned = scope.params.get("fetch") == "github"
+    seq, sent = recipe_checkpoint(state, pinned)
+    if getattr(ctx, "draining", False) and (not verifying or not sent):
         raise ResourceError("uncertain")
     if not pinned:
         return _submit_recipe(scope, verifying, seq, sent)
@@ -169,14 +189,31 @@ def _recipe(scope, verifying):
     return result
 
 
-def _submit_recipe(scope, verifying, seq, sent, snapshot=None):
-    ctx = scope.ctx
-    options = dict(scope.params)
-    suffix = ""
+def recipe_request(params, key, seq, snapshot):
+    options = dict(params)
     if snapshot:
         options.pop("fetch")
         options["snapshot"] = {field: snapshot[field] for field in ("origin", "commit", "digest")}
-        suffix = "_pinned"
+    attempt = hashlib.sha256(f"{key}:{seq}".encode()).hexdigest()[:32] if seq else key
+    return dict(options, key=attempt)
+
+
+def _launch(scope, suffix, params):
+    ctx = scope.ctx
+    context = dict(workflow=ctx.workflow, run=ctx.run, step=scope.step["id"])
+    try:
+        return scope.call(scope.role, "recipes.run_v1" + suffix, dict(params, context=context))
+    except ResourceError as exc:
+        if exc.code != "unsupported":
+            raise
+    # Only an explicit method rejection permits the legacy call. It uses the
+    # same receipt key and snapshot, and cannot request retention.
+    return scope.call(scope.role, "recipes.run" + suffix, params)
+
+
+def _submit_recipe(scope, verifying, seq, sent, snapshot=None):
+    ctx = scope.ctx
+    suffix = "_pinned" if snapshot else ""
 
     def save(sequence, submitted):
         value = dict(sequence=sequence, sent=submitted)
@@ -187,13 +224,12 @@ def _submit_recipe(scope, verifying, seq, sent, snapshot=None):
     def approval(code="recipe_approval"):
         return dict(status="waiting_user" if snapshot else "failed", code=code)
 
-    key = hashlib.sha256(f"{ctx.key}:{seq}".encode()).hexdigest()[:32] if seq else ctx.key
-    params = dict(options, key=key)
+    params = recipe_request(scope.params, ctx.key, seq, snapshot)
     status, _ = scope.call(scope.role, "recipes.status" + suffix, params)
     result = _recipe_receipt(status)
     if result is not None:
         # Only a definite failure plus a fresh, explicit retry grants a new key.
-        if verifying and ctx.retry and result["status"] == "failed":
+        if verifying and ctx.retry and not getattr(ctx, "draining", False) and result["status"] == "failed":
             save(seq + 1, False)
             return dict(status="ready")
         return result
@@ -202,6 +238,7 @@ def _submit_recipe(scope, verifying, seq, sent, snapshot=None):
         raise ResourceError("uncertain")
     if verifying:
         return dict(status="ready")
+    options = {field: value for field, value in params.items() if field != "key"}
     approved, _ = scope.call(scope.role, "recipes.check" + suffix, options)
     if approved.get("approved") is not True or approved.keys() != {"approved"}:
         if snapshot and approved.get("reason") == "github_source_mismatch":
@@ -211,7 +248,7 @@ def _submit_recipe(scope, verifying, seq, sent, snapshot=None):
         return approval()
     save(seq, True)
     try:
-        value, _ = scope.call(scope.role, "recipes.run" + suffix, params)
+        value, _ = _launch(scope, suffix, params)
     except ResourceError as exc:
         if snapshot and exc.code == "github_source_mismatch":
             save(seq, False)
