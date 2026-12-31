@@ -1,25 +1,30 @@
-"""Direct transport for the desktop application. No shared proxy or cookie state."""
+"""Isolated desktop requests over the active link or pinned mutual TLS."""
 from __future__ import annotations
 
 import copy
 import http.client
-import ipaddress
 import json
 import re
 import socket
+import ssl
 import threading
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from PySide6.QtCore import QObject, Qt, Signal, Slot
 
-
+from . import credentials
 from ..i18n import tr
-_NETWORKS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
-_ADDRESS = re.compile(r"(?:http://)?([0-9.]+|\[[0-9a-fA-F:]+\]):([1-9][0-9]{0,4})/?")
+
 _RESOURCE = re.compile(r"[\w-]+(?:/[\w-]+)*", re.ASCII)
 _TOKEN = re.compile(r"[a-zA-Z0-9_-]{1,256}")
 _TIMEOUTS = {"watch": 30, "fork": 300, "profile": 120, "limits": 90, "export": 180,
              "change-receipt": 4}
+_DEVICE_ALERTS = {
+    "SSLV3_ALERT_BAD_CERTIFICATE", "SSLV3_ALERT_CERTIFICATE_EXPIRED",
+    "SSLV3_ALERT_CERTIFICATE_REVOKED", "SSLV3_ALERT_CERTIFICATE_UNKNOWN",
+    "SSLV3_ALERT_UNSUPPORTED_CERTIFICATE", "TLSV1_ALERT_UNKNOWN_CA",
+    "TLSV1_ALERT_ACCESS_DENIED", "TLSV13_ALERT_CERTIFICATE_REQUIRED",
+}
 
 
 class RequestError(str):
@@ -34,18 +39,10 @@ class RequestError(str):
 
 
 def normalize_base(value: str) -> str:
-    """Accept only explicit private endpoints, including local development servers."""
-    match = _ADDRESS.fullmatch(value.strip()) if isinstance(value, str) else None
-    if match and int(match[2]) <= 65535:
-        try:
-            address = ipaddress.ip_address(match[1].strip("[]"))
-        except ValueError:
-            pass
-        else:
-            if address.is_loopback or any(address in net for net in _NETWORKS):
-                host = f"[{address}]" if address.version == 6 else str(address)
-                return f"http://{host}:{match[2]}"
-    raise ValueError(tr("请填写 Jarvis 服务器的 Tailscale IP 地址和端口"))
+    try:
+        return credentials.normalize_base(value)
+    except ValueError:
+        raise ValueError(tr("请填写 Jarvis 服务器的 IPv4 地址或域名，可在末尾加端口号")) from None
 
 
 def _read(response, raw):
@@ -91,14 +88,21 @@ class _Request:
         sock = self.sock
         if sock is not None:
             try:
-                sock.shutdown(socket.SHUT_RDWR)
+                # SSLSocket.shutdown() clears the SSL object before the TCP
+                # shutdown. Keep the TLS layer intact for a concurrent writer.
+                if isinstance(sock, ssl.SSLSocket):
+                    socket.socket.shutdown(sock, socket.SHUT_RDWR)
+                else:
+                    sock.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
 
-    def exchange(self, base, path, write, token, params, raw):
+    def exchange(self, base, path, write, token, params, raw, link=None):
         if self.cancelled.is_set():
             return 0, ""
-        host = base[len("http://"):]
+        base = normalize_base(base)
+        endpoint = urlsplit(base)
+        host = endpoint.netloc
         target = "/api/" + path
         headers = {"Host": host, "Accept-Encoding": "identity", "Connection": "close"}
         if not write and path == "state":
@@ -115,16 +119,38 @@ class _Request:
                 target += "?" + query
         timeout = _TIMEOUTS.get(path, 45)
         conn = http.client.HTTPConnection(host, timeout=min(10, timeout))
+        # Never let HTTPConnection implicitly open a cleartext replacement.
+        conn.auto_open = False
         try:
-            conn.connect()
+            if endpoint.scheme == "https":
+                if link is not None and path != "connect":
+                    conn.sock = link.open_api()
+                if conn.sock is None:
+                    if self.cancelled.is_set():
+                        return 0, ""
+                    try:
+                        conn.sock = credentials.connect(base, timeout=conn.timeout)
+                    except (FileNotFoundError, credentials.CredentialError):
+                        return 403, tr("设备凭据缺失或无效，请重新配对")
+            else:
+                conn.connect()  # Explicit loopback development endpoint only.
             self.sock = conn.sock
             if self.cancelled.is_set():
                 return 0, ""
             self.sock.settimeout(timeout)
+            if self.cancelled.is_set():
+                return 0, ""
             self.sent = True  # A later error may occur after the server accepts the body.
             conn.request("POST" if write else "GET", target, body, headers)
             with conn.getresponse() as response:
                 return _read(response, raw)
+        except ssl.SSLCertVerificationError:
+            return 0, tr("服务器身份已改变，请核对服务器后重新配对")
+        except ssl.SSLError as exc:
+            # TLS 1.3 can report a rejected client certificate on first read.
+            if getattr(exc, "reason", None) in _DEVICE_ALERTS:
+                return 403, tr("设备凭据缺失或无效，请重新配对")
+            raise
         finally:
             self.sock = None
             conn.close()
@@ -142,6 +168,7 @@ class Api(QObject):
         except ValueError:
             self.base = ""
         self.token = ""
+        self.link = None
         self._closed = False
         self._sequence = self._credential_version = 0
         self._pending = {}
@@ -158,12 +185,16 @@ class Api(QObject):
 
     def invalidate_credentials(self):
         self.token = ""
+        if self.link:
+            self.link.stop()
         self.unauthorized.emit()
 
     def close(self):
         self._closed = True
         if self.token:
             self.invalidate_credentials()
+        elif self.link:
+            self.link.stop()
         for request in self._pending:
             request.cancel()
         self._pending.clear()
@@ -197,7 +228,7 @@ class Api(QObject):
         if not isinstance(params, dict):
             return reject(tr("无效的请求参数"))
         # Preserve the submitted draft while it may still be edited in the UI.
-        args = (self.base, path, write, self.token if write else "", copy.deepcopy(params), raw)
+        args = (self.base, path, write, self.token if write else "", copy.deepcopy(params), raw, self.link)
 
         def work():
             try:

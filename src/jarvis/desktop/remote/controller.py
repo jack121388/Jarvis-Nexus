@@ -335,7 +335,7 @@ class DesktopSharing(QObject):
             self._end("unready")
 
     def _live(self):
-        # TCP carries signalling and revocation throughout the direct session.
+        # The signalling stream carries revocation throughout the session.
         # Stop using the native peer even if Qt hasn't delivered finished yet.
         if not self._stream or not self._stream.active:
             self._stop_engine()
@@ -358,6 +358,7 @@ class DesktopSharing(QObject):
             if (self._engine or event["type"] != "ready" or len(event) != 3
                     or type(event.get("control")) is not bool or (event["control"] and not self._approved)):
                 raise ValueError
+            direct = remote.validate_direct(event["direct"], data_only=False)
             self._opening_offer = None
             self._approved = event["control"]
             if self._viewer:
@@ -367,8 +368,8 @@ class DesktopSharing(QObject):
                 return
             if not self._live():
                 return
-            self._engine = crossdesk.Engine(event["direct"], viewer=self._viewer is not None,
-                                            control=self._approved)
+            self._engine = crossdesk.Engine(direct, viewer=self._viewer is not None, control=self._approved)
+            self._next_path_check = 0.
             self._tick.start()
         except (ValueError, TypeError, KeyError, OverflowError):
             self._end("protocol")
@@ -491,7 +492,11 @@ class DesktopSharing(QObject):
                 if monotonic() >= until:
                     break
             now = monotonic()
-            if not self._viewer and now >= self._next_capture:
+            if self._viewer:
+                if self._connected and now >= self._next_path_check:
+                    self._next_path_check = now + .25
+                    self._viewer.set_path(engine.stats.get("path"))
+            elif now >= self._next_capture:
                 if not self._host_ready():
                     return
                 if now - self._next_capture >= _CAPTURE_INTERVAL:

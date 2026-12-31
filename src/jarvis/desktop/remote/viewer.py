@@ -14,7 +14,8 @@ from ..i18n import tr
 from .canvas import Canvas
 
 
-_TRANSPORT = " · CrossDesk · P2P · AV1"
+def _transport(route):
+    return " · CrossDesk" + (" · " + route if route else "") + " · AV1"
 
 
 def reason(code: str) -> str:
@@ -31,7 +32,7 @@ def reason(code: str) -> str:
         "screen": tr("无法获取屏幕画面，请在共享设备上检查显示器和屏幕录制权限。"),
         "mac_recording": tr("请在 Mac 的“屏幕与系统录音”中允许 Jarvis 录屏。若系统提示重新打开应用，请重启后重新连接。"),
         "permission": tr("无法控制键盘和鼠标，请在共享设备上检查系统权限。"),
-        "network": tr("连接已中断，请检查私网连接后重试。"),
+        "network": tr("连接已中断，请检查网络后重试。"),
         "protocol": tr("远程桌面数据无效，连接已关闭。"),
         "disabled": tr("服务器尚未启用远程桌面。"),
         "missing": tr("服务器缺少 Linux 图形桌面组件。"),
@@ -64,10 +65,11 @@ class _Status(QLabel):
         super().__init__()
         self.setTextFormat(Qt.PlainText)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self._short = ""
+        self._short = self._compact = ""
 
-    def describe(self, text, short=""):
+    def describe(self, text, short="", route=""):
         self._short = short
+        self._compact = short + " · " + route if route else ""
         self.setAccessibleName(text)
         self.setToolTip(text)
         self._fit()
@@ -77,6 +79,8 @@ class _Status(QLabel):
         width = self.contentsRect().width()
         if self._short and metrics.horizontalAdvance(text) > width:
             text = self._short
+            if self._compact and metrics.horizontalAdvance(self._compact) <= width:
+                text = self._compact
         self.setText(metrics.elidedText(text, Qt.ElideRight, width))
 
     def resizeEvent(self, event):
@@ -118,6 +122,7 @@ class Viewer(QMainWindow):
         self._end = ""
         self._ack = self._credit = 0
         self._fresh = False
+        self._path = None
         self._shortcut = "⌃⌥Esc" if sys.platform == "darwin" else "Ctrl+Alt+Esc"
 
         shell = QWidget()
@@ -306,24 +311,35 @@ class Viewer(QMainWindow):
         self._announce(message)
         self._warning.start(3500)
 
+    def set_path(self, path):
+        # A grant permits a connection. Only the active ICE pair identifies its route.
+        path = path if path in ("direct", "relay") else None
+        if self._end or path == self._path:
+            return
+        self._path = path
+        if not self._warning.isActive():
+            self._input_status()
+
     def _input_status(self):
         if self._end or not self._fresh:
             return
+        route = "P2P" if self._path == "direct" else tr("中继") if self._path == "relay" else ""
+        transport = _transport(route)
         enabled = self._granted and self._mode.isChecked()
         if not enabled:
             description = (tr("仅查看") if self._granted else
                            tr("本次只能查看，请检查对方电脑的键鼠控制权限。") if self._requested else
                            tr("本次仅可查看屏幕。"))
-            self._status.describe(description + _TRANSPORT, tr("仅查看"))
+            self._status.describe(description + transport, tr("仅查看"), route)
             self._canvas.setAccessibleDescription(description)
             return
         hint = tr("按 {} 返回本机工具栏", self._shortcut)
         self._canvas.setAccessibleDescription(hint)
         if self._canvas.hasFocus():
-            self._status.describe(hint + _TRANSPORT, self._shortcut)
+            self._status.describe(hint + transport, self._shortcut, route)
         else:
             hint = tr("点击画面即可控制")
-            self._status.describe(hint + _TRANSPORT, hint)
+            self._status.describe(hint + transport, hint, route)
 
     def _toggle_input(self, checked):
         if not self._end and self._fresh and self._granted:
@@ -358,7 +374,8 @@ class Viewer(QMainWindow):
                 status = max(metrics.horizontalAdvance(self._shortcut),
                              metrics.horizontalAdvance(tr("点击画面即可控制")))
                 preferred = max(status, metrics.horizontalAdvance(tr("按 {} 返回本机工具栏", self._shortcut)))
-                preferred += metrics.horizontalAdvance(_TRANSPORT)
+                # A path switch must not move controls during a drag.
+                preferred += max(metrics.horizontalAdvance(_transport(route)) for route in ("P2P", tr("中继")))
             else:
                 status = metrics.horizontalAdvance(tr("仅查看"))
         margins = self._bar.contentsMargins()

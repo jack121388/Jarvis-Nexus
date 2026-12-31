@@ -3,11 +3,10 @@ from __future__ import annotations
 
 from collections import deque
 from contextlib import suppress
-import ipaddress
 import json
 import re
-import select
 import socket
+import ssl
 import threading
 from time import monotonic
 from urllib.parse import urlsplit
@@ -16,10 +15,14 @@ from PySide6.QtCore import QObject, Qt, Signal, Slot
 
 from jarvis import remote
 from jarvis.crossdesk import available
-from ..services.transport import _NETWORKS, _TOKEN, normalize_base
+from jarvis.link import grants, secure
+from ..services import credentials
+from ..services.transport import _TOKEN
+from ..services.upgrade import upgrade as _upgrade
 
 
 _IDLE = 12
+_DIALS = threading.BoundedSemaphore(2)
 _CODES = frozenset((
     "ended", "declined", "cancelled", "timeout", "busy", "offline", "unsupported",
     "locked", "screen", "permission", "network", "protocol", "disabled", "missing",
@@ -43,59 +46,6 @@ def _body(request):
     return json.dumps(request, separators=(",", ":")).encode("ascii")
 
 
-def _upgrade(sock, origin, token, body):
-    # Guard against a CGNAT destination routed outside the tailnet before
-    # sending any authentication material. The Gate also verifies the peer.
-    local = ipaddress.ip_address(sock.getsockname()[0])
-    if (not any(local in net for net in _NETWORKS)
-            or sock.getpeername()[:2] != (origin.hostname, origin.port)):
-        return "denied"
-    headers = (
-        "POST /api/desktop/stream HTTP/1.1\r\n"
-        f"Host: {origin.netloc}\r\nOrigin: {origin.geturl()}\r\n"
-        f"X-Jarvis-Token: {token}\r\n"
-        f"{remote.DIRECT_HEADER}: {remote.DIRECT_CAPABILITY}\r\n"
-        "Connection: Upgrade\r\nUpgrade: Jarvis-Desktop/1\r\n"
-        "Content-Type: application/json\r\n"
-        f"Content-Length: {len(body)}\r\n\r\n"
-    )
-    sock.settimeout(10)
-    sock.sendall(headers.encode("ascii") + body)
-
-    # A buffered HTTPResponse can swallow the first binary packet sent with
-    # the 101. Read only through the delimiter, with one total header budget.
-    deadline = monotonic() + 10
-    data = bytearray()
-    while not data.endswith(b"\r\n\r\n"):
-        _require(len(data) < 8192)
-        remaining = deadline - monotonic()
-        if remaining <= 0:
-            raise TimeoutError
-        sock.settimeout(remaining)
-        byte = sock.recv(1)
-        if not byte:
-            raise EOFError
-        data.extend(byte)
-    first, *fields = bytes(data[:-4]).split(b"\r\n")
-    status = re.fullmatch(rb"HTTP/1\.([01]) ([0-9]{3})(?: [ -~]*)?", first)
-    _require(status)
-    code = int(status[2])
-    if code != 101:
-        return {400: "unavailable", 404: "unavailable", 403: "denied", 409: "busy",
-                426: "updated"}.get(code, "protocol")
-    _require(status[1] == b"1")
-    response = {}
-    for line in fields:
-        name, sep, value = line.lower().partition(b":")
-        _require(sep and re.fullmatch(rb"[a-z0-9-]+", name) and name not in response)
-        response[name] = value.strip(b" \t")
-    _require(response.get(b"connection") == b"upgrade" and response.get(b"upgrade") == b"jarvis-desktop/1"
-             and b"transfer-encoding" not in response and b"content-length" not in response)
-    if response.get(remote.DIRECT_HEADER.lower().encode("ascii")) != remote.DIRECT_CAPABILITY.encode("ascii"):
-        return "updated"
-    return ""
-
-
 def _shutdown(sock):
     if sock is not None:
         with suppress(OSError):
@@ -115,6 +65,8 @@ class _Session:
         self.cv = threading.Condition()
         self.inbox, self.outbox = deque(), deque()
         self.sock = None
+        self.local_ip = self.server_ip = None
+        self.pending = None
         self.reason = ""
         self.first = self.waiting = self.pong = self.writing = self.goodbye = False
         self.seen = self.setup_deadline = float("inf")  # Armed after the HTTP upgrade.
@@ -129,7 +81,8 @@ class _Session:
             self.credentials = None
             self.inbox.clear()
             self.outbox.clear()
-            # Interrupt a blocked send or handshake immediately.
+            # Only the socketpair belongs to us. A pending TLS handshake
+            # closes its own socket, even when it finishes after cancellation.
             self.goodbye = local and self.first and not self.writing
             if not self.goodbye:
                 _shutdown(self.sock)
@@ -144,7 +97,7 @@ class _Session:
         if packet.startswith(b"S"):
             _require(self.flow is not None)
             self.flow.check(packet, incoming=incoming)
-            return "signal"
+            return "signal", packet
 
         _require(incoming)
         event = remote.parse(packet)
@@ -162,15 +115,15 @@ class _Session:
         elif kind == "ready":
             _require(self.control is None and self.waiting == self.viewer and len(event) == 3)
             _require(type(event.get("control")) is bool and (not event["control"] or self.requested))
-            server = self.sock.getpeername()[0]
-            direct = remote.validate_direct(event.get("direct"), local=self.sock.getsockname()[0])
-            _require((direct["remote_address"] == server) == self.linux)
+            direct = grants.localize(event.get("direct"), self.local_ip, self.server_ip, data_only=False)
+            _require((direct["remote_address"] == self.server_ip) == self.linux)
             self.flow = remote.SignalFlow(direct, viewer=self.viewer)
             self.control = event["control"]
+            packet = remote.message("ready", direct=direct, control=self.control)
             self.setup_deadline = monotonic() + 30
         else:
             raise ValueError
-        return kind
+        return kind, packet
 
     def _deadline(self):
         deadline = min(self.seen + _IDLE, self.setup_deadline)
@@ -209,7 +162,7 @@ class _Session:
             if now >= self._deadline():
                 self.stop("timeout")
                 return
-            kind = self._check(packet, incoming)
+            kind, packet = self._check(packet, incoming)
             if not incoming or not self.first or self.pong:
                 self.cv.notify()
             if incoming:
@@ -272,6 +225,28 @@ class _Session:
             self.stop("failed")
             _shutdown(self.sock)
 
+    def _dial(self, base):
+        # DNS may outlive a socket timeout. Bound abandoned attempts and never
+        # give this worker the token or a request it could send after cancel.
+        sock, code = None, "failed"
+        try:
+            sock = credentials.connect(base, timeout=10)
+            code = ""
+        except (FileNotFoundError, PermissionError, ssl.SSLCertVerificationError, ValueError):
+            code = "denied"
+        except (socket.timeout, TimeoutError):
+            code = "timeout"
+        except OSError:
+            code = "network"
+        finally:
+            _DIALS.release()
+            with self.cv:
+                if not self.reason:
+                    self.pending = sock, code
+                    self.cv.notify()
+                elif sock is not None:
+                    sock.close()
+
     def connect(self):
         with self.cv:
             if self.reason:
@@ -281,32 +256,39 @@ class _Session:
         if not base or not isinstance(token, str) or not _TOKEN.fullmatch(token):
             return "denied"
         origin = urlsplit(base)
-        address = ipaddress.ip_address(origin.hostname)
-        if not any(address in net for net in _NETWORKS):
+        if origin.scheme != "https":
             return "denied"
         body = _body(request)
         if not available():
             return "unsupported"
-        family = socket.AF_INET6 if address.version == 6 else socket.AF_INET
-        self.sock = sock = socket.socket(family, socket.SOCK_STREAM)
-        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        sock.setblocking(False)
-        # A cancellable numeric connect avoids a lingering OS connect timeout.
-        if self.reason:
-            return self.reason
+        if not _DIALS.acquire(blocking=False):
+            return "busy"
         try:
-            sock.connect((str(address), origin.port))
-        except BlockingIOError:
-            deadline = monotonic() + 10
-            while not self.reason:
-                if monotonic() >= deadline:
-                    raise TimeoutError
-                _, writable, failed = select.select([], [sock], [sock], .1)
-                if failed or writable:
-                    if sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR):
-                        raise OSError
-                    break
-        return self.reason or _upgrade(sock, origin, token, body)
+            threading.Thread(target=self._dial, args=(base,), name="Jarvis desktop TLS", daemon=True).start()
+        except RuntimeError:
+            _DIALS.release()
+            raise
+        with self.cv:
+            if not self.cv.wait_for(lambda: self.pending or self.reason, timeout=10):
+                self.stop("timeout")
+            if self.pending is None:
+                return self.reason
+            sock, code = self.pending
+            self.pending = None
+        if code:
+            return code
+        try:
+            self.local_ip, self.server_ip = sock.getsockname()[0], sock.getpeername()[0]
+            code = _upgrade(sock, origin, token, body, lambda: self.reason)
+            with self.cv:
+                if self.reason or code:
+                    return self.reason or code
+                self.sock = secure.bridge(sock)
+                sock = None
+            return ""
+        finally:
+            if sock is not None:
+                sock.close()
 
     def run(self, finished):
         writer = None
@@ -338,7 +320,7 @@ class _Session:
                 writer.join()
             if self.sock is not None:
                 with suppress(OSError):
-                    self.sock.close()
+                    secure.finish(self.sock, timeout=1.0)
             try:
                 finished(self.reason)
             except RuntimeError:
@@ -354,7 +336,7 @@ class Stream(QObject):
     def __init__(self, base: str, token: str, request: dict, parent=None):
         super().__init__(parent)
         try:
-            base = normalize_base(base)
+            base = credentials.normalize_base(base)
         except ValueError:
             base = ""
         self._used = False

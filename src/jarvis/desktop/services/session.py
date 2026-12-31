@@ -209,7 +209,9 @@ class Session(QObject):
 
     def __init__(self, base, parent=None):
         super().__init__(parent)
+        from .device_link import Link
         self.api = Api(base, self)
+        self.api.link = Link(self.api.base)
         self.api.error.connect(self.notice.emit)
         self.api.unauthorized.connect(self._unauthorized)
         self.data = _empty()
@@ -589,6 +591,7 @@ class Session(QObject):
                 # old link. Repeated state updates can't extend this deadline.
                 self._watch_grace.start(250)
             self.data = snapshot
+            self.api.link.ensure(self.api.token, snapshot.get("desktopScope"))
             # Keep the last complete membership through partial/legacy reads.
             # No messages or draft content need to survive in this index.
             if identity and (live or not self._catalog):
