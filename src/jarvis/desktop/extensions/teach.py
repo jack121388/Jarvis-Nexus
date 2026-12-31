@@ -174,6 +174,8 @@ class AppLessons(QWidget):
         self.batch_label.setBuddy(self.batch)
         bind(self.batch, "accessibleName", "运行参数")
         box.addWidget(self.batch_label)
+        self.file_binding = label(muted=True, wrap_long=True)
+        box.addWidget(self.file_binding)
         box.addWidget(self.batch)
         self.notice = label(muted=True)
         root.addWidget(self.notice)
@@ -445,6 +447,9 @@ class AppLessons(QWidget):
                 self.batch.clear()
         self.batch.setVisible(bool(names))
         self.batch_label.setVisible(bool(names))
+        bind_files = bool(names and self.open_documents and self.editor.app in ("word", "libreoffice"))
+        self.file_binding.setVisible(bind_files)
+        self.file_binding.setText("")
         if names:
             self.batch_label.setText(tr("运行参数") + "  ·  " + ", ".join(names))
             example = ("12", "3") if self.editor.app == "calculator" else ("on", "off")
@@ -453,6 +458,9 @@ class AppLessons(QWidget):
                 sample += "\n" + ", ".join(example[(i + 1) % 2] for i in range(len(names)))
             self.batch.setPlaceholderText(tr(model.BAD_BATCH) + "\n" + sample)
             named = ", ".join(key + "=" + example[i % 2] for i, key in enumerate(names))
+            if bind_files:
+                values = named if len(named) <= 72 else sample.splitlines()[0]
+                self.file_binding.setText(tr("按文件导出 DOCX 时，可逐行填写“文件名 | 参数”，例如“报告.txt | {}”。", values))
             self.batch.setToolTip(tr("也可每行填写一组命名参数，例如 {}。", named))
             self.phrase.setToolTip(tr("多组参数用分号分隔，例如 {}。", named + "; " + named))
         else:
@@ -528,6 +536,10 @@ class AppLessons(QWidget):
         if not self._ready():
             return
         app, steps = self.editor.app, self.editor.steps
+        if app in ("word", "libreoffice") and lesson_docx.has_targets(self.batch.toPlainText()):
+            self.scroll.ensureWidgetVisible(self.docx)
+            self.docx.setFocus()
+            return self._feedback("带文件名的参数仅用于“按文件导出 DOCX”。")
         try:
             model.safe_labels(self.name.text())
             rows = model.prepare(app, steps, self.batch.toPlainText())

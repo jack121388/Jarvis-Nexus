@@ -358,7 +358,8 @@ def _prepare(values, source, destination, batch, cancel, progress, recipe=None, 
         raise TeachingError(_CHANGED)
     if _folder(sources[0].parent) == folder:
         raise TeachingError(_SEPARATE)
-    styles = recipe.for_files(len(sources)) if recipe else [()] * len(sources)
+    styles = (recipe.for_files(len(sources), names=tuple(path.name for path in sources))
+              if recipe else [()] * len(sources))
     rows = []
     names = set()
     total = 0
@@ -421,10 +422,11 @@ def _parts(file, row, values, cancel):
             yield chunk
 
 
-def _preflight(row, folder):
+def _preflight(row, folder, *, copied=False):
     if _stamp(_stat(row.source)) != row.stamp or _folder(row.target.parent) != folder:
         raise TeachingError(_CHANGED)
-    _vacant(row.target)
+    if not copied:
+        _vacant(row.target)
 
 
 def _write(row, plan, cancel, stage):
@@ -493,8 +495,7 @@ def _write(row, plan, cancel, stage):
 
 def _verify_source(row, folder, cancel, *, copied=False):
     try:
-        if not copied:
-            _preflight(row, folder)
+        _preflight(row, folder, copied=copied)
         with _read(row.source) as stream:
             _unchanged(row.source, stream, row.stamp)
             if _hash(stream, row.stamp[2], cancel) != row.source_digest:
@@ -602,12 +603,12 @@ class Batch:
         for index, row in enumerate(rows):
             _abort(cancel)
             progress(index + 1, len(rows), "recheck")
-            if index < self.done:
-                if self.journal or self.restored:
-                    _verify_source(row, self.plan.folder, cancel, copied=True)
+            # A completed copy does not prove its original is still the one
+            # reviewed. In-session retries and restored batches agree here.
+            copied = index < self.done
+            _verify_source(row, self.plan.folder, cancel, copied=copied)
+            if copied:
                 _check_receipt(row, self.receipts[index], self.plan.folder, cancel)
-            else:
-                _verify_source(row, self.plan.folder, cancel)
         if sum(row.size for row in rows[self.done:]) > shutil.disk_usage(rows[0].target.parent).free:
             raise TeachingError(_FAILED)
         _abort(cancel)

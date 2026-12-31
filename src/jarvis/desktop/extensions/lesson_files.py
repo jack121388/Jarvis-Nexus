@@ -530,7 +530,7 @@ class FileLessonPanel(QWidget):
         self._list(-1)
         self.mode = "documents"
         self.documents = recipe
-        self.ext = ".txt"
+        self.ext = "." + recipe.targets[0].rsplit(".", 1)[1].lower() if recipe.targets else ".txt"
         self._options()
         self._render()
         self._focus(self.multiple if len(recipe.styles) > 1 else self.single)
@@ -935,7 +935,9 @@ class FileLessonPanel(QWidget):
         self.command.setEnabled(bool(self.items))
         self.invoke.setEnabled(bool(self.items))
         self.inputs.setEnabled(active)
-        self.single.setEnabled(active)
+        named = bool(docs and self.documents.targets)
+        self.single.setEnabled(active and not (named and len(self.documents.targets) > 1))
+        self.filetype.setEnabled(not named)
         self.keep_row.setVisible(bool(self._can_keep() and not self.checkpoint and not self.attempt))
         self.discard.setVisible(bool(self.checkpoint))
         note = tr(self.progress_error)
@@ -957,7 +959,11 @@ class FileLessonPanel(QWidget):
                            if saved else tr(_GUIDE))
         self.heading.setText(tr("示范中" if demo else "已保存的示范" if self.items else "新建示范"))
         if docs:
-            self.guide.setText(tr(_DOCS) + " " + tr(lesson_docx._COUNT))
+            if named:
+                self.guide.setText(tr("已为 {} 个文件指定 DOCX 样式。请选择对应的文件，文件名和扩展名须完全一致。",
+                                      len(self.documents.targets)))
+            else:
+                self.guide.setText(tr(_DOCS) + " " + tr(lesson_docx._COUNT))
             self.heading.setText("DOCX   ·   " + (self.documents.name or tr(teaching.APPS[self.documents.app])))
         self.heading.setBuddy(self.single if demo or docs else self.saved if self.items else self.new)
         self.result_title.setText(tr("运行结果" if self.plan else "预览并导出"))
@@ -985,7 +991,10 @@ class FileLessonPanel(QWidget):
         help_text = usage(self.ext) if self.items else ""
         self.command.setToolTip(help_text)
         self.command.setAccessibleDescription(help_text)
-        if docs:
+        if named:
+            help_text = "\n".join(name + "   →   " + _styles(row)
+                                  for name, row in zip(self.documents.targets, self.documents.styles))
+        elif docs:
             help_text = "\n".join(f"{i}.   " + _styles(row) for i, row in enumerate(self.documents.styles, 1))
         if not self.plan:
             self.results.show_text("", "\n\n".join(filter(None, (tr(_SAFE), help_text))))
