@@ -37,6 +37,8 @@ RANK = {name: i for i, name in enumerate(LABELS)}
 DEVICE_NAMES = {"server": "服务器", "windows": "Windows", "mac": "Mac"}
 LINK_STATES = {"network_down": ("network",), "device_down": ("device",),
                "network_up": ("ok",), "device_up": ("ok", "network")}
+SIGNAL_STATES = {**LINK_STATES, "disk_low": ("low",), "memory_low": ("low",),
+                 "disk_up": ("ok",), "memory_up": ("ok",)}
 PROGRESS_PERIODS = {"stage": 900, "progress": 1800}
 DAY = 86400
 
@@ -97,8 +99,9 @@ def relevant(row, route, direct=(), events=()):
     if not row["task"]:
         return True
     status = row["status"]
-    if not status or row["code"] == "steered":
-        return False  # An erased conversation also retires its alerts.
+    # A cancellation can be durable while the worker is still shutting down.
+    if not status or row["control"] or row["code"] == "steered":
+        return False
     if route in MOBILE and kind in ("accepted", "completed", "failed", "question", "decision"):
         # The issuing phone gets a processing receipt. Later replies can also
         # belong to a taken-over desktop turn, or lose their original hook.
@@ -108,10 +111,9 @@ def relevant(row, route, direct=(), events=()):
         if (row["task"], None) in direct or (row["task"], claim) in direct:
             return False
     if kind in ("question", "decision"):
-        return (not row["control"] and status == "waiting_user"
-                and (kind == "question") == (row["code"] == "question"))
+        return status == "waiting_user" and (kind == "question") == (row["code"] == "question")
     if kind in PROGRESS_PERIODS:
-        return status == "running" and not row["control"]
+        return status == "running"
     if kind in ("waiting_device", "completed", "failed"):
         return status == kind
     if kind == "accepted" and status not in ("queued", "running"):
@@ -123,7 +125,25 @@ def relevant(row, route, direct=(), events=()):
     return True
 
 
-def summary(rows, route, direct=(), events=()):
+def _idle_minutes(row, now):
+    """Time since an observed task update. Silence alone does not prove failure."""
+    if row["kind"] == "progress" and now is not None:
+        started, updated = row["started"], row["updated"]
+        if (type(started) in (int, float) and type(updated) in (int, float)
+                and 0 < started <= updated <= now - PROGRESS_PERIODS["progress"]):
+            return int((now - updated) // 60)
+    return 0
+
+
+def report(row, now, **fields):
+    item = dict(kind=row["kind"], role=row["role"], task=row["task"], **fields)
+    minutes = _idle_minutes(row, now)
+    if minutes:
+        item["idleMinutes"] = minutes
+    return item
+
+
+def summary(rows, route, direct=(), events=(), *, now=None):
     """Collapse superseded states and repeated progress within one bounded batch."""
     current = {}
     for row in rows:
@@ -149,14 +169,18 @@ def summary(rows, route, direct=(), events=()):
         current[key] = row
     if not current:
         return None
-    first = min(current.values(), key=lambda r: (RANK[r["kind"]], -r["seq"]))
-    return dict(kind=first["kind"], role=first["role"], task=first["task"], count=len(current))
+    # Within routine running updates, show the longest silence first.
+    first = min(current.values(), key=lambda r: (RANK[r["kind"]], -_idle_minutes(r, now), -r["seq"]))
+    return report(first, now, count=len(current))
 
 
 def mobile_text(batch):
     label = LABELS[batch["kind"]]
     if batch["role"] in DEVICE_NAMES:
         label = DEVICE_NAMES[batch["role"]] + " · " + label
+    minutes = batch.get("idleMinutes")
+    if batch["kind"] == "progress" and type(minutes) is int and 30 <= minutes <= 10**6:
+        label += " · 已有 {} 分钟没有任务更新".format(minutes)
     if batch["count"] > 1:
         label += " · 共 {} 条提醒".format(batch["count"])
     return "Jarvis · " + label

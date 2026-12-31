@@ -78,6 +78,9 @@ def message(item):
     text = tr(_LABELS[kind])
     if role:
         text = tr(_ROLES[role]) + " · " + text
+    minutes = item.get("idleMinutes")
+    if kind == "progress" and type(minutes) is int and 30 <= minutes <= 10**6:
+        text += " · " + tr("更新于") + " " + tr("{}分钟前", minutes)
     if count > 1:
         text += " · " + tr("共 {} 条提醒", count)
     return text

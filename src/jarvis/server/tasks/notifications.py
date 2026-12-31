@@ -14,13 +14,19 @@ from .. import channels
 from ..channels.notices import notice_id
 from ..values import require, uid, validate_request_id
 from ._notification_rules import (
-    DAY, DESKTOP, LABELS, LINK_STATES, MOBILE, PROGRESS_PERIODS, ROLES, category, defaults,
-    metric_state, mobile_text, options, quiet, relevant, summary, task_alert,
+    DAY, DESKTOP, LABELS, LINK_STATES, MOBILE, PROGRESS_PERIODS, ROLES, SIGNAL_STATES, category,
+    defaults, metric_state, mobile_text, options, quiet, relevant, report, summary, task_alert,
 )
 
 
 def _digest(*items):
     return hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()[:32]
+
+
+def _batch_digest(batch):
+    # Time since the last update changes even when the pending batch is
+    # identical. Keep the old receipt identity across minute boundaries.
+    return _digest({k: v for k, v in batch.items() if k != "idleMinutes"})
 
 
 def _principal(channel, peer):
@@ -50,8 +56,9 @@ def _desktop(item):
 
 _FEED = """
     SELECT n.seq,n.at,n.kind,n.role,n.task,n.key,n.source,
-           t.status,t.code,t.device,t.question,t.control,t.started
+           t.status,t.code,t.device,t.question,t.control,t.started,t.updated
     FROM notification_feed n LEFT JOIN task_center t ON t.id=n.task
+        AND EXISTS(SELECT 1 FROM chats c WHERE c.id=t.chat AND c.archived=0)
 """
 _SCHEMA = """
     CREATE TABLE IF NOT EXISTS notification_settings(
@@ -73,6 +80,29 @@ _SCHEMA = """
     CREATE TABLE IF NOT EXISTS notification_feed(
         seq INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE,
         at REAL NOT NULL, kind TEXT NOT NULL, role TEXT NOT NULL, task TEXT NOT NULL);
+    -- A queued task can outlive both bounded histories. Keep its acceptance
+    -- key until activation has been consumed, including across a rollback.
+    CREATE TABLE IF NOT EXISTS notification_queue_receipts(
+        task TEXT PRIMARY KEY REFERENCES task_center(id) ON DELETE CASCADE);
+    INSERT OR IGNORE INTO notification_queue_receipts
+        SELECT n.task FROM notification_feed n JOIN task_center t ON t.id=n.task
+        WHERE n.kind='accepted' AND t.kind='queued';
+    CREATE TRIGGER IF NOT EXISTS keep_queue_receipt
+        AFTER INSERT ON notification_feed WHEN NEW.kind='accepted' BEGIN
+        INSERT OR IGNORE INTO notification_queue_receipts
+            SELECT id FROM task_center WHERE id=NEW.task AND kind='queued';
+    END;
+    CREATE TABLE IF NOT EXISTS notification_archives(
+        chat TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE, source INTEGER NOT NULL);
+    -- Restoring a chat must not revive a queued alert. Fence events that
+    -- have yet to enter the feed in the same transaction as the archive.
+    CREATE TRIGGER IF NOT EXISTS retire_chat_alerts
+        AFTER UPDATE OF archived ON chats WHEN NEW.archived<>OLD.archived BEGIN
+        DELETE FROM notification_feed WHERE task IN (SELECT id FROM task_center WHERE chat=NEW.id);
+        INSERT OR REPLACE INTO notification_archives
+            SELECT chat,max(seq) FROM task_events
+            WHERE chat=NEW.id AND seq>(SELECT consumed FROM notification_settings) GROUP BY chat;
+    END;
     CREATE TABLE IF NOT EXISTS notification_signals(
         role TEXT NOT NULL, metric TEXT NOT NULL, binding TEXT NOT NULL, state TEXT NOT NULL,
         PRIMARY KEY(role,metric));
@@ -103,6 +133,20 @@ class Notifications:
                 for name, declaration in fields.items():
                     if name not in columns:
                         self.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
+            # Older workers also project unconsumed task events after a rollback.
+            # Keep the check at the shared feed boundary, after adding source.
+            self.db.execute("""
+                CREATE TRIGGER IF NOT EXISTS skip_retired_alerts BEFORE INSERT ON notification_feed
+                WHEN NEW.task<>'' AND EXISTS(
+                    SELECT 1 FROM task_center t JOIN chats c ON c.id=t.chat
+                    LEFT JOIN notification_archives a ON a.chat=t.chat
+                    WHERE t.id=NEW.task AND (c.archived OR NEW.source BETWEEN 1 AND a.source
+                        OR (NEW.kind='accepted' AND EXISTS(
+                            SELECT 1 FROM notification_queue_receipts WHERE task=NEW.task)))
+                ) BEGIN
+                    SELECT RAISE(IGNORE);
+                END
+            """)
 
     def start(self):
         self._worker.start()
@@ -161,7 +205,7 @@ class Notifications:
             recent = self.db.execute(_FEED + " WHERE n.at>=? ORDER BY n.seq DESC LIMIT 60",
                                      (time.time() - 7 * DAY,)).fetchall()
             response["recent"] = [
-                _desktop({key: row[key] for key in ("at", "kind", "role", "task")}) for row in recent
+                _desktop(report(row, row["at"], at=row["at"])) for row in recent
                 if self._current(row) and relevant(row, "")
             ][:16]
         return response
@@ -412,6 +456,12 @@ class Notifications:
                 if rows:
                     self.db.execute("UPDATE notification_settings SET consumed=?", (rows[-1]["seq"],))
                 if periodic:
+                    if len(rows) < 256:  # An activation can still be waiting on the next page.
+                        self.db.execute("""DELETE FROM notification_queue_receipts WHERE NOT EXISTS(
+                            SELECT 1 FROM task_center t WHERE t.id=notification_queue_receipts.task
+                            AND t.kind='queued')""")
+                    self.db.execute("""DELETE FROM notification_archives
+                        WHERE source<=(SELECT consumed FROM notification_settings)""")
                     if "progress" in events:
                         period = PROGRESS_PERIODS["progress"]
                         # Skip tasks already sampled in this slot so a busy
@@ -438,7 +488,7 @@ class Notifications:
 
     def _batch(self, route, edge, now, settings, direct=()):
         limits = {row["event"]: row for row in self.db.execute("SELECT * FROM notification_limits")}
-        links = {}
+        signals = {}
         rows = self.db.execute(_FEED + """
             WHERE n.seq>? AND n.seq<=? AND n.at>=? AND (n.source=0 OR n.source>?)
                 AND NOT EXISTS(SELECT 1 FROM notification_questions q
@@ -454,17 +504,21 @@ class Notifications:
             if event not in settings["events"] or (
                     limit and (row["seq"] <= limit["edge"] or row["at"] < limit["since"])):
                 return False
-            if kind in LINK_STATES:
-                # A later transition may be unsubscribed or removed while the
-                # route is muted. Check the current link once per desktop.
-                if role not in links:
+            if kind in SIGNAL_STATES:
+                # Quiet hours or an expired phone window can span a recovery,
+                # withdrawal or replacement of the enrolled computer.
+                metric = "link" if kind in LINK_STATES else event
+                key = (role, metric)
+                if key not in signals:
                     signal = self.db.execute("""SELECT binding,state FROM notification_signals
-                        WHERE role=? AND metric='link'""", (role,)).fetchone()
-                    links[role] = signal["state"] if signal and signal["binding"] == self._owner(role) else None
-                return links[role] in LINK_STATES[kind]
+                        WHERE role=? AND metric=?""", key).fetchone()
+                    current = (signal and signal["binding"] == self._owner(role)
+                               and (metric == "link" or self.store.resources.status(role) in ("server", "offline")))
+                    signals[key] = signal["state"] if current else None
+                return signals[key] in SIGNAL_STATES[kind]
             return self._current(row, dispatch=True)
 
-        return summary((row for row in rows if selected(row)), route["route"], direct, settings["events"])
+        return summary((row for row in rows if selected(row)), route["route"], direct, settings["events"], now=now)
 
     @staticmethod
     def _due(route, settings, now):
@@ -504,7 +558,7 @@ class Notifications:
             if not self._due(route, settings, now):
                 return "defer", None
             batch = self._batch(route, route["edge"], now, settings)
-            if not batch or (direct is None and not route["pending"].endswith("." + _digest(batch))):
+            if not batch or (direct is None and not route["pending"].endswith("." + _batch_digest(batch))):
                 return "expire", None
             if direct is not None:
                 # A reply window may open hours after queueing. Include newer
@@ -538,7 +592,7 @@ class Notifications:
                 with self._write():
                     if not batch:
                         return self._advance(channel, edge, 0, route["delivery"])
-                    key = "jarvis.alert." + uid() + "." + _digest(batch)
+                    key = "jarvis.alert." + uid() + "." + _batch_digest(batch)
                     self.db.execute("""UPDATE notification_routes SET pending=?,edge=?,claimed=0,claim_key=''
                                        WHERE route=?""",
                                     (key, edge, channel))
@@ -618,6 +672,12 @@ class Notifications:
                     return
             self._candidates.pop(key, None)
             with self._write():
+                if row and row["binding"] != binding:
+                    # A healthy first reading on a replacement machine must
+                    # never validate the old machine's delayed recovery.
+                    kinds = LINK_STATES if metric == "link" else (metric + "_low", metric + "_up")
+                    self.db.executemany("DELETE FROM notification_feed WHERE role=? AND kind=?",
+                                        ((role, old) for old in kinds))
                 self.db.execute("INSERT OR REPLACE INTO notification_signals VALUES(?,?,?,?)",
                                 (role, metric, binding, value))
                 if (before or value != "ok") and category(kind) in settings["events"]:
