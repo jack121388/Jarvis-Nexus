@@ -11,10 +11,10 @@ import stat
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QTextCursor
 
-from ...agent_names import clean_name, clean_names, name_key
+from ...agent_names import clean_name, name_key
 from ...resources.protocol import ResourceError, pinned, valid_binding
 from ..chat.attachments import _LIMIT_MSG, prepare_attachment
-from ..chat.composer import _text_issue
+from ..chat.composer import _address_issue, _roster, _temporary_address, _text_issue
 from ..chat.media import _name
 from ..i18n import tr
 from ..remote.access import scope_of
@@ -69,16 +69,6 @@ def _editor(w):
             s.data.get("employeeRevision"))
 
 
-def _roster(s):
-    data = s.data.get("agentNames")
-    if isinstance(data, dict):
-        try:
-            return {name_key(name): name for name in clean_names(data.get("names"))}
-        except ValueError:
-            pass
-    return {}
-
-
 def _label(row):
     # The server generates a display fallback from a worker ID. Keep the
     # identifier out of messages, including when targeting a temporary worker.
@@ -127,6 +117,9 @@ def _mention(line):
 def _prefix(w, recipient):
     name, regular = recipient
     text = w.compose.text()
+    if issue := _address_issue(w.compose, text, assigning=bool(name)):
+        w.notify(issue)
+        return None
     header = text.partition("\n")[0]
     first = header.strip()
     if regular:
@@ -145,9 +138,7 @@ def _prefix(w, recipient):
             return None
     if first == line or (regular and mention == name_key(name)):
         return ""
-    start, marker, end = tr("请将附件交给「{}」处理。").partition("{}")
-    if (mention in _roster(w.s)
-            or (marker and (start or end) and first.startswith(start) and first.endswith(end))):
+    if mention in _roster(w.s) or _temporary_address(first):
         w.notify(tr("草稿已指定其他员工，请先确认收件人"))
         return None
     insertion = line + "\n" if line else ""
@@ -297,8 +288,7 @@ class Assignments:
         target = _recipient(w, key)
         if target is None:
             return w.notify(tr("员工信息已变化，请重新选择"))
-        prefix = _prefix(w, target)
-        if prefix is None:
+        if _prefix(w, target) is None:
             return
         slots, remaining = c.attachments.capacity()
         if len(drop.paths) > slots:
@@ -309,6 +299,10 @@ class Assignments:
                 return w.notify(tr("当前草稿已更改，未添加附件"))
             if target != _recipient(w, key):
                 return w.notify(tr("员工信息已变化，请重新选择"))
+            # A capability refresh can change local routing without an edit.
+            prefix = _prefix(w, target)
+            if prefix is None:
+                return
             if c.attachments.add_prepared(prepared):
                 # Never steal Return from a different control after a slow read.
                 _insert(c, prefix, focus=not drop.remote)

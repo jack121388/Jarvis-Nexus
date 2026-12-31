@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from ...agent_names import MAX_NAME_LENGTH, clean_names, name_key
 from .._selection import bind_selection, selected_item, selected_row
 from ..i18n import bind, project_name, labels, tr
 from ..resources.browser_data import MIME as _RESOURCE_MIME
@@ -53,6 +54,10 @@ _PROMPT = "和 Jarvis 一起工作"
 # document itself even after Escape, a cursor move or restoring a local draft.
 _WORKFLOW = re.compile(r"\A\s*/(?:工作流|(?ai:workflow))(?:[:：]|\s+|\Z)")
 _LESSON = re.compile(r"\A\s*/(?:示范|(?ai:lesson))(?:[:：]|\s+|\Z)")
+_ADDRESS_CONFLICT = "本机命令不能与员工点名一起发送。请移除点名，或在命令前写明要讨论的内容。"
+_AT = ("@", "＠", "﹫")
+_NONSPACE = re.compile(r"\S")
+_AFTER_NAME = re.compile(r"[\s,，:：、]")
 # Only a direct request offers a local choice. Mentions in ordinary conversation stay chat.
 _LAST_LESSON = re.compile(
     r"\A\s*(?:(?:请(?:你)?(?:帮我)?)?(?:按(?:照)?|用|照着)\s*上次教给?你的(?:方法|方式|做法|操作|步骤|流程)"
@@ -150,6 +155,67 @@ def _text_issue(text, existing=0):
         return tr("含空字符，请移除或改用附件")
     if existing + len(text) > _MAX:
         return tr("超过 15 万字，请分段或改用附件")
+    return ""
+
+
+def _roster(s):
+    data = s.data.get("agentNames")
+    if isinstance(data, dict):
+        try:
+            return {name_key(name): name for name in clean_names(data.get("names"))}
+        except ValueError:
+            pass
+    return {}
+
+
+def _temporary_address(line):
+    start, marker, end = tr("请将附件交给「{}」处理。").partition("{}")
+    return bool(marker and (start or end) and line.startswith(start) and line.endswith(end))
+
+
+def _addressed_request(session, text):
+    # A pasted or restored address can outlive its employee. Only skip
+    # consecutive address lines, never prose, quotes or examples in the body.
+    body = 0
+    roster = None
+    while start := _NONSPACE.search(text, body):
+        end = text.find("\n", start.start())
+        if end < 0:
+            end = len(text)
+        line = text[start.start():end].rstrip()
+        if not line.startswith(_AT):
+            if end == len(text) or not _temporary_address(line):
+                break
+            body = end + 1
+            continue
+        name = line[1:].lstrip()
+        if not name:
+            break
+        body = end + 1
+        # A name may contain spaces. Prefer the complete name, then the
+        # longest known name before inline text such as "请解释下面的命令".
+        cuts = list(_AFTER_NAME.finditer(name, 0, MAX_NAME_LENGTH + 1))
+        if not cuts:
+            continue
+        if roster is None:
+            roster = _roster(session)
+        if name_key(name) in roster:
+            continue
+        for cut in reversed(cuts):
+            tail = name[cut.end():].lstrip()
+            if name_key(name[:cut.start()]) in roster or (cut is cuts[0] and tail.startswith("/")):
+                if tail.startswith(_AT):
+                    break
+                return tail + text[end:]
+    return text[body:] if body else None
+
+
+def _address_issue(composer, text, *, assigning=False):
+    request = _addressed_request(composer.s, text)
+    if request is None and assigning:
+        request = text
+    if request and (_WORKFLOW.match(request) or _LESSON.match(request) or composer._offer_lesson(request)):
+        return _ADDRESS_CONFLICT
     return ""
 
 
@@ -1758,7 +1824,7 @@ class Composer(QWidget):
         text = self.text()
         self._workflow_mode = bool(_WORKFLOW.match(text))
         self._lesson_mode = bool(_LESSON.match(text) or self._offer_lesson(text))
-        self._input_issue = _text_issue(text)
+        self._input_issue = _text_issue(text) or _address_issue(self, text)
         filled = not self._input_issue and not self.input.composing and bool(text.strip() or self.attachments.files())
         uncertain = self.delivery.uncertain
         turns = self.s.data.get("turns") or []
@@ -1894,6 +1960,8 @@ class Composer(QWidget):
             label = tr("在工作流编辑器中打开")
         elif lesson:
             label = tr("选择本机示范")
+        elif self._input_issue == _ADDRESS_CONFLICT:
+            label = self._input_issue
         elif account_issue:
             label = account_issue
         else:
@@ -2026,6 +2094,9 @@ class Composer(QWidget):
             return False
         if not self._picking():
             text = self.text()
+            if issue := _address_issue(self, text):
+                self.w.notify(issue)
+                return False
             command = _WORKFLOW.match(text)
             if command:
                 self._open_workflow(text[command.end():])
@@ -2034,9 +2105,10 @@ class Composer(QWidget):
             if command or self._lesson_mode or self._offer_lesson(text):
                 # A slash command never falls through to the network. For an ordinary
                 # request the chooser returns True only on explicit chat delivery.
-                if not self._open_lesson(text, offer=not command):
+                if not self._open_lesson(text, offer=not command) or command:
                     return False
-                if not self._send_ready or self.delivery.account_issue or self._picking():
+                if (self.input.composing or self.text() != text or not self._send_ready
+                        or self.delivery.account_issue or self._picking()):
                     return False
             if (self.delivery.busy or self.delivery.uncertain) and (text.strip() or self.attachments.files()):
                 self.delivery.explain_wait()
@@ -2402,7 +2474,8 @@ class Composer(QWidget):
         marker = self._file_marker if retry else None
         looking_up = self._suggestion and self._suggestion[0] == "@"
         self.dismiss()
-        if self._restoring or self.input.composing or self.input.isReadOnly():
+        if (self._restoring or self.input.composing or self.input.isReadOnly()
+                or self._input_issue == _ADDRESS_CONFLICT):
             return
         cursor = self.input.textCursor()
         if cursor.hasSelection():
