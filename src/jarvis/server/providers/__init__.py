@@ -1,5 +1,6 @@
 """Private, explicitly selected models. Independent of the Codex composer."""
 import threading
+import time
 
 from ...resources.protocol import valid_binding
 from ..values import require, validate_request_id
@@ -7,12 +8,61 @@ from . import _profile, _registry
 from ._transport import Call
 
 
+_LIFETIME = 300
+_PER_DEVICE = 8
+_INVALID = "模型没有返回有效的文本回答"
+
+
 class _State:
     def __init__(self):
         self.lock = threading.Lock()
         self.active = {}
+        self.grants = {}
+        self.revisions = {}
+        self.answers = {}
         self.media = {}
         self.closed = False
+
+    def revoke(self, device):
+        self.grants.pop(device, None)
+        self.revisions.pop(device, None)
+        self.answers.pop(device, None)
+        self.media.pop(device, None)
+        live = self.active.pop(device, None)
+        if live:
+            live.cancel()
+
+    def bind(self, device, owner, epoch):
+        require(not self.closed, "服务暂不可用，请稍后重试")
+        if device in self.grants and self.grants[device] != (owner, epoch):
+            self.revoke(device)
+        self.grants[device] = owner, epoch
+
+    def expire(self):
+        now = time.monotonic()
+        for answers in self.answers.values():
+            for key, (until, _, _) in tuple(answers.items()):
+                if now >= until:
+                    del answers[key]
+
+    def remember(self, device, call, answer):
+        # Immutable, validated text only. Never retain a Call, profile, original
+        # request, image, transport exception, or reference to the HTTP handler.
+        answers = self.answers.setdefault(device, {})
+        if len(answers) >= _PER_DEVICE:
+            del answers[next(iter(answers))]
+        answers[call.request_id] = (time.monotonic() + _LIFETIME, call.model_id, answer)
+
+    def status(self, device, request):
+        live = self.active.get(device)
+        if live and live.request_id == request:
+            return dict(requestId=request, status="pending", id=live.model_id)
+        entry = self.answers.get(device, {}).get(request)
+        if entry:
+            return dict(requestId=request, status="completed", id=entry[1], answer=entry[2])
+        # A durable reservation proves neither delivery nor billing. Absence
+        # also includes a racing ask. Neither case is permission to resend.
+        return dict(requestId=request, status="unknown")
 
 
 def _state(store):
@@ -27,9 +77,32 @@ def close(store):
     state = _state(store)
     with state.lock:
         state.closed = True
+        state.answers.clear()
+        state.grants.clear()
+        state.revisions.clear()
         state.media.clear()
         for call in state.active.values():
             call.cancel()
+
+
+def expire(store):
+    """Release idle answers without blocking the server's accept loop."""
+    state = getattr(store, "_provider_state", None)
+    if state and state.lock.acquire(False):
+        try:
+            state.expire()
+        finally:
+            state.lock.release()
+
+
+def revoke(store, device, *, grant=None):
+    state = getattr(store, "_provider_state", None)
+    if state:
+        with state.lock:
+            current = state.grants.get(device)
+            # Late rejection of a previous grant cannot cancel its successor.
+            if grant is None or (current and current[1] == grant[1] and grant[0] in (None, current[0])):
+                state.revoke(device)
 
 
 def _identity(store, device, authorize):
@@ -42,38 +115,54 @@ def _identity(store, device, authorize):
     return owner
 
 
-def handle(store, device, req, *, authorize=None):
+def handle(store, device, req, *, authorize=None, epoch=None):
     """POST /api/models. A grant never follows a recycled desktop role."""
     require(device in ("windows", "mac") and isinstance(req, dict))
     action = req.get("action")
-    media = isinstance(action, str) and action.startswith("media.")
-    require(media or action in ("read", "save", "remove", "ask", "cancel"))
-    owner = _identity(store, device, authorize)
+    require(isinstance(action, str) and (action.startswith("media.")
+            or action in ("read", "save", "remove", "ask", "cancel", "status")))
+    owner = None
+    try:
+        owner = _identity(store, device, authorize)
+        return _dispatch(store, device, req, authorize, owner, epoch)
+    except PermissionError:
+        revoke(store, device, grant=(owner, epoch))
+        raise
+
+
+def _dispatch(store, device, req, authorize, owner, epoch):
+    action = req["action"]
 
     def check():
         if _identity(store, device, authorize) != owner:
             raise PermissionError
 
-    if media:
+    if action.startswith("media."):
         from . import _media_api
-        return _media_api.handle(_state(store), store.root, device, owner, req, check)
+        state = _state(store)
+        with state.lock:
+            check()
+            state.bind(device, owner, epoch)
+        return _media_api.handle(state, store.root, device, owner, req, check)
 
     if action == "read":
         require(req == {"action": "read"})
     if action == "ask":
         content = _profile.content(req)
-    if action == "cancel":
+    if action in ("cancel", "status"):
         require(set(req) == {"action", "requestId"})
         validate_request_id(req["requestId"])
 
     state = _state(store)
     with state.lock:
         check()
-        require(not state.closed, "服务暂不可用，请稍后重试")
+        state.bind(device, owner, epoch)
+        state.expire()
+        if action == "status":
+            result = state.status(device, req["requestId"])
+            check()
+            return result
         live = state.active.get(device)
-        if live and live.owner != owner:
-            live.cancel()
-            live = None
         if live and action == "cancel" and live.request_id == req["requestId"]:
             live.cancel()
             return dict(cancelled=True)
@@ -97,24 +186,47 @@ def handle(store, device, req, *, authorize=None):
                     result = _registry.save(db, device, owner, req, revision, rows)
             check()
         if action != "ask":
-            if live and action in ("save", "remove"):
+            if action in ("save", "remove"):
                 key = req["id"] if action == "remove" else result["id"]
-                if key == live.model_id:
+                # Retire this profile immediately. An unrelated profile can
+                # also introduce a protected key after a reply was validated.
+                secret = rows[key]["apiKey"] if key in rows else ""
+                answers = state.answers.get(device, {})
+                for request, (_, model, text) in tuple(answers.items()):
+                    if model == key or _profile.contains_key(secret, text):
+                        del answers[request]
+                state.revisions[device] = result["revision"]
+                if live and key == live.model_id:
                     live.cancel()
             return result
         state.active[device] = call
+        state.revisions[device] = revision
 
     try:
         answer = call.run(selected, content, check)
-        # Only the chosen profile reached the transport. Also refuse echoes
-        # of this registration's other saved keys before returning any text.
-        require(not any(_profile.contains_key(p["apiKey"], answer) for p in rows.values()
-                        if p["id"] != selected["id"]), "模型没有返回有效的文本回答")
+        # Validate before publishing either the response or the recovery copy.
+        require(isinstance(answer, str) and 0 < len(answer) <= 65536 and answer.strip()
+                and "\0" not in answer and not any(_profile.contains_key(p["apiKey"], answer)
+                                                  for p in rows.values()), _INVALID)
+        answer.encode("utf-8")
         with state.lock:
             check()
             call.check()
+            if state.closed or state.active.get(device) is not call:
+                raise PermissionError
+            if state.revisions[device] != revision:
+                # An unrelated profile may have changed during the network
+                # call. Check its new key without holding it in the receipt.
+                with _registry.database(store.root) as db:
+                    _, latest = _registry.load(db, device, owner)
+                    require(latest.get(call.model_id) == selected
+                            and not any(_profile.contains_key(p["apiKey"], answer)
+                                        for p in latest.values()), _INVALID)
+                    check()
+                    call.check()
             # Completing a request and clearing its cancellation target are
             # one transition. A late cancel cannot claim success afterward.
+            state.remember(device, call, answer)
             del state.active[device]
             return dict(id=selected["id"], requestId=call.request_id, answer=answer)
     finally:

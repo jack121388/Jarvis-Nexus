@@ -73,23 +73,38 @@ class _Question(Page):
         return self._origin == _origin(self._composer)
 
     def _changed(self):
-        # Never reopen a dialog or carry a question over to another registration.
+        # A connection interruption can outlive the HTTP response. Only rebind
+        # an existing dialog to the very same registration and source editor.
         if self.closed or self._applying or not self.isVisible():
             return
-        if self._session() != self._grant:
-            self._dialog.reject()
-        elif not self._same_source():
+        if not self._grant or self._registration() != self._grant[:-1]:
+            return self._dialog.reject()
+        current = self._session()
+        if not current:
+            return super()._changed()
+        if current != self._grant:
+            fresh = _origin(self._composer)
+            if fresh and self._origin and fresh[1:] == self._origin[1:]:
+                # draft_context also includes the connection epoch at [2].
+                # Preserve project, chat, navigation and attachment generation.
+                old, new = self._origin[0], fresh[0]
+                if old == new or (len(old) == len(new) == 7
+                                  and old[:2] == new[:2] and old[3:] == new[3:]):
+                    self._origin, self._grant = fresh, current
+        if current != self._grant or not self._same_source():
             self._dialog.reject()
             self.w.notify(tr(_CHANGED))
+            return
+        super()._changed()
 
     def _choices(self, selected):
         if selected != AUTO and selected not in self._profiles:
             selected = next((key for key, row in self._profiles.items() if row["enabled"]), "")
         super()._choices(selected)
 
-    def _post(self, body):
-        if body["action"] in ("read", "ask", "cancel"):
-            super()._post(body)
+    def _post(self, body, *, resend=False):
+        if body["action"] in ("read", "ask", "cancel", "status"):
+            super()._post(body, resend=resend)
 
     def _render(self):
         super()._render()

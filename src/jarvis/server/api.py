@@ -220,6 +220,7 @@ class Server(ThreadingHTTPServer):
         # Expire even when the publisher and viewer disappear together.
         super().service_actions()
         self.gate.expire_host_stats()
+        providers.expire(self.store)
 
     def __init__(self, config, root, *, dev=False, engine=None, watch_enrollment=None):
         addr = config["ip"], config["port"]
@@ -662,6 +663,7 @@ class Handler(BaseHTTPRequestHandler):
                     pin = gate.revoke(self.client_address, req)
                     if pin is None:
                         return self.respond({"error": "设备登记已变化，请刷新后重试"}, code=409)
+                    providers.revoke(store, req["id"])
                     self.server.links.disconnect(req["id"], pin)
                     self.server.desktops.disconnect(req["id"], pin)
                     return self.respond({"ok": True})
@@ -692,6 +694,12 @@ class Handler(BaseHTTPRequestHandler):
                     require(isinstance(req, dict))
 
                     def authorize():
+                        if path == "/api/models":
+                            # Recheck the original write grant even if the same
+                            # certificate was revoked and then enrolled again.
+                            if gate.authorize(self.client_address, self.headers, write=True) != device:
+                                raise PermissionError
+                            return
                         if not gate.valid(self.client_address, device):
                             raise PermissionError
 
@@ -703,7 +711,8 @@ class Handler(BaseHTTPRequestHandler):
                     elif path == "/api/exchange":
                         result = exchange.handle(store, device, req, authorize=authorize)
                     elif path == "/api/models":
-                        result = providers.handle(store, device, req, authorize=authorize)
+                        epoch = hashlib.sha256(self.headers["X-Jarvis-Token"].encode("ascii")).digest()
+                        result = providers.handle(store, device, req, authorize=authorize, epoch=epoch)
                     elif path == "/api/deliveries":
                         with self.server.workspace_slots:
                             result = deliveries.handle(store, device, req, authorize=authorize)

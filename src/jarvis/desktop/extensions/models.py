@@ -1,4 +1,6 @@
 """One-shot model questions. Never read a Codex conversation, draft or workspace."""
+from dataclasses import dataclass
+from hashlib import sha256
 from uuid import uuid4
 
 from PySide6.QtCore import QObject, QThreadPool, Qt, Signal
@@ -25,6 +27,10 @@ _CONFLICT = "模型配置已更新，请刷新后重试"
 _STOPPED = "已停止等待模型回复，已发送的问题可能仍会计费"
 _PROMPT = "请输入不超过 16000 个字符的问题"
 _CONFIRM = "只发送本次问题和所选图片，不包含 Codex 对话。服务商可能收费。"
+_PENDING = "上次提问仍在处理中。请稍后查询，无需再次发送。"
+_UNKNOWN = "上次提问结果未知，可能已收费。可再次查询或核实后重新发送。"
+_CHECK_FAILED = "未能核实结果，上次提问可能已收费。请稍后再查，本次没有重新发送。"
+_REPEAT = "上次提问可能已被处理并收费。再次发送可能重复计费。"
 _ERRORS = (
     _CONFLICT, _PROMPT, "当前请求较多，请稍后再试", "设备未获授权或连接已更新，请重新连接",
     "无法连接 Jarvis，请检查网络和设备连接", "请核对模型名称、编号和用途",
@@ -38,6 +44,13 @@ _ERRORS = (
     "模型服务已限流，请检查额度或稍后再试", "模型服务拒绝访问，请核对密钥和模型权限",
     "模型服务未接受请求，请核对接口、模型编号和用途", "模型没有返回有效的文本回答",
 )
+
+
+@dataclass(frozen=True)
+class _Receipt:
+    request: str
+    model: str
+    draft: tuple
 
 
 def _editor(title, *, readonly=False):
@@ -70,9 +83,11 @@ class Page(QWidget):
         self.closed = self._modal = False
         self._context = self._session()
         self._revision = self._pending = self._picture = self._loading = None
+        self._resume = self._receipt = None
+        self._running = False
         self._profiles = {}
         self._media_dialog = self._media_receipt = None
-        self._notice = ""
+        self._notice = self._issue = ""
         self._generation = 0
 
         column = QVBoxLayout(self)
@@ -136,15 +151,19 @@ class Page(QWidget):
         self.clear = control("restore", "清空", self._clear)
         self.send = Button("发送", "send", "bg")
         self.send.setProperty("primary", True)
+        self.query = Button("查询结果", "refresh")
+        self.resend = Button("重新发送", "send")
         self.stop = Button("取消", "stop", "error")
         _Click(self.attach, self._question, self._attach)
         _Click(self.detach, self._question, self._detach)
         _Click(self.send, self._question, self._ask)
+        _Click(self.query, self._question, self._query)
+        _Click(self.resend, self._question, lambda: self._query(resend=True))
         _Click(self.stop, self._active_ask, self._cancel)
         actions.addWidget(self.capability, 2)
         actions.addWidget(self.attach)
         actions.addWidget(self.filename, 3)
-        for widget in (self.detach, self.count, self.clear, self.send, self.stop):
+        for widget in (self.detach, self.count, self.clear, self.send, self.query, self.resend, self.stop):
             actions.addWidget(widget)
         column.addWidget(self.actions)
         shortcut = QShortcut(QKeySequence(QKeySequence.Refresh), self)
@@ -154,9 +173,10 @@ class Page(QWidget):
         self._image_ready.connect(self._prepared, Qt.QueuedConnection)
         self.refresh_language()
 
-    def _session(self):
+    def _registration(self):
         s = self.s
-        if (self.closed or self.w.s is not s or s.authorization_lost or not s.online or not s.api.token
+        if (self.closed or self.w.s is not s or s.authorization_lost
+                or not isinstance(s.api.token, str) or not s.api.token
                 or getattr(s.api, "_closed", False) or getattr(s, "_closed", False)
                 or getattr(self.w, "_closed", False) or getattr(self.w, "_locked", False)):
             return None
@@ -167,7 +187,12 @@ class Page(QWidget):
                 and getattr(s, "_binding", identity) == identity):
             pair = data.get("pairedDevice")
             registration = pair.get("binding") if isinstance(pair, dict) else None
-            return s.api, identity, scope, registration, s.connection_epoch
+            return s.api, identity, scope, registration, sha256(s.api.token.encode()).digest()
+
+    def _session(self):
+        grant = self._registration()
+        if grant and self.s.online:
+            return (*grant, self.s.connection_epoch)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -180,8 +205,8 @@ class Page(QWidget):
         super().hideEvent(event)
 
     def _changed(self):
-        if not self.closed and self._session() != self._context:
-            self._forget()
+        if not self.closed and (self._session() != self._context
+                                or self._resume and self._resume != self._registration()):
             self.refresh()
 
     def _forget(self):
@@ -190,17 +215,35 @@ class Page(QWidget):
         if (self.s.authorization_lost or self.w.s is not self.s
                 or self._media_receipt and current and self._media_receipt[0] != current[:-1]):
             self._media_receipt = None
-        self._context = self._revision = self._pending = None
+        self._context = self._revision = self._pending = self._resume = None
         self._profiles.clear()
         self._clear()
         self._choices("")
         self._render()
+        self._dismiss()
+        if ask:
+            self.s.api.post("models", dict(action="cancel", requestId=ask), None, lambda _: None)
+
+    def _dismiss(self):
         if self._modal:
             for dialog in self.findChildren(QDialog):
                 if isValid(dialog) and dialog.isVisible():
                     dialog.reject()
-        if ask:
-            self.s.api.post("models", dict(action="cancel", requestId=ask), None, lambda _: None)
+
+    def _transition(self, current):
+        grant = self._context[:-1] if self._context else self._resume
+        if grant and grant == self._registration() and self.isVisible():
+            # A transport epoch ended. Drop the callbacks, not the draft or
+            # receipt. Never carry these across an enrollment or token change.
+            self._resume = grant
+            self._pending = self._context = self._loading = None
+            self.answer.clear()
+            self._dismiss()
+        else:
+            self._forget()
+        self._context = current
+        if current:
+            self._resume = None
 
     def shutdown(self):
         if not self.closed:
@@ -246,7 +289,10 @@ class Page(QWidget):
     def _question(self):
         target = self._target()
         if target:
-            return target, self._generation, self.capability.currentData(), self.prompt.document().revision()
+            return target, self._draft(), self._receipt, self._running
+
+    def _draft(self):
+        return self._generation, self.capability.currentData(), self.prompt.document().revision()
 
     def _manual(self):
         if self.models.currentData() in self._profiles:
@@ -255,6 +301,8 @@ class Page(QWidget):
     def _active_ask(self):
         if (self._pending and self._pending[0] == "ask" and self._context == self._session()):
             return self._pending[1]
+        if self._running and self._receipt and self._ready():
+            return self._receipt.request
 
     def _eligible(self):
         return [row for row in self._profiles.values() if row["enabled"] and row["automatic"]]
@@ -305,10 +353,14 @@ class Page(QWidget):
     def _detach(self):
         self._generation += 1
         self._loading = self._picture = None
-        self._notice = ""
+        if not self._receipt:
+            self._notice = ""
         self._render()
 
     def _clear(self):
+        self._receipt = None
+        self._issue = ""
+        self._running = False
         self.answer.clear()
         self.prompt.clear()
         self._detach()
@@ -318,9 +370,12 @@ class Page(QWidget):
 
     def _typed(self):
         self.count.setText(f"{len(self._prompt_text())} / {_MAX}")
-        self.send.setEnabled(self._can_send())
-        self.clear.setEnabled(bool(self._target()) and (not self.prompt.document().isEmpty()
-                              or not self.answer.document().isEmpty() or bool(self._picture or self._loading)))
+        ready = self._can_send()
+        self.send.setEnabled(ready and not self._receipt)
+        self.resend.setEnabled(ready and bool(self._receipt) and not self._running)
+        self.clear.setEnabled(bool(self._target()) and not self._running and (
+            not self.prompt.document().isEmpty() or not self.answer.document().isEmpty()
+            or bool(self._picture or self._loading or self._receipt)))
 
     def _can_send(self):
         row, cap = self._profile(), self.capability.currentData()
@@ -333,7 +388,7 @@ class Page(QWidget):
     def _render(self):
         row = self._profile()
         active = bool(self._target())
-        usable = bool(row and row["enabled"])
+        usable = bool(self._context and row and row["enabled"])
         loading = bool(self._loading)
         vision = self.capability.currentData() == "vision"
         operation = self._pending[0] if self._pending else ""
@@ -343,41 +398,52 @@ class Page(QWidget):
         self.reload.setEnabled(self._ready())
         self.media.setEnabled(bool(self._media_target()))
         self.create.setEnabled(active and len(self._profiles) < LIMIT)
-        self.models.setEnabled(active and bool(self._profiles))
+        self.models.setEnabled(active and bool(self._profiles) and not self._receipt)
         self.edit.setVisible(bool(self._profiles))
         self.remove.setVisible(bool(self._profiles))
         self.edit.setEnabled(bool(self._manual()))
         self.remove.setEnabled(bool(self._manual()))
-        self.capability.setEnabled(active and usable and self.capability.count() > 1)
+        self.capability.setEnabled(active and usable and not self._receipt and self.capability.count() > 1)
         self.prompt.setEnabled(active and usable)
         self.attach.setVisible(vision and not self._picture)
         self.attach.setEnabled(active and usable and not loading)
         self.filename.setText((self._picture[0] or tr("图片")) if self._picture else "")
         self.detach.setVisible(bool(self._picture or loading))
         self.detach.setEnabled(active)
-        self.send.setVisible(operation not in ("ask", "cancel"))
-        self.stop.setVisible(operation in ("ask", "cancel"))
+        waiting = operation in ("ask", "cancel")
+        unresolved = bool(self._receipt and not waiting)
+        self.send.setVisible(not self._receipt and not waiting)
+        self.query.setVisible(unresolved)
+        self.query.setEnabled(active and unresolved)
+        self.resend.setVisible(unresolved and not self._running)
+        self.stop.setVisible(waiting or self._running)
         self.stop.setEnabled(bool(self._active_ask()))
         self._typed()
         message = self._notice
+        if self._receipt and not message:
+            message = _PENDING if self._running else _UNKNOWN
         if not self._context:
             message = "等待服务器连接"
         elif operation:
             message = {"read": "刷新中…", "ask": "等待模型回答…", "cancel": "正在取消…",
+                       "status": "正在查询上次提问的结果…",
                        "save": "正在保存…", "remove": "正在确认操作结果…"}[operation]
         elif loading:
             message = "正在读取图片…"
         self.notice.setVisible(bool(message))
-        self.notice.setText(tr(message))
-        if row:
+        description = tr(message)
+        if message in (_UNKNOWN, _CHECK_FAILED) and self._issue:
+            description += " · " + tr(self._issue)
+        self.notice.setText(description)
+        if row and self._context:
             details = row["endpoint"]
             if self.models.currentData() == AUTO:
                 details = " · ".join((row["name"], row["model"], details))
             self.destination.setText(details)
         else:
             self.destination.clear()
-        self.destination.setVisible(bool(row))
-        if self._revision is None:
+        self.destination.setVisible(bool(row and self._context))
+        if self._revision is None or not self._context:
             hint = ""
         elif not row:
             hint = "添加兼容 OpenAI 的云端或本地模型。此处的提问独立于 Codex 对话。"
@@ -391,11 +457,13 @@ class Page(QWidget):
         self.answer.setPlaceholderText(tr(hint) if usable else "")
 
     def refresh(self):
-        if self.closed or self._modal:
+        if self.closed:
             return
-        if self._context != self._session():
-            self._forget()
-        self._context = self._session()
+        current = self._session()
+        if self._context != current or self._resume and self._resume != self._registration():
+            self._transition(current)
+        if self._modal:
+            return
         if self._ready():
             self._post({"action": "read"})
         else:
@@ -484,14 +552,21 @@ class Page(QWidget):
         self._generation += 1
         self._render()
 
-    def _ask(self):
+    def _ask(self, *, resend=False):
+        if self._receipt and not resend:
+            return self._query()
+        if resend and (not self._receipt or self._running):
+            return
         if not self._can_send():
             return
         target, row = self._question(), self._profile()
         subject = _destination(row) + "\n" + self.capability.currentText()
         if self._picture:
             subject += " · " + (self._picture[0] or tr("图片"))
-        if (not self._confirm("确认本次发送", subject, "发送", self.send_detail)
+        if resend:
+            subject += "\n\n" + tr(_REPEAT)
+        if (not self._confirm("确认重新发送" if resend else "确认本次发送", subject,
+                              "仍要重新发送" if resend else "发送", self.send_detail)
                 or target != self._question() or not self._can_send()):
             return
         body = dict(action="ask", revision=self._revision, id=row["id"], automatic=self.models.currentData() == AUTO,
@@ -499,9 +574,12 @@ class Page(QWidget):
                     prompt=self._prompt_text(), confirmed=True)
         if self._picture:
             body["image"] = self._picture[1]
-        self._picture = None
         self.answer.clear()
         self._post(body)
+
+    def _query(self, *, resend=False):
+        if self._receipt and self._ready():
+            self._post(dict(action="status", requestId=self._receipt.request), resend=resend)
 
     def _cancel(self):
         request = self._active_ask()
@@ -509,12 +587,17 @@ class Page(QWidget):
             self._pending = None  # A late answer must not replace a cancellation.
             self._post(dict(action="cancel", requestId=request))
 
-    def _post(self, body):
-        """Only the transport owns sent content. Callbacks retain opaque IDs."""
+    def _post(self, body, *, resend=False):
+        """Callbacks retain identifiers, never the request body or credentials."""
         if not self._ready():
             return
         action, request = body["action"], body.get("requestId")
         key = body.get("id", body.get("profile", {}).get("id"))
+        previous = self._receipt if action == "ask" else None
+        if action == "ask":
+            self._issue = ""
+            self._receipt = _Receipt(request, key, self._draft())
+        target = self._question() if resend else None
         ticket = self._pending = (action, request, object())
         self._notice = ""
         self._render()
@@ -525,19 +608,64 @@ class Page(QWidget):
             if self._context != self._session():
                 return self._changed()
             self._pending = None
+            if getattr(error, "status", None) == 403:
+                self._running = False
+                return self._forget()
             if action == "cancel":
-                self._notice = (_STOPPED if isinstance(reply, dict) and reply.get("cancelled") is True
-                                else "停止请求未获确认，服务商仍可能处理并收费。")
+                self._running = False
+                if isinstance(reply, dict) and reply.get("cancelled") is True:
+                    self._receipt = None
+                    self._notice = _STOPPED
+                else:
+                    self._notice = "停止请求未获确认，服务商仍可能处理并收费。"
+            elif action == "status":
+                self._checked(reply, request, target, error)
+            elif action == "ask":
+                if error is None:
+                    self._answered(reply, request, key)
+                else:
+                    self._failed(action, error)
+                    if self._notice in _ERRORS:
+                        self._issue = self._notice
+                    if getattr(error, "sent", None) is False:
+                        self._receipt = previous
+                if self._receipt:
+                    return self._query()
             elif error is not None:
                 self._failed(action, error)
-            elif action == "ask":
-                self._answered(reply, request, key)
             elif not self._listed(action, reply, key):
                 self._revision = None
                 self._notice = _BAD
+            elif self._receipt:
+                return self._query()
             self._render()
 
         self.s.api.post("models", body, finish, lambda error: finish(error=error))
+
+    def _checked(self, reply, request, target, error):
+        receipt = self._receipt
+        if not receipt or receipt.request != request:
+            return
+        if isinstance(reply, dict) and reply.get("requestId") == request:
+            if (reply.get("status") == "completed"
+                    and set(reply) == {"requestId", "status", "id", "answer"}):
+                self._answered(reply, request, receipt.model)
+                if not self._receipt:
+                    return
+            elif reply == dict(requestId=request, status="pending", id=receipt.model):
+                self._running = True
+                self._notice = _PENDING
+                return
+        # A dedicated resend click checks once more before asking for new
+        # approval. A normal send, reconnect or refresh can never get here
+        # with a target. Older servers reject the read-only status verb.
+        if reply != dict(requestId=request, status="unknown") and getattr(error, "status", None) != 400:
+            self._notice = _CHECK_FAILED
+            return
+        self._running = False
+        self._notice = _UNKNOWN
+        if target and target == self._question():
+            self._ask(resend=True)
 
     def _failed(self, action, error):
         fallback = "请重新核对发送结果" if action == "ask" else "未能确认操作结果，请先核对最新状态"
@@ -550,8 +678,16 @@ class Page(QWidget):
     def _answered(self, reply, request, key):
         text = reply.get("answer") if isinstance(reply, dict) else None
         if (isinstance(text, str) and 0 < len(text) <= 65536 and text.strip() and "\0" not in text
-                and reply.get("requestId") == request and reply.get("id") == key):
-            self.prompt.clear()
+                and not any("\ud800" <= c <= "\udfff" for c in text)
+                and reply.get("requestId") == request and reply.get("id") == key
+                and self._receipt and (request, key) == (self._receipt.request, self._receipt.model)):
+            if self._receipt.draft == self._draft():
+                self.prompt.clear()
+                self._picture = None
+                self._generation += 1
+            self._receipt = None
+            self._running = False
+            self._notice = self._issue = ""
             self.answer.setPlainText(text)
             self.answer.setFocus()
         else:
@@ -565,6 +701,7 @@ class Page(QWidget):
         if action != "read" and revision != self._revision + 1:
             return False
         selected = self.models.currentData()
+        previous = self._profile()
         if action == "save":
             selected = reply.get("id")
             if not isinstance(selected, str) or selected not in profiles or key and key != selected:
@@ -575,9 +712,16 @@ class Page(QWidget):
                 return False
             self._notice = "已删除"
         if profiles != self._profiles or revision != self._revision:
-            self._generation += 1
-            self._loading = self._picture = None
+            self._loading = None
             self.answer.clear()
         self._profiles, self._revision = profiles, revision
         self._choices(selected)
+        row = self._profile()
+        if not row or not row["enabled"] or self._receipt and row["id"] != self._receipt.model:
+            self._receipt = None
+            self._running = False
+        if self._picture and (not row or not previous or self.capability.currentData() != "vision"
+                              or any(row[k] != previous[k] for k in ("id", "model", "endpoint"))):
+            self._generation += 1
+            self._picture = None
         return True
