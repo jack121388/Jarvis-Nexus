@@ -19,6 +19,7 @@ DESKTOP = protocol.SIBLING
 CHUNK = 1024 * 1024
 LIMITS = {"text": CHUNK, "html": CHUNK, "files": CHUNK, "image": 16 * CHUNK}
 _ID = re.compile("[0-9a-f]{32}")
+_SCHEMA = 2
 _stores = {}
 _stores_lock = threading.Lock()
 
@@ -37,12 +38,19 @@ def _remove(path):
         raise PermissionError
 
 
+def _unique(pairs):
+    item = dict(pairs)
+    if len(item) != len(pairs):
+        raise ValueError
+    return item
+
+
 def _read(path):
     if path.is_symlink():
         return None
     with path.open("rb") as stream:
         raw = stream.read(1025)
-    return json.loads(raw) if len(raw) <= 1024 else None
+    return json.loads(raw, object_pairs_hook=_unique) if len(raw) <= 1024 else None
 
 
 def _valid(item, role):
@@ -50,6 +58,17 @@ def _valid(item, role):
             and role in DESKTOP and item["peer"] == DESKTOP[role]
             and type(item["automatic"]) is bool
             and all(protocol.valid_binding(item[k]) for k in ("local", "identity")))
+
+
+def _legacy(path):
+    """True for an old grant, None when the file cannot be inspected."""
+    try:
+        item = _read(path)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, RecursionError):
+        return None
+    return any(_valid(item, role) for role in DESKTOP)
 
 
 class _Sharing:
@@ -63,12 +82,15 @@ class _Sharing:
         self.version, self.activity = object(), object()
         self.paused = False
         self.pending = None
+        self.legacy_pending = False
         try:
             self.denied = bool(_stamp(self.marker))
             if self.denied:
                 self.pending = _stamp(self.path), True
+                self.legacy_pending = _legacy(self.path) is not False
         except OSError:
             self.denied = True
+            self.legacy_pending = True
 
     def _mark_disabled(self):
         if not _stamp(self.marker):
@@ -95,6 +117,7 @@ class _Sharing:
                 return
             if _stamp(self.path) != original or (marked and not _stamp(self.marker)):
                 self.pending = None
+                self.legacy_pending = bool(_stamp(self.marker)) and _legacy(self.path) is not False
                 return
         try:
             _remove(self.path)
@@ -105,31 +128,50 @@ class _Sharing:
                 original = _stamp(self.path)
             except OSError:
                 original = None
+            legacy = _legacy(self.path)
+            self.legacy_pending = legacy is not False
+            # A pre-marker reader would still accept a legacy grant. Some
+            # filesystems permit an atomic replacement even if unlink failed.
+            if legacy and original:
+                try:
+                    self._replace(version, {"schema": _SCHEMA, "disabled": True}, original=original)
+                    self.legacy_pending = False
+                    original = _stamp(self.path)
+                except (OSError, ValueError, RecursionError):
+                    pass
             self.pending = original, False
             self._mark_disabled()
             self.pending = (original, True) if original is not None else None
         else:
             self.pending = None
+            self.legacy_pending = False
 
-    def publish(self, version, item):
+    def _replace(self, version, record, *, original=None, migrating=False):
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         temporary = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent,
                                                 delete=False)
         try:
             with temporary:
-                json.dump(item, temporary)
+                json.dump(record, temporary)
                 temporary.flush()
                 os.fsync(temporary.fileno())
-            if self.version is not version:
+            if (self.version is not version or (original is not None and _stamp(self.path) != original)
+                    or (migrating and _stamp(self.marker))):
                 raise PermissionError
             os.replace(temporary.name, self.path)
-            if self.version is not version or _read(self.path) != item:
+            if self.version is not version or _read(self.path) != record:
                 raise PermissionError
-            if _stamp(self.marker):
-                _remove(self.marker)
         except BaseException:
             Path(temporary.name).unlink(missing_ok=True)
             raise
+
+    def publish(self, version, item):
+        # Older clients require exactly four keys and ignore sharing.disabled.
+        # They must never restore a grant from this file, even while locked.
+        self._replace(version, dict(item, schema=_SCHEMA))
+        if _stamp(self.marker):
+            _remove(self.marker)
+        self.legacy_pending = False
 
 
 @dataclass(frozen=True, eq=False)
@@ -174,17 +216,64 @@ class Service:
 
     def preference(self):
         """Persist only consent pinned to both registrations. No clip data or content hashes."""
-        version = self._version
+        version, store = self._version, self._sharing
         if not self.current():
+            if store.legacy_pending:
+                self.retry_removal()
             return None
+        with store.writer:
+            if not self.current() or self._version is not version:
+                return None
+            original = None
+            try:
+                stamp = _stamp(store.path)
+                if not stamp:
+                    return None
+                item = _read(store.path)
+                if _valid(item, self.role):
+                    # A migration preserves exactly the prior permission. It
+                    # cannot dismiss a denial or revive an interrupted save.
+                    original = stamp
+                    store._replace(version, dict(item, schema=_SCHEMA), original=stamp, migrating=True)
+                elif isinstance(item, dict) and type(item.get("schema")) is int and item["schema"] == _SCHEMA:
+                    del item["schema"]
+                else:
+                    return None
+                if _stamp(store.marker):
+                    self._invalidate(expected=version)
+                elif _valid(item, self.role) and self.current() and self._version is version:
+                    return item
+            except FileNotFoundError:
+                if original is not None:
+                    self._deny_migration(version, original)
+            except OSError:
+                self._deny_migration(version, original)
+            except (ValueError, RecursionError):
+                if original is not None:
+                    self._deny_migration(version, original)
+            return None
+
+    def _deny_migration(self, version, original):
+        """Fail closed. Never delete a replacement or an unidentified file."""
+        store = self._sharing
+        disabled = self._invalidate(expected=version)
+        if disabled is None:
+            return
         try:
-            item = _read(self._sharing.path)
-            if (_valid(item, self.role) and not _stamp(self._sharing.marker)
-                    and self._version is version and self.current()):
-                return item
-        except (OSError, ValueError, KeyError, RecursionError):
-            pass
-        return None
+            if original is not None:
+                if _stamp(store.path) == original:
+                    store.retire(disabled)
+                return
+            store.legacy_pending = True
+            store.pending = None, False
+            store.retire(disabled, retry=True)
+        except OSError:
+            # No permission to change either file. Keep the live denial
+            # and retry only against the original file when identifiable.
+            store.legacy_pending = True
+
+    def legacy_pending(self):
+        return self._sharing.legacy_pending
 
     def current(self):
         return not self._closed and not self._sharing.denied and self._version is self._sharing.version
@@ -213,10 +302,11 @@ class Service:
         finally:
             store.writer.release()
 
-    def _invalidate(self, *, enabling=False):
+    def _invalidate(self, *, enabling=False, expected=None):
         store = self._sharing
         with store.gate:
-            if self._closed or self._version is not store.version:
+            if (self._closed or self._version is not store.version
+                    or (expected is not None and self._version is not expected)):
                 if enabling:
                     raise PermissionError
                 return

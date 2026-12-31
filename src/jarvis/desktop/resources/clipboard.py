@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -90,6 +90,8 @@ class Page(QWidget):
     def __init__(self, hub, parent=None):
         super().__init__(parent)
         self.hub, self.bridge = hub, hub.clipboard
+        self._check_cleanup = QTimer(self, interval=5500, singleShot=True)
+        self._check_cleanup.timeout.connect(self._refresh)
         self._closed = self._reading = False
         self._records = {}
         self._shown = None
@@ -257,7 +259,12 @@ class Page(QWidget):
         self.read.setEnabled(not paused and not busy)
         self.send_now.setEnabled(self.read.isEnabled() and enabled and online)
         self.send.caption(tr("发送给 {}", role_name(role)))
-        if paused:
+        if state["supported"] and not enabled and self.bridge.service.legacy_pending():
+            # The bridge retries file cleanup independently of page visibility.
+            status = tr("当前版本已关闭剪贴板同步。旧授权可能尚未清除。请重启 Jarvis 重试，提示消失前请勿使用旧版。")
+            if not self._check_cleanup.isActive():
+                self._check_cleanup.start()
+        elif paused:
             status = tr("已暂停读取和同步，重启应用后恢复。")
         elif busy:
             status = tr("正在处理剪贴板内容…")
@@ -465,6 +472,7 @@ class Page(QWidget):
         if self._closed:
             return
         self._closed = True
+        self._check_cleanup.stop()
         self.hub.changed.disconnect(self._refresh)
         self.bridge.changed.disconnect(self._refresh)
         for dialog in self.findChildren(QDialog):
