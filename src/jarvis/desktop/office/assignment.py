@@ -118,17 +118,31 @@ def _recipient(w, key):
     return name, False
 
 
+def _mention(line):
+    # Match the server's employee router, including fullwidth and small @.
+    key = name_key(line)
+    return key[1:].strip() if key.startswith("@") else ""
+
+
 def _prefix(w, recipient):
     name, regular = recipient
     text = w.compose.text()
-    first = text.partition("\n")[0].strip()
+    header = text.partition("\n")[0]
+    first = header.strip()
     if regular:
         line = "@" + name
     elif name:
         line = tr("请将附件交给「{}」处理。", name)
     else:
         line = ""
-    mention = name_key(first[1:]) if first.startswith("@") else ""
+    mention = _mention(header)
+    # Scheduling reads 8192 raw characters. A cutoff inside a name could
+    # address a different employee from the one visible in the draft.
+    if len(header) > 8192 and (routed := _mention(header[:8192])) != mention:
+        roster = _roster(w.s)
+        if routed in roster or mention in roster:
+            w.notify(tr("草稿首行过长，无法确认收件人。请将 @姓名 单独写在第一行。"))
+            return None
     if first == line or (regular and mention == name_key(name)):
         return ""
     start, marker, end = tr("请将附件交给「{}」处理。").partition("{}")
