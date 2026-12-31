@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 
+from . import _placement_memory
 from ._dispatch_registry import CONNECTED, ROLES
 
 
@@ -31,18 +32,25 @@ _EXECUTE = re.compile(
     r"transcode|compress|analy[sz]e|package|develop|deploy|execute|inference)(?![a-z])"
 )
 _EXPLAIN = re.compile(
-    r"不要(?:去|实际|真的)?(?:运行|执行|用|使用|构建|编译)|别(?:运行|执行|用)|无需|不需要|"
+    r"(?:不要|请勿|别|不能|禁止|避免|不必|不想|不)\s*(?:去|实际|真的)?"
+    r"(?:在|用|选择|交给|指定|运行|执行|使用|构建|编译|部署|切换|启用)|无需|不需要|"
     r"解释|比较|对比|怎么|如何|教程|示例|能否|是什么|为什么|写方案|写文档|调度规则|工作流|只(?:给|写|做|问|要)|"
-    r"(?<![a-z])(?:explain|compare|why|how|what|workflow|example|without|avoid|don't|do not|never|dry[ -]run)(?![a-z])"
+    r"(?<![a-z])(?:explain|compare|why|how|what|workflow|example|without|avoid|don['’]t|not|never|except|dry[ -]run)(?![a-z])"
 )
-_BIG = re.compile(r"大文件|大型文件|海量数据|大数据集|\d\s*(?:gib|gb|tib|tb)|large (?:files?|datasets?)|big files?")
+_BIG = re.compile(r"大文件|大型文件|海量数据|大数据集|\d\s*(?:gib|gb|tib|tb)(?![a-z])|large (?:files?|datasets?)|big files?")
 _LONG = re.compile(r"长时间|长任务|长时任务|长跑|耗时|通宵|过夜|整夜|持续运行|后台常驻|\d{1,5}\s*(?:小时|hours?)|long[- ]running|overnight")
+_PATH = re.compile(
+    r"(?<![a-z0-9_./\\-])(?:(?P<windows>[a-z]:[\\/])|(?P<mac>/users/|/volumes/)"
+    r"|(?P<server>/home/|/srv/|/var/lib/))[a-z0-9_./\\~@+%-]*"
+)
 _LOCATIONS = {
-    "windows": r"windows|win(?:10|11)|电脑\s*w(?![a-z])|(?<![a-z])[a-z]:[\\/]",
-    "mac": r"(?<![a-z])mac(?:os|book)?(?![a-z])|电脑\s*m(?![a-z])|/users/|/volumes/",
-    "server": r"服务器|当前项目|(?<![a-z])server(?![a-z])|/home/|/srv/|/var/lib/",
+    "windows": r"(?<![a-z])(?:windows|win(?:10|11))(?![a-z])|电脑\s*w(?![a-z])",
+    "mac": r"(?<![a-z])mac(?:os|book)?(?![a-z])|电脑\s*m(?![a-z])",
+    "server": r"服务器|当前项目|(?<![a-z])server(?![a-z])",
 }
-_USE = r"(?:在|用|通过|选择|交给|交由|指定|(?:on|using|use)\s+)\s*(?:我的|这台|the |my )?\s*(?:{})"
+_USE = r"(?:在|用|通过|选择|交给|交由|指定|放到|(?<![a-z])(?:on|using|use)\s)\s*(?:(?:我的|这台|the |my )\s*)?(?:{})"
+_HERE = r"本机|这台电脑|我这边|this computer|this machine"
+_OTHER = r"另一台电脑|(?:the )?other computer"
 
 
 @dataclass(frozen=True)
@@ -52,6 +60,55 @@ class Intent:
     source: str = ""
     fixed: str = ""
     long: bool = False
+    local_only: bool = False
+    min_vram: int = 0
+    min_free_vram: int = 0
+
+    @property
+    def requires_source(self):
+        return self.profile == "large" or self.local_only
+
+    @property
+    def required_role(self):
+        if self.fixed:
+            return self.fixed
+        if self.profile == "ios":
+            return "mac"
+        return self.source if self.requires_source else ""
+
+
+def _uploads(turn):
+    files = turn.get("files")
+    if type(files) not in (tuple, list):
+        return 0
+    return sum(item["size"] for item in files if type(item) is dict
+               and type(item.get("size")) is int and item["size"] > 0)
+
+
+def _requirements(text, uploads):
+    data, capacity, free = _placement_memory.requirements(text)
+    return uploads >= 8 * 1024**2 or bool(_BIG.search(data)), capacity, free
+
+
+def _command(text):
+    paths = set()
+
+    def strip_path(match):
+        # A folder called "example", "server" or "gpu" is not an instruction.
+        paths.add(match.lastgroup)
+        return next((" " + ext + " " for ext in (".py", ".sln") if match[0].endswith(ext)), " ")
+
+    return _PATH.sub(strip_path, text.casefold()), paths
+
+
+def constraints(turn):
+    """Rebuild compound constraints from an immutable turn, including queued jobs."""
+    text = turn.get("text", "")
+    if not isinstance(text, str) or len(text) > 4096:
+        return {}
+    text, paths = _command(text)
+    large, capacity, free = _requirements(text, _uploads(turn))
+    return dict(local_only=bool(paths) or large, min_vram=capacity, min_free_vram=free)
 
 
 def classify(turn, origin):
@@ -59,25 +116,25 @@ def classify(turn, origin):
     text = turn.get("text", "")
     if not isinstance(text, str) or len(text) > 4096 or turn.get("collaboration") == "plan":
         return None
-    text = text.casefold()
+    text, paths = _command(text)
     if _EXPLAIN.search(text) or not _EXECUTE.search(text):
         return None
-    locations = {role for role, pattern in _LOCATIONS.items() if re.search(pattern, text)}
+    labels = _LOCATIONS.copy()
     if origin in ("windows", "mac"):
-        if re.search(r"本机|这台电脑|我这边|this computer|this machine", text):
-            locations.add(origin)
-        if "另一台电脑" in text:
-            locations.add("mac" if origin == "windows" else "windows")
+        labels[origin] += "|" + _HERE
+        labels["mac" if origin == "windows" else "windows"] += "|" + _OTHER
+    locations = paths | {role for role, pattern in labels.items() if re.search(pattern, text)}
     if len(locations) > 1:
         return None  # A cross-device transfer has no single compute destination.
     location = next(iter(locations), "")
     fixed = ""
-    if location and (re.search(_USE.format(_LOCATIONS[location]), text)
-                     or re.search(r"(?:在|用|选择)(?:本机|这台电脑|我这边|另一台电脑)", text)):
+    if location and (re.search(_USE.format(labels[location]), text)
+                     or re.search(r"(?:" + labels[location] + r")\s*(?:电脑)?上(?!的)", text)):
         fixed = location
-    uploads = sum(item["size"] for item in turn.get("files", ()) if isinstance(item, dict)
-                  and type(item.get("size")) is int and item["size"] > 0)
-    large = bool(_BIG.search(text)) or uploads >= 8 * 1024**2
+    uploads = _uploads(turn)
+    large, capacity, free = _requirements(text, uploads)
+    if paths and uploads and paths != {"server"}:
+        return None  # The request refers to files on multiple devices.
     source = "server" if uploads or "上传的附件" in text else location
     long = bool(_LONG.search(text))
     build = bool(re.search(r"编译|构建|开发|打包|build|compile|develop|package", text))
@@ -90,22 +147,22 @@ def classify(turn, origin):
             env = "compile_cuda"
     elif env == "build_xcode":
         profile = "ios"
-    elif re.search(r"gpu|显卡|图形加速|图形处理器", text):
+    elif capacity or free or re.search(r"gpu|显卡|图形加速|图形处理器", text):
         profile = "gpu"
     elif large:
-        profile, env = "large", ""
+        profile = "large"
     elif build or env in ("render_blender", "transcode_media") or env and re.search(r"测试|运行|执行|test|run", text):
         profile = "build"
     elif long:
         profile = "long"
     elif re.search(r"计算|运算|数值|矩阵|仿真|模拟|批量|benchmark|compute|calculate|simulate", text):
         profile = "compute"
-    elif fixed:
+    elif fixed or paths:
         profile = "compute"
     else:
         return None
-    return Intent(profile, env if profile in ("cuda", "gpu", "ios", "build") else "",
-                  source, fixed, long)
+    return Intent(profile, env if profile in ("cuda", "gpu", "ios", "build", "large") else "",
+                  source, fixed, long, bool(paths) or large, capacity, free)
 
 
 def _eligibility(item, intent):
@@ -115,46 +172,59 @@ def _eligibility(item, intent):
         return route
     if intent.fixed and role != intent.fixed:
         return "other"
+    if intent.requires_source and not intent.source:
+        return "need_source"
+    if intent.requires_source and role != intent.source:
+        return "source_only"
     if intent.profile == "health":
         return "" if any(stats.get(k) is not None for k in ("cpu_pct", "mem_pct", "disk_pct")) else "no_stats"
+    if intent.profile == "ios" and role != "mac":
+        return "need_mac"
+    if intent.profile == "cuda" and role == "mac":
+        return "need_nvidia"
     if not caps and (intent.environment or intent.profile in ("cuda", "build", "ios")):
         return "unverified"
     if not stats and not caps:
         return "unverified"
-    if intent.profile == "ios" and (role != "mac" or caps.get("os") != "macos"):
+    if intent.profile == "ios" and caps.get("os") != "macos":
         return "need_mac"
-    if intent.profile == "cuda" and (role == "mac" or caps.get("os") not in ("windows", "linux")
+    if intent.profile == "cuda" and (caps.get("os") not in ("windows", "linux")
                                      or "nvidia" not in caps.get("vendors", ())):
         return "need_nvidia"
     if intent.profile == "gpu" and not (caps.get("gpu") or stats.get("vram_total") or stats.get("gpu_pct") is not None):
         return "need_gpu"
-    if intent.profile == "large" and not intent.source:
-        return "need_source"
-    if intent.profile == "large" and role != intent.source:
-        return "source_only"
     if intent.profile == "build" and not intent.environment:
         if not caps.get("builds"):
             return "need_build"
     if intent.environment and intent.environment not in caps.get("tasks", ()):
         return "need_tool"
-    return ""
+    return _placement_memory.eligible(caps, stats, intent)
 
 
 def _load(item, gpu):
     """A ranking cost only. Never expose a synthetic utilization percentage."""
     stats = item.get("stats") or {}
     cpu, memory = stats.get("cpu_pct"), stats.get("mem_pct")
-    effort = [(cpu, 3), (memory, 1)]
+    effort = [(cpu, 1 if gpu else 3), (memory, 1)]
     if gpu:
-        effort.append((stats.get("gpu_pct"), 5))
+        effort.extend(((stats.get("gpu_pct"), 6), (stats.get("vram_pct"), 2)))
     known = [(number, weight) for number, weight in effort if number is not None]
     pressure = sum(n * w for n, w in known) / sum(w for _, w in known) if known else 0
     slots = stats.get("cpu_count") or (item.get("inventory") or {}).get("cpu_count")
     jobs = item.get("jobs")
-    if slots and jobs is not None:
-        pressure += 25 * min(1., jobs / slots)
-    return ((gpu and stats.get("gpu_pct") is None), cpu is None, not known,
-            pressure, jobs is None, jobs or 0)
+    if jobs is not None:
+        pressure += min(25., 25 * jobs / slots if slots else 5 * jobs)
+    # Only discriminate materially different response times. No active ping or
+    # fabricated value for legacy devices. A slow response cannot dominate load.
+    probe = item.get("probeMs")
+    if probe is not None:
+        pressure += min(6, probe // 100)
+    # A missing CPU sample should not disqualify a measured idle GPU.
+    primary = stats.get("gpu_pct") if gpu else cpu
+    saturated = any(value is not None and value >= 95 for value in
+                    (memory, stats.get("vram_pct") if gpu else None))
+    return (not known, saturated, primary is None, pressure, cpu is None,
+            jobs is None, jobs or 0)
 
 
 def _rank(item, intent):
@@ -162,8 +232,15 @@ def _rank(item, intent):
     remote_data = bool(intent.source and item["role"] != intent.source)
     non_linux = (intent.long or intent.profile == "long") and caps.get("os") != "linux"
     gpu = intent.profile in ("gpu", "cuda")
-    vram = (item.get("stats") or {}).get("vram_free") if gpu else None
-    return (remote_data, non_linux, *_load(item, gpu), vram is None, -(vram or 0),
+    stats = item.get("stats") or {}
+    if (intent.profile == "cuda" and len(caps.get("vendors", ())) > 1
+            and "nvidia_vram_total" not in stats):
+        # A hybrid device may be reporting the integrated GPU's idle counters.
+        stats = dict(stats, gpu_pct=None, vram_pct=None, vram_free=None)
+        item = dict(item, stats=stats)
+    vram = stats.get("vram_free") if gpu else None
+    known_missing, saturated, *load = _load(item, gpu)
+    return (remote_data, known_missing, saturated, non_linux, *load, vram is None, -(vram or 0),
             ROLES.index(item["role"]))
 
 
@@ -176,7 +253,8 @@ def decide(rows, intent, target="auto"):
             candidates.append(item)
     if target in ROLES:
         preferred = next(item for item in rows if item["role"] == target)
-        return dict(role=target, code="manual", warning=preferred["reason"])
+        warning = "other_source" if intent.source and target != intent.source else ""
+        return dict(role=target, code="manual", warning=preferred["reason"] or warning)
     if not candidates:
         return dict(role="", code="unmatched", warning="")
     winner = min(candidates, key=lambda item: _rank(item, intent))

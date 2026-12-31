@@ -8,13 +8,14 @@ import time
 
 from ...resources import protocol
 from ..values import require
+from . import _dispatch_constraints as requirements
 from ._dispatch_registry import CONNECTED, ROLES, Registry, binding_set, identity, route
 from ._placement_rules import ENVIRONMENTS, PROFILES, Intent, classify, decide
 
 
 _INVALID = "调度条件无效"
 _DENIED = "请检查设备连接和共享授权"
-_CHANGED = "设备或任务状态已变化，请核对后重试"
+_CHANGED = requirements.CHANGED
 _UNMATCHED = "未找到符合条件的在线设备，请在设备调度中核对环境，或手动选择目标后重试。"
 _BUSY = "暂时无法保存调度结果，请稍后重试。"
 _ID = re.compile("[0-9a-f]{32}")
@@ -26,7 +27,7 @@ CREATE TABLE IF NOT EXISTS dispatch_jobs(
  selected TEXT NOT NULL DEFAULT '', code TEXT NOT NULL DEFAULT '',
  warning TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '[]', at REAL);
 CREATE INDEX IF NOT EXISTS dispatch_recent ON dispatch_jobs(at DESC) WHERE at IS NOT NULL;
-"""
+""" + requirements.SCHEMA
 
 
 def _preview(req):
@@ -57,7 +58,8 @@ def _counts(db, current=""):
         query = """
                 SELECT s.role,COUNT(*) FROM workflow_steps s JOIN workflow_runs r ON r.id=s.run
                 WHERE s.status IN ('queued','running','waiting_device')
-                AND (s.lease<>'' OR s.due IS NOT NULL AND r.control='' AND r.ended IS NULL)
+                AND (s.lease<>'' OR s.due IS NOT NULL AND r.control='' AND r.ended IS NULL
+                     AND r.status IN ('queued','running','waiting_device'))
                 GROUP BY s.role""" if "workflow_runs" in tables else """
                 SELECT role,COUNT(*) FROM workflow_steps
                 WHERE status IN ('queued','running','waiting_device') GROUP BY role"""
@@ -85,8 +87,10 @@ def _pins(job):
 def _evidence(rows):
     # Only fixed match codes and bounded numbers are retained with the task.
     return [dict(role=row["role"], route=row["route"], reason=row["reason"], jobs=row["jobs"],
+                 probeMs=row.get("probeMs"),
                  cpu=(row["stats"] or {}).get("cpu_pct"), memory=(row["stats"] or {}).get("mem_pct"),
-                 gpu=(row["stats"] or {}).get("gpu_pct")) for row in rows]
+                 gpu=(row["stats"] or {}).get("gpu_pct"),
+                 vram=(row["stats"] or {}).get("vram_pct")) for row in rows]
 
 
 class Dispatch:
@@ -118,7 +122,8 @@ class Dispatch:
         approved = {r: p for r, p in pins.items() if r in ROLES and protocol.valid_binding(p)}
         if not approved or not protocol.authorized():
             return ""
-        self.registry.refresh(approved, keys=("stats",), timeout=1.5)
+        roles = ROLES if step["role"] == "auto" else (step["role"],)
+        self.registry.refresh(approved, keys=("stats",), timeout=1.5, roles=roles)
         with self.store.lock:
             if self.registry.stopped.is_set() or not protocol.authorized():
                 return ""
@@ -154,6 +159,7 @@ class Dispatch:
             # acquire Store.lock or read the database from such a predicate.
             return (not self.registry.stopped.is_set() and device in pins
                     and getattr(host, "epoch", None) == epoch
+                    and identity(host, "server") == pins.get("server", "")
                     and route(self.store, host, device, pins) in CONNECTED)
 
         def check():
@@ -176,7 +182,7 @@ class Dispatch:
             return dict(now=time.time(), devices=rows, decision=decision, recent=recent)
 
     def _job(self, tid):
-        return self.db.execute("SELECT * FROM dispatch_jobs WHERE task=?", (tid,)).fetchone()
+        return requirements.job_for(self.db, tid)
 
     def pins(self, tid):
         """A copy of the original grant identities. None denotes an unpinned legacy turn."""
@@ -189,11 +195,11 @@ class Dispatch:
         job = self._job(tid)
         if not job or job["profile"] in ("manual", "default"):
             return
-        role = job["fixed"] or ("mac" if job["profile"] == "ios" else
-                                job["source"] if job["profile"] == "large" else "")
-        if ((job["profile"] == "ios" and role != "mac")
-                or (job["profile"] == "cuda" and role == "mac")
-                or (job["profile"] == "large" and role != job["source"])):
+        intent = requirements.restore(self.db, job)
+        role = intent.required_role
+        if ((intent.profile == "ios" and role != "mac")
+                or (intent.profile == "cuda" and role == "mac")
+                or (intent.requires_source and role != intent.source)):
             return
         pin = _pins(job).get(role)
         if role in ("windows", "mac") and pin:
@@ -210,17 +216,21 @@ class Dispatch:
             else:
                 self._bind_required(tid)
             return
-        previous = self._job(source) if source else None
+        require(not source or type(source) is str and _ID.fullmatch(source) and source != tid, _CHANGED)
         target = turn.get("target")
+        previous = requirements.source_job(self.db, tid, source, target) if source else None
         self.db.execute("DELETE FROM dispatch_jobs WHERE task=?", (tid,))
         if target in ROLES:
             intent = Intent("manual")
-        elif previous and previous["selected"] in ROLES:
-            intent = Intent(previous["profile"], previous["environment"], previous["source"],
-                            previous["selected"], bool(previous["long_job"]))
+        elif previous and previous["profile"] in PROFILES:
+            # Only the trusted placement_source identifies a continuation.
+            # An unmatched successor still owns its fixed device and limits.
+            intent = requirements.restore(self.db, previous)
         else:
-            origin, _ = self.store._origin_devices(turn, device)
-            intent = classify(turn, origin)
+            origin, replay = self.store._origin_devices(turn, device)
+            plan = (requirements.confirmed_plan(self.db, tid, source)
+                    if source and turn.get("collaboration") != "plan" else None)
+            intent = (classify(plan, origin or replay) if plan else None) or classify(turn, origin or replay)
         if intent is None:
             # Ordinary conversation still needs stable registration bounds for resource tools.
             intent = Intent("default")
@@ -234,6 +244,7 @@ class Dispatch:
             (tid, intent.profile, intent.environment, intent.source, intent.fixed, int(intent.long),
              json.dumps(pins), target if manual else "", "manual" if manual else "",
              time.time() if manual and "state" in turn else None))
+        requirements.record(self.db, tid, intent)
         if "state" in turn:
             self._bind_required(tid)
 
@@ -269,25 +280,31 @@ class Dispatch:
             ready = self._live(task, cid, active)
             host = getattr(self.store, "resources", None)
             epoch = getattr(host, "epoch", None)
+            intent = requirements.restore(self.db, job)
 
         def allowed():
-            return (ready and not self.registry.stopped.is_set() and not tasks.closed.is_set()
+            return (ready and task is not None and not self.registry.stopped.is_set() and not tasks.closed.is_set()
                     and not active.is_set() and getattr(self.store, "resources", None) is host
                     and getattr(host, "epoch", None) == epoch
                     and identity(host, "server") == pins.get("server", "")
                     and (not task["sender_binding"] or tasks._binding(task["device"]) == task["sender_binding"]))
 
-        fixed = job["selected"] or job["fixed"]
-        intent = Intent(job["profile"], job["environment"], job["source"], fixed, bool(job["long_job"]))
-        candidates = {key: value for key, value in pins.items() if not fixed or key in (fixed, "server")}
+        roles = (intent.required_role,) if intent.required_role else ROLES
+        if intent.profile == "cuda":
+            roles = tuple(role for role in roles if role != "mac")
+        fresh = ()
+        if intent.min_vram or intent.min_free_vram:
+            fresh = ("stats", "inventory")
+        elif intent.fixed and (intent.environment or intent.profile in ("build", "ios", "cuda", "gpu")):
+            fresh = ("inventory",)
         with protocol.guarded(allowed):
-            self.registry.refresh(candidates, keys=("stats", "inventory"), cancel=active)
+            self.registry.refresh(pins, keys=("stats", "inventory"), cancel=active, roles=roles, fresh=fresh)
             still_authorized = protocol.authorized()
         deadline = time.monotonic() + 5
         with self.store.changed:
             while True:
                 task = tasks._row(tid)
-                if not still_authorized or not self._live(task, cid, active):
+                if not still_authorized or not allowed() or not self._live(task, cid, active):
                     if ((job["code"] == "required" or job["selected"]) and task and not tasks.closed.is_set()
                             and not self.registry.stopped.is_set() and not active.is_set()
                             and tasks._availability(task) == "offline"):
@@ -299,13 +316,13 @@ class Dispatch:
                     return
                 try:
                     with tasks._write(reject=False):
-                        require(job == self._job(tid), _CHANGED)
+                        require(job == self._job(tid) and allowed(), _CHANGED)
                         rows = self._rows(pins, tid)
                         decision = decide(rows, intent)
                         selected = decision["role"]
                         if selected:
-                            require(pins.get(selected) and identity(self.store.resources, selected)
-                                    == pins[selected], _CHANGED)
+                            require(allowed() and pins.get(selected)
+                                    and route(self.store, host, selected, pins) in CONNECTED, _CHANGED)
                             if job["selected"]:
                                 # A recovered or reconnected job may confirm its original
                                 # assignment, never migrate it after freezing the prompt.
@@ -315,8 +332,9 @@ class Dispatch:
                             digest = self.store._prompt_hash(tid, updated, instructions)
                             if instructions:
                                 updated["_promptHash"] = digest
-                            self.db.execute("UPDATE turns SET content=? WHERE id=? AND chat=?",
-                                            (json.dumps(updated, ensure_ascii=False), tid, cid))
+                            changed = self.db.execute("UPDATE turns SET content=? WHERE id=? AND chat=?",
+                                                      (json.dumps(updated, ensure_ascii=False), tid, cid))
+                            require(changed.rowcount == 1, _CHANGED)
                             tasks._change(task, controls=True, target=selected, prompt_hash=digest,
                                           binding=pins[selected] if selected != "server" else "",
                                           updated=time.time())
@@ -324,6 +342,7 @@ class Dispatch:
                             UPDATE dispatch_jobs SET selected=?,code=?,warning=?,evidence=?,at=? WHERE task=?""",
                             (selected or job["selected"], decision["code"], decision["warning"],
                              json.dumps(_evidence(rows)), time.time(), tid))
+                        require(allowed(), _CHANGED)
                     if selected:
                         turn.update(updated)
                     self.store.tick()

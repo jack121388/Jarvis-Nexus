@@ -71,6 +71,7 @@ def _choice(item):
 def _candidate(item):
     return (isinstance(item, dict) and item.get("role") in ROLES
             and _known(item.get("route"), ROUTES) and _known(item.get("reason"), REASONS)
+            and (item.get("probeMs") is None or _num(item["probeMs"], 8000))
             and (item.get("jobs") is None or _num(item["jobs"])))
 
 
@@ -87,7 +88,8 @@ def _valid_device(item):
             isinstance(caps, dict) and _known(caps.get("os"), _SYSTEM)
             and _list(caps.get("vendors"), _VENDOR) and _num(item.get("inventoryAge"), 120)
             and type(caps.get("partial")) is bool and type(caps.get("gpu")) is bool
-            and all(caps.get(k) is None or _num(caps[k]) for k in ("maxVram", "mem_total", "cpu_count"))
+            and all(caps.get(k) is None or _num(caps[k])
+                    for k in ("maxVram", "maxNvidiaVram", "mem_total", "cpu_count"))
             and all(_list(caps.get(k)) for k in ("tools", "languages", "builds", "software", "tasks"))):
         return False
     return recipes is None or isinstance(recipes, dict) and all(
@@ -104,7 +106,7 @@ def _job(item):
     evidence = item.get("evidence")
     return (isinstance(evidence, list) and len(evidence) <= 3
             and all(_candidate(row) and all(row.get(key) is None or _num(row[key], 100)
-                    for key in ("cpu", "gpu", "memory")) for row in evidence))
+                    for key in ("cpu", "gpu", "memory", "vram")) for row in evidence))
 
 
 def valid(value):
@@ -124,18 +126,37 @@ def _capacity(value):
     return f"{value / 1024**3:.1f} GiB"
 
 
-def _usage(cpu, gpu, memory, jobs):
+def _usage(cpu, gpu, memory, jobs, probe_ms=None, vram=None):
     values = ["CPU " + _percent(cpu), "GPU " + _percent(gpu), tr("内存 {}", _percent(memory))]
+    if vram is not None:
+        values.append(tr("显存") + " " + _percent(vram))
     if jobs is not None:
         values.append(tr("{} 个待处理任务", int(jobs)))
+    if probe_ms is not None:
+        values.append(tr("状态探测 {} 毫秒", round(probe_ms)))
     return "  ·  ".join(values)
 
 
 def outcome(decision):
-    text = tr(CODES[decision["code"]])
+    # Historical rows share the same codes across releases. Only mention
+    # measurements actually recorded for an eligible candidate at the time.
+    eligible = [row for row in decision.get("evidence", ()) if not row.get("reason")]
+    code = decision["code"]
+    if code == "load" and any(row.get("probeMs") is not None for row in eligible):
+        text = tr("综合 CPU、内存占用、待处理任务数和状态探测耗时选择。")
+    elif code == "gpu" and any(row.get("vram") is not None for row in eligible):
+        text = tr("已检测到图形设备，优先比较 GPU 负载和显存占用。")
+    else:
+        text = tr(CODES[code])
     if decision["warning"]:
         text += " " + tr(REASONS[decision["warning"]])
     return text
+
+
+def _reason(row):
+    if row["reason"] == "need_gpu" and "probeMs" in row:
+        return tr("未检测到满足任务要求的 GPU")
+    return tr(REASONS[row["reason"]])
 
 
 def summary(row, selected):
@@ -144,9 +165,10 @@ def summary(row, selected):
     if selected == role:
         parts.append(tr("选定目标"))
     if row["reason"] != row["route"]:
-        parts.append(tr(REASONS[row["reason"]]))
+        parts.append(_reason(row))
     stats = row.get("stats") or {}
-    load = _usage(stats.get("cpu_pct"), stats.get("gpu_pct"), stats.get("mem_pct"), row.get("jobs"))
+    load = _usage(stats.get("cpu_pct"), stats.get("gpu_pct"), stats.get("mem_pct"),
+                  row.get("jobs"), row.get("probeMs"), stats.get("vram_pct"))
     if stats:
         load += "  ·  " + tr("{} 秒前读取", row["statsAge"])
     return "  ·  ".join(parts), load
@@ -155,6 +177,8 @@ def summary(row, selected):
 def inventory(row):
     stats, caps = row.get("stats") or {}, row.get("inventory") or {}
     parts = []
+    if row.get("probeMs") is not None:
+        parts.append(tr("状态探测耗时包含设备采样和通信时间。"))
     if caps:
         system = [_SYSTEM[caps["os"]]]
         if caps.get("cpu_count"):
@@ -165,6 +189,8 @@ def inventory(row):
             system.append("GPU " + " / ".join(_VENDOR[v] for v in caps["vendors"]))
         if caps.get("maxVram"):
             system.append(tr("单卡最大显存 {}", _capacity(caps["maxVram"])))
+        if caps.get("maxNvidiaVram") and caps["maxNvidiaVram"] != caps.get("maxVram"):
+            system.append(tr("NVIDIA 单卡最大显存 {}", _capacity(caps["maxNvidiaVram"])))
         if stats.get("disk_free") is not None:
             system.append(tr("可用磁盘空间 {}", _capacity(stats["disk_free"])))
         parts.append("  ·  ".join(system))
@@ -176,6 +202,8 @@ def inventory(row):
                      + ("  ·  " + tr("仅检测到部分信息") if caps["partial"] else ""))
     else:
         parts.append(tr("暂无设备清单"))
+    if stats.get("vram_free") is not None:
+        parts.append(tr("采样显卡的可用显存 {}", _capacity(stats["vram_free"])))
     recipes = row.get("recipes")
     if recipes:
         for key, title in (("available", "可用配方"), ("approved", "已有本机授权的配方")):
@@ -192,7 +220,8 @@ def history(item):
     title = "  ·  ".join((stamp(item["at"]), profile, location, state(item["status"])[0]))
     evidence = [outcome(item)]
     for row in item["evidence"]:
-        note = tr(REASONS[row["reason"]]) if row["reason"] else _usage(
-            row.get("cpu"), row.get("gpu"), row.get("memory"), row.get("jobs"))
+        note = _reason(row) if row["reason"] else _usage(
+            row.get("cpu"), row.get("gpu"), row.get("memory"), row.get("jobs"),
+            row.get("probeMs"), row.get("vram"))
         evidence.append(device(row["role"]) + "  ·  " + note)
     return title, "\n".join(evidence)
