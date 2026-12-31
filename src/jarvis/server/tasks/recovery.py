@@ -675,6 +675,9 @@ class Recovery(Journal):
             _finish_tools(turn)
             row = self.recovered_tools(row, turn["tools"], concealed)
         deliveries.reconcile(turn, outcome)
+        if snapshots := getattr(self.store, "snapshots", None):
+            # Record the review with the same transaction as the turn.
+            snapshots.inspected(tid, outcome)
         self.db.execute("UPDATE turns SET content=? WHERE id=?", (json.dumps(turn), tid))
         if had_delivery and not deliveries.count(turn):
             # Other desktops may be previewing this turn from Task Center.

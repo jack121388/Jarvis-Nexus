@@ -2603,6 +2603,11 @@ class Store:
                     flush()
                 else:
                     defer()
+            # Enqueue bounded capture work outside the Store lock. A lost
+            # checkpoint can only remove the option to restore this change.
+            if kind == "tool" and snapshot and data.get("kind") == "files" and data.get("status") == "done":
+                with suppress(Exception):
+                    snapshot.checkpoint(tid, data)
 
         outcome, error = "error", "本轮任务未能完成，请检查 Codex 连接后重试"
         snapshot = None
