@@ -11,6 +11,7 @@ from ..i18n import bind, labeled, selector, tr
 from .actions import NewChatGuard, _button
 from .agent_names import AgentNames
 from .setting_controls import LanguageChoice, Page, ThemeChoice
+from .updates import UpdateControl
 
 
 class _LimitField(QLineEdit):
@@ -316,6 +317,7 @@ class General(Page):
         self.content.addSpacing(16)
         self.language = selector(self, dialog.refresh_language, factory=LanguageChoice)
         self.row("语言", self.language, divider=False)
+        self.update_control = UpdateControl(self)
 
         self.follow = QButtonGroup(self)
         self.segments = QFrame()

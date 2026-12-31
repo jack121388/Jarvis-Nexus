@@ -15,7 +15,6 @@ from .connections import Account, Devices, Mobile
 from .devices import device_status
 from .preferences import General
 from .setting_controls import RefreshButton, rule
-from .updates import UpdateControl
 
 
 _SECTIONS = {
@@ -37,7 +36,7 @@ class Settings(QDialog):
         bind(self, "windowTitle", "设置")
         area = self.screen().availableGeometry()
         self.setMinimumSize(min(480, area.width() - 30), min(420, area.height() - 64))
-        self.resize(min(884, area.width() - 36), min(580, area.height() - 70))
+        self.resize(min(884, area.width() - 36), min(680, area.height() - 70))
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -148,9 +147,7 @@ class Settings(QDialog):
             from .shortcut_editor import ShortcutPage
             return ShortcutPage(self.w)
         if key == "general":
-            page = General(self)
-            page.update_control = UpdateControl(page)
-            return page
+            return General(self)
         return {"account": Account, "devices": Devices, "mobile": Mobile}[key](self)
 
     def select(self, key):
