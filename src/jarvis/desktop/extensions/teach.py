@@ -490,11 +490,11 @@ class AppLessons(QWidget):
             if self._write([x for i, x in enumerate(self._items) if i != self._index]):
                 self._load(-1)
 
-    def _invoke(self):
+    def _invoke(self, *, prompt=None):
         if not self._ready():
             return
         try:
-            index, values = model.resolve(self._items, self.phrase.text())
+            index, values = model.resolve(self._items, self.phrase.text() if prompt is None else prompt)
         except TeachingError as error:
             return self._feedback(error.key)
         if self._discard():

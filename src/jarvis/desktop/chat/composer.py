@@ -37,6 +37,7 @@ _COMMANDS = labels({
     "status": ("任务详情", "tasks"), "queue": ("待发消息", "queue"), "recall": ("提问历史", "recall"),
     "compact": ("压缩上下文", "compact"), "fork": ("另起分支", "fork"), "usage": ("使用额度", "limits"),
     "workflow": ("用一句话创建工作流", "workflow"),
+    "lesson": ("调用本机示范", "lesson"),
     "search": ("搜索对话", "search"),
     "export": ("导出项目", "export"),
     "commit": ("提交", "commit"), "history": ("提交历史", "history"), "settings": ("设置", "settings"),
@@ -51,6 +52,13 @@ _PROMPT = "和 Jarvis 一起工作"
 # Only a complete, leading command changes the meaning of Send. Match the
 # document itself even after Escape, a cursor move or restoring a local draft.
 _WORKFLOW = re.compile(r"\A\s*/(?:工作流|(?ai:workflow))(?:[:：]|\s+|\Z)")
+_LESSON = re.compile(r"\A\s*/(?:示范|(?ai:lesson))(?:[:：]|\s+|\Z)")
+# Only a direct request offers a local choice. Mentions in ordinary conversation stay chat.
+_LAST_LESSON = re.compile(
+    r"\A\s*(?:(?:请(?:你)?(?:帮我)?)?(?:按(?:照)?|用|照着)\s*上次教给?你的(?:方法|方式|做法|操作|步骤|流程)"
+    r"(?=$|[\s,，。.!！:：]|把|将|处理|帮我|来|再|为)|"
+    r"(?ai:(?:please\s+)?use\s+(?:(?:the|my)\s+)?last\s+(?:lesson|method|demonstration)\b))"
+)
 _CONTEXT_HEIGHT = 39
 _FILE_WORD = r"""[^\s@"'“”‘’「」《》【】（）()\[\]，。！？、：；,;:!?]*"""
 _MENTION = re.compile(r"""(?:^|[\s"'“‘「《【（(\[，。！？、：；,;:!?])@("[^"]*|""" + _FILE_WORD + r")$")
@@ -755,7 +763,7 @@ class Composer(QWidget):
         self._presses = {}
         self._cancel_notice = None
         self._send_ready = False
-        self._workflow_mode = False
+        self._workflow_mode = self._lesson_mode = False
         self._follow_modes = {}
         self._suggestion = None
         self._file_marker = None
@@ -1749,6 +1757,7 @@ class Composer(QWidget):
         locked = bool(archived or self.s.loading or not self.s.online or not p)
         text = self.text()
         self._workflow_mode = bool(_WORKFLOW.match(text))
+        self._lesson_mode = bool(_LESSON.match(text) or self._offer_lesson(text))
         self._input_issue = _text_issue(text)
         filled = not self._input_issue and not self.input.composing and bool(text.strip() or self.attachments.files())
         uncertain = self.delivery.uncertain
@@ -1863,14 +1872,15 @@ class Composer(QWidget):
         uncertain = self.delivery.uncertain
         picking = self._picking()
         workflow = self._workflow_mode and not picking
-        account_issue = "" if picking or workflow else self.delivery.account_issue
+        lesson = self._lesson_mode and not picking
+        account_issue = "" if picking or workflow or lesson else self.delivery.account_issue
         # A local suggestion can be accepted even on an empty draft. While
         # loading, neither a click nor Return may send the underlying draft.
         ready = self._send_ready and not account_issue and not self._resource_read
         if picking:
             ready = (not self.input.composing and not self.input.isReadOnly() and not self.s.loading
                      and not self._archived() and (not self.suggestions.isHidden() or bool(self._lookup_issue)))
-        elif workflow:
+        elif workflow or lesson:
             ready = self._workflow_ready()
         self.send_button.setEnabled(ready and not self._paste_issue)
         self._check_press()
@@ -1882,12 +1892,14 @@ class Composer(QWidget):
             label = tr("选中当前建议")
         elif workflow:
             label = tr("在工作流编辑器中打开")
+        elif lesson:
+            label = tr("选择本机示范")
         elif account_issue:
             label = account_issue
         else:
             label = {"queue": tr("加入队列"), "steer": tr("立即引导")}.get(self._mode(), tr("发送"))
         glyph = ("refresh" if self._lookup_issue else "check" if picking and not lookup else
-                 "branch" if workflow else "send")
+                 "branch" if workflow else "play" if lesson else "send")
         if glyph != self._send_glyph:
             self._send_glyph = glyph
             self.send_button.setIcon(icon(glyph, 18, "bg"))
@@ -1926,6 +1938,8 @@ class Composer(QWidget):
                 note = lookup + tr("，按 Esc 取消后可发送原文")
             elif workflow:
                 note = tr("按 Enter 打开工作流编辑器，聊天输入和附件会保留。")
+            elif lesson:
+                note = tr("按 Enter 选择本机示范。输入和附件会保留。")
             elif c.get("saving"):
                 note = tr("正在保存结果")
                 passive = True
@@ -2016,6 +2030,14 @@ class Composer(QWidget):
             if command:
                 self._open_workflow(text[command.end():])
                 return False
+            command = _LESSON.match(text)
+            if command or self._lesson_mode or self._offer_lesson(text):
+                # A slash command never falls through to the network. For an ordinary
+                # request the chooser returns True only on explicit chat delivery.
+                if not self._open_lesson(text, offer=not command):
+                    return False
+                if not self._send_ready or self.delivery.account_issue or self._picking():
+                    return False
             if (self.delivery.busy or self.delivery.uncertain) and (text.strip() or self.attachments.files()):
                 self.delivery.explain_wait()
                 return False
@@ -2189,6 +2211,24 @@ class Composer(QWidget):
             command = _WORKFLOW.match(text)
             self._open_workflow(text[command.end():] if command else text)
 
+        def lesson():
+            current = self.input.textCursor()
+            if (revision != self.input.document().revision()
+                    or selection != (current.anchor(), current.position())):
+                self.w.notify(tr("输入或选区已变化，请重新选择示范。"))
+                return
+            if current.hasSelection():
+                # Qt positions use UTF-16 units. A restored selection may cut a
+                # surrogate pair or a composed character in a method name.
+                for position in selection:
+                    block = self.input.document().findBlock(position)
+                    offset = position - block.position()
+                    if 0 < offset < block.length() - 1 and not block.layout().isValidCursorPosition(offset):
+                        self.w.notify(tr("选区包含不完整的字符，请重新选择"))
+                        return
+            text = current.selectedText() if current.hasSelection() else self.text()
+            self._open_lesson(text)
+
         def question():
             from ..extensions.model_draft import open_question
             open_question(self, revision, selection)
@@ -2200,8 +2240,33 @@ class Composer(QWidget):
             (tr(caption), "branch", workflow),
         ]
         if self.s.data.get("extensions") == 1:
+            method = ("用所选文字调用示范" if cursor.hasSelection() else
+                      "用当前输入调用示范" if self.text().strip() else "教会 Jarvis")
+            entries.append((tr(method), "play", lesson))
             entries.append((tr("向其他模型提问…"), "model", question))
         self._menu(self.plus, entries)
+
+    def _offer_lesson(self, text):
+        if not 0 < len(text) <= 512 or "\n" in text or self.s.data.get("extensions") != 1:
+            return False
+        direct = text.strip().rstrip(".。!！").casefold()
+        return bool(_LAST_LESSON.match(text)
+                    or direct in ("上次教你的方法", "last lesson", tr("上次教你的方法").casefold()))
+
+    def _open_lesson(self, text, *, offer=False):
+        if not self._workflow_ready():
+            return False
+        if self.s.data.get("extensions") != 1:
+            self.w.notify(tr("请先升级 Jarvis 服务器，再使用扩展。"))
+            return False
+        self.dismiss()
+        command = _LESSON.match(text)
+        text = (text[command.end():] if command else text).strip()
+        if len(text) > 512:
+            self.w.notify(tr("描述不能超过 512 个字符。"))
+            return False
+        from ..extensions.lesson_draft import open_lesson
+        return open_lesson(self, text, allow_chat=offer and self._send_ready and not self.delivery.account_issue)
 
     def _workflow_ready(self):
         return (self.isEnabled() and self.w.s is self.s and self._key == (self.s.pid, self.s.cid)
@@ -2242,7 +2307,7 @@ class Composer(QWidget):
         cursor.endEditBlock()
         self.input.split_typing()
         self.focus_input()
-        if self._workflow_mode:
+        if self._workflow_mode or self._lesson_mode:
             self.suggest(explicit=True)
         if self._suggestion == ("@", ""):
             self._file_marker = self.input.document().revision(), selection
@@ -2350,9 +2415,13 @@ class Composer(QWidget):
             self._suggestion = ("/", len(before))
             self._rows([("/工作流    " + _COMMANDS["workflow"][0], "工作流")])
             return
+        if cursor.atEnd() and cursor.blockNumber() == 0 and before == "/示":
+            self._suggestion = ("/", len(before))
+            self._rows([("/示范    " + _COMMANDS["lesson"][0], "示范")])
+            return
         # A description can contain a literal @. Only the file menu opts in
-        # to project lookups while the composer is preparing a workflow.
-        if self._workflow_mode and not (explicit or looking_up):
+        # to project lookups while preparing a workflow or local lesson.
+        if (self._workflow_mode or self._lesson_mode) and not (explicit or looking_up):
             return
         if cursor.atEnd() and cursor.blockNumber() == 0 and re.fullmatch(r"/[A-Za-z]*", before):
             self._suggestion = ("/", len(before))
@@ -2517,7 +2586,7 @@ class Composer(QWidget):
             cursor = self.input.textCursor()
             if kind == "/":
                 cursor.setPosition(cursor.position() - part, _KEEP)
-                if value in ("workflow", "工作流"):
+                if value in ("workflow", "工作流", "lesson", "示范"):
                     # Let the user finish the description in the composer.
                     cursor.insertText("/" + value + " ")
                     self.input.setTextCursor(cursor)
