@@ -487,10 +487,12 @@ class _Session:
 
 @contextmanager
 def _open(cwd=None, cancel=None, *, experimental=False, deadline=None, agent_limit=None):
+    bridge = getattr(cancel, "resource_lease", None) if experimental and agent_limit is not None else None
     try:
         process = subprocess.Popen(
             _command(agent_limit), cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, start_new_session=(os.name == "posix"),
+            **({"env": bridge.environment()} if bridge else {}),
         )
     except OSError:
         raise EngineError("无法启动 Codex。请检查 CLI 和项目目录。", kind="startup") from None
@@ -574,6 +576,9 @@ _AGENT_ACTIONS = {
 }
 _AGENT_STATES = ("pendingInit", "running", "interrupted", "completed", "errored", "shutdown", "notFound")
 _COMMAND_ACTIONS = {"read": "读取文件", "readFile": "读取文件", "listFiles": "列出目录", "search": "搜索内容"}
+_RESOURCE_TOOL = "resource_cli.py"
+_RESOURCE_INVOCATION = re.compile(
+    r"\bJARVIS_RESOURCE_(?:CLI|SOCKET|OWNER)\b|/jarvis/server/resource_cli\.py\b|\bjarvis\.server\.resource_cli\b")
 _TOOL_PRIVATE = re.compile(
     r"(?i)[\ud800-\udfff]|(?:\b|_)(?:token|secret|password|api[_-]?key|access[_-]?key)"
     r"\b[\"']?\s*[:=]|--(?:token|password|api[_-]?key|secret)\s+|\bhttps?://[^:/\s@]+:[^/\s@]+@|"
@@ -639,6 +644,10 @@ def _tool(item: dict, done: bool) -> dict | None:
         label = event["command"]
         if label == _HIDDEN:
             event["commandHidden"] = True
+        elif _RESOURCE_INVOCATION.search(command):
+            # The CLI returns authorized paths to its caller only. Do not archive
+            # search terms, file names or the bridge location as tool previews.
+            event["command"] = label = _RESOURCE_TOOL
         else:
             if len(command) > 2048:
                 event["commandTruncated"] = True
@@ -652,7 +661,7 @@ def _tool(item: dict, done: bool) -> dict | None:
             event["exitCode"] = code
             failed = failed or code != 0
         output = item.get("aggregatedOutput")
-        if done and isinstance(output, str) and output:
+        if done and isinstance(output, str) and output and label != _RESOURCE_TOOL:
             event.update(_output_text(output, hidden=label == _HIDDEN))
     elif kind == "files":
         changes = item.get("changes")
@@ -1107,7 +1116,7 @@ class _CommandOutput:
         return {"output": self.text, "outputTruncated": self.truncated}
 
     def delta(self, chunk):
-        if self.hidden or not isinstance(chunk, str) or not chunk:
+        if self.hidden or self.start.get("command") == _RESOURCE_TOOL or not isinstance(chunk, str) or not chunk:
             return None
         # Keep incomplete lines private until the remaining text can be
         # checked. Only the final, complete response may include a partial line.
@@ -1125,6 +1134,11 @@ class _CommandOutput:
                 event.pop(key, None)
             if self.text or "output" in event:
                 self.hidden = True
+        elif _RESOURCE_TOOL in (self.start.get("command"), event.get("command")):
+            event.update(command=_RESOURCE_TOOL, label=_RESOURCE_TOOL)
+            for key in ("cwd", "action", "actionTarget", "commandTruncated", "output", "outputTruncated"):
+                event.pop(key, None)
+            return
         else:
             if not item.get("command"):
                 for key in ("command", "label", "commandTruncated"):
@@ -1807,10 +1821,17 @@ class Engine:
                 on_submitting = getattr(cancel, "on_submitting", None)
                 if on_submitting:
                     on_submitting()
+                bridge = getattr(cancel, "resource_lease", None)
+                attached = bridge and bridge.attach(getattr(getattr(session, "process", None), "pid", None))
+                if attached:
+                    params["additionalContext"]["jarvis_resources"] = {
+                        "kind": "application", "value": bridge.hint}
                 turn_id = session.rpc("turn/start", params)["turn"]["id"]
                 if not isinstance(turn_id, str) or not turn_id.strip():
                     raise EngineError("Codex 未返回有效的任务编号。")
                 emit("turn_id", {"id": turn_id})
+                if attached:
+                    bridge.started.set()
                 turn = _Turn(emit)
                 idle_deadline = time.monotonic() + _TURN_IDLE_SECONDS
 
