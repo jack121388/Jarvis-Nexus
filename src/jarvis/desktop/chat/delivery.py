@@ -624,6 +624,9 @@ class Delivery:
         if follow:
             from ..office import ambience
             ambience.attach(self.window, item.accepted)
+            office = getattr(self.window, "office", None)
+            if office and not body["chat"]:
+                office.expect_chat(item.accepted)
             self.session.select(item.accepted, body["project"])
         else:
             self.editor.refresh()

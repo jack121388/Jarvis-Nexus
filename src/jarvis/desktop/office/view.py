@@ -13,7 +13,7 @@ from ..services.session import desktop_target
 from ..shell.devices import DevicePopup, device_status
 from .bubbles import Bubbles, Speech
 from .camera import Camera
-from .engine import Engine
+from .engine import Arrivals, Engine
 from .hardware import PHONES, draw_devices, draw_phones
 from .host_shelf import HostShelf
 from .interactions import REMOTE, Objects, active_worker, context, draw_objects, draw_recipient, objects, shelf
@@ -247,6 +247,7 @@ class OfficeView(QWidget):
         self._single.setTimerType(Qt.PreciseTimer)
         self._single.timeout.connect(self._show_device)
         self._ready = self._live = False
+        self._sent = self._retry = None
         self._suspended = False
         self._origin = monotonic()
         self._time = 0.
@@ -288,7 +289,9 @@ class OfficeView(QWidget):
             self.visible_reply = reply
             self.replyVisibilityChanged.emit()
 
-    def _clear(self):
+    def _clear(self, *, transition=False):
+        if not transition:
+            self._sent = self._retry = None
         self._show_reply()
         self._cancel_input()
         self.host_shelf.sync(())
@@ -325,6 +328,51 @@ class OfficeView(QWidget):
             self._receiving = receiving
             self.refresh()
 
+    def expect_chat(self, chat):
+        """Only a confirmed send from the visible blank composer can opt in."""
+        s = self.s
+        scope = context(s)
+        if self.isVisible() and not s.cid and scope and motion_enabled():
+            # Preserve exactly the current authority and the next navigation.
+            self._sent = scope._replace(navigation=s.navigation + 1, chat=chat, turn=None)
+
+    def _arrivals(self, state, scope):
+        s, feed = self.s, self.feed
+        if not self._sent and not self._retry and not feed.error:
+            return
+        if not motion_enabled() or not s.online or not feed.available:
+            self._sent = self._retry = None
+            return
+        ready = bool(scope and state.chat and feed.ready and not feed.error
+                     and (not hasattr(feed, "current") or feed.current(s)))
+        if self._sent:
+            if (s.loading or s.switching_editor) and s.navigation == self._sent.navigation:
+                return
+            if (not scope or scope._replace(turn=None) != self._sent or state.chat != s.cid
+                    or s.opened_chat_navigation != s.navigation):
+                self._sent = None
+            elif ready:
+                self._sent = None
+                if state.turn and s.data.get("turnIds") == [state.turn]:
+                    return Arrivals()
+        # A failed detail read invalidates the displayed rows immediately.
+        # Keep no names, activity or results, even while retrying that read.
+        # A change of editor, grant, feed generation or turn drops the ticket.
+        if not scope or not state.chat:
+            self._retry = None
+            return
+        generation = getattr(feed, "generation", 0)
+        if self._retry:
+            source, queued = self._retry
+            if source != (scope, generation):
+                self._retry = None
+            elif ready:
+                self._retry = None
+                return queued
+        if (feed.error and self._ready and self._context == scope and self.state
+                and self.state.chat == state.chat and self.state.origin[:-1] == state.origin[:-1]):
+            self._retry = (scope, generation), self.engine.arrivals()
+
     def refresh(self):
         # A Cocoa overlay disables the main window's controls. Keep the
         # scene and queue in sync underneath it, with the clock stopped.
@@ -337,8 +385,10 @@ class OfficeView(QWidget):
             return
         state = snapshot(self.s, self.feed, self._receiving, order=self._ambience.order,
                          loads=self._load.sync(), previous=self.state)
+        scope = context(self.s)
+        arrivals = self._arrivals(state, scope)
         if self.state and (self.state.chat != state.chat or self.state.origin != state.origin):
-            self._clear()
+            self._clear(transition=True)
             self._load.sync()
         elif self.state and self.state.devices != state.devices:
             keys = [d.key for d in state.devices]
@@ -351,7 +401,6 @@ class OfficeView(QWidget):
                 if self.device_popup.current not in keys:
                     self.device_popup.dismiss()
         self._refresh_device_targets()
-        scope = context(self.s)
         if scope != self._context:
             self._cancel_single()
             self.host_shelf.cancel()
@@ -383,17 +432,17 @@ class OfficeView(QWidget):
             if self._phone_hover:
                 self.setToolTip(self._description("", "", self._phone_hover))
             self.update()
-        # An initial read or reconnect describes an existing group. Only
-        # animate arrivals after that group has been seated at least once.
+        # A plain open or reconnect establishes a baseline. Only a verified
+        # dispatch or same-editor feed retry can animate its first read.
         connected = self.s.online and self.feed.available and not self.feed.error
         animate = self._animate()
         # A paused office still retains its queue. Settle it if motion is
         # disabled while the window is inactive and the clock already stopped.
-        live = motion_enabled() and connected and self._ready
-        if state != self.state or self.timer.isActive() != animate or self._live != live:
+        live = motion_enabled() and connected and (self._ready or arrivals is not None)
+        if arrivals is not None or state != self.state or self.timer.isActive() != animate or self._live != live:
             self._time = monotonic() - self._origin
             self._scene()
-            self.engine.sync(state, self._time, animate=live)
+            self.engine.sync(state, self._time, animate=live, arrivals=arrivals)
             self.bubbles.sync(self.engine.people, state)
             self._live = live
             self.state = state

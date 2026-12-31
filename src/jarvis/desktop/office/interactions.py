@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 from hashlib import sha256
+from typing import NamedTuple, Optional
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
@@ -14,6 +15,18 @@ from .model import _public
 
 
 REMOTE = ("windows", "server", "mac")
+
+
+class Editor(NamedTuple):
+    api: object
+    binding: tuple
+    scope: Optional[str]
+    grant: bytes
+    epoch: int
+    navigation: int
+    project: str
+    chat: str
+    turn: Optional[str]
 
 
 def context(session):
@@ -32,8 +45,8 @@ def context(session):
     # The transport's sequence advances on every state read. Only an actual
     # grant change should interrupt a gesture in the same editor.
     grant = sha256(token.encode()).digest()
-    return (api, binding, session.data.get("desktopScope"), grant, session.connection_epoch, session.navigation,
-            session.pid, session.cid, chat.get("latestTurn"))
+    return Editor(api, binding, session.data.get("desktopScope"), grant, session.connection_epoch,
+                  session.navigation, session.pid, session.cid, chat.get("latestTurn"))
 
 
 @dataclass(frozen=True)

@@ -228,6 +228,38 @@ class _Completion:
                 (0 < self.started < worker.started == int(self.updated) and worker.updated > self.updated))
 
 
+@dataclass(frozen=True)
+class Arrivals:
+    """A floor checkpoint carries IDs only. Words always come from a new read."""
+
+    workers: frozenset = frozenset()
+    finished: frozenset = frozenset()
+    pending: frozenset = frozenset()
+    withdrawals: frozenset = frozenset()
+
+    def baseline(self, state):
+        # After a failed read, previous visits may no longer be public. Only
+        # present fresh, still-authorized records with the correct addressee.
+        withdrawn = {(turn, key) for turn, key, _ in state.withdrawals - self.withdrawals}
+
+        def settled(worker):
+            identity = worker.turn, worker.key
+            peer = worker.peer or "boss"
+            if identity in withdrawn or (worker.turn, peer) in withdrawn:
+                return True
+            if (worker.turn, worker.key, peer) in self.pending:
+                return False
+            if worker.turn != state.turn:
+                return True
+            if worker.status == "done" or worker.status in _ENDED:
+                return identity in self.finished
+            return identity in self.workers
+
+        return replace(state, workers=tuple(filter(settled, state.workers)),
+                       reports=tuple(filter(settled, state.reports)),
+                       endings=tuple(filter(settled, state.endings)))
+
+
 @dataclass
 class _Actor:
     worker: Worker
@@ -456,7 +488,9 @@ class _Stage:
         if self.presented is not None:
             self.presented = set()
 
-    def sync(self, snapshot: Snapshot, t, *, animate=True):
+    def sync(self, snapshot: Snapshot, t, *, animate=True, arrivals=None):
+        if animate and arrivals is not None:
+            self.sync(arrivals.baseline(snapshot), t, animate=False)
         previous = self._snapshot
         if (previous is None or snapshot.chat != previous.chat or snapshot.origin != previous.origin
                 or not animate):
@@ -532,7 +566,8 @@ class _Stage:
             same_job = (job and job.turn == worker.turn and job.status == worker.status
                         and not followup)
             if (worker.turn != snapshot.turn and worker.turn not in self._live_turns
-                    and not (actor and actor.worker.turn == worker.turn)):
+                    and not (actor and actor.worker.turn == worker.turn)
+                    and not (arrivals and (worker.turn, key, worker.peer or "boss") in arrivals.pending)):
                 continue
             if same_job:
                 if actor and worker.updated >= actor.worker.updated:
@@ -840,9 +875,18 @@ class Engine:
             self._room = room
             self._project()
 
-    def sync(self, snapshot: Snapshot, t, *, animate=True):
-        if self._stage.sync(snapshot, t, animate=animate):
+    def sync(self, snapshot: Snapshot, t, *, animate=True, arrivals=None):
+        if self._stage.sync(snapshot, t, animate=animate, arrivals=arrivals) or arrivals is not None:
             self._project()
+
+    def arrivals(self):
+        stage = self._stage
+        return Arrivals(
+            frozenset((w.turn, w.key) for w in stage._snapshot.workers),
+            frozenset((job.turn, key) for key, job in stage._finished.items()),
+            frozenset((v.turn, v.key, v.peer) for a in stage._actors.values() for v in a.visits),
+            stage._snapshot.withdrawals,
+        )
 
     def step(self, t):
         if self._stage.step(t):

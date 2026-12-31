@@ -356,6 +356,9 @@ class AgentFeed(QObject):
             except (KeyError, TypeError, ValueError):
                 self.withdrawals = frozenset()
                 self.agents, self.agent, self.more, self.completed = (), None, False, None
+                # Closing the failed detail panel must not mark this empty
+                # list ready using the last successful revision.
+                self._seen = ()
                 self.ready = False
                 self.error = tr("暂时无法读取子 Agent，请稍后重试")
                 self._timer.start(self._delay)
