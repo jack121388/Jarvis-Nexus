@@ -147,7 +147,10 @@ class Gateway:
             else:
                 db.execute("DELETE FROM pending")
                 db.execute("DELETE FROM binding")
-                db.execute("DELETE FROM seen")
+                # A Weixin token refresh retires credentials and pending work,
+                # but the same bot, owner and pairing still own the same IDs.
+                if not polling or not prior or prior["peer"] != self.peer:
+                    db.execute("DELETE FROM seen")
                 db.execute("DELETE FROM notices")
                 db.execute("DELETE FROM notice_replies")
                 db.execute("DELETE FROM mobile_inbox")
@@ -201,6 +204,13 @@ class Gateway:
             self.inbox.need_number = True
         stripped = handoff.classic(text.strip())
         verb, args = handoff.command(stripped)
+        revoke = source is None and stripped == "/撤销下载"
+        if revoke:
+            # Revoke on authenticated receipt, even if a switch, a full
+            # queue or an expired reply window delays the confirmation.
+            if not self._authorized() or not self.valid(hook, expires):
+                return False
+            self.inbox.revoke()
         command = not text or stripped in _COMMANDS
         if command:
             text = stripped
@@ -213,7 +223,7 @@ class Gateway:
         if stripped in ("/停止", "/新对话"):
             self.inbox.need_number = True
             self.inbox.offer = None
-        if count >= 28 and not command:
+        if count >= 28 and not command and not revoke:
             # One busy notice covers the whole burst without retaining the
             # rejected texts or allowing any to execute on redelivery.
             if self.db.execute("SELECT 1 FROM pending WHERE command=1 AND body IS NULL").fetchone():
@@ -223,7 +233,7 @@ class Gateway:
         try:
             # A switch is a queue barrier. Until it succeeds a follow-up may
             # belong to either conversation. Never guess, even in one poll.
-            if text and verb != "relay_cancel" and self.db.execute("""
+            if text and not revoke and verb != "relay_cancel" and self.db.execute("""
                 SELECT 1 FROM pending WHERE command=? AND chat IS NULL AND body IN ('switch','default','resume')
             """, (handoff.COMMAND,)).fetchone():
                 raise PhoneError(handoff.BUSY)
@@ -312,7 +322,7 @@ class Gateway:
             self._stop_waiting.set()
         return True
 
-    def accept(self, peer, rid, text, hook, expires, *, bind=False, source=None, recipient=None):
+    def accept(self, peer, rid, text, hook, expires, *, bind=False, source=None, recipient=None, created=None):
         """Atomically queue a push or ignore a duplicate. False withholds the ACK on shutdown."""
         if self.ending():
             return False
@@ -324,10 +334,22 @@ class Gateway:
                 return True
             count = db.execute("SELECT count(*) FROM pending").fetchone()[0]
             db.execute("DELETE FROM seen WHERE received<?", (now - 86400,))
+            if created is not None and not bind:
+                # DingTalk can redeliver a message after the same user has
+                # paired again. Its new peer hash alone cannot prove freshness.
+                boundary = db.execute("SELECT rid FROM seen WHERE rid GLOB 'paired:*'").fetchone()
+                if boundary and created <= int(boundary[0].partition(":")[2]):
+                    db.execute("INSERT OR IGNORE INTO seen VALUES(?,?)", (rid, now))
+                    return True
             if not self._enqueue(rid, "" if bind else text, hook, expires, now, count, source, recipient):
                 return True
             if bind:
                 db.execute("INSERT INTO binding VALUES(?,?)", (self.generation, peer))
+                if created is not None:
+                    # Same transaction and retention as other seen events.
+                    # 24 hours exceeds the 5-minute callback window. Changing
+                    # the registration clears both, including on older servers.
+                    db.execute("INSERT INTO seen VALUES(?,?)", (f"paired:{created}", now))
             db.commit()
             if bind:
                 self.peer = peer

@@ -11,6 +11,7 @@ from typing import NamedTuple
 
 from . import media, mobile_files
 from .media import MAX_AI, MAX_MEDIA, require
+from .phone_questions import PhoneError
 from ...resources.protocol import ResourceError
 from ..projects import workspace
 
@@ -241,6 +242,18 @@ class Inbox:
             if self.offer and self.offer.pending == rid:
                 self.offer = _Offer(self.offer.manifest, "", time.monotonic() + 900) if sent else None
 
+    def revoke(self):
+        """Under the gateway lock, retire queued, preparing and active downloads."""
+        g = self.g
+        service = getattr(g.store, "mobile_downloads", None)
+        if service:
+            service.revoke(g.channel, g.peer)
+        # Cancellation must survive a restart, even when there is no queue
+        # slot for its confirmation. Never clear an existing claim.
+        g.db.execute("UPDATE pending SET file_task=?,receipt_pending=0 WHERE command=? "
+                     "AND chat IS NULL AND body GLOB '/临时下载*'",
+                     (json.dumps(dict(action="error", code="cancelled")), COMMAND))
+
     def live(self, row):
         g = self.g
         require(not g.ending() and g.valid(row["hook"], row["expires"]) and g.peer, "cancelled")
@@ -289,12 +302,24 @@ class Inbox:
     def inputs(self, row, task):
         total, result = 0, []
         for n in task["ids"]:
-            name, data = self._read(n, lambda: self.live(row))
+            try:
+                name, data = self._read(n, lambda: self.live(row))
+            except ResourceError as exc:
+                if len(task["ids"]) == 1 or exc.code == "cancelled":
+                    raise
+                raise PhoneError(f"#{n} {self._read_error(n, exc.code)}") from None
             total += len(data)
             require(total <= MAX_AI, "ai_limit")
             require(not workspace._KEY.search(data), "denied")
             result.append({"name": name, "data": base64.b64encode(data).decode("ascii")})
         return result
+
+    @staticmethod
+    def _read_error(n, code):
+        if code in ("missing", "changed", "too_large", "invalid_image", "invalid_name",
+                    "cancelled", "denied", "media_crypto"):
+            return error(code)
+        return error(code) + f"\n可发送 /重试 #{n} 重新下载，或重新上传。"
 
     def _claim(self, row):
         self.live(row)
@@ -378,9 +403,11 @@ class Inbox:
         def check():
             self.live(row)
             if action == "download":
-                # The download and revoke commands share one reply worker.
-                # Notice a queued revocation before publishing the new URL.
+                # A revoke can arrive after the worker has read this row.
+                # Also honor revocations queued by an older server.
                 with g.lock:
+                    require(g.db.execute("SELECT 1 FROM pending WHERE rid=? AND file_task=?",
+                                         (row["rid"], row["file_task"])).fetchone(), "cancelled")
                     require(not g.db.execute("SELECT 1 FROM pending WHERE command=? "
                                              "AND body='/撤销下载' AND rowid>?",
                                              (COMMAND, row["rowid"])).fetchone(), "cancelled")
@@ -410,10 +437,7 @@ class Inbox:
             try:
                 name, data = self._read(n, check, refresh=action == "retry")
             except ResourceError as exc:
-                if exc.code in ("missing", "changed", "too_large", "invalid_image", "invalid_name",
-                                "cancelled", "denied", "media_crypto"):
-                    return error(exc.code)
-                return error(exc.code) + f"\n可发送 /重试 #{n} 重新下载，或重新上传。"
+                return self._read_error(n, exc.code)
             count = len(data)
             remaining = max(0, self._item(n)["expires"] - int(time.time()))
             lifetime = (f"还可暂存约 {remaining // 60} 分钟" if remaining >= 60 else f"约 {remaining} 秒后过期")
@@ -421,7 +445,14 @@ class Inbox:
                     f"发 /保存 #{n} W 保存到 Windows，或 /分析 #{n} 加上要求交给 AI。"
                     f"{lifetime}，发 /文件 查看全部操作。")
         if action == "save":
-            return self._save(row, task)
+            try:
+                return self._save(row, task)
+            except (ResourceError, OSError, KeyError, TypeError, ValueError):
+                # On restart, publication may already have happened. A
+                # missing attachment or changed device cannot disprove it.
+                if row["file_claim"] and task["save"].get("ready") is not False:
+                    raise ResourceError("save_uncertain") from None
+                raise
         if action == "fetch":
             device = mobile_files.Device(g.store, task, check)
             try:

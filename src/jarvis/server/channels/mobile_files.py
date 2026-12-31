@@ -76,13 +76,20 @@ class Device:
         # the exact same transfer, byte offset, payload and commit digest.
         replayable = action in ("roots", "stat", "read", "digest") or (
             action in ("begin", "write", "commit") and "transfer" in params)
+        unconfirmed = False
         while True:
-            self.live()
             try:
+                self.live()
                 with protocol.pinned({self.role: self.binding}), protocol.guarded(self.live):
                     return self.api.call(self.role, "files." + action, params, raw)
             except ResourceError as exc:
+                # Only a matching receipt can resolve a lost commit reply.
+                # A later disconnect, re-pair or missing transfer cannot.
+                if action == "commit" and exc.code == "uncertain":
+                    unconfirmed = True
                 if not replayable or not self.retries or exc.code not in ("offline", "uncertain"):
+                    if unconfirmed:
+                        raise ResourceError("uncertain") from None
                     raise
                 self.retries -= 1
 
@@ -92,6 +99,7 @@ class Device:
         require(info["kind"] == "file" and info["path"] == path, "denied")
         name, length = safe_name(info["name"]), info["size"]
         require(type(length) is int and length >= 0, "invalid")
+        require(length <= MAX_DOWNLOAD, "download_size")
         require(length <= limit, "too_large" if limit == MAX_MEDIA else "download_size")
         require(name == path.replace("\\", "/").split("/")[-1], "changed")
         return name, length, path, info["version"]
@@ -169,7 +177,10 @@ class Device:
                     require(type(ack.get("offset")) is int and ack["offset"] == offset + len(block), "changed")
                 if checkpoint:
                     checkpoint(dict(state, ready=True))
-            done, _ = self.call("commit", transfer=transfer, sha256=state["sha256"])
+            try:
+                done, _ = self.call("commit", transfer=transfer, sha256=state["sha256"])
+            except (OSError, KeyError, TypeError, ValueError):
+                raise ResourceError("uncertain") from None
             require(isinstance(done, dict) and done.get("name") == name and done.get("path") == expected
                     and done.get("kind") == "file" and type(done.get("size")) is int
                     and done["size"] == length, "uncertain")

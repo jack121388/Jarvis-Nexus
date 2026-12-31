@@ -74,7 +74,8 @@ class Media:
         for key in ("code", "errcode"):
             if key in result:
                 require(type(result[key]) in (int, str), "uncertain" if path == _SEND else "provider")
-                require(_success(result[key]), "provider")
+                ambiguous = path == _SEND and result.get("processQueryKey")
+                require(_success(result[key]), "uncertain" if ambiguous else "provider")
         return result
 
     def _access(self, check):
@@ -128,5 +129,11 @@ class Media:
         request = dict(robotCode=self.config["clientId"], userIds=[recipient[1]], msgKey=key,
                        msgParam=json.dumps(params, ensure_ascii=False, separators=(",", ":")))
         result = self._post(_SEND, request, check)
-        require(not result.get("invalidStaffIdList") and not result.get("flowControlledStaffIdList"), "provider")
+        for field_name in ("invalidStaffIdList", "flowControlledStaffIdList"):
+            failed = result.get(field_name)
+            if failed is not None:
+                # This request has exactly one recipient. A malformed list or
+                # a failure for someone else confirms neither outcome.
+                require(isinstance(failed, list) and all(v == recipient[1] for v in failed), "uncertain")
+                require(not failed, "provider")
         require(isinstance(result.get("processQueryKey"), str) and result["processQueryKey"].strip(), "uncertain")

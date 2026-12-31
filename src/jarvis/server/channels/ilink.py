@@ -37,9 +37,16 @@ def _field(value, limit):
     return value
 
 
-def _decode(raw):
+def _receipt_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError
+    return fields
+
+
+def _decode(raw, *, delivery=False):
     try:
-        data = json.loads(raw.decode("utf-8"))
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_receipt_fields if delivery else None)
     except (ValueError, RecursionError):
         raise Error("protocol") from None
     if not isinstance(data, dict):
@@ -48,6 +55,8 @@ def _decode(raw):
     if any(code in (-14, "-14") for code in codes):
         raise Error("auth_error")
     if any(type(code) not in (int, str) or code not in (0, "0") for code in codes):
+        if delivery and (accepted(data) or any(type(code) not in (int, str) for code in codes)):
+            raise Error("protocol")
         raise Error("api_error")
     return data
 
@@ -88,12 +97,19 @@ def _request(base, path, body=None, *, token=None, poll=0):
         if path == "sendmessage" and response.status == 429:
             raise ReplyRejected(response.getheader("Retry-After"))
         if response.status != 200:
+            if path == "sendmessage" and (200 <= response.status < 300 or response.status == 408):
+                raise Error("protocol")
             raise Error("offline" if response.status >= 500 else "api_error")
         limit = 4 * 1024 * 1024 if path == "getupdates" else 64 * 1024
         raw = response.read(limit + 1)
         if len(raw) > limit:
             raise Error("protocol")
-        return _decode(raw)
+        # HTTPResponse.read(n) can return a valid JSON prefix on early EOF.
+        # A positive remaining Content-Length is an incomplete receipt.
+        remaining = getattr(response, "length", None)
+        if path == "sendmessage" and type(remaining) is int and remaining > 0:
+            raise Error("protocol")
+        return _decode(raw, delivery=path == "sendmessage")
     except (OSError, HTTPException, ValueError):
         # Low-level messages can contain complete request paths or headers.
         raise Error("offline") from None

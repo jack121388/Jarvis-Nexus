@@ -51,14 +51,16 @@ def _receive(gateway, data, config):
         peer = identity(gateway.generation, *recipient)
         rid = identity(peer, data["msgId"])
         if data["msgtype"] != "text":
-            if peer != gateway.peer or data.get("text"):
+            if peer != gateway.peer:
                 return
             try:
+                if data.get("text"):
+                    raise ResourceError("invalid")
                 source = dingtalk_media.incoming(data)
             except ResourceError as exc:
                 source = {"error": exc.code}
             if not gateway.accept(peer, rid, "/附件", data["sessionWebhook"], data["sessionWebhookExpiredTime"],
-                                  source=source):
+                                  source=source, created=data["createAt"]):
                 raise ConnectionError
             return
         text = _private_text(data, config)
@@ -79,7 +81,7 @@ def _receive(gateway, data, config):
             return
         extra = {"recipient": recipient} if mobile.command(text) in ("fetch", "result") else {}
         if not gateway.accept(peer, rid, text, data["sessionWebhook"], data["sessionWebhookExpiredTime"],
-                              bind=bind, **extra):
+                              bind=bind, created=data["createAt"], **extra):
             raise ConnectionError
     except (ValueError, TypeError):
         return

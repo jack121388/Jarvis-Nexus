@@ -31,15 +31,18 @@ def _row(message, config, peer, now):
         return None
 
     items = message.get("item_list")
-    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
+    if not isinstance(items, list) or not items or not all(
+            isinstance(part, dict) and part.get("is_completed", True) is True for part in items):
         return None
-    item = items[0]
-    if (type(item.get("type")) is not int or item["type"] not in (1, 2, 4)
-            or item.get("is_completed", True) is not True):
-        return None
-    tag = {1: "text_item", 2: "image_item", 4: "file_item"}[item["type"]]
-    if not isinstance(item.get(tag), dict) or any(k.endswith("_item") and k != tag for k in item):
-        return None
+    item = items[0] if len(items) == 1 else {}
+    kind = item.get("type")
+    tag = {1: "text_item", 2: "image_item", 4: "file_item"}.get(kind) if type(kind) is int else None
+    if not tag or not isinstance(item.get(tag), dict) or any(k.endswith("_item") and k != tag for k in item):
+        # A completed mixed upload must retire any implicit selection.
+        # Never execute its text, fetch its bytes or retain its contents.
+        if not any(type(part.get("type")) is int and part["type"] in (2, 4) for part in items):
+            return None
+        tag = None
     # Quoted text (ref_msg) and voice transcripts never become instructions.
     text = item["text_item"].get("text") if tag == "text_item" else "/附件"
     if not isinstance(text, str) or not 0 < len(text) <= 16384 or not text.strip() or "\0" in text:
@@ -61,6 +64,8 @@ def _row(message, config, peer, now):
     row = identity(peer, str(mid)), text, token, expires
     if tag == "text_item":
         return row
+    if tag is None:
+        return (*row, {"error": "invalid"})
     try:
         source = weixin_media.incoming(item)
     except ResourceError as exc:
