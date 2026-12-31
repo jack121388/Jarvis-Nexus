@@ -47,7 +47,7 @@ class Shell(QDialog):
         self.setModal(False)
         self.setSizeGripEnabled(True)
         self.setMinimumSize(670, 550)
-        self.resize(1120, 770)
+        self.resize(QSize(1120, 770).boundedTo(hub.window.screen().availableGeometry().size()))
         rect = QSettings().value("resources/geometry")
         if rect:
             self.restoreGeometry(rect)
