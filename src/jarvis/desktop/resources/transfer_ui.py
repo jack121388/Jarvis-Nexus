@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import time
 
-from PySide6.QtCore import QItemSelectionModel, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit,
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from .._selection import bind_selection, selected_item
 from ..design import icon
 from ..i18n import tr
 from .browser_data import display, path_module
@@ -208,8 +209,7 @@ class Page(QWidget):
         self.list.setAlternatingRowColors(False)
         self.list.header().setStretchLastSection(False)
         self.list.header().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.list.currentItemChanged.connect(self._details)
-        self.list.itemSelectionChanged.connect(self._selection_changed)
+        bind_selection(self.list, self._details)
         self.list.itemActivated.connect(self._activate)
         layout.addWidget(self.list, 1)
         self.panel = QWidget()
@@ -275,19 +275,11 @@ class Page(QWidget):
         if self.isVisible() and self.manager.busy():
             self.refresh()
 
-    def _selection_changed(self):
-        # Accessibility clients can select a row without moving Qt's keyboard cursor.
-        rows = self.list.selectedItems()
-        if len(rows) == 1 and rows[0] is not self.list.currentItem():
-            self.list.setCurrentItem(rows[0], 0, QItemSelectionModel.NoUpdate)
-        else:
-            self._details()
-
     def _selected(self):
-        rows = self.list.selectedItems()
-        if len(rows) != 1 or rows[0] is not self.list.currentItem():
+        item = selected_item(self.list)
+        if item is None or item is not self.list.currentItem():
             return None
-        return self.manager.jobs.get(rows[0].data(0, Qt.UserRole))
+        return self.manager.jobs.get(item.data(0, Qt.UserRole))
 
     def _sole_active(self, role=""):
         groups = [group for group, job in self.manager.jobs.items()

@@ -1,7 +1,7 @@
 """Session-bound catalog, permissions and one explicitly invoked plugin action."""
 from threading import Event, Thread
 
-from PySide6.QtCore import QItemSelectionModel, QObject, QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtCore import QObject, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from .._selection import bind_selection, selected_item
 from ..chat.attachments import _Click
 from ..design import color, confirm_action, icon, protect_ime
 from ..i18n import bind, tr
@@ -103,7 +104,7 @@ class Page(QWidget):
         self.rows.setSelectionMode(QAbstractItemView.SingleSelection)
         self.rows.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.rows.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.rows.itemSelectionChanged.connect(self._selection_changed)
+        bind_selection(self.rows, self._selection_changed)
         self.rows.itemActivated.connect(self._focus_detail)
         bind(self.rows, "accessibleName", "插件列表")
         self.left.addWidget(self.rows, 1)
@@ -292,7 +293,7 @@ class Page(QWidget):
                     index = i
             self.rows.setCurrentRow(index if entries else -1)
         self.count.setText(f"{len(entries)} / {len(self._rows)}" if self._rows else "")
-        self._choose(self.rows.currentItem())
+        self._selection_changed()
 
     def _clear_detail(self):
         self._generation += 1
@@ -303,13 +304,7 @@ class Page(QWidget):
             self.detail = None
 
     def _selection_changed(self):
-        # Native accessibility may select a row without moving the keyboard
-        # cursor. The highlighted plugin must own every action on the right.
-        selected = self.rows.selectedItems()
-        item = selected[0] if len(selected) == 1 else None
-        if item is not None and self.rows.currentItem() is not item:
-            self.rows.setCurrentItem(item, QItemSelectionModel.NoUpdate)
-        self._choose(item)
+        self._choose(selected_item(self.rows))
 
     def _choose(self, item):
         row = self._rows.get(item.data(Qt.UserRole)) if item else None
