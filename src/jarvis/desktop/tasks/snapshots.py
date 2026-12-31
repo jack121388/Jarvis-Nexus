@@ -109,9 +109,31 @@ class Page(QWidget):
         body.setSpacing(5)
         self.title = Caption()
         self.title.setProperty("heading", True)
-        self.summary = Caption(muted=True)
+        self.summary = Caption()
         self.preview = Preview()
-        body.addWidget(self.title)
+        heading = QHBoxLayout()
+        heading.setSpacing(2)
+        heading.addWidget(self.title, 1)
+        self.position = QLabel()
+        self.position.setTextFormat(Qt.PlainText)
+        heading.addWidget(self.position)
+        self.back = tool("chevronUp", "", lambda: self.preview.jump(-1))
+        self.forward = tool("chevronDown", "", lambda: self.preview.jump(1))
+        self.fit = tool("expand", "", None)
+        self.fit.setCheckable(True)
+        self.fit.setChecked(True)
+        self.fit.toggled.connect(self.preview.wrap)
+        self._review_tools = ((self.back, "上一个", "Shift+F7"), (self.forward, "下一个", "F7"),
+                              (self.fit, "适应窗口", "Alt+Z"))
+        for button, _, key in self._review_tools:
+            button.setFixedSize(26, 26)
+            heading.addWidget(button)
+            shortcut = QShortcut(QKeySequence(key), pane)
+            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(lambda b=button: b.isVisible() and b.click())
+        self.preview.cursorPositionChanged.connect(self._position)
+        self.preview.verticalScrollBar().valueChanged.connect(self._position)
+        body.addLayout(heading)
         body.addWidget(self.summary)
         body.addWidget(self.preview, 1)
         self.splitter.addWidget(pane)
@@ -358,6 +380,17 @@ class Page(QWidget):
         self._patch = data
         self._render()
 
+    def _position(self):
+        count = len(self.preview.hunks)
+        if count > 1:
+            index = self.preview.current_hunk() + 1
+            text = f"{index} / {count}"
+            if self.position.text() == text:
+                return
+            self.position.setText(text)
+            self.position.setAccessibleName(tr("第 %s 个改动块") % index)
+            self.preview.viewport().update()
+
     def _render(self):
         row, delta = self._current(), self._patch
         self.stack.setCurrentWidget(self.splitter if self._detail and self._detail["files"] else self.message)
@@ -384,13 +417,16 @@ class Page(QWidget):
                 if delta.get("note"):
                     notes.append(tr(delta["note"]))
             self.summary.setText(" · ".join(info))
-            if text != self.preview.toPlainText():
-                self.preview.setPlainText(text)
+            self.preview.setPlainText(text)
         else:
             self.title.clear()
             self.title.setToolTip("")
             self.summary.clear()
             self.preview.clear()
+        self.fit.setVisible(bool(row and delta and delta["patch"] and not delta.get("binary")))
+        for widget in (self.back, self.forward, self.position):
+            widget.setVisible(len(self.preview.hunks) > 1)
+        self._position()
         self.note.setText("  ·  ".join(notes))
         self.note.setVisible(bool(notes))
         policy = self._settings
@@ -499,6 +535,11 @@ class Page(QWidget):
 
     def refresh_theme(self):
         self.preview.colors.rehighlight()
+        self.summary.setStyleSheet(f'color:{color("sideText")}')
+        for button, label, key in self._review_tools:
+            name = tr(label) if button is self.fit else tr("改动") + " · " + tr(label)
+            button.setAccessibleName(name)
+            button.setToolTip(name + "  " + QKeySequence(key).toString(QKeySequence.NativeText))
         if self._detail:
             self._display_files()
         self._render()
