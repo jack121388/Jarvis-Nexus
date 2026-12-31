@@ -1,336 +1,402 @@
 {
   "schema": 1,
-  "version": "2.0.0",
+  "version": "2.1.0",
   "notes": {
     "zh-CN": [
-      "示范、扩展和工作流共享",
-      "录制支持的操作，检查步骤后再批量运行。",
-      "按需启用插件、连接其他模型，或导入和导出工作流。"
+      "Linux 远程桌面",
+      "将一台 Ubuntu 电脑与 Windows 或 Mac 配对，即可连接服务器桌面。授权电脑开启共享后，也可连接它的桌面。",
+      "Linux 配对仅授权远程桌面，随时可以在设备设置中撤销。",
+      "开启内容索引后，可在来源设备上选择离线识别 PNG 和 JPEG 图片中的文字，用于搜索。"
     ],
     "en-US": [
-      "Demonstrations, extensions and workflow sharing",
-      "Record supported actions and review the steps before running them in batches.",
-      "Enable plugins, connect other models, or import and export workflows as needed."
+      "Linux remote desktop",
+      "Pair one Ubuntu computer with a Windows PC or Mac to access the server desktop. You can also access the authorizing computer’s desktop when sharing is on there.",
+      "Linux pairing grants remote desktop access only. You can revoke it at any time in device settings.",
+      "With content indexing on, you can enable offline text recognition on the source device to search for text in PNG and JPEG images."
     ],
     "zh-TW": [
-      "示範、擴充功能與工作流程分享",
-      "錄製支援的操作，核對步驟後再批次執行。",
-      "視需要啟用外掛程式、連線至其他模型，或匯入和匯出工作流程。"
+      "Linux 遠端桌面",
+      "將一部 Ubuntu 電腦與 Windows 電腦或 Mac 配對，即可連線至伺服器桌面。授權電腦開啟共享後，也可連線至該電腦的桌面。",
+      "Linux 配對僅授予遠端桌面存取權，可隨時在裝置設定中撤銷。",
+      "開啟內容索引後，可在來源裝置上選擇離線辨識 PNG 和 JPEG 圖片中的文字，供搜尋使用。"
     ],
     "zh-HK": [
-      "示範、擴展功能與工作流程分享",
-      "錄製支援的操作，核對步驟後再批量運行。",
-      "按需要啟用插件、連接其他模型，或匯入和匯出工作流程。"
+      "Linux 遙距桌面",
+      "將一部 Ubuntu 電腦與 Windows 電腦或 Mac 配對，即可連接服務器桌面。授權電腦開啟共享後，亦可連接其桌面。",
+      "Linux 配對僅授予遙距桌面存取權，可隨時在設備設定中撤銷。",
+      "啟用內容索引後，可在來源設備上選擇離線識別 PNG 和 JPEG 圖片中的文字，供搜索使用。"
     ],
     "ja-JP": [
-      "デモ、拡張機能、ワークフローの共有",
-      "対応する操作を記録し、ステップを確認してから一括実行できます。",
-      "必要に応じてプラグインを有効にしたり、ほかのモデルと連携したり、ワークフローをインポート・エクスポートしたりできます。"
+      "Linux リモートデスクトップ",
+      "Ubuntu パソコンを一台、Windows PC または Mac とペアリングすると、サーバーのデスクトップに接続できます。アクセスを許可したパソコンで共有をオンにすると、そのデスクトップにも接続できます。",
+      "Linux のペアリングで許可されるのはリモートデスクトップのみです。デバイス設定でいつでも許可を取り消せます。",
+      "コンテンツのインデックス作成を有効にすると、元のデバイスでオフライン文字認識を選択し、PNG と JPEG 画像の文字を検索できます。"
     ],
     "ko-KR": [
-      "시연, 확장 기능 및 워크플로 공유",
-      "지원되는 동작을 기록하고 단계를 확인한 다음 일괄 실행하세요.",
-      "필요에 따라 플러그인을 활성화하거나 다른 모델에 연결하고 워크플로를 가져오거나 내보낼 수 있습니다."
+      "Linux 원격 데스크톱",
+      "Ubuntu 컴퓨터 한 대를 Windows PC 또는 Mac과 페어링하면 서버 데스크톱에 연결할 수 있습니다. 접근을 허용한 컴퓨터에서 공유를 켜면 해당 데스크톱에도 연결할 수 있습니다.",
+      "Linux 페어링은 원격 데스크톱 접근만 허용합니다. 기기 설정에서 언제든지 권한을 취소할 수 있습니다.",
+      "콘텐츠 색인 생성을 켠 뒤 원본 장치에서 오프라인 문자 인식을 선택하면 PNG 및 JPEG 이미지 속 글자를 검색할 수 있습니다."
     ],
     "am": [
-      "ማሳያዎች፣ ቅጥያዎች እና የስራ ፍሰቶችን ማጋራት",
-      "የሚደገፉ ተግባራትን ይቅረጹ፣ ደረጃዎቹን ይፈትሹና በቡድን ያስኪዱ።",
-      "እንደ አስፈላጊነቱ ተሰኪዎችን ያንቁ፣ ሌሎች ሞዴሎችን ያገናኙ ወይም የስራ ፍሰቶችን ያስገቡና ወደ ውጭ ይላኩ።"
+      "የLinux የርቀት ዴስክቶፕ",
+      "ከሰርቨሩ ዴስክቶፕ ጋር ለመገናኘት አንድ የUbuntu ኮምፒውተር ከWindows ወይም Mac ጋር ያጣምሩ። ፈቃድ ባለው ኮምፒውተር ላይ ማጋራት ሲበራ ከዴስክቶፑም ጋር መገናኘት ይችላሉ።",
+      "የLinux ጥምረት የሚፈቅደው የርቀት ዴስክቶፕ መዳረሻን ብቻ ነው። ፈቃዱን በመሣሪያ ቅንብሮች ውስጥ በማንኛውም ጊዜ ማንሳት ይችላሉ።",
+      "የይዘት ጠቋሚ ማዘጋጀትን ካበሩ በኋላ ለፍለጋ እንዲያገለግል በPNG እና JPEG ምስሎች ውስጥ ያለ ጽሑፍ በምንጭ መሣሪያው ላይ ያለ በይነመረብ ግንኙነት እንዲለይ መምረጥ ይችላሉ።"
     ],
     "ar": [
-      "العروض العملية والامتدادات ومشاركة مسارات العمل",
-      "سجّل العمليات المدعومة وراجع الخطوات قبل تنفيذها على دفعات.",
-      "فعّل المكوّنات الإضافية حسب الحاجة واربط نماذج أخرى أو استورد مسارات العمل وصدّرها."
+      "سطح المكتب البعيد لنظام Linux",
+      "أقرن كمبيوتر واحدًا يعمل بنظام Ubuntu بجهاز Windows أو Mac للاتصال بسطح مكتب الخادم. يمكنك أيضًا الاتصال بسطح مكتب الكمبيوتر المصرّح له عند تفعيل المشاركة عليه.",
+      "يمنح اقتران Linux إذن الوصول إلى سطح المكتب البعيد فقط. يمكنك سحب الإذن في أي وقت من إعدادات الجهاز.",
+      "بعد تفعيل فهرسة المحتوى، يمكنك أن تختار على الجهاز المصدر التعرّف على النصوص في صور PNG وJPEG دون اتصال بالإنترنت لتتمكّن من البحث فيها."
     ],
     "bg-BG": [
-      "Демонстрации, разширения и споделяне на работни процеси",
-      "Запишете поддържаните действия и проверете стъпките преди групово изпълнение.",
-      "При нужда активирайте приставки, свържете други модели или импортирайте и експортирайте работни процеси."
+      "Отдалечен работен плот за Linux",
+      "За да се свържете с работния плот на сървъра, сдвоете един компютър с Ubuntu с друг компютър (Windows или Mac). Когато споделянето на упълномощения компютър е включено, можете да се свържете и с неговия работен плот.",
+      "Сдвояването с Linux разрешава само достъп до отдалечен работен плот. Можете да отнемете достъпа по всяко време в настройките на устройството.",
+      "След като включите индексирането на съдържание, на изходното устройство можете да изберете офлайн разпознаване на текст в изображения PNG и JPEG, за да търсите в него."
     ],
     "bn-BD": [
-      "ডেমো, এক্সটেনশন ও ওয়ার্কফ্লো শেয়ারিং",
-      "সমর্থিত কাজ রেকর্ড করুন। ধাপগুলো যাচাই করে ব্যাচে চালান।",
-      "প্রয়োজন অনুযায়ী প্লাগইন চালু করুন, অন্য মডেল যুক্ত করুন অথবা ওয়ার্কফ্লো আমদানি ও রপ্তানি করুন।"
+      "Linux রিমোট ডেস্কটপ",
+      "একটি Ubuntu কম্পিউটার Windows বা Mac-এর সঙ্গে পেয়ার করে সার্ভারের ডেস্কটপে সংযোগ করুন। অনুমোদিত কম্পিউটারে শেয়ারিং চালু থাকলে সেটির ডেস্কটপেও সংযোগ করতে পারবেন।",
+      "Linux পেয়ারিং শুধু রিমোট ডেস্কটপের অনুমতি দেয়। ডিভাইসের সেটিংস থেকে যেকোনো সময় এই অনুমতি প্রত্যাহার করতে পারেন।",
+      "বিষয়বস্তু ইনডেক্স করা চালু করার পর চাইলে অনুসন্ধানের জন্য উৎস ডিভাইসে অফলাইনে PNG ও JPEG ছবির লেখা শনাক্ত করতে পারেন।"
     ],
     "bs-BA": [
-      "Demonstracije, proširenja i dijeljenje radnih tokova",
-      "Snimite podržane radnje i provjerite korake prije grupnog izvršavanja.",
-      "Po potrebi omogućite dodatke, povežite druge modele ili uvozite i izvozite radne tokove."
+      "Udaljena radna površina za Linux",
+      "Za povezivanje s radnom površinom servera uparite jedan računar sa sistemom Ubuntu s drugim računarom (Windows ili Mac). Kad je na ovlaštenom računaru uključeno dijeljenje, možete se povezati i s njegovom radnom površinom.",
+      "Uparivanje sa sistemom Linux omogućava samo pristup udaljenoj radnoj površini. Pristup možete opozvati u bilo kojem trenutku u postavkama uređaja.",
+      "Nakon što uključite indeksiranje sadržaja, na izvornom uređaju možete po želji uključiti prepoznavanje teksta na slikama u formatima PNG i JPEG bez internetske veze radi pretraživanja."
     ],
     "ca-ES": [
-      "Demostracions, extensions i compartició de fluxos de treball",
-      "Enregistreu les accions compatibles i reviseu-ne els passos abans d’executar-les per lots.",
-      "Activeu connectors, connecteu altres models o importeu i exporteu fluxos de treball segons les vostres necessitats."
+      "Escriptori remot de Linux",
+      "Aparella un ordinador Ubuntu amb un ordinador Windows o Mac per connectar-te a l’escriptori del servidor. També et podràs connectar a l’escriptori de l’ordinador autoritzat quan s’hi activi la compartició.",
+      "L’aparellament amb Linux només permet fer servir l’escriptori remot. Pots revocar l’accés en qualsevol moment des de la configuració dels dispositius.",
+      "Un cop activada la indexació del contingut, pots habilitar el reconeixement de text sense connexió al dispositiu d’origen per cercar text en imatges PNG i JPEG."
     ],
     "cs-CZ": [
-      "Ukázky, rozšíření a sdílení pracovních postupů",
-      "Nahrajte podporované akce, zkontrolujte kroky a potom je spusťte hromadně.",
-      "Podle potřeby zapínejte zásuvné moduly, připojujte další modely nebo importujte a exportujte pracovní postupy."
+      "Vzdálená plocha pro Linux",
+      "Spárujte jeden počítač se systémem Ubuntu s počítačem Windows nebo Mac a připojte se k ploše serveru. Když na autorizovaném počítači zapnete sdílení, můžete se připojit i k jeho ploše.",
+      "Spárování se zařízením se systémem Linux umožňuje pouze přístup ke vzdálené ploše. Oprávnění můžete kdykoli odebrat v nastavení zařízení.",
+      "Po zapnutí indexování obsahu můžete na zdrojovém zařízení volitelně zapnout offline rozpoznávání textu v obrázcích ve formátech PNG a JPEG, abyste v něm mohli vyhledávat."
     ],
     "da-DK": [
-      "Demonstrationer, udvidelser og deling af arbejdsgange",
-      "Optag understøttede handlinger, og gennemgå trinnene, før du kører dem i grupper.",
-      "Aktivér plugins efter behov, tilslut andre modeller, eller importer og eksporter arbejdsgange."
+      "Fjernskrivebord til Linux",
+      "Par en Ubuntu-computer med en Windows-pc eller Mac for at få adgang til serverens skrivebord. Når deling er slået til på den godkendte computer, kan du også få adgang til dens skrivebord.",
+      "Parring med Linux giver kun adgang til fjernskrivebord. Du kan til enhver tid tilbagekalde adgangen i enhedsindstillingerne.",
+      "Når du har aktiveret indholdsindeksering, kan du vælge at genkende tekst på PNG- og JPEG-billeder offline på kildeenheden, så du kan søge i teksten."
     ],
     "de-DE": [
-      "Demonstrationen, Erweiterungen und Workflow-Freigabe",
-      "Zeichne unterstützte Aktionen auf und prüfe die Schritte vor der Stapelverarbeitung.",
-      "Aktiviere bei Bedarf Plugins, verbinde weitere Modelle oder importiere und exportiere Workflows."
+      "Linux-Remotedesktop",
+      "Kopple einen Ubuntu-Computer mit einem Windows-PC oder Mac, um auf den Serverdesktop zuzugreifen. Wenn der autorisierte Computer die Freigabe aktiviert hat, kannst du auch auf seinen Desktop zugreifen.",
+      "Die Linux-Kopplung gewährt nur Remotedesktopzugriff. Du kannst sie jederzeit in den Geräteeinstellungen aufheben.",
+      "Nach dem Aktivieren der Inhaltsindizierung kannst du auf dem Quellgerät die Offline-Texterkennung für PNG- und JPEG-Bilder einschalten, um deren Text zu durchsuchen."
     ],
     "el-GR": [
-      "Επιδείξεις, επεκτάσεις και κοινή χρήση ροών εργασίας",
-      "Καταγράψτε υποστηριζόμενες ενέργειες, ελέγξτε τα βήματα και εκτελέστε τα μαζικά.",
-      "Ενεργοποιήστε πρόσθετα, συνδέστε άλλα μοντέλα ή εισαγάγετε και εξαγάγετε ροές εργασίας ανάλογα με τις ανάγκες σας."
+      "Απομακρυσμένη επιφάνεια εργασίας Linux",
+      "Συζεύξτε έναν υπολογιστή Ubuntu με υπολογιστή Windows ή Mac για να συνδεθείτε στην επιφάνεια εργασίας του διακομιστή. Όταν η κοινή χρήση είναι ενεργή στον υπολογιστή που έδωσε την άδεια, μπορείτε να συνδεθείτε και στη δική του επιφάνεια εργασίας.",
+      "Η σύζευξη Linux δίνει πρόσβαση μόνο στην απομακρυσμένη επιφάνεια εργασίας. Μπορείτε να ανακαλέσετε την άδεια ανά πάσα στιγμή στις ρυθμίσεις συσκευών.",
+      "Αφού ενεργοποιήσετε το ευρετήριο περιεχομένου, μπορείτε να επιλέξετε αναγνώριση κειμένου εκτός σύνδεσης στη συσκευή προέλευσης για αναζήτηση σε εικόνες PNG και JPEG."
     ],
     "es-ES": [
-      "Demostraciones, extensiones y uso compartido de flujos de trabajo",
-      "Graba las acciones compatibles y revisa los pasos antes de ejecutarlos por lotes.",
-      "Activa complementos, conecta otros modelos o importa y exporta flujos de trabajo según lo necesites."
+      "Escritorio remoto de Linux",
+      "Empareja un ordenador Ubuntu con un ordenador Windows o Mac para conectarte al escritorio del servidor. También podrás conectarte al escritorio del ordenador autorizado cuando se active el uso compartido en él.",
+      "El emparejamiento con Linux solo permite usar el escritorio remoto. Puedes revocar el acceso en cualquier momento desde la configuración de dispositivos.",
+      "Tras activar la indexación del contenido, puedes habilitar el reconocimiento de texto sin conexión en el dispositivo de origen para buscar texto en imágenes PNG y JPEG."
     ],
     "es-419": [
-      "Demostraciones, extensiones y uso compartido de flujos de trabajo",
-      "Graba las acciones compatibles y revisa los pasos antes de ejecutarlos en lote.",
-      "Activa complementos, conecta otros modelos o importa y exporta flujos de trabajo según lo necesites."
+      "Escritorio remoto de Linux",
+      "Vincula una computadora Ubuntu con una computadora Windows o Mac para conectarte al escritorio del servidor. También podrás conectarte al escritorio de la computadora autorizada cuando se active el uso compartido en ella.",
+      "La vinculación con Linux solo permite usar el escritorio remoto. Puedes revocar el acceso en cualquier momento desde la configuración de dispositivos.",
+      "Después de activar la indexación del contenido, puedes habilitar el reconocimiento de texto sin conexión en el dispositivo de origen para buscar texto en imágenes PNG y JPEG."
     ],
     "et-EE": [
-      "Näited, laiendused ja töövoogude jagamine",
-      "Salvesta toetatud toimingud ja kontrolli samme enne hulgi käitamist.",
-      "Luba vajaduse järgi pistikprogramme, ühenda teisi mudeleid või impordi ja ekspordi töövooge."
+      "Linuxi kaugtöölaud",
+      "Seo üks Ubuntu arvuti teise arvutiga (Windows või Mac), et luua ühendus serveri töölauaga. Kui volitatud arvutis on jagamine sisse lülitatud, saad ühenduse luua ka selle töölauaga.",
+      "Linuxi arvuti sidumine annab õiguse kasutada ainult kaugtöölauda. Saad selle õiguse seadme seadetes igal ajal tühistada.",
+      "Kui sisu indekseerimine on sisse lülitatud, saad soovi korral lubada lähteseadmes PNG- ja JPEG-piltide teksti tuvastamise võrguühenduseta, et teha tekst otsitavaks."
     ],
     "fa": [
-      "نمایش مراحل، امکانات تکمیلی و اشتراک‌گذاری گردش‌های کار",
-      "عملیات پشتیبانی‌شده را ضبط کنید و پس از بررسی مراحل، آن‌ها را دسته‌ای اجرا کنید.",
-      "در صورت نیاز افزونه‌ها را فعال کنید، مدل‌های دیگر را متصل کنید یا گردش‌های کار را وارد و صادر کنید."
+      "دسکتاپ راه دور Linux",
+      "یک رایانهٔ Ubuntu را با Windows یا Mac جفت کنید تا به دسکتاپ سرور متصل شوید. اگر اشتراک‌گذاری در رایانهٔ مجاز فعال باشد، می‌توانید به دسکتاپ آن هم متصل شوید.",
+      "جفت‌سازی با Linux فقط مجوز دسترسی به دسکتاپ راه دور را می‌دهد. هر زمان بخواهید می‌توانید این مجوز را در تنظیمات دستگاه لغو کنید.",
+      "پس از فعال کردن نمایه‌سازی محتوا، می‌توانید در دستگاه مبدأ تشخیص آفلاین متن در تصاویر PNG و JPEG را برای جستجو فعال کنید."
     ],
     "fi-FI": [
-      "Opetukset, laajennukset ja työnkulkujen jakaminen",
-      "Tallenna tuetut toiminnot ja tarkista vaiheet ennen eräajoa.",
-      "Ota lisäosia käyttöön, yhdistä muihin malleihin tai tuo ja vie työnkulkuja tarpeen mukaan."
+      "Linux-etätyöpöytä",
+      "Muodosta pariliitos yhden Ubuntu-tietokoneen ja Windows- tai Mac-tietokoneen välille, niin voit yhdistää palvelimen työpöydälle. Kun jakaminen on käytössä valtuutetulla tietokoneella, voit yhdistää myös sen työpöydälle.",
+      "Linux-pariliitos sallii vain etätyöpöydän käytön. Voit perua käyttöoikeuden milloin tahansa laiteasetuksissa.",
+      "Kun sisällön indeksointi on käytössä, voit halutessasi ottaa lähdelaitteella käyttöön ilman verkkoyhteyttä toimivan tekstintunnistuksen, jotta voit hakea PNG- ja JPEG-kuvissa olevaa tekstiä."
     ],
     "fr-FR": [
-      "Démonstrations, extensions et partage de flux de travail",
-      "Enregistrez les actions prises en charge, vérifiez les étapes, puis exécutez-les par lot.",
-      "Activez des modules, connectez d’autres modèles ou importez et exportez des flux de travail selon vos besoins."
+      "Bureau à distance Linux",
+      "Associez un ordinateur Ubuntu à un PC Windows ou à un Mac pour accéder au bureau du serveur. Vous pouvez aussi accéder au bureau de l’ordinateur autorisé lorsque le partage y est activé.",
+      "L’association Linux autorise uniquement le bureau à distance. Vous pouvez la révoquer à tout moment dans les paramètres des appareils.",
+      "Après avoir activé l’indexation du contenu, vous pouvez activer la reconnaissance de texte hors ligne sur l’appareil source pour rechercher du texte dans les images PNG et JPEG."
     ],
     "fr-CA": [
-      "Démonstrations, extensions et partage de flux de travail",
-      "Enregistrez les actions prises en charge, vérifiez les étapes, puis exécutez-les par lot.",
-      "Activez des modules, connectez d’autres modèles ou importez et exportez des flux de travail au besoin."
+      "Bureau à distance Linux",
+      "Jumelez un ordinateur Ubuntu à un ordinateur Windows ou à un Mac pour accéder au bureau du serveur. Vous pouvez aussi accéder au bureau de l’ordinateur autorisé si le partage y est activé.",
+      "Le jumelage Linux autorise seulement le bureau à distance. Vous pouvez l’annuler en tout temps dans les paramètres des appareils.",
+      "Une fois l’indexation du contenu activée, vous pouvez activer la reconnaissance de texte hors ligne sur l’appareil source pour chercher du texte dans les images PNG et JPEG."
     ],
     "gu-IN": [
-      "ડેમો, એક્સ્ટેન્શન અને વર્કફ્લો શેરિંગ",
-      "સમર્થિત ક્રિયાઓ રેકૉર્ડ કરો. પગલાં તપાસ્યા પછી બૅચમાં ચલાવો.",
-      "જરૂર પ્રમાણે પ્લગઇન ચાલુ કરો, બીજાં મોડેલ જોડો અથવા વર્કફ્લોની આયાત અને નિકાસ કરો."
+      "Linux રિમોટ ડેસ્કટૉપ",
+      "એક Ubuntu કમ્પ્યુટરને Windows કે Mac સાથે પેર કરીને સર્વરના ડેસ્કટૉપ સાથે જોડાઓ. અધિકૃત કમ્પ્યુટર પર શેરિંગ ચાલુ હોય તો તેના ડેસ્કટૉપ સાથે પણ જોડાઈ શકો છો.",
+      "Linux પેરિંગ ફક્ત રિમોટ ડેસ્કટૉપની પરવાનગી આપે છે. ઉપકરણનાં સેટિંગ્સમાંથી ગમે ત્યારે આ પરવાનગી પાછી ખેંચી શકો છો.",
+      "સામગ્રીનું ઇન્ડેક્સિંગ ચાલુ કર્યા પછી શોધ માટે સ્રોત ઉપકરણ પર PNG અને JPEG છબીઓમાંનું લખાણ ઑફલાઇન ઓળખવાનો વિકલ્પ પસંદ કરી શકો છો."
     ],
     "hi-IN": [
-      "डेमो, एक्सटेंशन और वर्कफ़्लो शेयरिंग",
-      "समर्थित कार्रवाइयाँ रिकॉर्ड करें। चरण जाँचने के बाद बैच में चलाएँ।",
-      "ज़रूरत के अनुसार प्लगइन चालू करें, दूसरे मॉडल जोड़ें या वर्कफ़्लो इम्पोर्ट और एक्सपोर्ट करें।"
+      "Linux रिमोट डेस्कटॉप",
+      "सर्वर के डेस्कटॉप से जुड़ने के लिए एक Ubuntu कंप्यूटर को Windows या Mac से पेयर करें। अधिकृत कंप्यूटर पर शेयरिंग चालू होने पर उसके डेस्कटॉप से भी जुड़ सकते हैं।",
+      "Linux पेयरिंग से सिर्फ़ रिमोट डेस्कटॉप की अनुमति मिलती है। उपकरण की सेटिंग्स में इसे कभी भी वापस ले सकते हैं।",
+      "सामग्री की इंडेक्सिंग चालू करने के बाद चाहें तो खोज के लिए स्रोत उपकरण पर PNG और JPEG इमेज का टेक्स्ट ऑफ़लाइन पहचानने का विकल्प चुन सकते हैं।"
     ],
     "hi-Latn": [
-      "Demo, extensions aur workflow sharing",
-      "Supported action record karein. Step check karne ke baad batch mein chalaayein.",
-      "Zaroorat ke hisaab se plugin chalu karein, doosre model connect karein ya workflow import aur export karein."
+      "Linux remote desktop",
+      "Server ke desktop se judne ke liye ek Ubuntu computer ko Windows ya Mac se pair karein. Authorized computer par sharing chalu hone par uske desktop se bhi jud sakte hain.",
+      "Linux pairing se sirf remote desktop ki permission milti hai. Device settings mein ise kabhi bhi waapas le sakte hain.",
+      "Content indexing chalu karne ke baad khoj ke liye source device par PNG aur JPEG image ka text offline pehchaanne ka option chun sakte hain."
     ],
     "hr-HR": [
-      "Demonstracije, proširenja i dijeljenje radnih tijekova",
-      "Snimite podržane radnje i provjerite korake prije skupnog izvršavanja.",
-      "Po potrebi omogućite dodatke, povežite druge modele ili uvozite i izvozite radne tijekove."
+      "Udaljena radna površina za Linux",
+      "Za povezivanje s radnom površinom poslužitelja uparite jedno računalo sa sustavom Ubuntu s drugim računalom (Windows ili Mac). Kad je na ovlaštenom računalu uključeno dijeljenje, možete se povezati i s njegovom radnom površinom.",
+      "Uparivanje sa sustavom Linux omogućuje samo pristup udaljenoj radnoj površini. Pristup možete u svakom trenutku opozvati u postavkama uređaja.",
+      "Nakon što uključite indeksiranje sadržaja, na izvornom uređaju možete po želji uključiti prepoznavanje teksta na slikama u formatima PNG i JPEG bez internetske veze radi pretraživanja."
     ],
     "hu-HU": [
-      "Bemutatók, bővítmények és a munkafolyamatok megosztása",
-      "Rögzítsd a támogatott műveleteket, és ellenőrizd a lépéseket a kötegelt futtatás előtt.",
-      "Igény szerint engedélyezhetsz beépülő modulokat, csatlakoztathatsz más modelleket, illetve importálhatsz és exportálhatsz munkafolyamatokat."
+      "Linux távoli asztal",
+      "Párosíts egy Ubuntu-gépet egy Windows- vagy Mac-géppel, hogy csatlakozhass a szerver asztalához. Ha az engedélyezett gépen be van kapcsolva a megosztás, annak asztalához is csatlakozhatsz.",
+      "A Linux-gép párosítása csak a távoli asztal használatát engedélyezi. Az engedélyt bármikor visszavonhatod az eszközbeállításokban.",
+      "A tartalom indexelésének bekapcsolása után a forráseszközön igény szerint engedélyezheted az offline szövegfelismerést, így a PNG- és JPEG-képeken lévő szövegben is kereshetsz."
     ],
     "hy-AM": [
-      "Ցուցադրումներ, ընդլայնումներ և աշխատանքային հոսքերի համօգտագործում",
-      "Գրանցեք աջակցվող գործողությունները, ստուգեք քայլերը, ապա գործարկեք խմբերով։",
-      "Ըստ անհրաժեշտության միացրեք հավելումներ, կապակցեք այլ մոդելներ կամ ներմուծեք և արտահանեք աշխատանքային հոսքեր։"
+      "Linux-ի հեռակա աշխատասեղան",
+      "Զուգակցեք մեկ Ubuntu համակարգիչ Windows համակարգչի կամ Mac-ի հետ՝ սերվերի աշխատասեղանին միանալու համար։ Եթե թույլտվություն տված համակարգչում միացված է համօգտագործումը, կարող եք միանալ նաև դրա աշխատասեղանին։",
+      "Linux-ի զուգակցումը թույլ է տալիս մուտք գործել միայն հեռակա աշխատասեղան։ Սարքի կարգավորումներում կարող եք ցանկացած պահի չեղարկել թույլտվությունը։",
+      "Բովանդակության ինդեքսավորումը միացնելուց հետո սկզբնաղբյուր սարքում կարող եք ընտրել անցանց ճանաչումը՝ PNG և JPEG պատկերների տեքստում որոնելու համար։"
     ],
     "id-ID": [
-      "Demonstrasi, ekstensi, dan berbagi alur kerja",
-      "Rekam tindakan yang didukung, lalu periksa langkahnya sebelum menjalankannya secara berkelompok.",
-      "Aktifkan plugin, hubungkan model lain, atau impor dan ekspor alur kerja sesuai kebutuhan."
+      "Desktop jarak jauh Linux",
+      "Sandingkan satu komputer Ubuntu dengan Windows atau Mac untuk tersambung ke desktop server. Jika komputer yang diizinkan mengaktifkan berbagi, Anda juga dapat tersambung ke desktopnya.",
+      "Penyandingan Linux hanya memberi akses ke desktop jarak jauh. Anda dapat mencabutnya kapan saja di pengaturan perangkat.",
+      "Setelah pengindeksan konten diaktifkan, Anda dapat memilih untuk mengenali teks dalam gambar PNG dan JPEG secara offline di perangkat sumber agar teks tersebut dapat dicari."
     ],
     "is-IS": [
-      "Sýnikennslur, viðbótarvirkni og deiling verkflæða",
-      "Taktu upp aðgerðir sem eru studdar og farðu yfir skrefin áður en þú keyrir þau í lotum.",
-      "Virkjaðu viðbætur eftir þörfum, tengdu önnur líkön eða flyttu verkflæði inn og út."
+      "Fjarskjáborð fyrir Linux",
+      "Paraðu eina Ubuntu-tölvu við Windows- eða Mac-tölvu til að tengjast skjáborði þjónsins. Þegar kveikt er á deilingu á tölvunni sem hefur heimild geturðu líka tengst skjáborði hennar.",
+      "Pörun við Linux veitir aðeins aðgang að fjarskjáborði. Þú getur afturkallað heimildina hvenær sem er í stillingum tækisins.",
+      "Þegar þú hefur virkjað skráningu efnis í leitarskrá geturðu valið að greina texta á PNG- og JPEG-myndum án nettengingar á upprunatækinu svo hægt sé að leita í textanum."
     ],
     "it-IT": [
-      "Dimostrazioni, estensioni e condivisione dei flussi di lavoro",
-      "Registra le azioni supportate e verifica i passaggi prima di eseguirli in blocco.",
-      "Attiva i plugin, collega altri modelli oppure importa ed esporta flussi di lavoro secondo le tue esigenze."
+      "Desktop remoto Linux",
+      "Abbina un computer Ubuntu a un PC Windows o a un Mac per accedere al desktop del server. Puoi anche accedere al desktop del computer autorizzato se la condivisione è attiva su quel computer.",
+      "L’abbinamento Linux consente solo l’accesso al desktop remoto. Puoi revocarlo in qualsiasi momento nelle impostazioni dei dispositivi.",
+      "Dopo aver attivato l’indicizzazione dei contenuti, puoi abilitare il riconoscimento offline del testo sul dispositivo di origine per cercare testo nelle immagini PNG e JPEG."
     ],
     "ka-GE": [
-      "დემონსტრაციები, გაფართოებები და სამუშაო პროცესების გაზიარება",
-      "ჩაწერეთ მხარდაჭერილი მოქმედებები, შეამოწმეთ ნაბიჯები და შემდეგ გაუშვით ჯგუფურად.",
-      "საჭიროებისამებრ ჩართეთ დანამატები, დააკავშირეთ სხვა მოდელები ან გამოიყენეთ სამუშაო პროცესების იმპორტი და ექსპორტი."
+      "Linux-ის დისტანციური სამუშაო მაგიდა",
+      "სერვერის სამუშაო მაგიდასთან დასაკავშირებლად ერთი Ubuntu კომპიუტერი დააწყვილეთ Windows კომპიუტერთან ან Mac-თან. თუ ნებართვის გამცემ კომპიუტერზე გაზიარება ჩართულია, მის სამუშაო მაგიდასაც დაუკავშირდებით.",
+      "Linux-ის დაწყვილება მხოლოდ დისტანციურ სამუშაო მაგიდაზე წვდომას გაძლევთ. ნებართვა ნებისმიერ დროს შეგიძლიათ გააუქმოთ მოწყობილობის პარამეტრებში.",
+      "შიგთავსის ინდექსაციის ჩართვის შემდეგ შეგიძლიათ საწყის მოწყობილობაზე აირჩიოთ ტექსტის ამოცნობა ინტერნეტის გარეშე, რათა PNG და JPEG სურათებში ტექსტი მოძებნოთ."
     ],
     "kk": [
-      "Көрсетілімдер, кеңейтімдер және жұмыс процестерін бөлісу",
-      "Қолдау көрсетілетін әрекеттерді жазып алыңыз. Қадамдарды тексерген соң оларды топтап орындаңыз.",
-      "Қажет болса, плагиндерді қосыңыз, басқа модельдерге қосылыңыз немесе жұмыс процестерін импорттап, экспорттаңыз."
+      "Linux қашықтағы жұмыс үстелі",
+      "Сервердің жұмыс үстеліне қосылу үшін бір Ubuntu компьютерін Windows компьютерімен немесе Mac құрылғысымен жұптастырыңыз. Рұқсат берген компьютерде ортақ пайдалану қосылса, оның да жұмыс үстеліне қосыла аласыз.",
+      "Linux құрылғысын жұптастыру тек қашықтағы жұмыс үстеліне кіруге рұқсат береді. Рұқсатты құрылғы параметрлерінде кез келген уақытта қайтарып алуға болады.",
+      "Мазмұнды индекстеуді қосқан соң PNG және JPEG кескіндеріндегі мәтінді іздеу үшін бастапқы құрылғыда мәтінді желісіз тануды таңдауға болады."
     ],
     "kn-IN": [
-      "ಪ್ರಾತ್ಯಕ್ಷಿಕೆಗಳು, ವಿಸ್ತರಣೆಗಳು ಮತ್ತು ವರ್ಕ್‌ಫ್ಲೋ ಹಂಚಿಕೆ",
-      "ಬೆಂಬಲಿತ ಕ್ರಿಯೆಗಳನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡಿ, ಹಂತಗಳನ್ನು ಪರಿಶೀಲಿಸಿ ನಂತರ ಒಟ್ಟಿಗೆ ರನ್ ಮಾಡಿ.",
-      "ಅಗತ್ಯಕ್ಕೆ ತಕ್ಕಂತೆ ಪ್ಲಗಿನ್‌ಗಳನ್ನು ಸಕ್ರಿಯಗೊಳಿಸಿ, ಇತರ ಮಾದರಿಗಳನ್ನು ಸಂಪರ್ಕಿಸಿ ಅಥವಾ ವರ್ಕ್‌ಫ್ಲೋಗಳನ್ನು ಆಮದು ಮತ್ತು ರಫ್ತು ಮಾಡಿ."
+      "Linux ರಿಮೋಟ್ ಡೆಸ್ಕ್‌ಟಾಪ್",
+      "ಸರ್ವರ್‌ನ ಡೆಸ್ಕ್‌ಟಾಪ್‌ಗೆ ಸಂಪರ್ಕಿಸಲು ಒಂದು Ubuntu ಕಂಪ್ಯೂಟರ್ ಅನ್ನು Windows ಅಥವಾ Mac ಜೊತೆ ಜೋಡಿಸಿ. ಅನುಮತಿ ಪಡೆದ ಕಂಪ್ಯೂಟರ್‌ನಲ್ಲಿ ಹಂಚಿಕೆ ಆನ್ ಆಗಿದ್ದರೆ ಅದರ ಡೆಸ್ಕ್‌ಟಾಪ್‌ಗೂ ಸಂಪರ್ಕಿಸಬಹುದು.",
+      "Linux ಜೋಡಣೆಯು ರಿಮೋಟ್ ಡೆಸ್ಕ್‌ಟಾಪ್‌ಗೆ ಮಾತ್ರ ಅನುಮತಿ ನೀಡುತ್ತದೆ. ಸಾಧನದ ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಯಾವಾಗ ಬೇಕಾದರೂ ಈ ಅನುಮತಿಯನ್ನು ಹಿಂಪಡೆಯಬಹುದು.",
+      "ವಿಷಯದ ಸೂಚ್ಯಂಕ ರಚನೆಯನ್ನು ಸಕ್ರಿಯಗೊಳಿಸಿದ ನಂತರ, ಹುಡುಕಾಟಕ್ಕಾಗಿ ಮೂಲ ಸಾಧನದಲ್ಲಿ PNG ಮತ್ತು JPEG ಚಿತ್ರಗಳಲ್ಲಿನ ಪಠ್ಯವನ್ನು ಆಫ್‌ಲೈನ್‌ನಲ್ಲಿ ಗುರುತಿಸುವ ಆಯ್ಕೆಯನ್ನು ಆರಿಸಬಹುದು."
     ],
     "lt": [
-      "Demonstracijos, plėtiniai ir darbo eigų bendrinimas",
-      "Įrašykite palaikomus veiksmus ir patikrinkite žingsnius prieš vykdydami juos grupėmis.",
-      "Prireikus įjunkite papildinius, prijunkite kitus modelius arba importuokite ir eksportuokite darbo eigas."
+      "„Linux“ nuotolinis darbalaukis",
+      "Susiekite vieną „Ubuntu“ kompiuterį su „Windows“ arba „Mac“ kompiuteriu, kad galėtumėte prisijungti prie serverio darbalaukio. Įjungę bendrinimą įgaliotame kompiuteryje, galėsite prisijungti ir prie jo darbalaukio.",
+      "Susiejus „Linux“ kompiuterį suteikiama tik nuotolinio darbalaukio prieiga. Ją bet kada galite atšaukti įrenginio nustatymuose.",
+      "Įjungę turinio indeksavimą, šaltinio įrenginyje galite pasirinkti atpažinti tekstą PNG ir JPEG vaizduose be interneto ryšio, kad galėtumėte jo ieškoti."
     ],
     "lv-LV": [
-      "Demonstrējumi, paplašinājumi un darbplūsmu kopīgošana",
-      "Ierakstiet atbalstītās darbības un pārbaudiet soļus, pirms izpildāt tos grupās.",
-      "Pēc vajadzības iespējojiet spraudņus, pievienojiet citus modeļus vai importējiet un eksportējiet darbplūsmas."
+      "Linux attālā darbvirsma",
+      "Savienojiet vienu Ubuntu datoru pārī ar Windows vai Mac datoru, lai piekļūtu servera darbvirsmai. Kad pilnvarotajā datorā ir ieslēgta kopīgošana, varat piekļūt arī tā darbvirsmai.",
+      "Savienošana pārī ar Linux piešķir tikai piekļuvi attālajai darbvirsmai. Piekļuvi jebkurā laikā var atsaukt ierīces iestatījumos.",
+      "Pēc satura indeksēšanas ieslēgšanas avota ierīcē varat izvēlēties bezsaistē atpazīt tekstu PNG un JPEG attēlos, lai tajā varētu meklēt."
     ],
     "mk-MK": [
-      "Демонстрации, проширувања и споделување работни текови",
-      "Снимете ги поддржаните дејства и проверете ги чекорите пред групно извршување.",
-      "По потреба овозможете приклучоци, поврзете други модели или увезете и извезете работни текови."
+      "Оддалечена работна површина за Linux",
+      "За да се поврзете со работната површина на серверот, спарете еден компјутер со Ubuntu со друг компјутер (Windows или Mac). Кога е вклучено споделување на овластениот компјутер, може да се поврзете и со неговата работна површина.",
+      "Спарувањето со Linux дозволува само пристап до оддалечена работна површина. Може да го одземете пристапот во секое време во поставките на уредот.",
+      "Откако ќе вклучите индексирање на содржината, на изворниот уред може да изберете препознавање текст во слики PNG и JPEG без интернет-врска за да пребарувате во тој текст."
     ],
     "ml": [
-      "ഡെമോകൾ, എക്സ്റ്റൻഷനുകൾ, വർക്ക്ഫ്ലോ പങ്കിടൽ",
-      "പിന്തുണയുള്ള പ്രവർത്തനങ്ങൾ റെക്കോർഡ് ചെയ്ത് ഘട്ടങ്ങൾ പരിശോധിച്ച ശേഷം ബാച്ചായി പ്രവർത്തിപ്പിക്കാം.",
-      "ആവശ്യാനുസരണം പ്ലഗിനുകൾ ഓണാക്കാം, മറ്റു മോഡലുകൾ ബന്ധിപ്പിക്കാം, വർക്ക്ഫ്ലോകൾ ഇംപോർട്ടും എക്സ്പോർട്ടും ചെയ്യാം."
+      "Linux റിമോട്ട് ഡെസ്‌ക്‌ടോപ്പ്",
+      "സെർവറിന്റെ ഡെസ്‌ക്‌ടോപ്പിലേക്ക് കണക്‌റ്റ് ചെയ്യാൻ ഒരു Ubuntu കമ്പ്യൂട്ടർ Windows അല്ലെങ്കിൽ Mac കമ്പ്യൂട്ടറുമായി പെയർ ചെയ്യുക. അനുമതിയുള്ള കമ്പ്യൂട്ടറിൽ പങ്കിടൽ ഓണാണെങ്കിൽ അതിന്റെ ഡെസ്‌ക്‌ടോപ്പിലേക്കും കണക്‌റ്റ് ചെയ്യാം.",
+      "Linux പെയറിങ് റിമോട്ട് ഡെസ്‌ക്‌ടോപ്പിന് മാത്രമാണ് അനുമതി നൽകുന്നത്. ഉപകരണത്തിന്റെ ക്രമീകരണങ്ങളിൽ എപ്പോൾ വേണമെങ്കിലും ഈ അനുമതി പിൻവലിക്കാം.",
+      "ഉള്ളടക്ക ഇൻഡെക്സിങ് ഓണാക്കിയ ശേഷം വേണമെങ്കിൽ തിരയാനായി ഉറവിട ഉപകരണത്തിൽ PNG, JPEG ചിത്രങ്ങളിലെ വാചകം ഓഫ്‌ലൈനായി തിരിച്ചറിയുന്ന സൗകര്യം തിരഞ്ഞെടുക്കാം."
     ],
     "mn": [
-      "Үзүүлж заах, өргөтгөлүүд ба ажлын урсгал хуваалцах",
-      "Дэмждэг үйлдлүүдийг бичиж аваад алхмуудыг шалгасны дараа багцаар ажиллуулна уу.",
-      "Хэрэгцээндээ тохируулан нэмэлтүүдийг идэвхжүүлж, өөр модель холбох эсвэл ажлын урсгал импортолж, экспортолж болно."
+      "Linux алсын ажлын ширээ",
+      "Серверийн ажлын ширээнд холбогдохын тулд нэг Ubuntu компьютерийг Windows компьютер эсвэл Mac-тай хослуулна уу. Зөвшөөрөл олгосон компьютерт хуваалцах горим асаалттай бол түүний ажлын ширээнд мөн холбогдож болно.",
+      "Linux-тай хослоход зөвхөн алсын ажлын ширээнд хандах эрх олгоно. Та үүнийг төхөөрөмжийн тохиргооноос хүссэн үедээ цуцалж болно.",
+      "Агуулгын индексжүүлэлтийг асаасны дараа PNG болон JPEG зураг доторх бичвэрийг хайхын тулд эх төхөөрөмж дээр офлайн таних горимыг сонгож болно."
     ],
     "mr-IN": [
-      "प्रात्यक्षिके, एक्स्टेंशन आणि कार्यप्रवाह शेअरिंग",
-      "समर्थित क्रिया रेकॉर्ड करा. पायऱ्या तपासून मग त्या गटागटाने चालवा.",
-      "गरजेनुसार प्लगइन सक्रिय करा, इतर मॉडेल जोडा किंवा कार्यप्रवाह आयात आणि निर्यात करा."
+      "Linux रिमोट डेस्कटॉप",
+      "सर्व्हरच्या डेस्कटॉपशी जोडण्यासाठी एक Ubuntu संगणक Windows किंवा Mac सोबत पेअर करा. अधिकृत संगणकावर शेअरिंग सुरू असल्यास त्याच्याही डेस्कटॉपशी जोडता येते.",
+      "Linux पेअरिंगमुळे फक्त रिमोट डेस्कटॉपची परवानगी मिळते. साधनाच्या सेटिंग्जमध्ये ही परवानगी कधीही मागे घेता येते.",
+      "सामग्रीचे अनुक्रमण सुरू केल्यानंतर शोधासाठी स्रोत साधनावर PNG आणि JPEG प्रतिमांमधील मजकूर ऑफलाइन ओळखण्याचा पर्याय निवडू शकता."
     ],
     "ms-MY": [
-      "Tunjuk cara, sambungan dan perkongsian aliran kerja",
-      "Rakam tindakan yang disokong dan semak langkah sebelum menjalankannya secara berkumpulan.",
-      "Dayakan pemalam, sambungkan model lain atau import dan eksport aliran kerja mengikut keperluan."
+      "Desktop jauh Linux",
+      "Pasangkan satu komputer Ubuntu dengan Windows atau Mac untuk menyambung ke desktop pelayan. Apabila perkongsian dihidupkan pada komputer yang dibenarkan, anda juga boleh menyambung ke desktopnya.",
+      "Berpasangan dengan Linux hanya memberikan akses desktop jauh. Anda boleh menarik balik akses ini pada bila-bila masa dalam tetapan peranti.",
+      "Selepas menghidupkan pengindeksan kandungan, anda boleh memilih untuk mengecam teks dalam imej PNG dan JPEG secara luar talian pada peranti sumber supaya teks tersebut boleh dicari."
     ],
     "my-MM": [
-      "သရုပ်ပြမှု၊ တိုးချဲ့ပရိုဂရမ်များနှင့် အလုပ်စဉ်မျှဝေမှု",
-      "ပံ့ပိုးထားသည့် လုပ်ဆောင်ချက်များကို မှတ်တမ်းတင်ပါ။ အဆင့်များကို စစ်ဆေးပြီးမှ အသုတ်လိုက် လုပ်ဆောင်ပါ။",
-      "လိုအပ်သလို ပလပ်အင်များကို ဖွင့်ပါ၊ အခြားမော်ဒယ်များကို ချိတ်ဆက်ပါ သို့မဟုတ် အလုပ်စဉ်များကို တင်သွင်း၊ ထုတ်ယူပါ။"
+      "Linux အဝေးသုံး ဒက်စ်တော့",
+      "ဆာဗာ၏ ဒက်စ်တော့ကို ချိတ်ဆက်ရန် Ubuntu ကွန်ပျူတာ တစ်လုံးကို Windows သို့မဟုတ် Mac နှင့် ချိတ်တွဲပါ။ ခွင့်ပြုထားသော ကွန်ပျူတာတွင် မျှဝေမှု ဖွင့်ထားပါက ၎င်း၏ ဒက်စ်တော့ကိုလည်း ချိတ်ဆက်နိုင်သည်။",
+      "Linux ချိတ်တွဲမှုသည် အဝေးသုံး ဒက်စ်တော့အတွက်သာ ခွင့်ပြုသည်။ ကိရိယာဆက်တင်များတွင် အချိန်မရွေး ရုပ်သိမ်းနိုင်သည်။",
+      "အကြောင်းအရာအညွှန်း ပြုစုမှုကို ဖွင့်ပြီးနောက် ရှာဖွေရာတွင် အသုံးပြုရန် PNG နှင့် JPEG ပုံများထဲရှိ စာသားကို မူလကိရိယာတွင် အော့ဖ်လိုင်းဖြင့် ဖတ်ယူရန် ရွေးချယ်နိုင်သည်။"
     ],
     "nb-NO": [
-      "Demonstrasjoner, utvidelser og deling av arbeidsflyter",
-      "Ta opp støttede handlinger og gå gjennom trinnene før du kjører dem i grupper.",
-      "Aktiver programtillegg ved behov, koble til andre modeller eller importer og eksporter arbeidsflyter."
+      "Eksternt skrivebord for Linux",
+      "Koble en Ubuntu-datamaskin sammen med en Windows-PC eller Mac for å få tilgang til skrivebordet på tjeneren. Når deling er aktivert på den autoriserte datamaskinen, kan du også koble til skrivebordet på den.",
+      "Sammenkobling med Linux gir bare tilgang til eksternt skrivebord. Du kan når som helst trekke tilbake tilgangen i enhetsinnstillingene.",
+      "Når du har aktivert innholdsindeksering, kan du velge å gjenkjenne tekst i PNG- og JPEG-bilder uten nettforbindelse på kildeenheten, slik at teksten blir søkbar."
     ],
     "nl-NL": [
-      "Demonstraties, extensies en workflows delen",
-      "Neem ondersteunde acties op en controleer de stappen voordat je ze in een batch uitvoert.",
-      "Schakel naar behoefte plugins in, koppel andere modellen of importeer en exporteer workflows."
+      "Extern bureaublad voor Linux",
+      "Koppel één Ubuntu-computer aan een Windows-pc of Mac om verbinding te maken met het bureaublad van de server. Als delen op de gemachtigde computer is ingeschakeld, kun je ook verbinding maken met het bureaublad van die computer.",
+      "De Linux-koppeling geeft alleen toegang tot extern bureaublad. Je kunt de toegang op elk moment intrekken in de apparaatinstellingen.",
+      "Na het inschakelen van inhoudsindexering kun je op het bronapparaat offline tekstherkenning voor PNG- en JPEG-afbeeldingen inschakelen om de tekst te doorzoeken."
     ],
     "pa": [
-      "ਪ੍ਰਦਰਸ਼ਨ, ਐਕਸਟੈਂਸ਼ਨਾਂ ਅਤੇ ਵਰਕਫਲੋ ਸਾਂਝਾ ਕਰਨਾ",
-      "ਸਮਰਥਿਤ ਕਾਰਵਾਈਆਂ ਰਿਕਾਰਡ ਕਰੋ। ਪੜਾਅ ਜਾਂਚਣ ਤੋਂ ਬਾਅਦ ਉਨ੍ਹਾਂ ਨੂੰ ਗਰੁੱਪਾਂ ਵਿੱਚ ਚਲਾਓ।",
-      "ਲੋੜ ਮੁਤਾਬਕ ਪਲੱਗਇਨ ਯੋਗ ਕਰੋ, ਹੋਰ ਮਾਡਲਾਂ ਨਾਲ ਜੁੜੋ ਜਾਂ ਵਰਕਫਲੋ ਇੰਪੋਰਟ ਅਤੇ ਐਕਸਪੋਰਟ ਕਰੋ।"
+      "Linux ਰਿਮੋਟ ਡੈਸਕਟਾਪ",
+      "ਸਰਵਰ ਦੇ ਡੈਸਕਟਾਪ ਨਾਲ ਜੁੜਨ ਲਈ ਇੱਕ Ubuntu ਕੰਪਿਊਟਰ ਨੂੰ Windows ਜਾਂ Mac ਨਾਲ ਪੇਅਰ ਕਰੋ। ਅਧਿਕਾਰਤ ਕੰਪਿਊਟਰ ਉੱਤੇ ਸ਼ੇਅਰਿੰਗ ਚਾਲੂ ਹੋਣ ਮਗਰੋਂ ਉਸ ਦੇ ਡੈਸਕਟਾਪ ਨਾਲ ਵੀ ਜੁੜ ਸਕਦੇ ਹੋ।",
+      "Linux ਪੇਅਰਿੰਗ ਨਾਲ ਸਿਰਫ਼ ਰਿਮੋਟ ਡੈਸਕਟਾਪ ਦੀ ਇਜਾਜ਼ਤ ਮਿਲਦੀ ਹੈ। ਜੰਤਰ ਦੀਆਂ ਸੈਟਿੰਗਾਂ ਵਿੱਚੋਂ ਇਹ ਇਜਾਜ਼ਤ ਕਿਸੇ ਵੀ ਵੇਲੇ ਵਾਪਸ ਲੈ ਸਕਦੇ ਹੋ।",
+      "ਸਮੱਗਰੀ ਦੀ ਇੰਡੈਕਸਿੰਗ ਚਾਲੂ ਕਰਨ ਤੋਂ ਬਾਅਦ ਖੋਜ ਲਈ ਸਰੋਤ ਜੰਤਰ ’ਤੇ PNG ਅਤੇ JPEG ਚਿੱਤਰਾਂ ਵਿਚਲੀ ਲਿਖਤ ਔਫਲਾਈਨ ਪਛਾਣਨ ਦਾ ਵਿਕਲਪ ਚੁਣ ਸਕਦੇ ਹੋ।"
     ],
     "pl-PL": [
-      "Demonstracje, rozszerzenia i udostępnianie przepływów pracy",
-      "Nagraj obsługiwane akcje, sprawdź kroki i uruchom je zbiorczo.",
-      "Włączaj potrzebne wtyczki, podłączaj inne modele lub importuj i eksportuj przepływy pracy."
+      "Pulpit zdalny dla systemu Linux",
+      "Sparuj jeden komputer z systemem Ubuntu z komputerem Windows lub Mac, aby połączyć się z pulpitem serwera. Gdy na autoryzowanym komputerze włączone jest udostępnianie, możesz połączyć się również z jego pulpitem.",
+      "Parowanie z urządzeniem z systemem Linux daje dostęp wyłącznie do pulpitu zdalnego. Dostęp możesz cofnąć w dowolnej chwili w ustawieniach urządzenia.",
+      "Po włączeniu indeksowania zawartości możesz opcjonalnie włączyć na urządzeniu źródłowym rozpoznawanie tekstu na obrazach w formatach PNG i JPEG w trybie offline, aby móc przeszukiwać ten tekst."
     ],
     "pt-BR": [
-      "Demonstrações, extensões e compartilhamento de fluxos de trabalho",
-      "Grave as ações compatíveis e confira as etapas antes de executá-las em lote.",
-      "Ative plugins, conecte outros modelos ou importe e exporte fluxos de trabalho conforme necessário."
+      "Área de trabalho remota do Linux",
+      "Pareie um computador Ubuntu com um computador Windows ou Mac para acessar a área de trabalho do servidor. Você também poderá acessar a área de trabalho do computador autorizado quando o compartilhamento estiver ativo nele.",
+      "O pareamento do Linux só dá acesso à área de trabalho remota. Você pode revogar esse acesso a qualquer momento nas configurações dos dispositivos.",
+      "Depois de ativar a indexação de conteúdo, você pode habilitar o reconhecimento de texto offline no dispositivo de origem para pesquisar texto em imagens PNG e JPEG."
     ],
     "pt-PT": [
-      "Demonstrações, extensões e partilha de fluxos de trabalho",
-      "Grave as ações compatíveis e verifique as etapas antes de executá-las em lote.",
-      "Ative plugins, ligue outros modelos ou importe e exporte fluxos de trabalho conforme necessário."
+      "Ambiente de trabalho remoto do Linux",
+      "Emparelhe um computador Ubuntu com um computador Windows ou Mac para aceder ao ambiente de trabalho do servidor. Também poderá aceder ao ambiente de trabalho do computador autorizado quando a partilha estiver ativa nesse computador.",
+      "O emparelhamento do Linux só permite o acesso ao ambiente de trabalho remoto. Pode revogar o acesso a qualquer momento nas definições dos dispositivos.",
+      "Após ativar a indexação de conteúdos, pode optar pelo reconhecimento de texto offline no dispositivo de origem para pesquisar texto em imagens PNG e JPEG."
     ],
     "ro-RO": [
-      "Demonstrații, extensii și partajarea fluxurilor de lucru",
-      "Înregistrează acțiunile acceptate și verifică pașii înainte de a-i executa în lot.",
-      "Activează module de extensie, conectează alte modele sau importă și exportă fluxuri de lucru după nevoie."
+      "Desktop la distanță Linux",
+      "Asociază un computer Ubuntu cu un PC cu Windows sau cu un Mac pentru a accesa desktopul serverului. Poți accesa și desktopul computerului autorizat dacă partajarea este activată pe acesta.",
+      "Asocierea Linux permite doar accesul la desktop la distanță. Îl poți revoca oricând din setările dispozitivelor.",
+      "După ce activezi indexarea conținutului, poți activa recunoașterea offline a textului pe dispozitivul sursă pentru a căuta text în imagini PNG și JPEG."
     ],
     "ru-RU": [
-      "Демонстрации, расширения и обмен рабочими процессами",
-      "Записывайте поддерживаемые действия, проверяйте шаги и запускайте их сразу для нескольких наборов данных.",
-      "Включайте нужные плагины, подключайте другие модели, импортируйте и экспортируйте рабочие процессы."
+      "Удалённый рабочий стол для Linux",
+      "Для подключения к рабочему столу сервера создайте пару между компьютером с Ubuntu и компьютером с Windows или Mac. Если на авторизованном компьютере включён общий доступ, можно подключиться и к его рабочему столу.",
+      "Сопряжение с Linux даёт доступ только к удалённому рабочему столу. Доступ можно в любой момент отозвать в настройках устройства.",
+      "После включения индексации содержимого можно дополнительно включить на исходном устройстве распознавание текста на изображениях PNG и JPEG без подключения к интернету. Распознанный текст будет доступен для поиска."
     ],
     "sk-SK": [
-      "Ukážky, rozšírenia a zdieľanie pracovných postupov",
-      "Nahrajte podporované akcie, skontrolujte kroky a potom ich spustite hromadne.",
-      "Podľa potreby zapínajte doplnky, pripájajte ďalšie modely alebo importujte a exportujte pracovné postupy."
+      "Vzdialená pracovná plocha pre Linux",
+      "Spárujte jeden počítač so systémom Ubuntu s počítačom Windows alebo Mac a pripojte sa k pracovnej ploche servera. Keď je v autorizovanom počítači zapnuté zdieľanie, môžete sa pripojiť aj k jeho pracovnej ploche.",
+      "Spárovanie so zariadením so systémom Linux umožňuje len prístup k vzdialenej pracovnej ploche. Prístup môžete kedykoľvek zrušiť v nastaveniach zariadenia.",
+      "Po zapnutí indexovania obsahu môžete v zdrojovom zariadení voliteľne zapnúť offline rozpoznávanie textu v obrázkoch vo formátoch PNG a JPEG, aby ste v ňom mohli vyhľadávať."
     ],
     "sl-SI": [
-      "Predstavitve, razširitve in skupna raba potekov dela",
-      "Posnemite podprta dejanja in pred paketnim izvajanjem preverite korake.",
-      "Po potrebi omogočite vtičnike, povežite druge modele ali uvozite in izvozite poteke dela."
+      "Oddaljeno namizje za Linux",
+      "Za povezavo z namizjem strežnika seznanite en računalnik s sistemom Ubuntu z računalnikom Windows ali Mac. Ko je v pooblaščenem računalniku vklopljena skupna raba, se lahko povežete tudi z njegovim namizjem.",
+      "Seznanitev z napravo s sistemom Linux omogoča samo dostop do oddaljenega namizja. Dostop lahko kadar koli prekličete v nastavitvah naprave.",
+      "Ko vklopite indeksiranje vsebine, lahko v izvorni napravi po želji vklopite prepoznavanje besedila na slikah v oblikah PNG in JPEG brez internetne povezave, da boste lahko iskali po tem besedilu."
     ],
     "so-SO": [
-      "Tusaalooyinka, kordhinnada iyo wadaagista habraacyada shaqada",
-      "Diiwaangeli tallaabooyinka la taageero oo hubi ka hor intaadan koox ahaan u fulin.",
-      "Daar kaabeyaasha aad u baahan tahay, ku xir moodeello kale ama soo geli oo dhoofi habraacyada shaqada."
+      "Miiska shaqada ee fog ee Linux",
+      "Kombiyuutar Ubuntu ah ku lammaanee kombiyuutar Windows ama Mac ah si aad ugu xiranto miiska shaqada ee seerfarka. Waxaad sidoo kale geli kartaa miiska shaqada ee kombiyuutarka la oggolaaday marka wadaagistu ka shidan tahay.",
+      "Lammaanaynta Linux waxay oggolaanaysaa oo keliya isticmaalka miiska shaqada ee fog. Oggolaanshaha waad kala noqon kartaa wakhti kasta adigoo adeegsanaya dejinta qalabka.",
+      "Markaad dhaqaajiso tusmaynta nuxurka, waxaad qalabka asalka ah ka dooran kartaa in qoraalka sawirrada PNG iyo JPEG lagu aqoonsado internet la’aan si aad u raadiso."
     ],
     "sq-AL": [
-      "Demonstrime, zgjerime dhe ndarja e rrjedhave të punës",
-      "Regjistro veprimet e mbështetura dhe kontrollo hapat para se t’i ekzekutosh në grup.",
-      "Aktivizo shtojca, lidh modele të tjera ose importo dhe eksporto rrjedha pune sipas nevojës."
+      "Desktopi në distancë për Linux",
+      "Çifto një kompjuter Ubuntu me një kompjuter Windows ose Mac për t’u lidhur me desktopin e serverit. Mund të lidhesh edhe me desktopin e kompjuterit të autorizuar kur ndarja është aktive në të.",
+      "Çiftimi për Linux lejon vetëm përdorimin e desktopit në distancë. Mund ta revokosh këtë leje në çdo kohë te cilësimet e pajisjeve.",
+      "Pasi të aktivizosh indeksimin e përmbajtjes, mund të aktivizosh njohjen e tekstit pa lidhje interneti në pajisjen burimore për të kërkuar tekst në imazhet PNG dhe JPEG."
     ],
     "sr-RS": [
-      "Демонстрације, проширења и дељење радних токова",
-      "Снимите подржане радње и проверите кораке пре групног извршавања.",
-      "По потреби омогућите додатке, повежите друге моделе или увозите и извозите радне токове."
+      "Удаљена радна површина за Linux",
+      "Да бисте се повезали са радном површином сервера, упарите један рачунар са системом Ubuntu са другим рачунаром (Windows или Mac). Када је на овлашћеном рачунару укључено дељење, можете да се повежете и са његовом радном површином.",
+      "Упаривање са системом Linux омогућава само приступ удаљеној радној површини. Приступ можете у сваком тренутку да опозовете у подешавањима уређаја.",
+      "Када укључите индексирање садржаја, на изворном уређају можете по жељи да укључите препознавање текста на сликама у форматима PNG и JPEG без интернет везе ради претраживања."
     ],
     "sv-SE": [
-      "Demonstrationer, tillägg och delning av arbetsflöden",
-      "Spela in åtgärder som stöds och granska stegen innan du kör dem i grupper.",
-      "Aktivera insticksprogram efter behov, anslut andra modeller eller importera och exportera arbetsflöden."
+      "Fjärrskrivbord för Linux",
+      "Parkoppla en Ubuntu-dator med en Windows-dator eller Mac för att ansluta till serverns skrivbord. När delning är aktiverad på den behöriga datorn kan du även ansluta till dess skrivbord.",
+      "Parkoppling med Linux ger bara åtkomst till fjärrskrivbord. Du kan när som helst återkalla åtkomsten i enhetsinställningarna.",
+      "När du har aktiverat innehållsindexering kan du på källenheten välja att känna igen text i PNG- och JPEG-bilder offline så att texten blir sökbar."
     ],
     "sw-TZ": [
-      "Maonyesho, viendelezi na kushiriki mtiririko wa kazi",
-      "Rekodi vitendo vinavyotumika na ukague hatua kabla ya kuziendesha kwa makundi.",
-      "Washa programu-jalizi, unganisha modeli nyingine au ulete na uhamishe mitiririko ya kazi kulingana na mahitaji."
+      "Eneo-kazi la mbali la Linux",
+      "Oanisha kompyuta moja ya Ubuntu na Windows au Mac ili uunganishe kwenye eneo-kazi la seva. Kipengele cha kushiriki kikiwashwa kwenye kompyuta iliyoidhinishwa, unaweza pia kuunganisha kwenye eneo-kazi lake.",
+      "Uoanishaji wa Linux unaruhusu ufikiaji wa eneo-kazi la mbali pekee. Unaweza kuondoa ruhusa hii wakati wowote katika mipangilio ya kifaa.",
+      "Baada ya kuwasha uorodheshaji wa maudhui, unaweza kuchagua kutambua maandishi katika picha za PNG na JPEG bila mtandao kwenye kifaa chanzo ili uweze kuyatafuta."
     ],
     "ta-IN": [
-      "செயல்விளக்கங்கள், நீட்டிப்புகள் மற்றும் பணிப்பாய்வுப் பகிர்வு",
-      "ஆதரிக்கப்படும் செயல்களைப் பதிவுசெய்து, படிகளைச் சரிபார்த்த பிறகு தொகுதியாக இயக்கலாம்.",
-      "தேவைக்கேற்ப செருகுநிரல்களை இயக்கலாம், பிற மாதிரிகளை இணைக்கலாம் அல்லது பணிப்பாய்வுகளை இறக்குமதி செய்து ஏற்றுமதி செய்யலாம்."
+      "Linux தொலைநிலை டெஸ்க்டாப்",
+      "சேவையகத்தின் டெஸ்க்டாப்புடன் இணைக்க, ஒரு Ubuntu கணினியை Windows அல்லது Mac கணினியுடன் இணைசேர்க்கவும். அனுமதி பெற்ற கணினியில் பகிர்வு இயக்கப்பட்டிருந்தால் அதன் டெஸ்க்டாப்புடனும் இணைக்கலாம்.",
+      "Linux இணைசேர்ப்பு தொலைநிலை டெஸ்க்டாப்புக்கு மட்டுமே அனுமதி அளிக்கும். சாதன அமைப்புகளில் எப்போது வேண்டுமானாலும் அனுமதியைத் திரும்பப் பெறலாம்.",
+      "உள்ளடக்க அட்டவணையாக்கத்தை இயக்கிய பிறகு, தேடலுக்காக மூலச் சாதனத்தில் PNG மற்றும் JPEG படங்களிலுள்ள உரையை ஆஃப்லைனில் கண்டறியும் விருப்பத்தைத் தேர்ந்தெடுக்கலாம்."
     ],
     "te-IN": [
-      "డెమోలు, ఎక్స్‌టెన్షన్‌లు, వర్క్‌ఫ్లో షేరింగ్",
-      "మద్దతు ఉన్న చర్యలను రికార్డ్ చేసి, దశలు తనిఖీ చేశాక బ్యాచ్‌గా అమలు చేయండి.",
-      "అవసరాన్ని బట్టి ప్లగిన్‌లు ఆన్ చేయండి, ఇతర మోడళ్లను కనెక్ట్ చేయండి లేదా వర్క్‌ఫ్లోలను దిగుమతి, ఎగుమతి చేయండి."
+      "Linux రిమోట్ డెస్క్‌టాప్",
+      "సర్వర్ డెస్క్‌టాప్‌కు కనెక్ట్ కావడానికి ఒక Ubuntu కంప్యూటర్‌ను Windows లేదా Macతో జత చేయండి. అనుమతి ఉన్న కంప్యూటర్‌లో షేరింగ్ ఆన్‌లో ఉంటే దాని డెస్క్‌టాప్‌కు కూడా కనెక్ట్ కావచ్చు.",
+      "Linux జత చేయడం ద్వారా రిమోట్ డెస్క్‌టాప్‌కు మాత్రమే అనుమతి లభిస్తుంది. పరికర సెట్టింగ్‌లలో ఈ అనుమతిని ఎప్పుడైనా రద్దు చేయవచ్చు.",
+      "కంటెంట్ ఇండెక్సింగ్ ఆన్ చేసిన తర్వాత వెతకడానికి మూల పరికరంలో PNG, JPEG చిత్రాల్లోని టెక్స్ట్‌ను ఆఫ్‌లైన్‌లో గుర్తించే ఎంపికను ఎంచుకోవచ్చు."
     ],
     "th-TH": [
-      "การสาธิต ส่วนขยาย และการแชร์เวิร์กโฟลว์",
-      "บันทึกการดำเนินการที่รองรับ ตรวจสอบขั้นตอนก่อนเรียกใช้เป็นชุด",
-      "เปิดใช้ปลั๊กอิน เชื่อมต่อโมเดลอื่น หรือนำเข้าและส่งออกเวิร์กโฟลว์ได้ตามต้องการ"
+      "เดสก์ท็อประยะไกล Linux",
+      "จับคู่คอมพิวเตอร์ Ubuntu หนึ่งเครื่องกับ Windows หรือ Mac เพื่อเชื่อมต่อเดสก์ท็อปเซิร์ฟเวอร์ เมื่อเครื่องที่ได้รับอนุญาตเปิดการแชร์ ก็เชื่อมต่อเดสก์ท็อปเครื่องนั้นได้ด้วย",
+      "การจับคู่ Linux ให้สิทธิ์ใช้เดสก์ท็อประยะไกลเท่านั้น เพิกถอนสิทธิ์ได้ทุกเมื่อ ในการตั้งค่าอุปกรณ์",
+      "เมื่อเปิดการทำดัชนีเนื้อหาแล้ว คุณเลือกเปิดการรู้จำข้อความแบบออฟไลน์ บนอุปกรณ์ต้นทางได้ เพื่อค้นหาข้อความในรูปภาพ PNG และ JPEG"
     ],
     "tl": [
-      "Mga demonstrasyon, mga extension at pagbabahagi ng workflow",
-      "I-record ang mga suportadong pagkilos. Suriin ang mga hakbang bago patakbuhin nang pangkatan.",
-      "I-enable ang mga plugin, kumonekta sa ibang modelo o mag-import at mag-export ng mga workflow kung kailangan."
+      "Remote desktop ng Linux",
+      "Ipares ang isang Ubuntu computer sa Windows o Mac para makakonekta sa desktop ng server. Kapag naka-on ang pagbabahagi sa awtorisadong computer, puwede ka ring kumonekta sa desktop nito.",
+      "Sa remote desktop lang nagbibigay ng access ang pagpapares ng Linux. Puwede mo itong bawiin anumang oras sa mga setting ng device.",
+      "Kapag naka-on na ang pag-index ng nilalaman, puwede mong piliing i-on ang offline na pagkilala sa text sa pinagmulang device para mahanap ang text sa mga larawang PNG at JPEG."
     ],
     "tr-TR": [
-      "Gösterimler, uzantılar ve iş akışı paylaşımı",
-      "Desteklenen işlemleri kaydedin, adımları kontrol edin ve ardından toplu olarak çalıştırın.",
-      "Gerektiğinde eklentileri etkinleştirin, diğer modelleri bağlayın veya iş akışlarını içe ve dışa aktarın."
+      "Linux uzak masaüstü",
+      "Sunucu masaüstüne bağlanmak için bir Ubuntu bilgisayarı bir Windows bilgisayarla veya Mac ile eşleştirin. İzin veren bilgisayarda paylaşım açıkken onun masaüstüne de bağlanabilirsiniz.",
+      "Linux eşleştirmesi yalnızca uzak masaüstü erişimi sağlar. Bu yetkiyi istediğiniz zaman cihaz ayarlarından iptal edebilirsiniz.",
+      "İçerik dizinlemeyi açtıktan sonra PNG ve JPEG görüntülerindeki metni aramak için kaynak cihazda çevrimdışı metin tanımayı etkinleştirebilirsiniz."
     ],
     "uk-UA": [
-      "Демонстрації, розширення й обмін робочими процесами",
-      "Записуйте підтримувані дії, перевіряйте кроки й запускайте їх одразу для кількох наборів даних.",
-      "Вмикайте потрібні плагіни, підключайте інші моделі, імпортуйте й експортуйте робочі процеси."
+      "Віддалений робочий стіл для Linux",
+      "Щоб підключитися до робочого столу сервера, спаруйте один комп’ютер із Ubuntu з іншим комп’ютером (Windows або Mac). Якщо на авторизованому комп’ютері ввімкнено спільний доступ, можна підключитися й до його робочого столу.",
+      "Спарювання з Linux дає доступ лише до віддаленого робочого столу. Доступ можна будь-коли відкликати в налаштуваннях пристрою.",
+      "Увімкнувши індексування вмісту, ви можете за бажанням увімкнути на пристрої-джерелі розпізнавання тексту на зображеннях PNG і JPEG без підключення до інтернету, щоб шукати в цьому тексті."
     ],
     "ur": [
-      "عملی مظاہرے، ایکسٹینشنز اور ورک فلو شیئرنگ",
-      "دستیاب کارروائیاں ریکارڈ کریں، مراحل چیک کریں اور پھر انہیں گروپ کی صورت میں چلائیں۔",
-      "ضرورت کے مطابق پلگ ان فعال کریں، دوسرے ماڈل منسلک کریں یا ورک فلو درآمد اور برآمد کریں۔"
+      "Linux ریموٹ ڈیسک ٹاپ",
+      "سرور کے ڈیسک ٹاپ سے منسلک ہونے کے لیے ایک Ubuntu کمپیوٹر کی Windows یا Mac کے ساتھ پیئرنگ کریں۔ مجاز کمپیوٹر پر شیئرنگ آن ہو تو آپ اس کے ڈیسک ٹاپ سے بھی منسلک ہو سکتے ہیں۔",
+      "Linux کے ساتھ پیئرنگ صرف ریموٹ ڈیسک ٹاپ کی اجازت دیتی ہے۔ آپ آلے کی ترتیبات میں کسی بھی وقت یہ اجازت منسوخ کر سکتے ہیں۔",
+      "مواد کی اشاریہ سازی فعال کرنے کے بعد، آپ تلاش کے لیے اصل آلے پر PNG اور JPEG تصاویر میں متن کی آف لائن شناخت فعال کر سکتے ہیں۔"
     ],
     "vi-VN": [
-      "Làm mẫu, tiện ích mở rộng và chia sẻ quy trình làm việc",
-      "Ghi lại các thao tác được hỗ trợ, kiểm tra các bước rồi chạy hàng loạt.",
-      "Bật trình cắm, kết nối mô hình khác hoặc nhập và xuất quy trình làm việc khi cần."
+      "Máy tính từ xa Linux",
+      "Ghép đôi một máy Ubuntu với Windows hoặc Mac để kết nối với màn hình máy chủ. Khi máy tính đã được cấp quyền bật chia sẻ, bạn cũng có thể kết nối với màn hình của máy đó.",
+      "Ghép đôi Linux chỉ cấp quyền dùng tính năng Máy tính từ xa. Bạn có thể thu hồi quyền này bất cứ lúc nào trong cài đặt thiết bị.",
+      "Sau khi bật lập chỉ mục nội dung, bạn có thể bật tính năng nhận diện chữ ngoại tuyến trên thiết bị nguồn để tìm chữ trong ảnh PNG và JPEG."
     ]
   }
 }
