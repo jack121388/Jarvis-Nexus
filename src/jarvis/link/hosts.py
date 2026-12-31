@@ -1,4 +1,6 @@
 """Public references to sponsored, view-only desktop hosts."""
+from __future__ import annotations
+
 from dataclasses import dataclass
 import re
 
