@@ -21,7 +21,7 @@ from ..i18n import labels, tr
 from . import credentials, deploy_receipt
 
 
-_ARCHIVE_SHA256 = "ea9154cefdd694b8298a88ad93fe77365723037d49146c75a44e6c905c457526"
+_ARCHIVE_SHA256 = "1fe211f72828765c3deefe41452a06eb6eb45c898cb37131629f9764cc397458"
 _BOOTSTRAP_SHA256 = "d8e67412f902e46b8f2fe7beef7e2bf34b4def2a718856d6d559fed3285005f0"
 _STAGES = labels({
     "system": "正在检查 Ubuntu 和部署权限…",
