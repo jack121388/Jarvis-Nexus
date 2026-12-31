@@ -130,7 +130,7 @@ User=jarvis-turn
 Group=jarvis-turn
 Slice=system.slice
 LoadCredential=turnserver.conf:/etc/jarvis-turn/turnserver.conf
-ExecStartPre=/usr/bin/test -s ${CREDENTIALS_DIRECTORY}/turnserver.conf
+ExecStartPre=+/usr/bin/test -s /etc/jarvis-turn/turnserver.conf
 ExecStartPre=+/usr/sbin/nft -f /etc/jarvis-turn/peers.nft
 ExecStartPre=+/usr/bin/touch /run/jarvis-turn-${INVOCATION_ID}.filter
 ExecStart=/usr/bin/turnserver -c ${CREDENTIALS_DIRECTORY}/turnserver.conf --use-auth-secret --userdb=:memory: --no-cli --no-tcp-relay --no-tls --no-dtls --log-file=stdout --pidfile=
@@ -165,6 +165,15 @@ TasksMax=128
 [Install]
 WantedBy=multi-user.target
 """
+
+
+# systemd 249 only exposes LoadCredential to ExecStart. Validate the
+# root-owned source in the preflight and keep the daemon unprivileged.
+# Only a byte-for-byte earlier Jarvis unit can be replaced on retry.
+_PREVIOUS_UNIT = _SYSTEMD.replace(
+    b"ExecStartPre=+/usr/bin/test -s /etc/jarvis-turn/turnserver.conf",
+    b"ExecStartPre=/usr/bin/test -s ${CREDENTIALS_DIRECTORY}/turnserver.conf",
+)
 
 
 class SetupError(Exception):
@@ -362,9 +371,14 @@ def _install(parent, public, local):
     owned = _owner()
     unit = _status(_SERVICE)
     installed = os.path.lexists(_UNIT)
+    if installed:
+        st = _UNIT.lstat()
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid or st.st_nlink != 1 or
+                stat.S_IMODE(st.st_mode) != 0o644):
+            raise SetupError("An existing jarvis-turn service was left unchanged.")
     if (unit.get("DropInPaths") or unit.get("FragmentPath") not in ("", str(_UNIT))
             or (installed and (not owned or _UNIT.is_symlink() or not _UNIT.is_file()
-                               or _UNIT.read_bytes() != _SYSTEMD))
+                               or _UNIT.read_bytes() not in (_SYSTEMD, _PREVIOUS_UNIT)))
             or (not installed and unit.get("LoadState") != "not-found")):
         raise SetupError("An existing jarvis-turn service was left unchanged.")
     if unit.get("ActiveState") != "active":
