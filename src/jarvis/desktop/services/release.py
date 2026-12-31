@@ -50,7 +50,9 @@ def _require(ok):
 
 def _version(value):
     parts = value.split(".") if isinstance(value, str) else []
-    _require(len(parts) == 3 and all(re.fullmatch(r"0|[1-9][0-9]{0,5}", p) for p in parts))
+    # Both installers must be able to represent every published version.
+    _require(len(parts) == 3 and all(re.fullmatch(r"0|[1-9][0-9]{0,4}", p) and int(p) <= 65535
+                                     for p in parts))
     return tuple(map(int, parts))
 
 
