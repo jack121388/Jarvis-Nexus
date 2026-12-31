@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs in the private upload directory of a single, verified SSH session.
-# stdin carries the enrollment envelope. The final SSH reply contains the device credential.
+# The wizard uploads the request, then confirms durable local staging over the same SSH pipe.
 set -euo pipefail
 umask 077
 exec 3>&1 >/dev/null 2>&1
@@ -32,14 +32,6 @@ packages() {
         apt-get -o DPkg::Lock::Timeout=60 -o Acquire::Retries=2 "$@"
 }
 
-enroll() {
-    stage enroll
-    error=setup
-    if ! reply=$(printf '%s\n' "$request" | /usr/bin/python3 -BEs -m jarvis.server.setup --enroll-stdin); then
-        result=$reply
-        exit 1
-    fi
-}
 # Check the listener belongs to this service, not another process on the port.
 verify_listener() {
     /usr/bin/python3 -IB -c '
@@ -71,7 +63,8 @@ dpkg --compare-versions "$VERSION_ID" ge 22.04
 [[ $HOME == /* && $HOME == "$(realpath "$HOME")" && -O $HOME ]]
 IFS= read -r -n 4097 request || fail invalid
 [[ $request == '{'*'}' && ${#request} -le 4096 ]] || fail invalid
-exec </dev/null
+# Keep the remaining bytes exclusively for the confirmation after service checks.
+exec 4<&0 </dev/null
 archive=Jarvis-Server-Linux.tar.gz
 [[ ${1:-} =~ ^[a-f0-9]{64}$ && -f $archive && ! -L $archive ]] || fail package
 printf '%s  %s\n' "$1" "$archive" | sha256sum -c - || fail package
@@ -107,6 +100,14 @@ UNIT
 mkdir -p "$base"
 exec 8<"$base"
 flock -n 8 || fail busy
+# Do not re-enroll a device that was revoked while packages or Codex were
+# being installed. The issuer takes over generation checks before TURN.
+registry_generation() {
+    if [[ ! -e $config && ! -L $config ]]; then printf 'absent'; return; fi
+    [[ -f $config && ! -L $config && -O $config ]] || return 1
+    stat -c '%d:%i:%s:%z' -- "$config"
+}
+initial_registry=$(registry_generation) || fail existing
 error=service
 for name in "$unit" jarvis.service; do
     loaded=$(systemctl show -p LoadState --value "$name")
@@ -255,15 +256,20 @@ if [[ ! -e $target ]]; then
 fi
 cmp -s "$target" "$unit" || fail existing
 cd "$runtime"
-# On first use the issuer atomically publishes the link directory. The
-# relay can then add its own files. For an existing registry, check the
-# relay before reissuing a certificate so a failed check preserves access.
-reply=
-if [[ ! -e $config ]]; then enroll; fi
+# The relay needs the server identity. A first run creates an empty registry.
+# A repair only snapshots the current one, leaving all active identities intact.
+error=setup
+[[ $(registry_generation) == "$initial_registry" ]] || fail conflict
+if ! ticket=$(printf '%s\n' "$request" | /usr/bin/python3 -BEs -m jarvis.server.setup --prepare-bootstrap); then
+    result=$ticket
+    exit 1
+fi
+if [[ $initial_registry != absent ]]; then
+    [[ $(registry_generation) == "$initial_registry" ]] || fail conflict
+fi
 stage network
 error=network
 /usr/bin/python3 -BEs -m jarvis.server.turn_setup --public-ip "$public_ip"
-if [[ -z $reply ]]; then enroll; fi
 
 stage service
 error=service
@@ -276,4 +282,12 @@ systemctl --user enable --now "$unit"
 pid=$(systemctl --user show -p MainPID --value "$unit")
 [[ $pid =~ ^[1-9][0-9]*$ && /proc/$pid/cwd -ef $runtime ]]
 verify_listener "$pid" < "$config"
-result=$reply
+
+# Only the issuer writes a proposal to fd 3 and consumes its receipt on fd 4.
+# stdout carries the final status only. Never roll back a later revoke or pairing.
+stage enroll
+error=setup
+if ! result=$(printf '%s\n%s\n' "$request" "$ticket" |
+    /usr/bin/python3 -BEs -m jarvis.server.setup --confirm-bootstrap); then
+    exit 1
+fi

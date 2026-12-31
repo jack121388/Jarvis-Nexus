@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
 import hashlib
 import hmac
 import ipaddress
@@ -269,22 +270,56 @@ def _file(folder, base):
     return folder / (hashlib.sha256(base.encode("ascii")).hexdigest() + ".json")
 
 
+def _protected_record(folder, base, credentials):
+    """Prepare exactly the same validated, endpoint-bound bytes for pairing and SSH."""
+    local = _installation(folder)
+    bundle = _validate(credentials, local).copy()
+    data = json.dumps({"base": base, "credentials": bundle}, separators=(",", ":")).encode()
+    _check(len(data) <= _LIMIT)
+    ctx = _client(bundle, folder)
+    if os.name == "nt":
+        data = _dpapi(data, base, decrypt=False)
+    return data, (role(), local, hashlib.sha256(data).digest(), bundle["server"], ctx)
+
+
+@contextmanager
+def _record_writer(folder):
+    """Serialize the short compare-and-replace step across desktop processes."""
+    marker = folder / "installation"
+    expected = _metadata(marker)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(marker, flags)
+    try:
+        _check(os.path.samestat(expected, os.fstat(fd)))
+        if os.name == "nt":
+            import msvcrt
+
+            # Windows locks are mandatory. Reserve a byte well beyond buffered
+            # reads of the immutable 32-byte ID. Seeking does not grow the file.
+            os.lseek(fd, 1 << 30, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _check(os.path.samestat(expected, _metadata(marker)))
+        yield
+    finally:
+        os.close(fd)
+
+
 def install(base, credentials, *, directory=None) -> None:
     """Commit a bundle received through verified SSH or the pinned invitation."""
     global _cached
     base = _secure(base)
     with _LOCK:
         folder = _directory(directory)
-        local = _installation(folder)
-        bundle = _validate(credentials, local).copy()
-        data = json.dumps({"base": base, "credentials": bundle}, separators=(",", ":")).encode()
-        _check(len(data) <= _LIMIT)
-        ctx = _client(bundle, folder)
-        if os.name == "nt":
-            data = _dpapi(data, base, decrypt=False)
+        data, cached = _protected_record(folder, base, credentials)
         path = _file(folder, base)
-        _save(path, data)
-        _cached = (path, role(), local, hashlib.sha256(data).digest(), bundle["server"], ctx)
+        with _record_writer(folder):
+            _check(_read(folder / "installation", 32).decode("ascii") == cached[1])
+            _save(path, data)
+            _cached = (path, *cached)
 
 
 def _unique(pairs):

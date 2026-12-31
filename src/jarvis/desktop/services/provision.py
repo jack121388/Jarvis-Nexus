@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import base64
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 import hashlib
 import ipaddress
@@ -18,7 +18,7 @@ import threading
 import time
 
 from ..i18n import labels, tr
-from . import credentials
+from . import credentials, deploy_receipt
 
 
 _ARCHIVE_SHA256 = "ea4732b50e898391ac27134eee405a69764088899942d538681da18c76658e8d"
@@ -51,6 +51,7 @@ _MISMATCH = "服务器身份与已知或已确认的指纹不符，已停止。�
 _CONNECT = "无法连接 SSH，请检查服务器地址、端口和网络。"
 _AUTH = "SSH 登录失败，请核对用户名和私钥，或在系统 SSH 代理中解锁密钥。"
 _INTERRUPTED = "部署没有完成，请检查 SSH 连接及服务器状态后重试。"
+_UNCONFIRMED = "未收到登记确认。请选「手动输入地址」检查连接，仍无法连接时再重新部署。"
 _DESTINATION = "请使用可直接连接的服务器 IPv4 地址、域名或 SSH 别名。"
 _PUBLIC_IP = "请使用固定的公网 IPv4 地址，或仅指向这个地址的域名。"
 
@@ -291,52 +292,79 @@ def _unique(pairs):
     return data
 
 
-def _deploy(ssh, target, local, install, public_ip, emit, cancel):
-    command, payload = _transfer(local, install, public_ip)
-    result = None
-    stage = ""
-    with _process([*ssh, target, command], cancel, 21 * 60, upload=True) as child:
-        child.stdin.write(payload)
-        child.stdin.close()
-        for _ in range(256):
-            line = child.stdout.readline(16385)
-            if not line:
-                break
-            if len(line) > 16384 or result is not None or not line.endswith(b"\n"):
-                raise _Failure(tr(_INTERRUPTED))
-            data = json.loads(line, object_pairs_hook=_unique)
-            if not isinstance(data, dict):
-                raise _Failure(tr(_INTERRUPTED))
-            if "ok" in data:
-                result = data
-            elif set(data) == {"stage"} and data["stage"] in _STAGES:
-                if stage != data["stage"]:
-                    stage = data["stage"]
-                    emit(Event("progress", _STAGES[stage]))
-            else:
-                raise _Failure(tr(_INTERRUPTED))
-        else:
-            raise _Failure(tr(_INTERRUPTED))
-        rc = child.wait()
-    if result and result["ok"] is False:
-        raise _Failure(_ERRORS.get(result.get("code"), tr(_INTERRUPTED)))
-    if rc or not result or result["ok"] is not True:
+def _stage_peer(data, hostname, local, install):
+    if set(data) != {"pending", "port", "credentials", "previous"}:
         raise _Failure(tr(_INTERRUPTED))
-    return result
-
-
-def _confirm_peer(result, hostname, local, install, cancel):
-    port, bundle = result.get("port"), result.get("credentials")
-    if (type(port) is not int or not 0 < port <= 65535 or not isinstance(bundle, dict)
-            or bundle.get("id") != local or bundle.get("install") != install
-            or not isinstance(result.get("changed"), bool) or cancel.is_set()):
+    nonce, port, bundle, previous = (data[k] for k in ("pending", "port", "credentials", "previous"))
+    if (not isinstance(nonce, str) or not re.fullmatch("[0-9a-f]{32}", nonce)
+            or type(port) is not int or not 0 < port <= 65535
+            or not isinstance(previous, str) or (previous and not re.fullmatch("[0-9a-f]{64}", previous))
+            or not isinstance(bundle, dict) or bundle.get("id") != local or bundle.get("install") != install):
         raise _Failure(tr(_INTERRUPTED))
     try:
         base = credentials.normalize_base(f"https://{hostname}:{port}")
-        credentials.install(base, bundle)
+        return nonce, deploy_receipt.stage(base, bundle, previous)
     except (ValueError, OSError):
         raise _Failure(_ERRORS["credentials"]) from None
-    return Event("ready", tr("已确认服务器身份。"), base=base)
+
+
+def _deploy(ssh, target, local, install, hostname, public_ip, emit, cancel):
+    command, payload = _transfer(local, install, public_ip)
+    result = staged = None
+    sent = False
+    stage = ""
+    try:
+        with _process([*ssh, target, command], cancel, 21 * 60, upload=True) as child:
+            child.stdin.write(payload)
+            child.stdin.flush()  # Keep the SSH write half open for one confirmation.
+            for _ in range(256):
+                line = child.stdout.readline(16385)
+                if not line:
+                    break
+                if len(line) > 16384 or result is not None or not line.endswith(b"\n"):
+                    raise _Failure(tr(_INTERRUPTED))
+                data = json.loads(line, object_pairs_hook=_unique)
+                if not isinstance(data, dict):
+                    raise _Failure(tr(_INTERRUPTED))
+                if "ok" in data:
+                    result = data
+                elif staged is None and set(data) == {"stage"} and data["stage"] in _STAGES:
+                    if stage != data["stage"]:
+                        stage = data["stage"]
+                        emit(Event("progress", _STAGES[stage]))
+                elif staged is None and stage == "enroll" and "pending" in data and not cancel.is_set():
+                    nonce, staged = _stage_peer(data, hostname, local, install)
+                    if cancel.is_set():
+                        raise _Failure(tr(_INTERRUPTED))
+                    sent = True  # A pipe error from now on has an uncertain outcome.
+                    child.stdin.write((nonce + "\n").encode("ascii"))
+                    child.stdin.close()
+                else:
+                    raise _Failure(tr(_INTERRUPTED))
+            else:
+                raise _Failure(tr(_INTERRUPTED))
+            rc = child.wait()
+        if result and result["ok"] is False:
+            if result.get("code") in ("conflict", "interrupted"):
+                sent = False  # Explicit rejection before publishing the registry.
+            raise _Failure(_ERRORS.get(result.get("code"), tr(_INTERRUPTED)))
+        if (rc or not staged or not result or result.get("ok") is not True
+                or result != {"ok": True, "receipt": nonce}):
+            raise _Failure(tr(_INTERRUPTED))
+        staged.publish()
+        return Event("ready", tr("已确认服务器身份。"), base=staged.base)
+    except (_Failure, OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError):
+        if staged is not None:
+            if sent:
+                # The server may have committed. Keep the protected candidate
+                # separate until a wizard check establishes which record is live.
+                from .connection import remember_enrollment
+                with suppress(OSError, ValueError):
+                    remember_enrollment(staged.base)
+                raise _Failure(tr(_UNCONFIRMED)) from None
+            with suppress(OSError, ValueError):
+                staged.discard()
+        raise
 
 
 def provision(target: str, local: str, emit, cancel: threading.Event, *, trusted="", key_file="") -> Event:
@@ -356,8 +384,7 @@ def provision(target: str, local: str, emit, cancel: threading.Event, *, trusted
             if not isinstance(install, str) or not re.fullmatch("[0-9a-f]{32}", install):
                 raise _Failure(_ERRORS["invalid"])
             emit(Event("progress", tr("正在传输并校验安装文件…")))
-            result = _deploy(ssh, destination, local, install, public_ip, emit, cancel)
-        event = _confirm_peer(result, hostname, local, install, cancel)
+            event = _deploy(ssh, destination, local, install, hostname, public_ip, emit, cancel)
     except _Failure as exc:
         event = Event("error", str(exc))
     except (OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError):

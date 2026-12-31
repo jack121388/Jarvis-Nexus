@@ -101,6 +101,26 @@ class _Request:
         if self.cancelled.is_set():
             return 0, ""
         base = normalize_base(base)
+        if base.startswith("https://") and path == "connect" and not (write or params or raw or token):
+            # An SSH commit may have succeeded without delivering its final
+            # receipt. Only this token-free, read-only wizard check can recover it.
+            from . import deploy_receipt
+            try:
+                staged = deploy_receipt.pending(base)
+                if staged is not None:
+                    status, reply = self._exchange(base, path, False, "", {}, False, None, staged)
+                    if (status == 200 and isinstance(reply, dict) and reply.get("device") == credentials.role()
+                            and type(reply.get("api")) is int and reply["api"] == 1
+                            and not self.cancelled.is_set()):
+                        staged.publish()
+                        return status, reply
+            except (OSError, ValueError, RecursionError, http.client.HTTPException):
+                pass  # Leave the confirmed identity in place on any uncertainty.
+        return self._exchange(base, path, write, token, params, raw, link)
+
+    def _exchange(self, base, path, write, token, params, raw, link, staged=None):
+        if self.cancelled.is_set():
+            return 0, ""
         endpoint = urlsplit(base)
         host = endpoint.netloc
         target = "/api/" + path
@@ -129,7 +149,8 @@ class _Request:
                     if self.cancelled.is_set():
                         return 0, ""
                     try:
-                        conn.sock = credentials.connect(base, timeout=conn.timeout)
+                        conn.sock = (staged.connect(conn.timeout) if staged is not None
+                                     else credentials.connect(base, timeout=conn.timeout))
                     except (FileNotFoundError, credentials.CredentialError):
                         return 403, tr("设备凭据缺失或无效，请重新配对")
             else:
