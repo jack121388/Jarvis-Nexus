@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from ..i18n import selector, bind, labeled, labels, tr
 from ..design import color, icon, motion_curve, motion_enabled, on_motion_disabled
 from ..services.browser import open_chrome
+from ..services.connection import pending_server, remember_enrollment
 from ..remote import access
 from ..services.transport import Api, normalize_base
 from .onboarding_deploy import Permissions, SelectableValue
@@ -113,6 +114,9 @@ class SetupDialog(QDialog):
         self.base = self._consent = ""
         self.desktop_scope = ""
         self._restoring = bool(startup and base)
+        # A partially completed first run can suggest the enrolled endpoint,
+        # but it must still go through connection, consent and account checks.
+        self._pending_base = pending_server() if startup and not base else None
         self._first = True
         self.step = 0
         self.api = None
@@ -159,7 +163,7 @@ class SetupDialog(QDialog):
         layout.addLayout(progress)
         self.pages = QStackedWidget()
         layout.addWidget(self.pages, 1)
-        self.connection = Connection(self, base)
+        self.connection = Connection(self, base or self._pending_base or "")
         self.server = self.connection.server
         self._add_page(self.connection)
         self.permissions = Permissions(self)
@@ -486,6 +490,15 @@ class SetupDialog(QDialog):
         self._show_step(1)
         self.permissions.show_consent(base, code=code)
 
+    def _remember_enrollment(self):
+        if self._pending_base is None or self._pending_base == self.base:
+            return
+        try:
+            remember_enrollment(self.base)
+        except (OSError, ValueError):
+            return  # An optional prefill must not prevent finishing setup.
+        self._pending_base = self.base
+
     def _connect(self, *, deployed=""):
         self._close_api()
         self.connection.pause()
@@ -497,6 +510,9 @@ class SetupDialog(QDialog):
         except ValueError as exc:
             self.connection_error(str(exc))
             return
+        if deployed:
+            # The credential is already installed, even if /connect fails.
+            self._remember_enrollment()
         self.connection.setEnabled(False)
         self.next_button.setEnabled(False)
         self._localized_message("正在检查连接和设备登记…")
@@ -523,6 +539,7 @@ class SetupDialog(QDialog):
 
     def approved(self):
         if self._restoring or self.permission.isChecked():
+            self._remember_enrollment()
             self._consent = self.base
             self._show_step(2)
 

@@ -44,6 +44,14 @@ static BOOL UserDirectory(NSURL *url, uid_t uid, BOOL mayBeAbsent) {
            [url.URLByResolvingSymlinksInPath.path isEqualToString:url.path];
 }
 
+static NSString *SHA256Hex(NSData *data) {
+    unsigned char sum[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.bytes, (CC_LONG)data.length, sum);
+    NSMutableString *actual = [NSMutableString stringWithCapacity:64];
+    for (size_t i = 0; i < sizeof sum; ++i) [actual appendFormat:@"%02x", sum[i]];
+    return actual;
+}
+
 static BOOL RegularFileMatches(NSURL *url, NSString *digest) {
     if (!url.isFileURL || ![url.URLByResolvingSymlinksInPath.path isEqualToString:url.path]) return NO;
     struct stat st;
@@ -51,11 +59,24 @@ static BOOL RegularFileMatches(NSURL *url, NSString *digest) {
         st.st_size <= 0 || st.st_size > 512 * 1024 * 1024 || st.st_nlink != 1) return NO;
     NSData *data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:NULL];
     if (data.length != (NSUInteger)st.st_size) return NO;
-    unsigned char sum[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256(data.bytes, (CC_LONG)data.length, sum);
-    NSMutableString *actual = [NSMutableString stringWithCapacity:64];
-    for (size_t i = 0; i < sizeof sum; ++i) [actual appendFormat:@"%02x", sum[i]];
-    return [actual isEqualToString:digest];
+    return [SHA256Hex(data) isEqualToString:digest];
+}
+
+// A later Finder launch receives no command line. Never edit the signed app,
+// replace an existing hint or write the user's language preference here.
+static void SaveInitialLanguage(NSString *code, uid_t uid) {
+    NSData *tag = [code dataUsingEncoding:NSASCIIStringEncoding];
+    if (!tag.length || tag.length > 16) return;
+    NSURL *home = [NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES];
+    NSURL *support = [home URLByAppendingPathComponent:@"Library/Application Support" isDirectory:YES];
+    if (!UserDirectory(support, uid, NO)) return;
+    NSURL *folder = [support URLByAppendingPathComponent:@"Jarvis" isDirectory:YES];
+    if (mkdir(folder.fileSystemRepresentation, 0700) != 0 && errno != EEXIST) return;
+    if (!UserDirectory(folder, uid, NO)) return;
+    NSURL *marker = [folder URLByAppendingPathComponent:@"installer-language.sha256"];
+    NSString *value = [NSString stringWithFormat:@"%@\n%@", code, SHA256Hex(tag)];
+    [[value dataUsingEncoding:NSASCIIStringEncoding] writeToURL:marker
+                                   options:NSDataWritingWithoutOverwriting error:NULL];
 }
 
 static NSURL *Target(void) {
@@ -231,6 +252,8 @@ static BOOL StrictSignature(NSURL *app) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
             int status = Failure;
+            struct stat previous;
+            BOOL fresh = lstat(Target().fileSystemRepresentation, &previous) != 0 && errno == ENOENT;
             if (IsConsoleUser(uid) && TargetValid(uid, NO) && RegularFileMatches(package, JR_PACKAGE_SHA)) {
                 status = RunTool(@"/usr/sbin/installer", @[@"-pkg", package.path,
                                   @"-target", @"CurrentUserHomeDirectory"], 600);
@@ -249,6 +272,7 @@ static BOOL StrictSignature(NSURL *app) {
                     }
                     return;
                 }
+                if (fresh) SaveInitialLanguage(self->_language[@"Code"], uid);
                 [self launchOnce];
             });
         }

@@ -80,14 +80,20 @@ def _gui_collection():
 
 
 def _installed_language(executable):
-    # The Windows installer cannot auto-open a silent or elevated installation.
-    marker = executable.parent / ".setup" / "language.sha256"
+    # A verified install may need a manual first launch. Keep the macOS
+    # fallback outside the signed application bundle.
+    if sys.platform == "darwin":
+        from .services.connection import settings_directory
+        marker = settings_directory() / "installer-language.sha256"
+    else:
+        marker = executable.parent / ".setup" / "language.sha256"
     with suppress(OSError, RuntimeError, UnicodeError):
         if marker.resolve(strict=True) == marker and marker.is_file():
             with marker.open("rb") as stream:
                 code, _, digest = stream.read(81).partition(b"\n")
-            if hashlib.sha256(code).hexdigest() == digest.decode("ascii"):
-                return code.decode("ascii")
+            tag = code.decode("ascii")
+            if tag in LANGUAGES and hashlib.sha256(code).hexdigest() == digest.decode("ascii").lower():
+                return tag
     return None
 
 
@@ -121,7 +127,7 @@ def _run(server: str, check: bool, temporary: str = "", *, install_language=None
         if isinstance(preference, str) and (preference in LANGUAGES or preference == "system"):
             # Retain the user's preference on upgrades, including "system".
             install_language = None
-        elif sys.platform == "win32" and not install_language and getattr(sys, "frozen", False):
+        elif sys.platform in ("win32", "darwin") and not install_language and getattr(sys, "frozen", False):
             install_language = _installed_language(executable)
     initialize(app, install_language)
     if (sys.platform == "darwin" and getattr(sys, "frozen", False)

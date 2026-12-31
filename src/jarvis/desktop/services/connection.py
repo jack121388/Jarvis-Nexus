@@ -1,4 +1,5 @@
-"""Per-user settings location and the confirmed server address."""
+"""Per-user settings and separate confirmed and unfinished connections."""
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
@@ -28,9 +29,13 @@ def _connection_file() -> Path:
     return settings_directory() / "connection.json"
 
 
-def read_server() -> str:
+def _pending_file() -> Path:
+    return settings_directory() / "pending-connection.json"
+
+
+def _read(path: Path) -> str:
     try:
-        with _connection_file().open("rb") as stream:
+        with path.open("rb") as stream:
             raw = stream.read(4097)
         if len(raw) <= 4096:
             settings = json.loads(raw.decode("utf-8-sig"))
@@ -41,10 +46,18 @@ def read_server() -> str:
     return ""
 
 
-def save_server(base: str) -> None:
-    """Remember only the confirmed address. Device tokens stay in memory."""
+def read_server() -> str:
+    return _read(_connection_file())
+
+
+def pending_server() -> str:
+    """A form prefill only. Never use it for automatic connection or consent."""
+    value = _read(_pending_file())
+    return value if value.startswith("https://") else ""
+
+
+def _write(path: Path, base: str) -> None:
     value = normalize_base(base)
-    path = _connection_file()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     pending = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
     try:
@@ -55,3 +68,16 @@ def save_server(base: str) -> None:
         os.replace(pending.name, path)
     finally:
         Path(pending.name).unlink(missing_ok=True)
+
+
+def remember_enrollment(base: str) -> None:
+    """Keep only the address if setup stops after a single-use enrollment."""
+    if base.startswith("https://"):
+        _write(_pending_file(), base)
+
+
+def save_server(base: str) -> None:
+    """Remember only the confirmed address. Device tokens stay in memory."""
+    _write(_connection_file(), base)
+    with suppress(OSError):
+        _pending_file().unlink(missing_ok=True)
