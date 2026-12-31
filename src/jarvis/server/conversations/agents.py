@@ -250,15 +250,52 @@ def _allocate(db, turn, prior, changes, pending, store):
     roster = None
     occupied, assigned = Counter(), Counter()
     uses = Counter()
+    # Several provisional workers can receive their first real titles in
+    # one flush. Release their reservations together so they can swap slots.
+    provisional = set()
+    for key, old in prior.items():
+        record = pending[key]
+        if (old and old["turn"] == turn and old["status"] in _ACTIVE and not old["task"]
+                and not record.get("redacted") and record.get("task") != _HIDDEN
+                and (record.get("task") or not old["role"] and record.get("role"))):
+            provisional.add(key)
+    # Other, still untitled workers from the same turn may be holding a
+    # needed slot. Re-seat only those placeholders after this batch. Never
+    # move a titled worker, a known role, or a worker from a different turn.
+    placeholders = {}
+    plan = employees.schedule(db, store, turn) if provisional else None
+    if plan and plan[0] and not plan[1][0]:
+        for item in db.execute(f"""
+                SELECT id,alias,name,employeeId,occupation,avatar,preferredDevice,status,started FROM subagents
+                WHERE turn=? AND {_LIVE} AND alias<>'' AND task='' AND role=''
+        """, (turn,)):
+            key = item["id"]
+            if key not in prior:
+                placeholders[key] = prior[key] = dict(item, turn=turn)
+                provisional.add(key)
+                changes.append((next(_ARRIVAL), key, (item["status"], item["name"], False, item["started"])))
+    for key in provisional:
+        old = prior[key]
+        occupied[name_key(_display_name(old))] -= 1
+        assigned[old["employeeId"]] -= 1
+        if old["alias"]:
+            db.execute("DELETE FROM temp.subagent_name_uses WHERE turn=? AND slot=? AND agent=?",
+                       (turn, name_key(old["alias"]), key))
     changes.sort()
     for _, key, (status, name, observed, started) in changes:
         old = prior[key]
         row = dict(id=key, status=status, name=name or (old["name"] if old else ""),
                    alias=old["alias"] if old else "", turn=turn, started=started)
         row.update({k: old[k] for k in _EMPLOYEE} if old else _EMPLOYEE)
-        if not observed and _joining(old, row):
+        late = key in provisional
+        if late:
+            provisional.remove(key)
+        elif old and old["status"] in _ACTIVE:
+            occupied[name_key(_display_name(old))] -= 1
+            assigned[old["employeeId"]] -= 1
+        if not observed and (_joining(old, row) or late):
             if roster is None:
-                roster, context = employees.schedule(db, store, turn)
+                roster, context = plan or employees.schedule(db, store, turn)
                 if roster:
                     uses.update(dict(db.execute("""
                         SELECT slot,count(*) FROM temp.subagent_name_uses
@@ -269,35 +306,34 @@ def _allocate(db, turn, prior, changes, pending, store):
                 for active in db.execute(f"SELECT id,alias,name,employeeId FROM subagents WHERE {_LIVE}"):
                     occupied[name_key(_display_name(active))] += 1
                     assigned[active["employeeId"]] += 1
-            if (not row["alias"] or occupied[name_key(row["alias"])]
-                    or row["employeeId"] and assigned[row["employeeId"]]):
-                # A profile may have been renamed while another worker was
-                # running. Reserve both the displayed name and the local ID.
-                free = (slot for slot, profile in roster.items()
-                        if not occupied[slot] and not assigned[profile["id"]])
-                choice = employees.choose(roster, context, pending[key], free, uses)
-                if choice is None:
-                    row.update(_EMPLOYEE, alias="")
-                else:
-                    profile = roster[choice]
-                    row.update(alias=profile["name"], employeeId=profile["id"],
-                               occupation=profile["occupation"], avatar=profile["avatar"],
-                               preferredDevice=profile["device"])
-            # A resumed worker keeps its display name even while the list
-            # is empty. The owner can restore that name later in this turn.
+            # Re-resolve resumptions by identity, including renamed profiles
+            # and revoked device registrations. An alias is not an identity.
+            free = (slot for slot, profile in roster.items()
+                    if not occupied[slot] and not assigned[profile["id"]])
+            choice = employees.choose(roster, context, pending.get(key, {}), free, uses,
+                                      previous="" if late and key not in placeholders else row["employeeId"])
+            if choice is None:
+                row.update(_EMPLOYEE, alias="")
+            else:
+                profile = roster[choice]
+                row.update(alias=profile["name"], employeeId=profile["id"],
+                           occupation=profile["occupation"], avatar=profile["avatar"],
+                           preferredDevice=profile["device"])
             if row["alias"]:
                 slot = name_key(row["alias"])
                 # Reusing a worker's own name does not count as another hire.
                 uses[slot] += db.execute("""
                     INSERT OR IGNORE INTO temp.subagent_name_uses(turn,slot,agent) VALUES(?,?,?)
                 """, (turn, slot, key)).rowcount
-        if old and old["status"] in _ACTIVE:
-            occupied[name_key(_display_name(old))] -= 1
-            assigned[old["employeeId"]] -= 1
         if status in _ACTIVE:
             occupied[name_key(_display_name(row))] += 1
             assigned[row["employeeId"]] += 1
         prior[key] = row
+    for key, old in placeholders.items():
+        row = prior[key]
+        if any(row[k] != old[k] for k in ("alias", *_EMPLOYEE)):
+            db.execute("""UPDATE subagents SET alias=:alias,employeeId=:employeeId,occupation=:occupation,
+                          avatar=:avatar,preferredDevice=:preferredDevice WHERE turn=:turn AND id=:id""", row)
 
 
 def clear_name_uses(db, turn):
@@ -341,7 +377,10 @@ def write(db, chat, turn, pending, final, *, store=None):
             row["events"] = json.dumps(events, ensure_ascii=False, separators=(",", ":"))
         if old:
             for field in _KEEP:
-                row[field] = row[field] or old[field]
+                # A resumed thread's previous title belongs to another turn.
+                # Do not let it suppress the new worker's first real title.
+                if field != "task" or observed or old["turn"] == turn:
+                    row[field] = row[field] or old[field]
             if (observed and not redacted and not protected
                     and old["status"] not in _ACTIVE and row["status"] in (old["status"], "unknown")
                     and row["task"] == old["task"]):
@@ -353,7 +392,7 @@ def write(db, chat, turn, pending, final, *, store=None):
                     continue
         # Do not hold all previous results and event histories while allocating.
         prior[key] = {k: old[k] for k in ("id", "name", "alias", "status", "turn", "started",
-                                          *_EMPLOYEE)} if old else None
+                                          "task", "role", *_EMPLOYEE)} if old else None
         if history:
             changes.extend((order, key, state) for order, state in history)
         else:

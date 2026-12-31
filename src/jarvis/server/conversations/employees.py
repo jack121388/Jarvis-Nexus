@@ -250,23 +250,58 @@ def _roster(db, store):
     for p in _current(profiles, devices):
         terms = re.split(r"[,，、;；|\n]+", name_key(p["specialties"]))
         p["_terms"] = {term.strip() for term in terms if term.strip()}
+        p["_registration"] = devices.get(p["device"], "")
         roster[name_key(p["name"])] = p
     return roster
 
 
+def _context(roster, text, target):
+    # Read one character past the scoring budget. A partial first line
+    # must never turn a longer address into a registered employee's name.
+    first = text[:8193].partition("\n")[0]
+    if len(first) > 8192 and name_key(first).startswith("@"):
+        return "", dict.fromkeys(roster, 0), target
+    return _mention(first), _scores(roster, name_key(text[:8192])), target
+
+
+def _selected(roster, context):
+    requested, scores, target = context
+    if requested:
+        return roster.get(requested), requested in roster
+    if not roster:
+        return None, False
+    best = max(roster, key=lambda k: (scores[k], target != "auto" and roster[k]["device"] == target))
+    return roster[best] if scores[best] else None, False
+
+
+def _stamp(tid, profile):
+    # Older readers may return unrecognized turn fields. Bind only the
+    # public assignment and its registration to this random turn ID.
+    # Never fingerprint instructions, specialties or preferred tools here.
+    if not profile:
+        return ""
+    data = _json([tid, profile["id"], profile["occupation"], profile["device"], profile["_registration"]])
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
 def schedule(db, store, turn):
-    """Use the current roster only when a worker actually joins."""
+    """Recheck the activation identity before projecting real worker events."""
     roster = _roster(db, store)
     if roster and store is not None:
-        row = db.execute("""SELECT substr(json_extract(content,'$.text'),1,8192),
-                                   json_extract(content,'$.target') FROM turns
-                            WHERE id=? AND json_valid(content)""", (turn,)).fetchone()
+        row = db.execute("""SELECT substr(json_extract(content,'$.text'),1,8193),
+                                   json_extract(content,'$.target'),json_extract(content,'$._employeeMatch')
+                            FROM turns WHERE id=? AND json_valid(content)""", (turn,)).fetchone()
         if row and isinstance(row[0], str):
-            return roster, (_mention(row[0]), _scores(roster, name_key(row[0])), row[1])
+            context = _context(roster, row[0], row[1])
+            if row[2] and row[2] != _stamp(turn, _selected(roster, context)[0]):
+                # The submitted preferences no longer identify this person.
+                # Leave the worker anonymous instead of relabeling its work.
+                return {}, ("", {}, "auto")
+            return roster, context
     return roster, ("", {}, "auto")
 
 
-def choose(roster, context, record, free, uses):
+def choose(roster, context, record, free, uses, *, previous=""):
     """Prefer an explicit assignment, then the actual subtask and its parent.
 
     Keep the existing per-turn name rotation and stable order for ties.
@@ -274,13 +309,17 @@ def choose(roster, context, record, free, uses):
     requested, parent, target = context
     task = record.get("task", "")
     explicit = _mention(task)
+    # A busy addressee cannot be substituted with another employee.
+    if explicit in roster:
+        return explicit if explicit in free else None
+    if requested in roster and not uses[requested]:
+        return requested if requested in free else None
     scores = _scores(roster, name_key(task + " " + record.get("role", "")))
 
     def rank(slot):
         profile = roster[slot]
-        return (slot == explicit, slot == requested and not uses[slot],
-                scores[slot], parent.get(slot, 0), target != "auto" and profile["device"] == target,
-                -uses[slot])
+        return (scores[slot], parent.get(slot, 0), target != "auto" and profile["device"] == target,
+                profile["id"] == previous, -uses[slot])
 
     return max(free, key=rank, default=None)
 
@@ -290,14 +329,7 @@ def _match(store, turn):
     roster = _roster(store.db, store)
     if not roster:
         return None, False
-    text = turn.get("text", "")[:8192]
-    target = turn.get("target", "auto")
-    requested = _mention(text)
-    if requested:
-        return roster.get(requested), requested in roster
-    scores = _scores(roster, name_key(text))
-    best = max(scores, key=lambda k: (scores[k], target != "auto" and roster[k]["device"] == target))
-    return roster[best] if scores[best] else None, False
+    return _selected(roster, _context(roster, turn.get("text", ""), turn.get("target", "auto")))
 
 
 def placement(store, turn):
@@ -309,13 +341,17 @@ def placement(store, turn):
     return turn, "" if device == "auto" else device
 
 
-def prompt(store, tid, turn, base=""):
+def prompt(store, tid, turn, base="", *, activate=False):
     """An activation-time preference, never part of a public turn or tool.
 
     The existing private marker also suppresses accidental tool/agent echoes.
     Do not replay this function while reconstructing historical prompts.
     """
     selected, _ = _match(store, turn)
+    if activate and selected:
+        turn["_employeeMatch"] = _stamp(tid, selected)
+    elif "_employeeMatch" in turn:
+        require(turn["_employeeMatch"] == _stamp(tid, selected), _CONFLICT)
     target = turn.get("target", "auto")
     if not selected:
         return base

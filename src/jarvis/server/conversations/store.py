@@ -204,6 +204,7 @@ def _message_body(row, *, history=False):
         body.update(state="error", error="读取失败")
     _strip_legacy_fields(body)
     body.pop("_promptHash", None)
+    body.pop("_employeeMatch", None)
     return body
 
 
@@ -1568,7 +1569,7 @@ class Store:
         # Capture once at activation, including when a queued message starts.
         # A missing remote ID must still be verifiable without storing a second
         # copy of private instructions in the message history.
-        instructions = employees.prompt(self, tid, turn, personalization.prompt(self.db))
+        instructions = employees.prompt(self, tid, turn, personalization.prompt(self.db), activate=True)
         if instructions:
             turn["_promptHash"] = self._prompt_hash(tid, turn, instructions)
         if queued:
