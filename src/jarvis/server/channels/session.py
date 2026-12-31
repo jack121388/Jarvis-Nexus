@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .handoff import Handoff, STALE
+from .phone_questions import check
 from ..values import require, validate_request_id
 
 
@@ -11,10 +13,14 @@ _CHANNELS = {
     "dingtalk": ("dingtalk_turns", "dingtalk_current", "钉钉"),
     "weixin": ("weixin_turns", "weixin_current", "微信"),
 }
-_QUESTION = "这轮任务需要你回答问题，请在 Jarvis 桌面端继续。"
+_QUESTION = "这轮任务需要你回答问题，请发送 /问题。"
 _CURRENT_CHAT = object()
 _STATUS = {
     "running": "这轮任务正在执行。",
+    "queued": "这轮任务已排队。",
+    "waiting_device": "这轮任务正在等待设备上线。",
+    "paused": "这轮任务已暂停。发送 /恢复 查看继续方式。",
+    "review": "这轮任务需要核对结果。发送 /恢复 查看当前状态。",
     "waiting": _QUESTION,
     "stopping": "正在停止这轮任务。",
     "done": "这轮任务已完成。",
@@ -31,17 +37,50 @@ class ConversationChanged(ValueError):
     """A queued request must never fall through to a different chat."""
 
 
-def set_peer(store, channel, peer, *, stop=None):
+def set_peer(store, channel, peer, *, stop=None, generation=""):
     """Keep the active binding in memory. Never expose it in a snapshot."""
     if not hasattr(store, "channel_peers"):
         return
     if peer is not None:
         validate_request_id(peer)
     with store.lock:
-        if (stop is not None and stop.is_set()) or store.channel_peers.get(channel) == peer:
+        if stop is not None and stop.is_set():
             return
+        if not hasattr(store, "channel_generations"):
+            store.channel_generations = {}
+        if (store.channel_peers.get(channel) == peer
+                and store.channel_generations.get(channel, "") == generation):
+            return
+        if (generation and store.channel_generations.get(channel) != generation
+                and hasattr(store, "db") and store._has_table("channel_focus")):
+            with store._interactive_write(reject=False), store.db:
+                store.db.execute("BEGIN IMMEDIATE")
+                store.db.execute("DELETE FROM channel_focus WHERE channel=? AND (generation<>? OR peer IS NOT ?)",
+                                 (channel, generation, peer))
+                table = _CHANNELS[channel][0]
+                if peer and store._has_table(table):
+                    store.db.execute(f"""UPDATE {table} SET current=0 WHERE peer=? AND current=1 AND EXISTS(
+                        SELECT 1 FROM channel_dispatch d WHERE d.turn={table}.turn AND d.generation<>?)
+                    """, (peer, generation))
         store.channel_peers[channel] = peer
+        store.channel_generations[channel] = generation
         store.tick()
+
+
+def turn_authorized(store, channel, cid, tid):
+    """Recheck the exact binding before a deferred turn starts. Caller holds Store.lock."""
+    peer = store.channel_peers.get(channel)
+    if channel not in _CHANNELS or not peer or not store._has_table("channel_dispatch"):
+        return False
+    generation = getattr(store, "channel_generations", {}).get(channel, "")
+    return bool(store.db.execute("""
+        SELECT 1 FROM channel_dispatch d JOIN turns t ON t.id=d.turn AND t.device=d.channel
+        JOIN chats c ON c.id=t.chat AND c.archived=0
+        WHERE d.channel=? AND d.peer=? AND d.generation=? AND t.chat=? AND t.id=?
+        AND (d.ticket='' OR EXISTS(
+            SELECT 1 FROM channel_focus f WHERE f.channel=d.channel AND f.peer=d.peer
+                AND f.generation=d.generation AND f.ticket=d.ticket AND f.chat=t.chat AND f.turn=t.id))
+    """, (channel, peer, generation, cid, tid)).fetchone())
 
 
 def chat_origins(store):
@@ -50,8 +89,10 @@ def chat_origins(store):
     for channel, (table, _, _) in _CHANNELS.items():
         if not store._has_table(table):
             continue
-        for row in store.db.execute(f"SELECT DISTINCT chat FROM {table} "
-                                    "WHERE chat IS NOT NULL AND turn IS NOT NULL"):
+        for row in store.db.execute(f"SELECT DISTINCT r.chat FROM {table} r "
+                                    "WHERE r.chat IS NOT NULL AND r.turn IS NOT NULL AND "
+                                    "(SELECT device FROM turns WHERE chat=r.chat "
+                                    "ORDER BY created,rowid LIMIT 1)=?", (channel,)):
             origins[row["chat"]] = channel
     return origins
 
@@ -59,11 +100,28 @@ def chat_origins(store):
 def current_chats(store):
     """Use the per-peer index and exactly the same target as the phone."""
     active = set()
+    for cid in getattr(store, "_phone_selections", ()):
+        store.channel_origins.pop(cid, None)
+    store._phone_selections = set()
+    has_focus = store._has_table("channel_focus")
     for channel, peer in store.channel_peers.items():
         table = _CHANNELS[channel][0]
         if peer and store._has_table(table):
+            if has_focus:
+                generation = getattr(store, "channel_generations", {}).get(channel, "")
+                focus = store.db.execute("SELECT chat,turn FROM channel_focus "
+                                         "WHERE channel=? AND peer=? AND generation=?",
+                                         (channel, peer, generation)).fetchone()
+                if focus:
+                    if focus["chat"] and focus["turn"] and store._head_id(focus["chat"]) == focus["turn"]:
+                        if focus["chat"] not in store.channel_origins:
+                            store._phone_selections.add(focus["chat"])
+                        store.channel_origins[focus["chat"]] = channel
+                        active.add(focus["chat"])
+                    continue
             row = _current(store.db, table, channel, peer)
             if row:
+                store.channel_origins[row["chat"]] = channel
                 active.add(row["chat"])
     return active
 
@@ -80,7 +138,7 @@ def _current(db, table, channel, peer):
 class Session:
     """Each peer has one current pointer. Older deliveries keep their own turn."""
 
-    def __init__(self, store, channel="dingtalk"):
+    def __init__(self, store, channel="dingtalk", *, generation="", live=None):
         require(type(channel) is str and channel in _CHANNELS, "不支持的消息渠道。")
         self._table, index, self._name = _CHANNELS[channel]
         self._channel = channel
@@ -100,10 +158,26 @@ class Session:
                 CREATE UNIQUE INDEX IF NOT EXISTS {index}
                 ON {self._table}(peer) WHERE current=1
             """)
+            self.handoff = Handoff(self, generation, live)
 
-    def _current(self, peer):
+    def _default(self, peer):
         validate_request_id(peer)
         return _current(self.store.db, self._table, self._channel, peer)
+
+    def _current(self, peer):
+        focus = self.handoff.selected(peer)
+        if focus:
+            return focus["chat"], focus["turn"]
+        default = self._default(peer)
+        return tuple(default) if default else None
+
+    def record(self, db, peer, rid, route, chat, turn):
+        """Publish either a new default receipt or a delegated turn, never both."""
+        self.handoff.bind(db, peer, route, chat, turn)
+        if not route:
+            db.execute(f"UPDATE {self._table} SET current=0 WHERE peer=? AND current=1", (peer,))
+        db.execute(f"INSERT INTO {self._table}(request_id,peer,chat,turn,current) VALUES(?,?,?,?,?)",
+                   (rid, peer, chat, turn, not route))
 
     def destination(self, peer, *, after_stop=False):
         """Capture the phone's destination and any desktop question together."""
@@ -111,19 +185,23 @@ class Session:
             current = self._current(peer)
             if not current:
                 return "", False
-            active = self.store.running.get(current["chat"])
+            cid, tid = current
+            active = self.store.running.get(cid)
             # A single phone poll can contain a stop followed by a new task.
             # A phone stop never dismisses a question from a desktop turn.
-            stopping = after_stop and active and active.id == current["turn"]
-            return current["chat"], bool(active and not stopping and active.pending_question())
+            stopping = after_stop and active and active.id == tid
+            return cid, bool(active and not stopping and active.pending_question())
 
     def submit(self, peer: str, rid: str, text: str, *, recover_only=False,
-               expected_chat=_CURRENT_CHAT, can_start=None, files=None) -> tuple[str, str] | None:
+               expected_chat=_CURRENT_CHAT, can_start=None, files=None,
+               expected_route=_CURRENT_CHAT) -> tuple[str, str] | None:
         validate_request_id(peer)
         validate_request_id(rid)
         require(isinstance(text, str) and text.strip(), "请输入消息。")
         store = self.store
         with store.lock:
+            if self.handoff.live is not None:
+                self.handoff.authorize(peer)
             # Check before selecting a destination. A duplicate may arrive
             # after a reset, a subsequent turn, or a restart.
             previous = store.db.execute(f"""
@@ -140,34 +218,51 @@ class Session:
                 return None
 
             current = self._current(peer)
-            if expected_chat is not _CURRENT_CHAT and expected_chat != (current["chat"] if current else ""):
+            route = self.handoff.route(peer)
+            if expected_route is not _CURRENT_CHAT:
+                check(route == expected_route, STALE)
+            if expected_chat is not _CURRENT_CHAT and expected_chat != (current[0] if current else ""):
                 raise ConversationChanged("无法确认原对话，这条消息未执行。请在桌面端核对，或发送 /新对话 重新开始。")
             req = dict(text=text, requestId=rid)
             if current:
-                cid = current["chat"]
+                cid, tid = current
                 active = store.running.get(cid)
                 if active and active.pending_question():
-                    raise SessionBusy("消息已排队。请先在 Jarvis 桌面端回答当前问题。")
+                    raise SessionBusy("消息已排队。请先发送 /问题 回答当前问题。")
                 if (active or store.db.execute("SELECT 1 FROM outbox WHERE chat=? LIMIT 1", (cid,)).fetchone()
                         or store.db.execute("SELECT 1 FROM chat_compactions WHERE chat=? AND state='running'",
                                             (cid,)).fetchone()):
                     raise SessionBusy("消息已排队，正在等待原对话空闲。请在 Jarvis 桌面端查看任务和待发消息。")
                 req["chat"] = cid
+                if route:
+                    chat = store._chat(cid)
+                    req.update(expectedTurn=tid, target=chat["target"] or "auto",
+                               model=chat["model"] or "", effort=chat["effort"] or "")
+                    # A follow-up from a phone is not approval to implement
+                    # a desktop proposal. Keep the selected turn in plan mode.
+                    plan = store.db.execute("""
+                        SELECT CASE WHEN json_valid(content) THEN json_extract(content,'$.collaboration') END
+                        FROM turns WHERE id=? AND chat=?
+                    """, (tid, cid)).fetchone()
+                    if plan and plan[0] == "plan":
+                        req["collaboration"] = "plan"
             else:
                 req["project"] = store.unscoped
 
             def bind(db, chat, turn):
-                if files:
+                if self.handoff.live is not None:
+                    self.handoff.authorize(peer)
+                if files and not route:
                     # This callback shares the transaction that publishes the
                     # turn. The destination may have changed while staging.
-                    live = self._current(peer)
+                    live = self._default(peer)
                     if ((live["chat"] if live else "") != req.get("chat", "")
                             or store.channel_peers.get(self._channel) != peer
                             or (can_start is not None and not can_start())):
                         raise ConversationChanged("附件未提交。请核对对话和绑定后重新发送。")
-                db.execute(f"UPDATE {self._table} SET current=0 WHERE peer=? AND current=1", (peer,))
-                db.execute(f"INSERT INTO {self._table}(request_id,peer,chat,turn,current) VALUES(?,?,?,?,1)",
-                           (rid, peer, chat, turn))
+                if can_start is not None:
+                    check(can_start(), "这条消息已过期或已取消。")
+                self.record(db, peer, rid, route, chat, turn)
 
             # A slow store lock may have outlived the reply credential.
             if can_start is not None and not can_start():
@@ -175,7 +270,7 @@ class Session:
             if files:
                 req["files"] = files
                 if current:
-                    req["expectedTurn"] = store._head_id(current["chat"])
+                    req["expectedTurn"] = store._head_id(current[0])
             else:
                 store.send(req, self._channel, on_accept=bind)
         if files:
@@ -186,41 +281,71 @@ class Session:
             accepted = store.db.execute(f"SELECT chat,turn FROM {self._table} WHERE request_id=? AND peer=?",
                                         (rid, peer)).fetchone()
             require(accepted, "未能确认这条消息，请在 Jarvis 桌面端检查。")
-            store.channel_origins[accepted["chat"]] = self._channel
+            if not route:
+                store.channel_origins[accepted["chat"]] = self._channel
             return accepted["chat"], accepted["turn"]
 
     def reset(self, peer: str) -> str:
         validate_request_id(peer)
         with self.store.lock:
-            changed = self.store.db.execute(f"UPDATE {self._table} SET current=0 "
-                                            "WHERE peer=? AND current=1", (peer,))
-            if changed.rowcount:
+            if self.handoff.live is not None:
+                self.handoff.authorize(peer)
+            with self.store._interactive_write(reject=False), self.store.db:
+                self.store.db.execute("BEGIN IMMEDIATE")
+                released = self.handoff.release(peer)
+                changed = self.store.db.execute(f"UPDATE {self._table} SET current=0 "
+                                                "WHERE peer=? AND current=1", (peer,))
+            if changed.rowcount or released:
                 self.store.tick()
         return "下条消息将开启新对话，原对话已保留。"
 
     def _read(self, cid, tid):
         # A desktop user can continue the same chat. Its newest turn may have
         # nothing to do with the request being delivered to this channel.
+        peer = self.store.channel_peers.get(self._channel)
+        if self.handoff.live is not None:
+            self.handoff.authorize(peer)
+        focus = self.handoff.focus(peer)
+        selected = focus and (cid, tid) == (focus["chat"], focus["turn"])
+        if selected:
+            self.handoff._bound(focus)
+        if not selected and not self.store.db.execute(f"""
+            SELECT 1 FROM {self._table} r JOIN turns t ON t.id=r.turn AND t.chat=r.chat AND t.device=?
+            LEFT JOIN channel_dispatch d ON d.turn=r.turn
+            WHERE r.chat=? AND r.turn=? AND (? IS NULL OR r.peer=?)
+              AND (d.turn IS NULL OR (d.ticket='' AND d.generation=?))
+        """, (self._channel, cid, tid, peer, peer, self.handoff.generation)).fetchone():
+            return "missing", self._missing
         active = self.store.running.get(cid)
+        task_state = self.handoff.task_state(cid, tid)
         if active and active.id == tid:
-            if not self.store.db.execute(f"SELECT 1 FROM {self._table} WHERE chat=? AND turn=?",
-                                         (cid, tid)).fetchone():
-                return "missing", self._missing
             if active.is_set():
                 return "stopping", None
+            if task_state == "waiting_device":
+                return task_state, None
             return ("waiting" if active.pending_question() else "running"), None
-        row = self.store.db.execute(f"""
+        if task_state in ("queued", "waiting_device"):
+            return task_state, None
+        if task_state in ("paused", "waiting_user"):
+            state = "paused" if task_state == "paused" else "review"
+            return state, _STATUS[state]
+        row = self.store.db.execute("""
             SELECT CASE WHEN json_valid(t.content) THEN json_extract(t.content,'$.state') END AS state,
-                   CASE WHEN json_valid(t.content) THEN json_extract(t.content,'$.answer') END AS answer
-            FROM {self._table} r
-            JOIN chats c ON c.id=r.chat AND c.archived=0
-            JOIN turns t ON t.id=r.turn AND t.chat=r.chat AND t.device=?
-            WHERE r.chat=? AND r.turn=?
-        """, (self._channel, cid, tid)).fetchone()
+                   CASE WHEN json_valid(t.content) THEN json_extract(t.content,'$.answer') END AS answer,
+                   CASE WHEN json_valid(t.content) THEN json_extract(t.content,'$.proposed') END AS proposed
+            FROM turns t JOIN chats c ON c.id=t.chat AND c.archived=0
+            WHERE t.chat=? AND t.id=?
+        """, (cid, tid)).fetchone()
         if not row:
             return "missing", self._missing
         if row["state"] == "done":
             answer = row["answer"]
+            proposal = row["proposed"]
+            if isinstance(proposal, str) and proposal.strip():
+                if not isinstance(answer, str) or not answer.strip():
+                    return "done", "计划草案\n" + proposal
+                if proposal.strip() not in answer:
+                    answer += "\n\n计划草案\n" + proposal
             if isinstance(answer, str) and answer.strip():
                 return "done", answer
             return "done", "这轮任务已完成，没有文字回复。请在 Jarvis 桌面端查看。"
@@ -237,15 +362,17 @@ class Session:
 
     def notice(self, cid: str, tid: str) -> tuple[str, str] | None:
         with self.store.lock:
-            active = self.store.running.get(cid)
-            if active and active.id == tid and (question := active.pending_question()):
-                return question["id"], _QUESTION
-            return None
+            peer = self.store.channel_peers.get(self._channel)
+            return self.handoff.notice(peer, cid, tid) if peer else None
 
     def status(self, peer: str) -> str:
         with self.store.lock:
             current = self._current(peer)
-            return _STATUS[self._read(*current)[0]] if current else self._missing
+            if not current:
+                return self._missing
+            notice = self.handoff.notice(peer, *current) if self.handoff.live is not None else None
+            state = self._read(*current)[0]
+            return self.handoff.heading(peer) + (notice[1] if notice else _STATUS.get(state, self._missing))
 
     def latest(self, peer: str) -> str:
         with self.store.lock:
@@ -256,18 +383,20 @@ class Session:
             return answer or _STATUS[state]
 
     def output(self, peer: str):
-        """Only a completed mobile turn can nominate deliverables."""
+        """Only the selected, completed turn can nominate deliverables."""
         with self.store.lock:
             current = self._current(peer)
             if not current or self.store.channel_peers.get(self._channel) != peer:
                 return None
             state, answer = self._read(*current)
             if state == "done":
-                project = self.store._chat(current["chat"])["project"]
-                return current["chat"], current["turn"], self.store.project_path(project), answer
+                project = self.store._chat(current[0])["project"]
+                return current[0], current[1], self.store.project_path(project), answer
 
     def stop(self, peer: str, *, expected: tuple[str, str] | None = None) -> str:
         with self.store.lock:
+            if self.handoff.live is not None:
+                self.handoff.authorize(peer)
             current = self._current(peer)
             if not current or (expected is not None and tuple(current) != expected):
                 return self._missing

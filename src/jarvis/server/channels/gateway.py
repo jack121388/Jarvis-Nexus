@@ -9,14 +9,16 @@ import threading
 import time
 from functools import cached_property
 
-from . import mobile, notices
+from . import handoff, mobile, notices
+from .phone_questions import PhoneError
 from .session import ConversationChanged, Session, SessionBusy, set_peer
 from ...resources.protocol import ResourceError
 
 
 _HELP = ("直接发文字开始工作，后续消息会在同一对话里依次处理。\n"
          "/状态 查看进度\n/停止 停止当前任务并取消排队\n/结果 取回最近一次答复\n"
-         "/新对话 开启新对话\n/文件 查看手机文件收发与 AI 附件用法\n/帮助 查看这些命令")
+         "/新对话 开启新对话\n/文件 查看手机文件收发与 AI 附件用法\n/帮助 查看这些命令\n\n"
+         + handoff.HELP)
 _COMMANDS = {"/帮助", "/状态", "/停止", "/结果", "/新对话"}
 _QUESTION_BLOCKED = 2  # Internal reply only. Never store the attempted answer.
 
@@ -119,6 +121,10 @@ class Gateway:
             db.execute("ALTER TABLE pending ADD COLUMN file_task TEXT")
         if "file_claim" not in columns:
             db.execute("ALTER TABLE pending ADD COLUMN file_claim INTEGER NOT NULL DEFAULT 0")
+        if "handoff" not in columns:
+            db.execute("ALTER TABLE pending ADD COLUMN handoff TEXT")
+        if "route" not in columns:
+            db.execute("ALTER TABLE pending ADD COLUMN route TEXT")
         polling = self.channel == "weixin"
         if polling:
             db.execute("CREATE TABLE IF NOT EXISTS progress(id INTEGER PRIMARY KEY, cursor TEXT NOT NULL)")
@@ -149,7 +155,7 @@ class Gateway:
                     ORDER BY q.rowid DESC LIMIT 1
                 ) WHERE p.target_chat IS NULL AND p.chat IS NULL AND p.command=0
             """)
-        set_peer(self.store, self.channel, self.peer, stop=self.stop)
+        set_peer(self.store, self.channel, self.peer, stop=self.stop, generation=self.generation)
         if self.peer:
             # A queued delivery can survive restart. Reuse only a still-valid
             # owner hook from this exact generation, never a previous binding.
@@ -161,16 +167,27 @@ class Gateway:
     @cached_property
     def session(self):
         # Pairing and help work without touching the shared conversation DB.
-        return Session(self.store, self.channel)
+        return Session(self.store, self.channel, generation=self.generation,
+                       live=lambda: not self.ending() and self.store.channel_peers.get(self.channel) == self.peer)
 
     def ending(self):
         return self.stop.is_set() or self.closed.is_set()
 
+    def _authorized(self):
+        return not self.ending() and (not hasattr(self.store, "channel_peers")
+                                      or (self.peer and self.store.channel_peers.get(self.channel) == self.peer
+                                          and self.store.channel_generations.get(self.channel) == self.generation))
+
     def _enqueue(self, rid, text, hook, expires, now, count, source=None, recipient=None):
         if not self.db.execute("INSERT OR IGNORE INTO seen VALUES(?,?)", (rid, now)).rowcount:
             return False
-        stripped = text.strip()
+        stripped = handoff.classic(text.strip())
+        verb, args = handoff.command(stripped)
         command = not text or stripped in _COMMANDS
+        if command:
+            text = stripped
+        elif verb and verb != "continue":
+            command = handoff.COMMAND
         # Reserve three control slots and one stop slot. A poll must advance
         # even at capacity, or a stop on the next page would never arrive.
         if count >= (32 if stripped == "/停止" else 31):
@@ -181,28 +198,65 @@ class Gateway:
             if self.db.execute("SELECT 1 FROM pending WHERE command=1 AND body IS NULL").fetchone():
                 return False
             command, text = True, None
-        target = task = None
-        if not command and (source is not None or mobile.command(stripped)):
-            task = self.inbox.plan(rid, stripped, source, recipient, now, expires)
-            if task["action"] != "analysis":
-                command = mobile.COMMAND
-        if stripped == "/新对话":
-            task = dict(action="reset", cutoff=mobile.cutoff(self.db))
-        if not command:
-            if self.db.execute("SELECT 1 FROM pending WHERE body='/新对话'").fetchone():
-                target = ""
-            else:
-                # Classify at arrival, including questions in a desktop turn.
-                after_stop = self.db.execute("SELECT 1 FROM pending WHERE body='/停止'").fetchone() is not None
-                target, waiting = self.session.destination(self.peer, after_stop=after_stop)
-                if waiting:
-                    command, text, task = _QUESTION_BLOCKED, None, None
+        target = task = control = route = None
+        try:
+            # A switch is a queue barrier. Until it succeeds a follow-up may
+            # belong to either conversation. Never guess, even in one poll.
+            if text and self.db.execute("""
+                SELECT 1 FROM pending WHERE command=? AND chat IS NULL AND body IN ('switch','default','resume')
+            """, (handoff.COMMAND,)).fetchone():
+                raise PhoneError(handoff.BUSY)
+            if not command and stripped and handoff.classic(stripped.split(None, 1)[0]) in _COMMANDS:
+                raise PhoneError("该命令不接受附加参数。请发送 /帮助 查看用法。")
+            if command == handoff.COMMAND:
+                control = self.session.handoff.plan(self.peer, verb, args)
+                text = verb
+            elif not command and verb == "continue" and not args:
+                with self.store.lock:
+                    current = self.session._current(self.peer)
+                    if current:
+                        state = self.session.handoff.task_state(*current)
+                        if state in ("paused", "waiting_user") and current[0] not in self.store.running:
+                            command, text = handoff.COMMAND, "resume"
+                            control = self.session.handoff.plan(self.peer, text, "")
+                        elif current[0] in self.store.running or state in ("queued", "waiting_device"):
+                            command, text = True, "/状态"
+            if not command and (source is not None or mobile.command(stripped)):
+                task = self.inbox.plan(rid, stripped, source, recipient, now, expires)
+                if task["action"] != "analysis":
+                    command = mobile.COMMAND
+            if stripped == "/新对话":
+                task = dict(action="reset", cutoff=mobile.cutoff(self.db))
+            if stripped == "/停止":
+                with self.store.lock:
+                    current = self.session._current(self.peer)
+                    control = dict(expected=list(current) if current else ["", ""])
+                    route = self.session.handoff.route(self.peer)
+            if not command:
+                if self.db.execute("SELECT 1 FROM pending WHERE body='/新对话'").fetchone():
+                    target = ""
+                else:
+                    after_stop = self.db.execute("SELECT 1 FROM pending WHERE body='/停止'").fetchone() is not None
+                    with self.store.lock:
+                        target, waiting = self.session.destination(self.peer, after_stop=after_stop)
+                        route = self.session.handoff.route(self.peer)
+                    if waiting:
+                        command, text, task = _QUESTION_BLOCKED, None, None
+                if verb == "continue" and not command:
+                    if not target:
+                        raise PhoneError("当前还没有对话。请先发送 /对话 选择要继续的对话。")
+                    # Keep the original verb in body so a literal continuation
+                    # such as '/continue /stop' never becomes a queue control.
+                    control = dict(prompt=args or "继续")
+        except PhoneError as error:
+            command, text, task = handoff.COMMAND, "blocked", None
+            control = dict(action="blocked", error=str(error))
         receipt = not command or (command == mobile.COMMAND and task["action"] not in ("error", "list", "clear"))
-        self.db.execute("INSERT INTO pending(rid,body,command,hook,expires,receipt_pending,target_chat,file_task) "
-                        "VALUES(?,?,?,?,?,?,?,?)",
+        self.db.execute("INSERT INTO pending(rid,body,command,hook,expires,receipt_pending,target_chat,file_task,"
+                        "handoff,route) VALUES(?,?,?,?,?,?,?,?,?,?)",
                         (rid, text.strip() if command and text else text, command, hook, expires, receipt, target,
-                         json.dumps(task) if task else None))
-        if stripped == "/停止":
+                         json.dumps(task) if task else None, json.dumps(control) if control else None, route))
+        if text == "/停止":
             self._stop_waiting.set()
         return True
 
@@ -227,8 +281,8 @@ class Gateway:
                 self.peer = peer
             self.notices.remember(hook, expires)
         if bind:
-            set_peer(self.store, self.channel, peer, stop=self.stop)
-        elif text.strip() == "/停止":
+            set_peer(self.store, self.channel, peer, stop=self.stop, generation=self.generation)
+        elif handoff.classic(text.strip()) == "/停止":
             self._interrupt()
         self.report("paired" if bind else "received")
         self.receipts.set()
@@ -252,7 +306,7 @@ class Gateway:
                 for row in rows:
                     if self._enqueue(*row[:4], now, count + accepted, *row[4:]):
                         accepted += 1
-                        interrupt = interrupt or row[1].strip() == "/停止"
+                        interrupt = interrupt or handoff.classic(row[1].strip()) == "/停止"
                         if latest is None or row[3] >= latest[1]:
                             latest = row[2:4]
             db.execute("INSERT OR REPLACE INTO progress(id,cursor) VALUES(1,?)", (cursor,))
@@ -276,13 +330,16 @@ class Gateway:
             with self.lock:
                 row = self.db.execute("""
                     SELECT chat,turn FROM pending p WHERE chat IS NOT NULL AND NOT detached
-                    AND EXISTS (SELECT 1 FROM pending WHERE body='/停止' AND rowid > p.rowid)
+                    AND EXISTS (SELECT 1 FROM pending s WHERE s.body='/停止' AND s.rowid > p.rowid
+                                AND s.route IS p.route)
                     LIMIT 1
                 """).fetchone()
             if row:
                 self.session.stop(self.peer, expected=tuple(row))
         except sqlite3.Error:
             self.report("storage_error")
+        except PhoneError:
+            return  # The durable stop reports an expired selection.
 
     def _claim_receipt(self):
         with self.lock, self.db as db:
@@ -317,7 +374,7 @@ class Gateway:
                 continue
             ok = False
             try:
-                if not self.ending() and self.valid(row["hook"], row["expires"]):
+                if self._authorized() and self.valid(row["hook"], row["expires"]):
                     ok = self.reply(row["hook"], row["expires"], "处理中")
             except Exception:
                 # Provider exceptions may include private URLs or message text.
@@ -356,7 +413,7 @@ class Gateway:
     def _control(self, row):
         command = row["body"]
         if row["command"] == _QUESTION_BLOCKED:
-            return "这条消息未执行，也未排队。请在 Jarvis 桌面端回答问题。要开始其他任务，请先发送 /新对话。"
+            return handoff.WAITING
         if command is None:
             return "排队消息已满，超出上限的消息未执行，请稍后再发。"
         if not command:
@@ -368,6 +425,7 @@ class Gateway:
             if row["file_task"]:
                 self.inbox.purge(json.loads(row["file_task"])["cutoff"])
             with self.lock, self.db as db:
+                db.execute("DELETE FROM pending WHERE chat IS NOT NULL AND route IS NOT NULL")
                 # Older turns still receive a reply through their own hook.
                 db.execute("UPDATE pending SET detached=1 WHERE chat IS NOT NULL")
             return result
@@ -384,11 +442,47 @@ class Gateway:
                 # Don't announce a stopped task after its stop confirmation.
                 db.execute("UPDATE pending SET stop_requested=1,receipt_pending=0 "
                            "WHERE chat IS NOT NULL AND NOT detached")
-            result = self.session.stop(self.peer)
+            expected = tuple(json.loads(row["handoff"])["expected"]) if row["handoff"] else None
+            result = self.session.stop(self.peer, expected=expected)
             return result + (f"已取消 {cancelled} 条排队消息。" if cancelled else "")
         if command == "/状态":
             return self.session.status(self.peer)
         return self.session.latest(self.peer)
+
+    def _handoff(self, row):
+        plan = json.loads(row["handoff"])
+        if plan["action"] in ("switch", "default", "resume") and self._waiting_before(row):
+            raise PhoneError("还有消息在排队。请等它们完成，或发送 /停止 取消后再切换对话。")
+        result = self.session.handoff.execute(
+            self.peer, row["rid"], plan, lambda: self.valid(row["hook"], row["expires"]))
+        if not result.switched:
+            return result.text
+        with self.lock, self.db as db:
+            # An old selection cannot subscribe the new one to its results.
+            # Preserve ordinary phone deliveries on their original hook.
+            self.inbox.offer = None
+            self.inbox.need_number = True
+            db.execute("DELETE FROM pending WHERE chat IS NOT NULL AND route IS NOT NULL")
+            db.execute("UPDATE pending SET detached=1 WHERE chat IS NOT NULL")
+            if plan["action"] == "default":
+                with self.store.lock:
+                    current = self.session._default(self.peer)
+                if current:
+                    db.execute("UPDATE pending SET detached=0 WHERE chat=? AND turn=?", tuple(current))
+            if result.watch:
+                cid, tid = result.watch
+                # The selected desktop chat may also be this app's original
+                # phone conversation. Keep one subscription per exact turn.
+                db.execute("DELETE FROM pending WHERE chat=? AND turn=?", (cid, tid))
+                seen = [result.question] if result.question else []
+                db.execute("""
+                    UPDATE pending SET chat=?,turn=?,body=NULL,handoff=NULL,route=?,question_ids=?
+                    WHERE rid=?
+                """, (cid, tid, result.route, json.dumps(seen), row["rid"]))
+        if result.watch:
+            self._reply(row, result.text)
+            return None  # Keep the exact turn and hook for later questions and completion.
+        return result.text
 
     @staticmethod
     def _cancel_waiting(db, after):
@@ -443,9 +537,16 @@ class Gateway:
                         self._notify_question(row)
                     return
                 failed = not self.session.completed(row["chat"], row["turn"])
+                if row["detached"] and reply:
+                    reply = "原手机对话回复\n" + reply
             elif row["command"] == mobile.COMMAND:
                 if fresh:
                     reply = self.inbox.execute(row)
+            elif row["command"] == handoff.COMMAND:
+                if fresh:
+                    reply = self._handoff(row)
+                    if reply is None:
+                        return
             elif row["command"]:
                 if fresh and row["body"] == "/新对话" and self._waiting_before(row):
                     # Cancel messages intended for the rejected new chat, while
@@ -463,6 +564,8 @@ class Gateway:
                 # turn. Recover its receipt but never start an expired prompt.
                 task = json.loads(row["file_task"]) if row["file_task"] else None
                 prompt = task["prompt"] if task else row["body"]
+                if row["handoff"]:
+                    prompt = json.loads(row["handoff"])["prompt"]
                 # Recover a committed attachment turn even after its temporary
                 # media descriptor expired. Never download a file for a replay.
                 accepted = self.session.submit(self.peer, rid, prompt, recover_only=True) if task else None
@@ -470,13 +573,21 @@ class Gateway:
                     options = {"files": self.inbox.inputs(row, task)} if fresh and task else {}
                     accepted = self.session.submit(
                         self.peer, rid, prompt, recover_only=not fresh, expected_chat=row["target_chat"],
+                        expected_route=row["route"],
                         can_start=lambda: (not self.ending() and not self._stop_waiting.is_set()
                                            and self.valid(row["hook"], row["expires"])), **options)
                 if accepted:
                     chat, turn = accepted
                     with self.lock, self.db as db:
-                        db.execute("UPDATE pending SET chat=?,turn=?,body=NULL,file_task=NULL,notified=0 WHERE rid=?",
+                        db.execute("UPDATE pending SET chat=?,turn=?,body=NULL,file_task=NULL,handoff=NULL,"
+                                   "notified=0 WHERE rid=?",
                                    (chat, turn, rid))
+                        if row["route"]:
+                            # Only advance siblings accepted into this same
+                            # selection. Never follow a desktop-created turn.
+                            route = row["route"].partition(":")[0] + ":" + turn
+                            db.execute("UPDATE pending SET route=? WHERE route=? AND (command=0 OR rid=?)",
+                                       (route, row["route"], rid))
                         # Messages received together before the first turn
                         # was created belong to it, up to the next reset.
                         db.execute("""
@@ -492,7 +603,7 @@ class Gateway:
                 failed = True
         except SessionBusy as busy:
             return str(busy) + "发送 /停止 可取消手机排队。"
-        except ConversationChanged as error:
+        except (ConversationChanged, PhoneError) as error:
             failed = True
             reply = str(error)
         except ResourceError as error:
@@ -514,7 +625,7 @@ class Gateway:
         with self.lock, self.db as db:
             db.execute("DELETE FROM pending WHERE rid=?", (rid,))
             if failed and not row["detached"] and not row["stop_requested"]:
-                if not row["command"]:
+                if not row["command"] or (row["command"] == handoff.COMMAND and row["chat"]):
                     cancelled = self._cancel_waiting(db, 0)
                 elif row["body"] == "/新对话":
                     # A failed reset must not send later prompts to the old conversation.
@@ -536,7 +647,7 @@ class Gateway:
         # response must not overtake an already-started receipt.
         with self.delivered:
             self.delivered.wait_for(lambda: self.announcing != row["rid"])
-        if not self.ending():
+        if self._authorized() and self.valid(row["hook"], row["expires"]):
             ok = text and self.reply(row["hook"], row["expires"], text)
             self.report("sent" if ok else "send_failed")
 
