@@ -92,7 +92,18 @@ class Engine:
             raise
 
     def _source(self, item, *, after_children=False):
-        info = self._stat(self.job.source, item.path)
+        role = self.job.source
+        if after_children:
+            try:
+                reply, _ = self._call(role, "check_move", {"path": item.path})
+                info = _entry(reply, item.path)
+            except ResourceError as exc:
+                if exc.code != "unsupported":
+                    raise
+                # A pre-guard source must never receive a deletion request.
+                info = dict(self._stat(role, item.path), retire="move_legacy")
+        else:
+            info = self._stat(role, item.path)
         require(info["kind"] == item.kind, "changed")
         if item.kind == "dir":
             require(info["identity"] == item.identity, "changed")
@@ -483,6 +494,29 @@ class Engine:
         job.phase = "remove"
         self.store.save(job)
 
+    def _retire(self, item):
+        job = self.job
+        if item.kind == "file":
+            require(self._digest(job.target, item.destination, item.installed) == item.digest,
+                    "checksum")
+        info = self._source(item, after_children=True)
+        self._destination(item)
+        reason = info.get("retire")
+        if reason != "safe":
+            return reason if reason in ("move_extra", "move_legacy") else "move_unverified"
+        try:
+            # The additional key is deliberately rejected by old hosts even
+            # if the source was downgraded after the read-only inspection.
+            params = dict(path=item.path, version=info["version"], recursive=False, intent="move")
+            result = self._mutate(job.source, "remove", params)
+        except ResourceError as exc:
+            if exc.code not in ("move_extra", "move_unverified"):
+                raise
+            return exc.code
+        require(result.get("ok") is True, "uncertain")
+        job.moved += 1
+        return ""
+
     def _remove(self):
         job = self.job
         while job.position:
@@ -490,21 +524,18 @@ class Engine:
             item = self.store.get(job, job.position - 1)
             job.current = item.path
             modified = []
-            if item.state == "skip" or item.keep:
-                if item.parent >= 0:
-                    parent = self.store.get(job, item.parent)
-                    parent.keep = True
-                    modified.append(parent)
-            elif item.state != "renamed":
-                if item.kind == "file":
-                    require(self._digest(job.target, item.destination, item.installed) == item.digest,
-                            "checksum")
-                info = self._source(item, after_children=True)
-                self._destination(item)
-                result = self._mutate(job.source, "remove", dict(path=item.path, version=info["version"],
-                                                                  recursive=False))
-                require(result.get("ok") is True, "uncertain")
-                job.moved += 1
+            keep = item.state == "skip" or item.keep
+            if not keep and item.state != "renamed":
+                reason = self._retire(item)
+                if reason:
+                    keep = True
+                    # Collision prompts are over. Carry the first example in
+                    # the existing journal through pauses and app restarts.
+                    job.prompt.setdefault("retained", [item.path, reason])
+            if keep and item.parent >= 0:
+                parent = self.store.get(job, item.parent)
+                parent.keep = True
+                modified.append(parent)
             job.position -= 1
             job.intent = ""
             self.store.save(job, *modified)
@@ -524,3 +555,5 @@ class Engine:
             self._remove()
         if job.phase == "complete":
             job.status, job.current = "done", ""
+            if job.move and "retained" in job.prompt:
+                job.current, job.error = job.prompt["retained"]

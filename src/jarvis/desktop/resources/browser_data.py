@@ -163,6 +163,8 @@ def remove_many(call, role, entries):
     # Stop at the first failure. A timed-out request may have succeeded.
     for index, item in enumerate(entries):
         params = dict(path=item["path"], version=item["version"], recursive=item["kind"] == "dir")
+        if item.get("deleteIntent") is True:
+            params["intent"] = "delete"
         try:
             response, _ = call(role, "files.remove", params)
             if response.get("ok") is not True:

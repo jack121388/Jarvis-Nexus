@@ -184,7 +184,9 @@ class Manager(QObject):
                     self.prompt(group)
                 elif status == "done":
                     self.completed.emit(group, event[2])
-                    if job["skipped"]:
+                    if job["move"] and job.get("error"):
+                        self.hub.notify(failure(job["error"]))
+                    elif job["skipped"]:
                         self.hub.notify(tr("传输结束，已跳过 {} 项", job["skipped"]))
                     else:
                         self.hub.notify(tr("移动完成") if job["move"] else tr("传输完成"))

@@ -12,8 +12,8 @@ import subprocess
 import sys
 from urllib.parse import quote_from_bytes
 
-from .files_native import snapshot
-from .files_paths import authorize, contains, directory, require, verify, version, write_all
+from .files_native import require_primary_data, snapshot
+from .files_paths import authorize, contains, directory, kind, regular, require, verify, version, write_all
 from .protocol import ResourceError
 
 
@@ -86,20 +86,42 @@ def show(path, reveal, expected):
             pass
 
 
-def trash(src, path, expected):
+def check_move(src, path, expected):
+    """Check the pinned source, including folders, before any copy-based removal."""
+    info = verify(src.stat(path.name), expected)
+    try:
+        if kind(info) == "dir":
+            with directory(path) as child:
+                require_primary_data(child.fd, verify(child.info, expected))
+        else:
+            regular(info)
+            with src.file(path.name) as fd:
+                require_primary_data(fd, verify(snapshot(fd), expected))
+    except OSError:
+        raise ResourceError("move_unverified") from None
     verify(src.stat(path.name), expected)
+
+
+def trash(src, path, expected, *, moving=False):
+    def check():
+        if moving:
+            check_move(src, path, expected)
+        else:
+            verify(src.stat(path.name), expected)
+
+    check()
     if os.name == "nt":
-        files_windows.recycle(path, lambda: verify(src.stat(path.name), expected))
+        files_windows.recycle(path, check)
     elif sys.platform == "darwin":
-        _mac_trash(src, path, expected)
+        _mac_trash(path, check)
     elif sys.platform == "linux":
-        _linux_trash(src, path, expected)
+        _linux_trash(src, path, expected, check)
     else:
         raise ResourceError("unsupported")
     require(src.maybe(path.name) is None, "uncertain")
 
 
-def _mac_trash(src, path, expected):
+def _mac_trash(path, check):
     """NSFileManager chooses the correct Trash for the item's volume."""
     ctypes.CDLL("/System/Library/Frameworks/Foundation.framework/Foundation")
     objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
@@ -119,7 +141,8 @@ def _mac_trash(src, path, expected):
         manager = send(objc.objc_getClass(b"NSFileManager"), b"defaultManager")
         require(url and manager, "unsupported")
         authorize()
-        verify(src.stat(path.name), expected)
+        check()
+        authorize()
         ok = send(manager, b"trashItemAtURL:resultingItemURL:error:",
                   (ptr, ptr, ptr), (url, None, None), ctypes.c_bool)
         require(ok, "io")
@@ -150,7 +173,7 @@ def _private(folder, *, inside=False):
     require(folder.info.st_uid == os.geteuid() and not folder.info.st_mode & mask, "denied")
 
 
-def _linux_trash(src, path, expected):
+def _linux_trash(src, path, expected, check):
     base, relative = _trash_home(src, path)
     with directory(base, create=True) as trash_root:
         _private(trash_root)
@@ -170,6 +193,7 @@ def _linux_trash(src, path, expected):
                 stamp = version(snapshot(fd))
             try:
                 info.sync()
+                check()
                 authorize()
                 src.move(path.name, files, name, expected)
             except BaseException:

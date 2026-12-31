@@ -150,7 +150,8 @@ class _RecycleGuard:
         try:
             require(flags & 0x80, "unsupported")  # TSF_DELETE_RECYCLE_IF_POSSIBLE
             self.context.run(authorize)
-            self.verify()
+            self.context.run(self.verify)
+            self.context.run(authorize)
             self.checked = True
             return 0
         except ResourceError as exc:

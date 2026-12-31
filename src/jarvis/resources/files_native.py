@@ -114,6 +114,39 @@ def _windows_stamp(fd, info):
     return None
 
 
+def require_primary_data(fd, info):
+    """A byte-stream copy cannot prove that named streams or xattrs arrived."""
+    if os.name == "nt":
+        # FileStreamInfo on this exact handle. Never open a secondary stream.
+        buf = (ctypes.c_uint64 * 512)()
+        ctypes.set_last_error(0)
+        if not _get(msvcrt.get_osfhandle(fd), 7, buf, ctypes.sizeof(buf)):
+            # Directories normally have no data stream, not even an unnamed one.
+            if ctypes.get_last_error() == 38 and stat.S_ISDIR(info.st_mode):  # ERROR_HANDLE_EOF
+                return
+            raise ResourceError("move_unverified")
+        more, length, size = struct.unpack_from("<IIq", buf)
+        primary = "::$DATA".encode("utf-16-le")
+        if more or length != len(primary) or bytes(buf)[24:24 + length] != primary:
+            raise ResourceError("move_extra")
+        if not stat.S_ISREG(info.st_mode) or size != info.st_size:
+            raise ResourceError("move_unverified")
+        return
+    # On Darwin the resource fork is an extended attribute. Ask only for
+    # the byte count of accessible attribute names, never any values.
+    if sys.platform not in ("linux", "darwin"):
+        raise ResourceError("move_unverified")
+    listing = getattr(ctypes.CDLL(None), "flistxattr", None)
+    if listing is None:
+        raise ResourceError("move_unverified")
+    options = (0,) if sys.platform == "darwin" else ()
+    listing.argtypes = (ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t) + (ctypes.c_int,) * len(options)
+    listing.restype = ctypes.c_ssize_t
+    size = listing(fd, None, 0, *options)
+    if size:
+        raise ResourceError("move_extra" if size > 0 else "move_unverified")
+
+
 def win_path(path):
     """Only called after validating a local, absolute drive path."""
     return "\\\\?\\" + str(path)

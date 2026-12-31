@@ -24,6 +24,9 @@ from .transfer_store import ACTIVE, FINISHED, WAITING
 def failure(code):
     messages = {
         "storage": "无法保存本机传输记录。请检查磁盘空间、权限及其他已打开的窗口。",
+        "move_extra": "部分项目含有未复制的附加数据，已在源设备保留原件。",
+        "move_legacy": "源设备不支持附加数据检查，已保留原件。请先更新源设备上的 Jarvis。",
+        "move_unverified": "无法确认附加数据是否已全部复制，已在源设备保留相关原件。",
         "incomplete_tree": "文件夹含无法读取的项目，传输已停止。请单独选择可读的项目。",
         "interrupted": "上次传输中断。继续前会核对设备和文件版本。",
         "abort_pending": "传输已取消，目标设备暂时无法清理未完成的文件。",
@@ -51,6 +54,8 @@ def _status(job):
             return tr("校验 SHA-256")
         return tr({"scan": "正在统计", "copy": "传输中", "check": "核对移动结果",
                    "remove": "清理源文件"}.get(job["phase"], "传输中"))
+    if state == "done" and job["move"] and job.get("error"):
+        return tr("已保留原件")
     if state == "done" and job["skipped"]:
         return tr("已跳过 {} 项", job["skipped"])
     return tr({"queued": "排队中", "confirm": "等待确认", "conflict": "同名冲突", "retrying": "等待重试",
@@ -152,7 +157,7 @@ class Prompt(QDialog):
         self._fit()
         if self.moving:
             self.heading.setText(tr("移动 {} 项，共 {}？", job["count"], size_text(job["size"])))
-            self.note.setText(tr("移动后原位置将不再保留这些项目。若中途取消，已移动的项目会留在目标位置。"))
+            self.note.setText(tr("移动后会移除原件。若无法确认附加数据已复制，会保留相关原件。取消时已移动的项目会留在目标位置。"))
             lines = [role_name(job["target"]) + "  ·  " + display(job["directory"]), "",
                      role_name(job["source"])]
             lines.extend(display(path) for path in job["paths"])
@@ -352,7 +357,12 @@ class Page(QWidget):
         if job["error"]:
             notes.append(failure(job["error"]))
         reselect = state == "failed" and job["error"] in ("changed", "not_found", "incomplete_tree")
-        self.origin.setVisible(reselect)
+        retained = state == "done" and job["move"] and bool(job["error"])
+        self.origin.setVisible(reselect or retained)
+        if retained and job["skipped"]:
+            notes.append(tr("已跳过 {} 项", job["skipped"]))
+        if state == "failed" and job["move"] and job["verified"] and job["error"] == "changed":
+            notes.append(tr("目标位置已有副本，请核对两端的文件。"))
         if reselect and job["error"] == "changed":
             notes.append(tr("若源文件已修改，请重新选择文件并新建传输。重试只会使用原版本。"))
         if job.get("cleanup"):
@@ -408,6 +418,8 @@ class Page(QWidget):
                            "paused": ("pause", "muted"), "cancelled": ("cancel", "muted"),
                            "conflict": ("alert", "permission"), "confirm": ("alert", "permission")}.get(
                                job["status"], ("transfer" if job["move"] else "copy", "accent"))
+            if job["status"] == "done" and job["move"] and job.get("error"):
+                glyph, tone = "alert", "permission"
             row.setIcon(0, icon(glyph, 17, tone))
             self.rows[group] = row, job
         self.summary.setText(tr("传输队列") + f"  ·  {len(jobs)}")

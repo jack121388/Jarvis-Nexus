@@ -21,7 +21,8 @@ _ACTIONS = {
     "roots": (), "list": ("path", "cursor", "limit"), "stat": ("path",),
     "mkdir": ("parent", "name", "parentIdentity"),
     "rename": ("path", "version", "parent", "name", "parentIdentity"),
-    "remove": ("path", "version", "recursive"),
+    "remove": ("path", "version", "recursive", "intent"),
+    "check_move": ("path",),
     "read": ("path", "version", "offset", "limit"), "digest": ("path", "version"),
     "open": ("path", "version"), "reveal": ("path", "version"),
     "begin": ("parent", "name", "size", "transfer", "replace", "parentIdentity"),
@@ -83,6 +84,20 @@ class Service:
                 return self._list(path, params), b""
             if action == "stat":
                 return entry(path, metadata(path)), b""
+            if action == "check_move":
+                self.access.movable(path)
+                with directory(path.parent) as src:
+                    result = entry(path, src.stat(path.name))
+                    try:
+                        files_desktop.check_move(src, path, result["version"])
+                    except ResourceError as exc:
+                        if exc.code not in ("move_extra", "move_unverified"):
+                            raise
+                        result["retire"] = exc.code
+                    else:
+                        result["retire"] = "safe"
+                    authorize()
+                    return result, b""
             if action in ("read", "digest"):
                 return self._read(action, path, params)
             if action in ("open", "reveal"):
@@ -99,13 +114,18 @@ class Service:
                 if action == "rename":
                     return self._rename(src, path, params), b""
                 recursive = params.get("recursive", False)
-                require(type(recursive) is bool)
+                intent = params.get("intent", "")
+                require(type(recursive) is bool and intent in ("", "move", "delete"))
+                require(not recursive or (kind(info) == "dir" and intent != "move"))
                 if kind(info) == "dir" and not recursive:
                     with directory(path) as sub, sub.scan() as scan:
                         verify(sub.info, params["version"])
                         require(next(scan, None) is None, "changed")
                 authorize()
-                files_desktop.trash(src, path, params["version"])
+                # Previous clients send the same nonrecursive request for
+                # deliberate deletes and move cleanup. Protect either case.
+                moving = intent != "delete" and not recursive
+                files_desktop.trash(src, path, params["version"], moving=moving)
                 return {"ok": True}, b""
         except OSError as exc:
             raise ResourceError(_error(exc)) from None
@@ -170,6 +190,7 @@ class Service:
                 try:
                     child_path = self.access.child(path, child.name)
                     item = entry(child_path, folder.stat(child.name))
+                    item["deleteIntent"] = True
                 except (OSError, UnicodeError, ResourceError):
                     # An unreadable, protected or concurrently removed entry
                     # must not hide the remaining contents of the directory.
