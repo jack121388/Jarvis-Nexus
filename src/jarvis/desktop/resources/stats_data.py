@@ -1,13 +1,13 @@
 """Presentation of host-reported samples. A missing counter is never zero."""
 
 from collections import deque
-from html import escape
 import re
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
 
 from ...resources.stats_pci import adapter_label
+from ..design import plain_tooltip
 from ..i18n import tr
 
 
@@ -49,11 +49,7 @@ def _text(value):
 
 
 def tooltip(text):
-    # Qt guesses rich text in tooltips even on a plain-text label. Keep
-    # arbitrary device names and model strings literal.
-    if "<" in text or "&" in text:
-        return "<qt>" + escape(text).replace("\n", "<br>") + "</qt>"
-    return text
+    return plain_tooltip(text)
 
 
 def gpu_name(row):

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from hashlib import sha256
-from html import escape
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QFontDatabase, QTextOption
@@ -12,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from .._selection import bind_selection, selected_item
-from ..design import protect_ime
+from ..design import plain_tooltip, protect_ime
 from ..i18n import bind, tr
 from ..tasks._center_view import Caption
 from ._flow_panel import arrows, combo, control
@@ -163,7 +162,7 @@ class Files(QWidget):
                 text = join(tr(_LABELS[status]) if status else "", name)
                 item = QListWidgetItem(text)
                 item.setData(Qt.UserRole, name)
-                item.setToolTip("<qt>" + escape(text) + "</qt>")
+                item.setToolTip(plain_tooltip(text))
                 self.paths.addItem(item)
             self.paths.setCurrentRow(index if self.paths.count() else -1)
         self.total.setText(f"{self.paths.count()} / {len(self.rows)}")
@@ -183,7 +182,7 @@ class Files(QWidget):
         for field, value in ((self.path, name), (self.hash, "SHA-256  " + digest if digest else "")):
             field.setText(value)
             field.setCursorPosition(0)
-            field.setToolTip("<qt>" + escape(value) + "</qt>")
+            field.setToolTip(plain_tooltip(value))
         if not item:
             self._note = tr("没有匹配的文件")
         elif status == "removed":

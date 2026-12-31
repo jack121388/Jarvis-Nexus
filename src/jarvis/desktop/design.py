@@ -5,6 +5,7 @@ import sys
 import time
 from collections import Counter, defaultdict
 from functools import lru_cache
+from html import escape
 from os.path import commonprefix
 
 from PySide6.QtCore import (QByteArray, QEasingCurve, QEvent, QEventLoop, QObject, QPointF, QPropertyAnimation,
@@ -990,6 +991,17 @@ class _ControlEvents(QObject):
         safe = QTextDocumentFragment.fromPlainText(text).toHtml()
         QToolTip.showText(event.globalPos(), safe, widget, rect, widget.toolTipDuration())
         return True
+
+
+def plain_tooltip(text):
+    """Prepare plain text for setToolTip or ToolTipRole, including standalone views."""
+    if "<" not in text and "&" not in text:
+        return text
+    controls = getattr(QApplication.instance(), "_jarvis_controls", None)
+    if isinstance(controls, _ControlEvents) and isValid(controls):
+        # The application filter escapes the original text at display time.
+        return text
+    return "<qt>" + escape(text).replace("\n", "<br>") + "</qt>"
 
 
 def apply_theme(app, mode="system"):

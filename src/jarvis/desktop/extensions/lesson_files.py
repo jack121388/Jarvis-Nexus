@@ -1,7 +1,6 @@
 """Foreground file demonstrations and named, device-local batch replays."""
 from __future__ import annotations
 
-from html import escape
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
@@ -13,7 +12,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from ..chat.attachments import _Click
-from ..design import confirm_action, icon
+from ..design import confirm_action, icon, plain_tooltip
 from ..i18n import bind, tr
 from ..tasks._center_view import Button, Caption, Reader
 from ..workflows._editor_fields import check_line, label
@@ -104,7 +103,7 @@ class _Path(Caption):
     def _fit(self):
         text = self.accessibleDescription()
         self.setText(self.fontMetrics().elidedText(text, Qt.ElideMiddle, self.contentsRect().width()))
-        self.setToolTip("<qt>" + escape(text) + "</qt>" if text else "")
+        self.setToolTip(plain_tooltip(text))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

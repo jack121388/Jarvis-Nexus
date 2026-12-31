@@ -16,7 +16,7 @@ from shiboken6 import isValid
 
 from ...resources.exchange_format import check_package, loads_package
 from ..chat.attachments import _Click
-from ..design import confirm_action
+from ..design import confirm_action, plain_tooltip
 from ..i18n import bind, tr
 from ..remote.access import scope_of
 from ..resources.browser_data import display
@@ -60,9 +60,9 @@ def _options(widget, rows, selected):
         widget.clear()
         for key, text in rows:
             widget.addItem(text, key)
-            widget.setItemData(widget.count() - 1, "<qt>" + escape(text) + "</qt>", Qt.ToolTipRole)
+            widget.setItemData(widget.count() - 1, plain_tooltip(text), Qt.ToolTipRole)
         widget.setCurrentIndex(widget.findData(selected))
-        widget.setToolTip("<qt>" + escape(widget.currentText()) + "</qt>")
+        widget.setToolTip(plain_tooltip(widget.currentText()))
 
 
 class Page(QWidget):

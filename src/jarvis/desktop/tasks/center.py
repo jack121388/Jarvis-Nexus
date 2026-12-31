@@ -1,5 +1,4 @@
 """Native, server-paged cross-device task center."""
-from html import escape
 import re
 from uuid import uuid4
 
@@ -13,7 +12,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from .._selection import bind_selection, selected_item
-from ..design import confirm_action, icon, protect_ime, tool
+from ..design import confirm_action, icon, plain_tooltip, protect_ime, tool
 from ..i18n import bind, tr
 from ..services.changes import version
 from . import _runs
@@ -559,7 +558,7 @@ class Page(QWidget):
     def _describe(item, task):
         info = describe(task)
         item.setText(name(task))
-        item.setToolTip("<qt>" + escape(info).replace("\n", "<br>") + "</qt>")
+        item.setToolTip(plain_tooltip(info))
         item.setData(Qt.AccessibleTextRole, info.replace("\n", " · "))
         item.setData(ROLE, task)
 

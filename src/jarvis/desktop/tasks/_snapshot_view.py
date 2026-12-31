@@ -1,6 +1,5 @@
 """Native snapshot review, retention and confirmation controls."""
 from bisect import bisect_right
-from html import escape
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import (
@@ -13,7 +12,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
-from ..design import color
+from ..design import color, plain_tooltip
 from ..i18n import bind, labeled, tr
 
 
@@ -32,7 +31,7 @@ STATES = {
 
 
 def tip(text):
-    return "<qt>" + escape(text) + "</qt>"
+    return plain_tooltip(text)
 
 
 def _note(text):
