@@ -61,6 +61,7 @@ class _Session:
         self.viewer = request.get("role") == "viewer"
         self.connector = connector if self.viewer else None
         self.linux = self.viewer and request.get("target") == "server"
+        self.linux_caller = request.get("role") == "host" and request.get("viewer") == "linux"
         self.requested = request.get("control") is True
         self.notify = notify
         self.cv = threading.Condition()
@@ -117,7 +118,14 @@ class _Session:
             _require(self.control is None and self.waiting == self.viewer and len(event) == 3)
             _require(type(event.get("control")) is bool and (not event["control"] or self.requested))
             direct = grants.localize(event.get("direct"), self.local_ip, self.server_ip, data_only=False)
-            _require((direct["remote_address"] == self.server_ip) == self.linux)
+            # A registered Linux viewer can share the public IP of the broker.
+            # The host accepted this specific viewer role and offer. A regular
+            # desktop offer must never be mistaken for the managed server.
+            via_server_address = direct["remote_address"] == self.server_ip
+            if self.linux_caller and via_server_address:
+                _require(not direct["ice"]["allow_lan"])
+            else:
+                _require(via_server_address == self.linux)
             self.flow = remote.SignalFlow(direct, viewer=self.viewer)
             self.control = event["control"]
             packet = remote.message("ready", direct=direct, control=self.control)
