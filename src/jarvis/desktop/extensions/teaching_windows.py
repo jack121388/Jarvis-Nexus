@@ -248,6 +248,9 @@ class WindowsDriver:
             return ""
         try:
             size = self._length(value)
+            if size > 128 and slot == 23 and self.app == "calculator":
+                # A long visible expression must never masquerade as a blank display.
+                raise TeachingError(UNSUPPORTED)
             return ct.wstring_at(value, size) if size <= 128 else ""
         finally:
             self._free(value)
@@ -307,7 +310,8 @@ class WindowsDriver:
             raise TeachingError(UNSUPPORTED)
 
     def _static(self, identifier):
-        # The expression label is removed by Calculator on clear and recreated on entry.
+        if identifier not in ("CalculatorExpression", "CalculatorResults"):
+            raise TeachingError(UNSUPPORTED)
         with ExitStack() as scope:
             text = self._bstr(identifier)
             if not text:
@@ -319,10 +323,22 @@ class WindowsDriver:
             items = list(self._find(scope, self._root, 4, condition))
             if not items and identifier == "CalculatorExpression":
                 return ""
-            if (len(items) != 1 or _int(items[0], 21) != _TEXT or not self._safe(items[0])
-                    or self._string(items[0], 29) != identifier):
+            if len(items) != 1:
                 raise TeachingError(UNSUPPORTED)
-            return self._string(items[0], 23)
+            element = items[0]
+            if (_int(element, 20) != self._pid or _int(element, 21) != _TEXT
+                    or _int(element, 35) or self._string(element, 29) != identifier):
+                raise TeachingError(UNSUPPORTED)
+            # On clear or first entry Calculator can retain a hidden expression.
+            # Never read its Name. Session verifies visible digits and requires
+            # a matching visible expression after the operator.
+            if _int(element, 38):
+                if identifier == "CalculatorExpression":
+                    return ""
+                raise TeachingError(UNSUPPORTED)
+            if not _int(element, 28):
+                raise TeachingError(UNSUPPORTED)
+            return self._string(element, 23)
 
     def _display(self, completed_only):
         self._guard()
