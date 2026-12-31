@@ -642,13 +642,16 @@ class Files(QWidget):
         self.activate(None, "search")
         return bool(self.pane)
 
+    def saving(self):
+        return any(doc._saving for pane in self._views.values() for doc in pane.docs.values())
+
     def can_close(self, *, locked_comments=0):
         if self._prompt:
             return False
         revision = self.recovery_revision
         if self.recovery_locked():
             # Do not open editor prompts containing project names or paths while locked.
-            if any(doc._saving for pane in self._views.values() for doc in pane.docs.values()):
+            if self.saving():
                 self.w.notify(tr("正在保存，请稍候"))
                 return False
             count = len(self._unclaimed) + locked_comments

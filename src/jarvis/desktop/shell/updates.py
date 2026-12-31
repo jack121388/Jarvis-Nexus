@@ -20,6 +20,7 @@ from .actions import NewChatGuard
 
 
 _INTERVAL = 6 * 60 * 60 * 1000
+_RETRY = (5 * 60_000, 15 * 60_000, 60 * 60_000)
 _PENDING = "updates/previousVersion"
 
 
@@ -65,6 +66,10 @@ class _Installer:
 class _Job:
     """The worker never accesses the Qt object tree, even during teardown."""
 
+    # The GUI accepts cancellation immediately. Let a previous socket or native
+    # preparation finish unwinding before a manual retry starts another transfer.
+    _worker = threading.Lock()
+
     def __init__(self, base, target):
         self.stop = threading.Event()
         self.result = Future()
@@ -85,9 +90,12 @@ class _Job:
 
     def _work(self, base, target):
         try:
-            from ..services import release
-            value = (release.check(base, self.stop) if target is None
-                     else self._stage(release, base, target))
+            with self._worker:
+                if self.stop.is_set():
+                    raise InterruptedError
+                from ..services import release
+                value = (release.check(base, self.stop) if target is None
+                         else self._stage(release, base, target))
         except Exception as exc:
             self.result.set_exception(exc)
         else:
@@ -125,6 +133,7 @@ class Updates(QObject):
         self.stage = "idle"
         self.target = self.job = self.dismissed = None
         self.percent = 0
+        self._failures = 0
         self.closing = self._stopped = self._announced = self._started = False
         self._schedule = QTimer(self, singleShot=True)
         self._schedule.timeout.connect(self._automatic)
@@ -182,15 +191,29 @@ class Updates(QObject):
                     self._set("failed")
                     self._schedule.start(_INTERVAL)
                     return
-            self._schedule.start(5000)
+            if not self.job and not self._schedule.isActive():
+                self._schedule.start(5000)
         elif self._announced and self.banner.isHidden():
             self.refresh_ui()
 
     def _automatic(self):
-        if self.w.s.online and not self.job and not self.closing and not self.w._closed:
+        if self._stopped or self.w._closed or self.closing or self.job:
+            return
+        if self.w.s.online and not self.w.s.authorization_lost and not self.w._locked:
             self._start(None)
         else:
             self._schedule.start(60000)
+
+    def _next_check(self, *, retry=False):
+        if not retry:
+            self._failures = 0
+        if self._stopped:
+            return
+        if retry and self._failures < len(_RETRY):
+            self._schedule.start(_RETRY[self._failures])
+            self._failures += 1
+        else:
+            self._schedule.start(_INTERVAL)
 
     def _dismiss(self):
         self.dismissed = self.target.version if self.target else None
@@ -202,6 +225,7 @@ class Updates(QObject):
             self._poll.stop()
             self.job.cancel()
             self.job = None
+            self._next_check()
             if self.target is None:
                 self._announced = False
             self._set("available" if self.target else "idle")
@@ -216,19 +240,23 @@ class Updates(QObject):
             return
         if self.job:
             self._cancel()
-        elif self.target and self.blocked():
-            self._set("blocked")
         else:
-            if self.target:
-                self._announced = True
             self._start(self.target)
 
     def _start(self, target):
-        self._schedule.start(_INTERVAL)
+        if self.job or self._stopped or self.closing:
+            return
+        if target:
+            if self.blocked():
+                self._set("blocked")
+                return
+            self._announced = True
+        self._schedule.stop()
         self.percent = 0
         try:
             self.job = _Job(self.w.s.api.base, target)
         except RuntimeError:
+            self._next_check()
             self._set("failed" if target else "unavailable")
             return
         self._set("downloading" if target else "checking")
@@ -245,7 +273,12 @@ class Updates(QObject):
             return
         self._poll.stop()
         self.job = None
-        if job.result.exception() is not None:
+        error = job.result.exception()
+        # Only a check may retry in the background. An installer download
+        # always needs a fresh click, even if its connection failed.
+        self._next_check(retry=self.stage == "checking" and isinstance(error, OSError)
+                         and not isinstance(error, InterruptedError))
+        if error is not None:
             if self.stage == "checking":
                 self._set("available" if self.target else "unavailable")
             else:
@@ -264,6 +297,8 @@ class Updates(QObject):
         w = self.w
         modal = QApplication.activeModalWidget()
         return (w._closed or w._locked or w.local_drafts.closing or w.local_drafts._pending()
+                or w.local_drafts.answers.blocking_reason() or w.workspace.review.git.busy
+                or w.workspace.files.saving()
                 or w.remote._stream or w.remote._opening_offer or getattr(w, "_transfer", None)
                 or w.compose.input.composing or w.compose._choosing_files is not None
                 or QApplication.activePopupWidget() or w._active_overlay
