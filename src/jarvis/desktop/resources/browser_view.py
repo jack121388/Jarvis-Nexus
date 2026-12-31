@@ -9,7 +9,7 @@ import re
 from PySide6.QtCore import (QAbstractTableModel, QItemSelection, QItemSelectionModel,
                             QMimeData, QModelIndex, QSize, Qt, QUrl)
 from PySide6.QtGui import QContextMenuEvent, QDrag, QKeySequence, QPainter, QPen, QColor
-from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QLabel, QMenu, QTableView
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QHeaderView, QLabel, QMenu, QTableView
 from shiboken6 import isValid
 
 from ...resources.protocol import MAX_JSON
@@ -193,12 +193,36 @@ class _Items(QAbstractTableModel):
         return None
 
 
+class _FileSelection(QItemSelectionModel):
+    def select(self, selection, command):
+        # Re-selecting an already highlighted row via the accessibility
+        # interface is an explicit choice too. Qt emits no change for it.
+        repeated = (isinstance(selection, QModelIndex) and selection.isValid()
+                    and command & QItemSelectionModel.Select and self.isSelected(selection))
+        # Removing a row explicitly is different from clearing a model
+        # during refresh. The latter must leave the active pane alone.
+        removing = command & QItemSelectionModel.Deselect and command & QItemSelectionModel.Rows
+        view = self.parent()
+        revision = view.selection_revision if removing else None
+        super().select(selection, command)
+        if repeated and self.isSelected(selection):
+            view._selection_target(selection)
+        elif removing and revision != view.selection_revision and not view.hasFocus():
+            remaining = self.selection()
+            view._selection_target(remaining[0].topLeft() if remaining else QModelIndex())
+
+
 class FileView(QTableView):
     def __init__(self, pane):
         super().__init__(pane)
         self.pane = pane
         self.items = _Items(self)
         self.setModel(self.items)
+        self._restoring = False
+        self.selection_revision = 0
+        original = self.selectionModel()
+        self.setSelectionModel(_FileSelection(self.items, self))
+        original.deleteLater()
         self.verticalHeader().hide()
         self.verticalHeader().setSectionResizeMode(QHeaderView.Fixed)
         self.verticalHeader().setDefaultSectionSize(max(30, self.fontMetrics().height() + 10))
@@ -239,7 +263,28 @@ class FileView(QTableView):
         self._hover = None
         self.items.modelAboutToBeReset.connect(self._clear_hover)
         self.dragging = None
+        self.selectionModel().selectionChanged.connect(self._selection_changed)
         self.doubleClicked.connect(lambda index: pane.open_item(self.item(index)))
+
+    def _selection_changed(self, selected, deselected):
+        self.selection_revision += 1
+        if not selected.isEmpty():
+            self._selection_target(selected[0].topLeft())
+
+    def _selection_target(self, index):
+        # An accessibility selection can arrive without a click or FocusIn.
+        # The toolbar and keyboard must address the same side of the browser.
+        pane = self.pane
+        if (self._restoring or self.hasFocus()
+                or not self.isVisible() or not self.isEnabled() or self.window().isMinimized()
+                or QApplication.activeModalWidget() or QApplication.activePopupWidget()
+                or not pane.loaded or pane.loading or not pane.current(pane.context())):
+            return
+        model = self.selectionModel()
+        if not model.isSelected(self.currentIndex()):
+            model.setCurrentIndex(index, QItemSelectionModel.NoUpdate)
+        pane.page.activate(pane)
+        self.setFocus(Qt.OtherFocusReason)
 
     def _columns(self):
         room = self.viewport().width() - 148
@@ -312,8 +357,14 @@ class FileView(QTableView):
                 start = None
         if focus is not None:
             model = self.selectionModel()
-            model.setCurrentIndex(focus, QItemSelectionModel.NoUpdate)
-            model.select(ranges, QItemSelectionModel.ClearAndSelect)
+            # Sorting, filtering, paging and asynchronous refreshes restore
+            # rows even in the inactive pane. Never let them switch targets.
+            self._restoring = True
+            try:
+                model.setCurrentIndex(focus, QItemSelectionModel.NoUpdate)
+                model.select(ranges, QItemSelectionModel.ClearAndSelect)
+            finally:
+                self._restoring = False
             if scroll:
                 self.scrollTo(focus, QAbstractItemView.PositionAtCenter)
         return focus is not None

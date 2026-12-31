@@ -5,6 +5,7 @@ from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtWidgets import QHBoxLayout, QSplitter, QToolButton, QVBoxLayout, QWidget
 
 from ...resources.protocol import ResourceError
+from ..chat.attachments import _Click
 from ..design import icon
 from ..i18n import tr
 from .browser_actions import Places
@@ -48,7 +49,10 @@ class Page(QWidget):
             button.setMinimumSize(30, 32)
             button.setCursor(Qt.PointingHandCursor)
             button.setFocusPolicy(Qt.StrongFocus)
-            button.clicked.connect(lambda checked=False, name=key: self._command(name))
+            if key == "transfers":
+                button.clicked.connect(lambda: self._command("transfers"))
+            else:
+                _Click(button, lambda name=key: self._target(name), lambda name=key: self._command(name))
             self.bar.addWidget(button)
             self.tools[key] = button
         split = QSplitter(Qt.Horizontal)
@@ -129,6 +133,13 @@ class Page(QWidget):
 
     def other(self, pane):
         return self.panes[1] if pane is self.panes[0] else self.panes[0]
+
+    def _target(self, key):
+        # A selection or destination can change while a toolbar press is held.
+        # Compare revisions instead of retaining a potentially large file list.
+        pane = self.active
+        destination = self.other(pane).context() if key in ("copy_other", "move_other") else None
+        return pane, pane.context(), pane.view.selection_revision, destination
 
     def _command(self, key):
         if not self.closed:
