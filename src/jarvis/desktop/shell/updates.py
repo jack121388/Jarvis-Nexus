@@ -461,12 +461,18 @@ class Updates(QObject):
             if result and not self._notes:
                 self.load_notes()
 
+    def _power(self):
+        hub = getattr(self.w, "resource_hub", None)
+        return hub.host.services.get("power") if hub and getattr(hub, "host", None) else None
+
     def blocked(self):
         w = self.w
         hub = getattr(w, "resource_hub", None)
         recipes = hub.host.services.get("recipes") if hub and getattr(hub, "host", None) else None
+        power = self._power()
         modal = QApplication.activeModalWidget()
         return (w._closed or w._locked or self.server_upgrade.job is not None
+                or (power and power.busy())
                 or w.local_drafts.closing or w.local_drafts._pending()
                 or w.local_drafts.answers.blocking_reason() or w.workspace.review.git.busy
                 or w.workspace.files.saving()
@@ -475,6 +481,14 @@ class Updates(QObject):
                 or w.compose.input.composing or w.compose._choosing_files is not None
                 or QApplication.activePopupWidget() or w._active_overlay
                 or (modal and modal is not getattr(w, "_settings_dialog", None)))
+
+    def can_close_for_update(self):
+        # Called only after every other close prompt has been accepted.
+        # A remote schedule may arrive while a prompt is open.
+        if self.blocked():
+            return False
+        power = self._power()
+        return power is None or power.close_for_update()
 
     def _restart(self, installer):
         # An explicit click permits this update only. A cancelled close, a
@@ -546,7 +560,11 @@ class Updates(QObject):
     def offer_detail(self, versions):
         text = versions + " · " + tr("更新完成后将自动重启 Jarvis。")
         if self.stage == "blocked":
-            text += "\n" + tr("请先结束远程桌面或等待当前操作完成。")
+            power = self._power()
+            if power and power.busy():
+                text += "\n" + tr("本机有电源或定时唤醒计划，更新已暂缓。请等计划执行完毕，或由发起人取消后重试。")
+            else:
+                text += "\n" + tr("请先结束远程桌面或等待当前操作完成。")
         return text
 
     def summary(self, label):

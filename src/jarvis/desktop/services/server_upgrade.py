@@ -51,6 +51,7 @@ _ERRORS = labels({
     "notice": "无法确认移动通知是否已发送完毕，升级已停止。请检查微信和钉钉的发送状态，勿重复发送。",
     "queue_check": "无法检查服务器上的本地套接字队列，已停止升级。请让管理员检查内核的 CONFIG_UNIX_DIAG 支持和访问权限。",
     "busy": "服务器正在使用中，请等待任务和传输结束，并断开远程桌面后重试。",
+    "power": "服务器有电源或定时唤醒计划，升级已暂缓。请等计划执行完毕，或由发起人取消后重试。",
     "version": "服务器版本已变化或不支持本次升级，请刷新版本后再确认。",
     "current": "服务器版本已是最新或高于内置版本，无需升级。",
     "space": "服务器可用空间不足，请释放磁盘空间后重试。",
@@ -98,6 +99,7 @@ class _State:
     version: str
     build: str
     address: str
+    power_busy: bool = field(default=False, compare=False)
 
 
 class _Failure(Exception):
@@ -176,13 +178,18 @@ def _state(request, identity, stop, *, before):
     _require(isinstance(data.get("token"), str) and re.fullmatch("[a-zA-Z0-9_-]{1,256}", data["token"]), "health")
     version = data.get("serverVersion")
     release._version(version)
+    # Older servers omit this non-identifying activity flag.
+    power_busy = data.get("powerBusy", False)
+    _require(type(power_busy) is bool, "health")
     if before:
         online = data.get("online")
         _require(isinstance(online, dict) and online.get(identity["id"]) is True
                  and online.keys() <= {"mac", "windows"} and all(type(v) is bool for v in online.values()), "health")
         _require(sum(online.values()) == 1, "peer")
         _require(version == request.current, "version")
-    return _State(version, build, address)
+        # Check both before SSH and before releasing the commit nonce.
+        _require(not power_busy, "power")
+    return _State(version, build, address, power_busy)
 
 
 def _package():

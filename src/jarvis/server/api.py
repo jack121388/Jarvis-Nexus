@@ -152,6 +152,22 @@ def _scan_encoding(accept):
     return "identity" if plain else None
 
 
+@contextmanager
+def _power_guard():
+    """Exclude the wizard's upgrade helper until the last power plan ends."""
+    import fcntl
+
+    # The SSH helper takes an exclusive lock on this same directory before
+    # staging, and holds it across service stop, replacement and rollback.
+    base = Path(__file__).resolve().parents[3]
+    fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
 def _claim(root, lease):
     """One Linux service per data directory, independent of the configured port."""
     import fcntl
@@ -236,6 +252,9 @@ class Server(ThreadingHTTPServer):
             self.store.link_status = self.links.status
             self.store.resources = Host(self.store.root / "resources", "server", self.links.resources)
             self._cleanup.callback(self.store.resources.close)
+            if (sys.platform == "linux" and Path(__file__).resolve().parents[2]
+                    == Path.home() / ".local/lib/jarvis-server/runtime"):
+                self.store.resources.services["power"].set_upgrade_guard(_power_guard)
             if self.links.resources.binding("server"):
                 self.links.resources.set_host(self.store.resources)
                 self._cleanup.callback(self.links.resources.set_host, None)
@@ -800,7 +819,8 @@ class Handler(BaseHTTPRequestHandler):
                     options["focus"] = q.get("focus", [None])[0]
                 data = store.snapshot(q.get("chat", [None])[0], after=q.get("after", [None])[0], **options)
                 if device in ("mac", "windows"):
-                    data = dict(data, linuxViewer=1, desktopTargetBinding=1, desktopHosts=1)
+                    data = dict(data, linuxViewer=1, desktopTargetBinding=1, desktopHosts=1,
+                                powerBusy=store.resources.services["power"].busy())
                 return self.respond(dict(**data, token=gate.token(device, self.client_address), device=device,
                                          **gate.presence(self.client_address),
                                          serverVersion=updates.VERSION, api=API_VERSION,

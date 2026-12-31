@@ -20,6 +20,7 @@ later. The new ticket invalidates every outstanding request for the old one.
 """
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 import json
 import math
@@ -175,6 +176,8 @@ class Service:
         self._enabled = self._closed = self._running = False
         self._generation = 0
         self._jobs, self._last = {}, {}
+        self._upgrade_guard = None
+        self._lease = ExitStack()
         self._next_send = 0.
         self._next_auto = {}
         self._enrolling = set()
@@ -187,6 +190,23 @@ class Service:
 
     def set_status(self, callback):
         self._peer_status = callback
+
+    def set_upgrade_guard(self, guard):
+        """The wizard server supplies its installation lock before enabling RPCs."""
+        self._upgrade_guard = guard
+
+    def busy(self):
+        # A snapshot for UI and maintenance checks. Do not wait for a network
+        # adapter or acquire a resource lock while holding the store lock.
+        return bool(self._jobs) or self._running
+
+    def close_for_update(self):
+        """Commit the desktop handoff only if no accepted plan would be lost."""
+        with self._lock:
+            if self.busy():
+                return False
+            self.close()
+            return True
 
     def set_enabled(self, enabled):
         with self._lock:
@@ -290,6 +310,13 @@ class Service:
                        for other in self._jobs.values()), "rate_limited")
         job = _Job(operation, when or now + GRACE, source, identity, owner, target, binding, profile,
                    earliest=time.monotonic() + GRACE)
+        # Hold one shared lease across all targets and ticket replacements.
+        # A server upgrade already in progress wins before we accept a plan.
+        if self._upgrade_guard and not self.busy():
+            try:
+                self._lease.enter_context(self._upgrade_guard())
+            except OSError:
+                raise ResourceError("busy") from None
         self._jobs[target] = job
         try:
             self._start(job)
@@ -318,6 +345,8 @@ class Service:
         if job:
             job.stopped.set()
             self._last[target] = dict(job.status(), state=state)
+            if not self.busy():
+                self._lease.close()
 
     def _valid_job(self, job):
         # The scheduling device may itself be asleep. A live revocation,
@@ -388,6 +417,8 @@ class Service:
             with self._lock:
                 self._running = False
                 self._last[target] = dict(job.status(), state=state)
+                if not self.busy():
+                    self._lease.close()
 
     def _path(self, target):
         return self.root / ("wake-" + target + ".json")

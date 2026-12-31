@@ -135,6 +135,10 @@ class Records:
         self._save(row)
 
     def _idle(self, ctx):
+        # This gate only protects a restart of the current Jarvis service.
+        power = getattr(self.store.resources, "services", {}).get("power")
+        if power and power.busy():
+            return False
         if any(getattr(self.store, field, None) for field in
                ("running", "writing", "forking", "_compaction_writes")):
             return False

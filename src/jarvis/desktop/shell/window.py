@@ -1965,7 +1965,7 @@ class Window(QMainWindow):
             event.ignore()
             return
         focus = overlay.focusWidget() if overlay else None
-        if not self._confirm_close() or (self.updates.closing and self.updates.blocked()):
+        if not self._confirm_close() or (self.updates.closing and not self.updates.can_close_for_update()):
             event.ignore()
             # If settings cancelled the quit, leave focus on its unsaved edit.
             settings = getattr(self, "_settings_dialog", None)
