@@ -6,12 +6,14 @@ from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
 
-from PySide6.QtCore import QObject, QSignalBlocker, Qt, QTimer
-from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QTimer
+from PySide6.QtWidgets import (
+    QBoxLayout, QDialog, QFileDialog, QHBoxLayout, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+)
 from shiboken6 import isValid
 
 from ..chat.attachments import _Click
-from ..design import confirm_action
+from ..design import confirm_action, icon
 from ..i18n import bind, tr
 from ..tasks._center_view import Button, Caption, Reader
 from ..workflows._editor_fields import label
@@ -63,11 +65,44 @@ def _row(layout, *widgets):
         widget, stretch = item if isinstance(item, tuple) else (item, 0)
         line.addWidget(widget, stretch)
     layout.addLayout(line)
+    return line
 
 
-def _path(view, text):
-    view.setText(text)
-    view.setToolTip("<qt>" + escape(text) + "</qt>")
+class _Form(QWidget):
+    """Include the reader's minimum height when guides wrap in a scroll area."""
+
+    def heightForWidth(self, width):
+        form = self.layout()
+        return form.minimumHeightForWidth(width) if form else super().heightForWidth(width)
+
+
+class _Path(Caption):
+    """Keep both the drive and the file name visible on narrow displays."""
+
+    def show_path(self, text):
+        self.setAccessibleDescription(text)
+        self.setVisible(bool(text))
+        self._fit()
+
+    def _fit(self):
+        text = self.accessibleDescription()
+        self.setText(self.fontMetrics().elidedText(text, Qt.ElideMiddle, self.contentsRect().width()))
+        self.setToolTip("<qt>" + escape(text) + "</qt>" if text else "")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+
+def _primary(button, glyph, active):
+    if button.property("primary") == active:
+        return
+    button.setProperty("primary", active)
+    button.setIcon(icon(glyph, 16, "bg" if active else "fg"))
+    button.style().unpolish(button)
+    button.style().polish(button)
+    button.updateGeometry()
+    button.update()
 
 
 def _mapping(plan, done=0):
@@ -100,60 +135,89 @@ class FileLessonPanel(QWidget):
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.body = QWidget()
+        self.body = _Form()
         self.scroll.setWidget(self.body)
         layout.addWidget(self.scroll, 1)
         form = QVBoxLayout(self.body)
         form.setContentsMargins(6, 3, 8, 6)
         form.setSpacing(8)
 
+        self.new = Button("开始示范", "plus")
         self.saved = menu("已保存的示范")
         self.saved.currentIndexChanged.connect(self._choose)
         self.remove = control("trash", "删除示范")
         self.reload = control("refresh", "刷新")
-        self.new = Button("开始示范", "plus")
-        _row(form, (self.saved, 1), self.remove, self.reload, self.new)
+        self.heading = label(heading=True)
+        self.heading.setStyleSheet("font-size:17px; font-weight:600")
+        _row(form, (self.heading, 1), self.reload)
+        self.guide = label(muted=True)
+        form.addWidget(self.guide)
+        _row(form, self.new, (self.saved, 1), self.remove).setAlignment(self.new, Qt.AlignLeading)
         self.command = field("输入示范名称或“上次教你的方法”", 512)
         self.command.setClearButtonEnabled(True)
         self.invoke = Button("调用示范", "search")
         _row(form, (self.command, 1), self.invoke)
-        self.guide = label(muted=True)
-        form.addWidget(self.guide)
-
-        self.inputs = Button("选择文件夹", "folder")
+        self.source_title = label(heading=True)
+        form.addSpacing(4)
+        form.addWidget(self.source_title)
         self.single = Button("导入文件", "file")
+        self.source_title.setBuddy(self.single)
+        self.inputs = Button("选择文件夹", "folder")
         self.filetype = menu("来源文件")
         self.filetype.currentIndexChanged.connect(self._change_type)
-        self.source_view = Caption()
+        self.source_view = _Path()
         bind(self.source_view, "accessibleName", "来源文件")
-        _row(form, self.inputs, self.single, self.filetype, (self.source_view, 1))
-        self.heading = label(heading=True)
-        form.addWidget(self.heading)
+        # Respect the native suffix width even with a trailing stretch in RTL.
+        self.filetype.setMinimumContentsLength(5)
+        self.filetype.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        _row(form, self.single, self.inputs, self.filetype).addStretch()
+        form.addWidget(self.source_view)
+        self.format = label(muted=True)
+        bind(self.format, "text", files._FORMAT)
+        form.addWidget(self.format)
+        self.options = QWidget()
+        self.option_line = QHBoxLayout(self.options)
+        self.option_line.setContentsMargins(0, 0, 0, 0)
+        self.option_line.setSpacing(8)
         self.first, self.second = menu("处理方式"), menu("处理选项")
         self.naming = menu("导出命名")
         self.menus = self.first, self.second, self.naming
-        for widget in self.menus:
+        self.captions = []
+        for widget, title in zip(self.menus, ("处理方式", "处理选项", "导出命名")):
+            group = QVBoxLayout()
+            group.setSpacing(4)
+            caption = label(heading=True)
+            bind(caption, "text", title)
+            caption.setBuddy(widget)
+            self.captions.append(caption)
+            group.addWidget(caption)
+            group.addWidget(widget)
+            self.option_line.addLayout(group, 1)
             widget.currentIndexChanged.connect(self._edit)
-        _row(form, (self.first, 1), (self.second, 1))
+        form.addWidget(self.options)
+        self.scroll.viewport().installEventFilter(self)
         self.hint = label(muted=True)
         form.addWidget(self.hint)
         self.output = Button("导出文件夹", "folderOpen")
-        self.target_view = Caption()
+        self.target_view = _Path()
         bind(self.target_view, "accessibleName", "导出文件夹")
-        _row(form, (self.naming, 3), self.output, (self.target_view, 4))
+        form.addWidget(self.output)
+        form.addWidget(self.target_view)
         self.name = field("示范名称", 48)
         self.save = Button("保存到本机", "save")
         _row(form, (self.name, 1), self.save)
+        self.result_title = label(heading=True)
+        form.addSpacing(4)
+        form.addWidget(self.result_title)
         self.results = Reader("运行结果")
-        self.results.setMinimumHeight(98)
+        self.result_title.setBuddy(self.results)
         form.addWidget(self.results, 1)
 
         self.status = label()
         self.status.setObjectName("notice")
         self.stop = Button("取消", "stop", "error")
         self.stop.clicked.connect(self._stop)
-        self.execute = Button("预览并导出", "export", "bg")
-        self.execute.setProperty("primary", True)
+        self.execute = Button("预览并导出", "export")
         _row(layout, (self.status, 1), self.stop, self.execute)
         for button, callback in (
             (self.new, self._new), (self.remove, self._delete), (self.reload, self.refresh),
@@ -165,6 +229,38 @@ class FileLessonPanel(QWidget):
         self.command.returnPressed.connect(self._invoke)
         self._connection = self.s.changed.connect(self._changed)
         self.refresh()
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Resize and obj is self.scroll.viewport():
+            self._layout_options()
+        return super().eventFilter(obj, event)
+
+    def _layout_options(self):
+        # Fit all translated values, not just the current selection. A change
+        # of value must not move the other controls under the pointer.
+        margins = self.body.layout().contentsMargins()
+        width = self.scroll.viewport().width() - margins.left() - margins.right() - 2 * self.option_line.spacing()
+        largest = 0
+        for menu_widget, caption in zip(self.menus, self.captions):
+            metrics = menu_widget.fontMetrics()
+            text = max((metrics.horizontalAdvance(menu_widget.itemText(i))
+                        for i in range(menu_widget.count())), default=0)
+            largest = max(largest, text + 48, caption.fontMetrics().horizontalAdvance(caption.text()))
+        self.option_line.setDirection(QBoxLayout.TopToBottom if width < 3 * largest else QBoxLayout.LeftToRight)
+
+    def _focus(self, control):
+        if self.isVisible() and control.isEnabled() and control.isVisible():
+            control.setFocus(Qt.OtherFocusReason)
+            if self.body.isAncestorOf(control):
+                self.body.layout().activate()
+                bar = self.scroll.verticalScrollBar()
+                if control is self.first:
+                    bar.setValue(self.source_title.y())
+                elif control is self.name and self.verified:
+                    bar.setValue(bar.maximum())
+                elif control.parent() is self.body and control.geometry().bottom() < self.scroll.viewport().height():
+                    bar.setValue(0)
+                self.scroll.ensureWidgetVisible(control, 8, 20)
 
     def _identity(self):
         if not self.closed and self.w.s is self.s:
@@ -247,6 +343,8 @@ class FileLessonPanel(QWidget):
                 self.message = "无法读取本机示范，请检查文件和目录权限。"
         self._list(-1)
         self._render()
+        if self.reload.hasFocus():
+            self._focus(self.saved if self.items else self.new)
 
     def refresh_language(self):
         self._list(self.saved.currentIndex() - 1)
@@ -260,6 +358,8 @@ class FileLessonPanel(QWidget):
         super().showEvent(event)
         self._changed()
         self._render()
+        if not self.mode and not self.items:
+            self._focus(self.new)
 
     def hideEvent(self, event):
         self._cancel()
@@ -309,7 +409,7 @@ class FileLessonPanel(QWidget):
         self._list(-1)
         self.mode = "demo"
         self._render()
-        self.single.setFocus()
+        self._focus(self.single)
 
     def _choose(self, index, settings=None):
         if self.job or self.modal or not self.owner:
@@ -351,9 +451,7 @@ class FileLessonPanel(QWidget):
             return
         self._list(index)
         self._choose(index + 1, settings)
-        focus = self.single if mode == "file" else self.inputs
-        focus.setFocus()
-        self.scroll.ensureWidgetVisible(focus)
+        self._focus(self.single if mode == "file" else self.inputs)
         # Always obtain both bindings from fresh user selections. The normal
         # read-only plan and its confirmation remain the sole path to export.
         if mode and self._pick(mode) and self._pick("output"):
@@ -392,8 +490,6 @@ class FileLessonPanel(QWidget):
             self.base = selected
             self.batch = self.mode == "saved"
             self.source = selected if self.batch else ""
-            if not self.batch:
-                self.single.setFocus()
         else:
             ext = Path(selected).suffix.lower()
             if ext not in files.TYPES or self.mode == "saved" and ext != self.ext:
@@ -407,6 +503,10 @@ class FileLessonPanel(QWidget):
                 self.ext = ext
                 self._options()
         self._render()
+        if kind == "output":
+            self._focus(self.execute if self.source else self.single)
+        else:
+            self._focus(self.first if self.source else self.single)
         return bool(self._target())
 
     def _prepare(self):
@@ -469,8 +569,11 @@ class FileLessonPanel(QWidget):
                 self.message = CANCELLED
         elif self.plan and self.done == len(self.plan.rows):
             self.verified = True
-            self.name.setFocus()
         self._render()
+        if self.verified:
+            self._focus(self.name if self.library else self.results)
+        elif self.message == files._EXISTING:
+            self._focus(self.output)
 
     def _confirm(self):
         method = self.saved.currentText() if self.mode == "saved" else self.name.text() or tr("文件示范")
@@ -486,6 +589,8 @@ class FileLessonPanel(QWidget):
             self._reset()
             self._list(-1)
         self._render()
+        if not self.mode:
+            self._focus(self.new)
 
     def _write(self, current):
         try:
@@ -520,6 +625,7 @@ class FileLessonPanel(QWidget):
             self._choose(1)
             self.message = "已保存"
             self._render()
+            self._focus(self.command)
 
     def _delete(self):
         i = self.saved.currentIndex() - 1
@@ -530,6 +636,7 @@ class FileLessonPanel(QWidget):
                 self._reset()
                 self._list(-1)
                 self._render()
+                self._focus(self.saved if self.items else self.new)
 
     def _progress(self):
         text = tr(self.message)
@@ -542,7 +649,14 @@ class FileLessonPanel(QWidget):
         elif self.plan and (self.done or self.row):
             text = "  ·  ".join(filter(None, (text, tr("已校验 {} / {} 个文件", self.done, len(self.plan.rows)))))
         elif not text:
-            text = tr("示范中" if self.mode == "demo" else "文件示范")
+            if not self.mode:
+                text = tr("文件示范")
+            elif not self.source:
+                text = tr("来源文件" if self.mode == "saved" else "导入文件")
+            elif not self.destination:
+                text = tr("导出文件夹")
+            else:
+                text = tr("预览并导出")
         self.status.setText(text)
         if self.plan:
             self.results.show_text("run", _mapping(self.plan, self.done))
@@ -550,6 +664,15 @@ class FileLessonPanel(QWidget):
     def _render(self):
         active, demo = bool(self.mode), self.mode == "demo"
         saved = self.mode == "saved"
+        configured = bool(self.ext)
+        for widget in (self.saved, self.remove, self.command, self.invoke):
+            widget.setVisible(bool(self.items))
+        for widget in (self.inputs, self.single):
+            widget.setVisible(active)
+        for widget in (self.options, self.output, self.name, self.save):
+            widget.setVisible(configured)
+        self.format.setVisible(not configured)
+        self.new.setVisible(not demo)
         self.body.setEnabled(bool(self.owner and not self.job))
         self.new.setEnabled(not demo)
         self.saved.setEnabled(bool(self.items))
@@ -568,18 +691,28 @@ class FileLessonPanel(QWidget):
         self.execute.setEnabled(bool(self.owner and self.source and self.destination and self.ext and not self.job))
         self.guide.setText(tr("可导入一个文件，或选择文件夹批量处理其中的 {} 文件。不含子文件夹。", self.ext)
                            if saved else tr(_GUIDE))
-        self.heading.setText("  ·  ".join(filter(None, (self.ext, tr("处理选项")))))
+        self.heading.setText(tr("示范中" if demo else "已保存的示范" if self.items else "新建示范"))
+        self.heading.setBuddy(self.single if demo else self.saved if self.items else self.new)
+        self.result_title.setText(tr("运行结果" if self.plan else "预览并导出"))
+        self.results.setMinimumHeight(98 if self.plan or self.items else self.results.fontMetrics().lineSpacing() * 2)
+        self.source_title.setText("  ·  ".join(filter(None, (tr("来源文件"), self.ext))))
+        self.new.setAccessibleDescription(tr(_GUIDE))
+        self.single.setAccessibleDescription(tr(files._FORMAT))
+        self._layout_options()
+        _primary(self.new, "plus", not active)
+        _primary(self.single, "file", demo and not self.source)
+        _primary(self.output, "folderOpen", bool(self.source and not self.destination))
+        _primary(self.execute, "export", bool(self.source and self.destination and not self.verified))
+        _primary(self.save, "save", bool(self.verified and self.library))
         hint = ""
-        if not self.ext:
-            hint = files._FORMAT
-        elif self.ext in files.MOVIE:
+        if self.ext in files.MOVIE:
             hint = "调整播放索引或显示方向，不重新编码。部分播放器会忽略方向标记。"
         elif self.ext in files.TABLE and self.first.currentData() != "json":
             hint = "导出 CSV 或 TSV 时，疑似公式的单元格会加前导单引号。"
         self.hint.setText(tr(hint))
         self.hint.setVisible(bool(hint))
-        _path(self.source_view, self.source or self.base)
-        _path(self.target_view, self.destination)
+        self.source_view.show_path(self.source or self.base)
+        self.target_view.show_path(self.destination)
         help_text = usage(self.ext) if self.items else ""
         self.command.setToolTip(help_text)
         self.command.setAccessibleDescription(help_text)
