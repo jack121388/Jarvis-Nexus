@@ -72,12 +72,14 @@ class _Action(QPushButton):
             option = QTextOption()
             option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
             layout.setTextOption(option)
+            # QTextLine reports offsets in UTF-16 code units.
+            encoded = text.encode("utf-16-le")
             lines = []
             layout.beginLayout()
             while (line := layout.createLine()).isValid():
                 line.setLineWidth(available)
-                start = line.textStart()
-                lines.append(text[start:start + line.textLength()].strip())
+                start = 2 * line.textStart()
+                lines.append(encoded[start:start + 2 * line.textLength()].decode("utf-16-le").strip())
             layout.endLayout()
             text = "\n".join(lines)
         if text != super().text():
