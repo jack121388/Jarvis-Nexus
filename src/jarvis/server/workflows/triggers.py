@@ -84,6 +84,8 @@ def _check_cursor(kind, state):
         require(type(state.get("done")) is bool, _INVALID)
         if kind == "task":
             require(type(state.get("seq")) is int and 0 <= state["seq"] < 2**63, _INVALID)
+            if "selected" in state:
+                require(type(state["selected"]) is str and _ID.fullmatch(state["selected"]), _INVALID)
     elif kind in _TIMED:
         require(type(state.get("last")) is int and type(state.get("due")) is int
                 and 0 <= state["last"] < state["due"] <= 253402300799, _INVALID)
@@ -111,7 +113,13 @@ def seed(store, trigger, now, previous=None):
     if kind in _TIMED:
         return schedule.seed(value, now, old)
     if kind == "task":
-        return {"seq": _watermark(store.db), "done": old.get("done", False)}
+        cursor = {"seq": _watermark(store.db), "done": old.get("done", False)}
+        if value["task"] and not cursor["done"]:
+            # An explicitly selected task can finish while its draft is open.
+            # Only a fresh enable grants this level check. Existing subscriptions
+            # and the wildcard trigger keep their original event boundary.
+            cursor["selected"] = value["task"]
+        return cursor
     if kind == "manual":
         return {}
     result = {"count": old.get("count", 0)}
@@ -143,6 +151,21 @@ def github_event(revision):
     return hashlib.sha256(("github/" + revision).encode("ascii")).hexdigest()
 
 
+def selected_complete(db, task):
+    # The primary projection survives bounded event retention. An erased chat,
+    # forwarded queue item, or subordinate task must never qualify.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_center'").fetchone():
+        return db.execute("""
+            SELECT 1 FROM task_center WHERE id=? AND turn=id AND kind='turn'
+                AND agent='' AND status='completed'
+        """, (task,)).fetchone() is not None
+    # Journal-only stores may not have materialized the projection yet.
+    return db.execute("""
+        SELECT 1 FROM task_events WHERE task=? AND task=turn AND agent=''
+            AND kind='status' AND status='completed' LIMIT 1
+    """, (task,)).fetchone() is not None
+
+
 def _task(store, trigger, state, now):
     # The primary task ID equals its owning turn. Exclude forwarded queue items,
     # child agents, tools and repeated terminal projections of the same turn.
@@ -152,6 +175,11 @@ def _task(store, trigger, state, now):
     with store.lock:
         db = store.db
         latest = _watermark(db)
+        if "selected" in state:
+            require(task and task == state["selected"], _INVALID)
+            if selected_complete(db, task):
+                return _result({"seq": latest, "done": True}, None, "task_" + task)
+            return _result(dict(state, seq=latest), now + 5)
         if latest <= seq:
             return _result(state, now + 5)
         if latest - seq > 20000:

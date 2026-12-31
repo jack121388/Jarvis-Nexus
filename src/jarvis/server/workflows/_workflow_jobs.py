@@ -32,7 +32,9 @@ def live_lease(lease):
 # A failed branch blocks new effects but not checks of earlier submissions.
 ELIGIBLE = """
     s.lease='' AND s.status IN ('queued','running','waiting_device') AND r.ended IS NULL
-    AND (r.control='' OR (r.control='pause' AND s.verify=1
+    AND (r.control='' OR (r.control='cancel' AND s.verify=1
+         AND s.status IN ('running','waiting_device') AND s.action IN ('build','test'))
+         OR (r.control='pause' AND s.verify=1
          AND (s.status='running' OR s.status='waiting_device' AND s.action IN ('build','test'))))
     AND (r.status IN ('queued','running','waiting_device') OR
          (r.status='waiting_user' AND s.status='waiting_device' AND s.verify=1))
@@ -166,6 +168,13 @@ class Observation(Lease):
                         UPDATE workflows SET reason='trigger_denied',next=?,state=? WHERE id=?
                     """, (now + 30, original, self.workflow))
                     return
+                if (event and self.trigger["kind"] == "task" and "selected" in self.cursor
+                        and not triggers.selected_complete(self.db, self.trigger["task"])):
+                    # A chat can be removed between observation and admission.
+                    self.db.execute("""
+                        UPDATE workflows SET next=?,reason='trigger_expired' WHERE id=?
+                    """, (now + 60, self.workflow))
+                    return
                 if event:
                     inserted = self.db.execute("""
                         INSERT OR IGNORE INTO workflow_events(workflow,event) VALUES(?,?)
@@ -208,7 +217,8 @@ class Step(Lease):
                           and self.step["params"]["operation"] == "restart")
         self.paths = _access(self.step)
         self.checkpoint = journal_object(row["checkpoint"])
-        self.retry, self.attempt = bool(row["retry"]), row["attempts"]
+        self.draining = run["control"] == "cancel"
+        self.retry, self.attempt = bool(row["retry"]) and not self.draining, row["attempts"]
         self.verifying = bool(row["verify"])
         self.admitted = False
 
@@ -234,10 +244,13 @@ class Step(Lease):
 
     def _claimable(self, now):
         row = self.db.execute("""
-            SELECT s.* FROM workflow_steps s JOIN workflow_runs r ON s.run=r.id
+            SELECT s.*,r.control AS run_control FROM workflow_steps s JOIN workflow_runs r ON s.run=r.id
             WHERE s.key=? AND s.due<=? AND
         """ + ELIGIBLE, (self.key, now)).fetchone()
         if not row or self.snapshot != tuple(row[name] for name in self._SNAPSHOT):
+            return None
+        if ((row["run_control"] == "cancel") != self.draining
+                or self.draining and not state.submitted(row)):
             return None
         if self.step["needs"]:
             completed = {s[0] for s in self.db.execute("""
@@ -288,6 +301,8 @@ class Step(Lease):
             return True
 
     def _execute(self):
+        if self.draining and (not self.verifying or self.step["action"] not in ("build", "test")):
+            return None
         if not self.active():
             return dict(status="waiting_device", code="denied", delay=15)
         if self.checkpoint is None:

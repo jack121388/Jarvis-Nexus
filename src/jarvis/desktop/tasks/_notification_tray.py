@@ -18,10 +18,12 @@ EVENTS = {
     "accepted": "接收任务", "completed": "任务完成", "failed": "任务失败", "question": "等待回答",
     "decision": "需要确认", "progress": "长任务进度", "device": "设备离线、上线或任务等待设备",
     "network": "连接中断与恢复", "disk": "磁盘空间不足与恢复", "memory": "内存不足与恢复",
-    "workflow": "工作流完成或失败",
+    "workflow": "工作流完成、失败或等待复核",
 }
 _LABELS = {
     "question": "有问题等你回答", "decision": "有任务等你确认",
+    "workflow_timeout": "工作流步骤已超时，请复核结果",
+    "workflow_waiting": "工作流正在等待你复核",
     "failed": "任务失败", "workflow_failed": "工作流失败",
     "disk_low": "磁盘空间不足", "memory_low": "可用内存不足",
     "waiting_device": "任务正在等待设备", "device_down": "设备已离线",
@@ -69,6 +71,8 @@ def message(item):
             or role and role not in _ROLES or not isinstance(task, str) or task and not _ID.fullmatch(task)
             or type(count) is not int or not 1 <= count <= 10**6):
         return ""
+    if kind == "decision" and not task and item.get("workflowNotice") in ("workflow_timeout", "workflow_waiting"):
+        kind = item["workflowNotice"]
     text = tr(_LABELS[kind])
     if role:
         text = tr(_ROLES[role]) + " · " + text

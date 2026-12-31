@@ -12,6 +12,8 @@ EVENTS = ("accepted", "completed", "failed", "question", "decision", "progress",
 LABELS = {
     "question": "有问题等你回答",
     "decision": "有任务等你确认",
+    "workflow_timeout": "工作流步骤已超时，请复核结果",
+    "workflow_waiting": "工作流正在等待你复核",
     "failed": "任务失败",
     "workflow_failed": "工作流失败",
     "disk_low": "磁盘空间不足",
@@ -128,6 +130,9 @@ def summary(rows, route, direct=(), events=()):
                 continue
         elif category(kind) in ("device", "network", "disk", "memory"):
             key = (category(kind), row["role"])
+        elif (kind.startswith("workflow_") and "key" in row.keys()
+              and isinstance(row["key"], str) and row["key"].startswith("workflow/")):
+            key = ("workflow", row["key"].split("/", 2)[1])
         else:
             key = ("event", row["seq"])
         current[key] = row

@@ -27,6 +27,23 @@ def _principal(channel, peer):
     return _digest(channel, peer) if peer else ""
 
 
+def _workflow_key(run_id):
+    # The journal appends the retry count to a 32-character run ID. Keep
+    # separate receipts, but let a batch recognize successive outcomes.
+    match = re.fullmatch(r"([a-f0-9]{32})\.([1-9][0-9]?)", run_id)
+    if match:
+        return "workflow/" + _digest(match[1]) + "/" + match[2]
+    return "workflow/" + _digest(run_id)
+
+
+def _desktop(item):
+    # A pre-upgrade desktop can still render the generic decision message.
+    # Neither a workflow identifier nor an arbitrary reason is sent to it.
+    if item and item["kind"] in ("workflow_timeout", "workflow_waiting"):
+        return dict(item, kind="decision", workflowNotice=item["kind"])
+    return item
+
+
 _FEED = """
     SELECT n.seq,n.at,n.kind,n.role,n.task,n.key,n.source,
            t.status,t.code,t.device,t.question,t.control
@@ -137,7 +154,7 @@ class Notifications:
             recent = self.db.execute(_FEED + " WHERE n.at>=? ORDER BY n.seq DESC LIMIT 60",
                                      (time.time() - 7 * DAY,)).fetchall()
             response["recent"] = [
-                {key: row[key] for key in ("at", "kind", "role", "task")} for row in recent
+                _desktop({key: row[key] for key in ("at", "kind", "role", "task")}) for row in recent
                 if self._current(row) and relevant(row, "")
             ][:16]
         return response
@@ -179,7 +196,7 @@ class Notifications:
                         with self._write():
                             self._claim_question(route, item)
                             self._advance(device, edge, now if item else 0, "")
-                        result["alert"] = item
+                        result["alert"] = _desktop(item)
                 return result
 
     def _save(self, device, registration, req):
@@ -277,7 +294,21 @@ class Notifications:
         with self.store.lock:
             if not self._stop.is_set() and self._enabled() and "workflow" in self._settings()[1]["events"]:
                 with self._write():
-                    self._emit("workflow/" + _digest(run_id), time.time(), "workflow_" + status, role, task)
+                    self._emit(_workflow_key(run_id), time.time(), "workflow_" + status, role, task)
+
+    def workflow_wait(self, run_id, state, *, role=""):
+        """One pending reminder per run. Retire it in the same transaction as resolution."""
+        validate_request_id(run_id)
+        require(state in ("", "timeout", "waiting") and role in (*ROLES, ""))
+        key = _workflow_key(run_id) + "/wait"
+        with self.store.lock, self._write():
+            if not state:
+                self.db.execute("DELETE FROM notification_feed WHERE key=?", (key,))
+            elif (not self._stop.is_set() and self._enabled()
+                  and "workflow" in self._settings()[1]["events"]):
+                kind = "workflow_" + state
+                self.db.execute("DELETE FROM notification_feed WHERE key=? AND kind<>?", (key, kind))
+                self._emit(key, time.time(), kind, role)
 
     def _consume(self, now, periodic):
         record, settings = self._settings()

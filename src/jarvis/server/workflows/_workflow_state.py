@@ -11,7 +11,7 @@ _STEP_CODES = frozenset("""
     offline denied changed uncertain unavailable failed invalid limits waiting checking interrupted
     unsupported health_ok health_unavailable backup_ok sync_ok verify_ok checksum file_conflict
     file_changed file_unavailable file_unsupported file_limit file_io recipe_approval recipe_running
-    recipe_failed recipe_ok notice_pending notice_unavailable completed service_disabled
+    recipe_failed recipe_ok recipe_timeout recipe_unverified notice_pending notice_unavailable completed service_disabled
     service_approval service_busy service_backoff service_unverified service_pending service_uncertain
     service_restarted service_healthy service_revoked
     github_event_required github_fetch_unavailable github_fetch_limited github_source_invalid
@@ -19,6 +19,7 @@ _STEP_CODES = frozenset("""
 """.split())
 _REPORT = {"files", "bytes", "unchanged", "directories", "cpu", "memory", "disk", "checks",
            "source_files", "source_bytes"}
+_STOPPED = ("recipe_timeout", "recipe_unverified")
 
 
 def submitted(row):
@@ -53,6 +54,11 @@ def record(repo, row, result, now, *, verifying=False, admitted=True):
     if submitted(row) and (status == "ready" or status == "failed" and code != "recipe_failed"):
         # Losing access to a receipt does not prove that the remote run failed.
         status, code, report = "waiting_user", "uncertain", {}
+    if (status == "waiting_user" and code not in _STOPPED and submitted(row)
+            and repo.run(row["run"])["control"] == "cancel"):
+        # Lost transport, invalid receipt or missing history: only status reads
+        # are permitted from this point. Keep the scope across process restarts.
+        status, code, delay = "waiting_device", "checking", 15
     due, ended = None, None
     verify = bool(row["verify"] or admitted)
     if status == "ready":
@@ -130,16 +136,40 @@ def _frontier(repo, run, rows, complete, now):
     return ready
 
 
+def _cancel_pending(repo, rows, now):
+    """Stop new work, but do not free a submitted recipe's root while it can still be running."""
+    pending = False
+    for row in rows:
+        if row["lease"] or row["ended"] is not None:
+            continue
+        if submitted(row) and not (row["status"] == "waiting_user" and row["reason"] in _STOPPED):
+            pending = True
+            if row["status"] not in ("running", "waiting_device") or row["due"] is None:
+                repo.db.execute("""
+                    UPDATE workflow_steps SET status='running',due=?,retry=0,reason='checking'
+                    WHERE key=? AND lease='' AND ended IS NULL
+                """, (now, row["key"]))
+        else:
+            repo.db.execute("""
+                UPDATE workflow_steps SET status='cancelled',due=NULL,ended=?,reason='cancelled'
+                WHERE key=? AND lease='' AND ended IS NULL
+            """, (now, row["key"]))
+    return pending
+
+
 def reconcile(repo, rid, now, *, force=False):
     run, rows = repo.run(rid), repo.steps(rid)
     complete = {row["id"] for row in rows if row["status"] == "completed"}
     done = len(complete)
     controls = run["control"]
     pending = {row["status"]: row["reason"] for row in rows if row["status"] != "completed"}
+    if any(row["status"] == "waiting_user" and row["reason"] == "recipe_timeout" for row in rows):
+        pending["waiting_user"] = "recipe_timeout"
     reason = ""
     # While pausing, keep polling submitted operations to a known boundary.
     # Parking a pending restart receipt would block unrelated runs indefinitely.
-    if controls and (any(row["lease"] for row in rows)
+    draining = controls == "cancel" and _cancel_pending(repo, rows, now)
+    if controls and (draining or any(row["lease"] for row in rows)
                      or controls == "pause" and ("running" in pending or any(
                          row["status"] == "waiting_device" and submitted(row) for row in rows))):
         status = "running"
@@ -189,8 +219,17 @@ def reconcile(repo, rid, now, *, force=False):
     """, (status, reason, controls, uid(), done, now, now if status in TERMINAL else None, rid))
     if status != run["status"]:
         repo.log(rid, now, status)
+    notifications = getattr(repo.store, "notifications", None)
+    waiting = getattr(notifications, "workflow_wait", None)
+    if callable(waiting):
+        if status == "waiting_user":
+            roles = {row["role"] for row in rows if row["status"] == "waiting_user" and row["role"] != "auto"}
+            waiting(rid, "timeout" if reason == "recipe_timeout" else "waiting",
+                    role=next(iter(roles)) if len(roles) == 1 else "")
+        elif ((run["status"] == "waiting_user" and "waiting_user" not in pending)
+              or status in TERMINAL or controls in ("cancel", "revoked")):
+            waiting(rid, "")
     if status in ("completed", "failed") and reason != "changed":
-        notifications = getattr(repo.store, "notifications", None)
         if notifications is not None:
             # The notification journal joins this SQLite transaction. A user
             # retry is a separate outcome but has its own stable deduplication key.
