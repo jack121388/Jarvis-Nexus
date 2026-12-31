@@ -1,4 +1,4 @@
-"""Windows UIA client. Read only verified Calculator labels and style toggles."""
+"""UIA client for Calculator labels, style toggles and opaque selection comparisons."""
 from __future__ import annotations
 
 from contextlib import ExitStack
@@ -10,12 +10,15 @@ import re
 from uuid import UUID
 
 from ..remote.windows import availability
-from .teaching_common import FAILED, LOST, UNAVAILABLE, UNSUPPORTED, TeachingError, require_one, style_action
+from .teaching_common import (
+    FAILED, LOST, SELECTION_REQUIRED, UNAVAILABLE, UNSUPPORTED, TeachingError, require_one, style_action,
+)
 
 _P = ct.c_void_p
 _I = ct.c_int
 _U = ct.c_uint
 _BUTTON, _CHECK, _TEXT, _BAR, _GROUP = 50000, 50002, 50020, 50021, 50026
+_DOCUMENT = 50030
 _CONTAINERS = {_BAR, _GROUP, 50018, 50019, 50025, 50033, 50040}
 _CALC = {
     **{str(n): f"num{n}Button" for n in range(10)},
@@ -23,6 +26,7 @@ _CALC = {
     "divide": "divideButton", "equals": "equalButton", "clear": "clearButton",
 }
 _TOGGLE = "94cf8058-9b8d-4ab9-8bfd-4cd0a33c8c70"
+_TEXT_PATTERN = "32eba289-3583-42c9-9c59-3b6d9a1e9b6a"
 _INVOKE = "fb377fbe-8ea6-46d5-9c73-6499642d3059"
 _LEGACY = "828055ad-355b-4435-86d5-3b51c14a9b1b"
 _FORMATTING = {"font", "字体", "字型", "formatting", "格式", "格式设置", "格式設定"}
@@ -98,6 +102,13 @@ def _int(instance, slot):
     return result.value
 
 
+def _endpoints(source, start, other, end):
+    # IUIAutomationTextRange::CompareEndpoints. No GetText or document-wide range.
+    result = _I(1)
+    _call(source, 5, (_I, _P, _I, _P), start, other, end, ct.byref(result))
+    return result.value
+
+
 def _native(dll, name, result, *args):
     func = getattr(dll, name)
     func.restype, func.argtypes = result, args
@@ -122,6 +133,7 @@ class WindowsDriver:
             raise
 
     def close(self):
+        self._document = self._selection = None
         self._scope.close()
 
     def _setup(self):
@@ -284,6 +296,7 @@ class WindowsDriver:
 
     def _toolbar(self):
         # Never descend into document, edit, web, list, grid or dialog subtrees.
+        self._document = self._selection = None
         work = [(self._root, False, 0)]
         visited = 0
         while work:
@@ -296,6 +309,11 @@ class WindowsDriver:
                 if visited > 720:
                     raise TeachingError(UNSUPPORTED)
                 role = _int(element, 21)
+                if role == _DOCUMENT and not inside and self._safe(element) and _int(element, 26):
+                    if self._document is not None:
+                        raise TeachingError(SELECTION_REQUIRED)
+                    self._document = element
+                    continue
                 if role not in _CONTAINERS | {_BUTTON, _CHECK} or not self._safe(element):
                     continue
                 if role in _CONTAINERS:
@@ -308,6 +326,31 @@ class WindowsDriver:
                         require_one(self._controls, action, element)
         if not self._controls:
             raise TeachingError(UNSUPPORTED)
+
+    def selection_matches(self, *, pin):
+        # The document reference came from the verified window. Query its focus
+        # directly, without asking UIA for a desktop-wide focused element.
+        doc = self._document
+        if (not doc or pin != (self._selection is None) or not pin and doc != self._selection[0]
+                or not self._safe(doc) or _int(doc, 21) != _DOCUMENT or not _int(doc, 26)):
+            return False
+        with ExitStack() as scope:
+            self.check()
+            pattern = _pointer(scope, doc, 14, (_I, _P), 10014, _guid(_TEXT_PATTERN))
+            self.check()
+            ranges = _pointer(scope, pattern, 5)  # IUIAutomationTextPattern::GetSelection
+            if _int(ranges, 3) != 1:
+                return False
+            current = _pointer(scope, ranges, 4, (_I,), 0)
+            if _endpoints(current, 0, current, 1) >= 0:
+                return False  # A caret is not a selected range.
+            self.check()
+            if pin:
+                self._selection = (doc, _pointer(self._scope, current, 3))  # Clone, owned by this worker.
+            anchor = self._selection[1]
+            return (anchor != current and _endpoints(anchor, 0, current, 0) == 0
+                    and _endpoints(anchor, 1, current, 1) == 0
+                    and bool(_int(doc, 26)))
 
     def _static(self, identifier):
         if identifier not in ("CalculatorExpression", "CalculatorResults"):

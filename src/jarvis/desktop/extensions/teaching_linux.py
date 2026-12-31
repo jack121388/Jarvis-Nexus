@@ -6,18 +6,24 @@ import ctypes as ct
 import os
 import re
 
-from .teaching_common import FAILED, LOST, UNAVAILABLE, UNSUPPORTED, TeachingError, require_one, style_action
+from .teaching_common import (
+    FAILED, LOST, SELECTION_REQUIRED, UNAVAILABLE, UNSUPPORTED, TeachingError, require_one, style_action,
+)
 
 
 _P, _I, _U, _S = ct.c_void_p, ct.c_int, ct.c_uint, ct.c_char_p
 _ACCESS = "org.a11y.atspi.Accessible"
 _ACTION = "org.a11y.atspi.Action"
+_DOCUMENT = "org.a11y.atspi.Document"
+_TEXT = "org.a11y.atspi.Text"
+_DOC_ROLES = {"document text", "document frame"}
 _REGISTRY = ("org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root")
 _DBUS = ("org.freedesktop.DBus", "/org/freedesktop/DBus")
 _CONTAINERS = {"frame", "root pane", "panel", "tool bar", "filler", "layered pane", "grouping"}
 _INSTALLED = {"/usr/lib/libreoffice/program/soffice.bin", "/usr/lib64/libreoffice/program/soffice.bin"}
 # State bit positions from atspi-constants.h.
 _ACTIVE, _CHECKED, _DEFUNCT, _EDITABLE, _ENABLED = 1, 4, 6, 7, 8
+_FOCUSED = 12
 _ICONIFIED, _MODAL, _PRESSED, _SHOWING, _STALE, _VISIBLE, _MIXED = 15, 16, 20, 25, 27, 30, 32
 
 
@@ -51,6 +57,7 @@ class _Bus:
         self._child = _func(glib, "g_variant_get_child_value", _P, _P, ct.c_size_t)
         self._text = _func(glib, "g_variant_get_string", _S, _P, _P)
         self._number = _func(glib, "g_variant_get_uint32", _U, _P)
+        self._signed = _func(glib, "g_variant_get_int32", _I, _P)
         self._boolean = _func(glib, "g_variant_get_boolean", _I, _P)
         self._call = _func(gio, "g_dbus_connection_call_sync", _P, _P, _S, _S, _S, _S,
                            _P, _P, _U, _I, _P, _P)
@@ -78,6 +85,8 @@ class _Bus:
                 return self._text(variant, None).decode("utf-8")
             if kind == b"u":
                 return self._number(variant)
+            if kind == b"i":
+                return self._signed(variant)
             if kind == b"b":
                 return bool(self._boolean(variant))
             if kind == b"v":
@@ -86,7 +95,10 @@ class _Bus:
                     self._unref(child)
                     raise TeachingError(UNSUPPORTED)
                 return self._decode(child)
-            if kind in (b"(so)", b"a(so)", b"au") and self._count(variant) <= 256:
+            if kind == b"a((so)i(so)ib)" and self._count(variant) != 1:
+                raise TeachingError(UNSUPPORTED)
+            if (kind in (b"(so)", b"a(so)", b"au", b"a((so)i(so)ib)", b"((so)i(so)ib)")
+                    and self._count(variant) <= 256):
                 return tuple(self._decode(self._child(variant, i)) for i in range(self._count(variant)))
             raise TeachingError(UNSUPPORTED)
         finally:
@@ -106,6 +118,8 @@ class _Bus:
         try:
             if self._type(result) != reply.encode() or self._size(result) > 65536:
                 raise TeachingError(UNSUPPORTED)
+            if reply == "(ii)":
+                return tuple(self._decode(self._child(result, i)) for i in (0, 1))
             return self._decode(self._child(result, 0))
         finally:
             self._unref(result)
@@ -121,6 +135,7 @@ class LinuxDriver:
         self.check = lambda: None
         self._scope = ExitStack()
         self._controls, self._service = {}, None
+        self._document = self._selection = None
         try:
             self._bus = _Bus(self._scope)
             self._lock_service = self._screen_service()
@@ -146,6 +161,7 @@ class LinuxDriver:
                                   "GetActive", "(b)", session=True)
 
     def close(self):
+        self._document = self._selection = None
         self._scope.close()
 
     def _verified(self, name):
@@ -206,10 +222,10 @@ class LinuxDriver:
             raise TeachingError(LOST)
 
     def _scan(self):
-        queue, seen = [(self._window, False)], set()
+        queue, seen = [(self._window, False, False)], set()
         while queue:
             self._guard()
-            parent, toolbar = queue.pop()
+            parent, toolbar, document_only = queue.pop()
             for child in self._children(parent):
                 self.check()
                 if child in seen:
@@ -218,12 +234,22 @@ class LinuxDriver:
                 if len(seen) > 640:
                     raise TeachingError(UNSUPPORTED)
                 role = self._role(child)
-                if role in _CONTAINERS:
+                if not toolbar and role in _DOC_ROLES:
+                    # Stop at the document boundary. Do not walk its paragraphs.
+                    if self._visible(self._state(child)):
+                        if self._document is not None:
+                            raise TeachingError(SELECTION_REQUIRED)
+                        self._document = child
+                elif not toolbar and role in ("scroll pane", "viewport"):
+                    queue.append((child, False, True))
+                elif role in _CONTAINERS:
                     if role == "tool bar":
+                        if document_only:
+                            continue
                         toolbar_name = self._name(child).casefold()
                         if toolbar_name not in ("formatting", "格式", "格式设置", "格式設定"):
                             continue
-                    queue.append((child, toolbar or role == "tool bar"))
+                    queue.append((child, toolbar or role == "tool bar", document_only))
                 elif toolbar and role in ("toggle button", "check box"):
                     flags = self._state(child)
                     if ({_ENABLED, _SHOWING, _VISIBLE} <= flags
@@ -233,6 +259,62 @@ class LinuxDriver:
                             require_one(self._controls, action, child)
         if not self._controls:
             raise TeachingError(UNSUPPORTED)
+
+    @staticmethod
+    def _visible(flags):
+        return {_ENABLED, _VISIBLE, _SHOWING} <= flags and not flags & {_DEFUNCT, _STALE, _ICONIFIED}
+
+    def _selected(self, document, flags, source):
+        if source != _TEXT:
+            try:
+                rows = self._bus.call(document, _DOCUMENT, "GetTextSelections", "(a((so)i(so)ib))")
+            except TeachingError as exc:
+                if source or exc.key != UNAVAILABLE:
+                    raise
+            else:
+                if len(rows) != 1:
+                    return None
+                first, start, last, end, start_active = rows[0]
+                if (first[0] != self._service or last[0] != self._service
+                        or start < 0 or end < 0 or first == last and start >= end):
+                    return None
+                focused = _FOCUSED in flags
+                for endpoint in {first, last} - {document}:
+                    self.check()
+                    if self._role(endpoint) not in ("paragraph", "text"):
+                        return None
+                    state = self._state(endpoint)
+                    if not self._visible(state):
+                        return None
+                    focused |= _FOCUSED in state
+                return (_DOCUMENT, document, first, start, last, end, start_active) if focused else None
+        # Older providers can expose Text directly on the focused document.
+        # Never infer a document-wide selection from one paragraph's local offsets.
+        self.check()
+        if _FOCUSED not in flags or self._bus.call(document, _TEXT, "GetNSelections", "(i)") != 1:
+            return None
+        self.check()
+        start, end = self._bus.call(document, _TEXT, "GetSelection", "(ii)", 0)
+        self.check()
+        if not 0 <= start < end or self._bus.call(document, _TEXT, "GetNSelections", "(i)") != 1:
+            return None
+        return (_TEXT, document, start, end) if _FOCUSED in self._state(document) else None
+
+    def selection_matches(self, *, pin):
+        doc = self._document
+        if (not doc or doc[0] != self._service or pin != (self._selection is None)
+                or not pin and doc != self._selection[1] or self._role(doc) not in _DOC_ROLES):
+            return False
+        flags = self._state(doc)
+        if not self._visible(flags):
+            return False
+        self.check()
+        current = self._selected(doc, flags, None if pin else self._selection[0])
+        if current is None:
+            return False
+        if pin:
+            self._selection = current
+        return current == self._selection
 
     def _read(self, action):
         item = self._controls[action]

@@ -9,8 +9,8 @@ import threading
 import time
 
 from .teaching_common import (
-    CANCELLED, FAILED, LOST, MAX_SECONDS, MAX_STEPS, PARAMETER, TIMEOUT, UNAVAILABLE,
-    UNSUPPORTED, TeachingError, safe_labels,
+    CANCELLED, FAILED, LOST, MAX_SECONDS, MAX_STEPS, PARAMETER, SELECTION_CHANGED,
+    SELECTION_REQUIRED, TIMEOUT, UNAVAILABLE, UNSUPPORTED, TeachingError, safe_labels,
 )
 
 _STYLES = {"bold": "加粗", "italic": "斜体", "underline": "下划线"}
@@ -150,6 +150,7 @@ class Session:
         self.app = app
         self._driver = None
         self._bound = False
+        self._selection_bound = False
         self._spent = False
         self._deadline = 0.0
         self._stop = self._cancel = None
@@ -178,13 +179,31 @@ class Session:
         if time.monotonic() >= self._deadline:
             raise TeachingError(TIMEOUT)
 
-    def _guard(self):
+    def _foreground(self):
         self._check()
         if not self._driver.active():
             if self._stop is not None:
                 raise _Stopped
             raise TeachingError(LOST)
         self._check()
+
+    def _guard(self):
+        self._foreground()
+        if self.app == "calculator":
+            return
+        # Pin once per session, including the entire batch. This is also the
+        # final callback each adapter must invoke immediately before a toggle.
+        try:
+            same = self._driver.selection_matches(pin=not self._selection_bound)
+        except TeachingError as exc:
+            if exc.key in (CANCELLED, TIMEOUT, LOST):
+                raise
+            same = False
+        self._foreground()
+        if same is not True:
+            # Unlike a normal stop, never return a partial mixed-context demonstration.
+            raise TeachingError(SELECTION_CHANGED if self._selection_bound else SELECTION_REQUIRED)
+        self._selection_bound = True
 
     def _styles(self):
         states = self._driver.styles()

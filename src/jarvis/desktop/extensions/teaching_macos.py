@@ -19,6 +19,12 @@ _PROFILES = {
 }
 _CONTAINERS = {"AXGroup", "AXToolbar", "AXSplitGroup", "AXTabGroup", "AXLayoutArea"}
 _BUTTONS = {"AXCheckBox", "AXButton"}
+_CF_RANGE = 4  # kAXValueCFRangeType
+_ATTRIBUTE_UNSUPPORTED = -25205
+
+
+class _Range(ct.Structure):
+    _fields_ = [("location", ct.c_ssize_t), ("length", ct.c_ssize_t)]
 
 
 class MacDriver:
@@ -29,6 +35,7 @@ class MacDriver:
         self.check = lambda: None
         self._scope = ExitStack()
         self._keys, self._controls = {}, {}
+        self._document = self._selection = None
         try:
             self._setup()
         except BaseException:
@@ -36,6 +43,7 @@ class MacDriver:
             raise
 
     def close(self):
+        self._document = self._selection = None
         self._scope.close()
 
     def _setup(self):
@@ -52,6 +60,9 @@ class MacDriver:
         self._array_type = _bind(cf, "CFArrayGetTypeID", ct.c_ulong)()
         self._number_type = _bind(cf, "CFNumberGetTypeID", ct.c_ulong)()
         self._element_type = _bind(ax, "AXUIElementGetTypeID", ct.c_ulong)()
+        self._value_type = _bind(ax, "AXValueGetTypeID", ct.c_ulong)()
+        self._value_kind = _bind(ax, "AXValueGetType", _U, _P)
+        self._value = _bind(ax, "AXValueGetValue", ct.c_bool, _P, _U, _P)
         self._make = _bind(cf, "CFStringCreateWithCString", _P, _P, ct.c_char_p, _U)
         self._string = _bind(cf, "CFStringGetCString", ct.c_bool, _P, _P, ct.c_long, _U)
         self._count = _bind(cf, "CFArrayGetCount", ct.c_long, _P)
@@ -176,6 +187,53 @@ class MacDriver:
         self.check()
         if not self.active():
             raise TeachingError(LOST)
+
+    def _range(self, scope, element):
+        # Prefer the plural attribute so multiple selections cannot be mistaken
+        # for a single one. Only an explicitly unsupported attribute permits fallback.
+        ranges = _P()
+        status = self._attribute(element, self._key("AXSelectedTextRanges"), ct.byref(ranges))
+        if status == _ATTRIBUTE_UNSUPPORTED:
+            value = self._get(scope, element, "AXSelectedTextRange")
+        elif not status and ranges:
+            array = self._own(scope, ranges.value)
+            if self._kind(array) != self._array_type or self._count(array) != 1:
+                return None
+            value = self._item(array, 0)
+        else:
+            return None
+        bounds = _Range()
+        if (not value or self._kind(value) != self._value_type or self._value_kind(value) != _CF_RANGE
+                or not self._value(value, _CF_RANGE, ct.byref(bounds))
+                or bounds.location < 0 or bounds.length <= 0 or bounds.location + bounds.length >= 2**63):
+            return None
+        return status, bounds.location, bounds.length
+
+    def selection_matches(self, *, pin):
+        with ExitStack() as scope:
+            app = self._front(scope)
+            if self._owner(app) != self._process or pin != (self._document is None):
+                return False
+            editor = self._get(scope, app, "AXFocusedUIElement")
+            if (self._owner(editor) != self._process or not pin and not self._equal(editor, self._document)
+                    or self._timeout(editor, 0.6)):
+                return False
+            window = self._get(scope, editor, "AXWindow")
+            if (self._owner(window) != self._process or not self._equal(window, self._window)
+                    or self._text(editor, "AXRole") != "AXTextArea"
+                    or self._text(editor, "AXSubrole") in ("AXSecureTextField", "AXSearchField")
+                    or self._get(scope, editor, "AXFocused") != self._true
+                    or self._get(scope, editor, "AXEnabled") != self._true
+                    or self._get(scope, editor, "AXHidden") == self._true):
+                return False
+            self.check()
+            selected = self._range(scope, editor)
+            if selected is None or self._get(scope, editor, "AXFocused") != self._true:
+                return False
+            if pin:
+                self._document = self._own(self._scope, self._retain(editor))
+                self._selection = selected
+            return selected == self._selection
 
     def _scan(self):
         # Walk chrome only. Do not inspect scroll areas, text, web or document content.
