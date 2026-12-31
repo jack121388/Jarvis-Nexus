@@ -56,6 +56,7 @@ PREVIOUS = {
     "2.11.0": "a730e3351076a172e3145d77f72d2801a5a926580544fe1c7dcce497c973d902",
     "2.12.0": "63e01373aa11849c180a16c24b56e064219fb19888f81f391d83536aeca4c453",
     "2.13.0": "dcd57f01cd294665100a4879f75356864a0acfcb3779bc8c55bfba4d30ae21b9",
+    "2.14.0": "e7900c7d915ef43d987c7d9a507984173958b7ad9aa3539b08df372a087bcebc",
 }
 Release = namedtuple("Release", "version tree build")
 HEX = re.compile("[a-f0-9]{64}")
@@ -487,7 +488,26 @@ def notice_guard(db, path, serving=None):
             return
 
 
-def stores(*, work=False):
+def store_stamps(path, entry):
+    files = {"": stamp(entry)}
+    for suffix in ("-journal", "-wal", "-shm"):
+        sidecar = Path(str(path) + suffix)
+        if os.path.lexists(sidecar):
+            files[suffix] = stamp(info(sidecar))
+    return files
+
+
+def legacy_model_stamps(version):
+    # Only an unchanged file generation from a pre-recovery server gets the
+    # shorter wait. Carry this evidence through startup and any rollback.
+    path = DATA / PROVIDER
+    if number(version) >= (2, 13, 0) or not os.path.lexists(path):
+        return {}
+    info(path.parent, folder=True)
+    return store_stamps(path, info(path))
+
+
+def stores(*, work=False, legacy_models=None):
     ids = {LEASE.name: stamp(info(LEASE))[:2]}
     for name in STORES:
         path = DATA / name
@@ -500,14 +520,13 @@ def stores(*, work=False):
             info(parent, folder=True)
         entry = info(path)
         ids[name] = stamp(entry)[:2]
-        modified = entry.st_mtime
-        for suffix in ("-journal", "-wal", "-shm"):
-            other = Path(str(path) + suffix)
-            if os.path.lexists(other):
-                modified = max(modified, info(other).st_mtime)
+        files = store_stamps(path, entry)
         if name == PROVIDER and work:
-            # Includes the durable receipt of a model call still in flight.
-            require(time.time() - modified > 120, "busy")
+            # A reservation precedes up to 85 seconds of model work and a
+            # 300-second answer recovery window. Never open the model store.
+            wait = 120 if files == legacy_models else 420
+            modified = max(item[3] for item in files.values())
+            require(time.time_ns() - modified > wait * 1_000_000_000, "busy")
     return ids
 
 
@@ -539,10 +558,15 @@ def compatible(db, version, *, loaded=False):
 
 
 @contextmanager
-def databases(version, *, locked=False, idle=True, loaded=False, serving=None):
+def databases(version, *, locked=False, idle=True, loaded=False, serving=None, legacy_models=None,
+              restoring=False):
     # A write lease spans the final inspection and stop. Never replay work,
     # restore a stale SQLite copy or roll a device revocation back.
-    before = stores(work=idle)
+    if idle and legacy_models is None:
+        legacy_models = legacy_model_stamps(serving.version if serving else version)
+    require(not restoring or (locked and idle and serving is None), "recovery")
+    check_model_age = idle and not restoring
+    before = stores(work=check_model_age, legacy_models=legacy_models)
     with ExitStack() as stack:
         opened = {}
         for name in STORES:
@@ -578,7 +602,7 @@ def databases(version, *, locked=False, idle=True, loaded=False, serving=None):
                 require(not channel.execute(
                     "SELECT 1 FROM seen WHERE received>=? AND rid NOT GLOB 'paired:*' LIMIT 1",
                     (int(time.time()) - 360,)).fetchone(), "busy")
-        require(stores(work=idle) == before, "busy")
+        require(stores(work=check_model_age, legacy_models=legacy_models) == before, "busy")
         yield opened
 
 
@@ -860,7 +884,8 @@ class Upgrade:
         self.endpoint = endpoint
         self.pid = pid
         self.protected = seal()
-        self.inventory = stores(work=True)
+        self.legacy_models = legacy_model_stamps(old.version)
+        self.inventory = stores(work=True, legacy_models=self.legacy_models)
         self.channels = mobile()
         self.intent = None
         self.history = {}
@@ -879,7 +904,8 @@ class Upgrade:
     def stop(self, pid, destination):
         sample_before = wait_idle(pid, self.endpoint)
         serving = self.new if destination == self.old else self.old
-        with databases(destination.version, locked=True, serving=serving):
+        with databases(destination.version, locked=True, serving=serving,
+                       legacy_models=self.legacy_models):
             require(self.position() == serving, "package")
             require(unit() == (pid, "active", "running"), "busy")
             require(quiet(sample_before, sample(pid, self.endpoint)), "busy")
@@ -904,17 +930,35 @@ class Upgrade:
         pid, state, _ = unit()
         require(pid == 0 and state in ("inactive", "failed"), "service")
 
-    def switch(self, source, destination):
-        with exclusive(LEASE):
+    def check_intent(self):
+        require(self.intent is not None and read(JOURNAL, 4096) == self.intent, "recovery")
+
+    @contextmanager
+    def offline(self, source, destination):
+        restoring = destination == self.old
+        locked = restoring or source != destination
+        with exclusive(LEASE) if locked else nullcontext():
             self.stopped()
             require(self.position() == source, "service")
-            with databases(destination.version, locked=True) as opened:
-                if source == self.old:
+            # A late provider write must block forward activation. Once the
+            # writer has exited, waiting cannot recover a volatile answer.
+            # Only the verified original may restart despite the timestamp.
+            if restoring:
+                self.check_intent()
+            with databases(destination.version, locked=locked, legacy_models=self.legacy_models,
+                           restoring=restoring) as opened:
+                if source == self.old and not self.history:
                     self.history = evidence(opened)
                 self.unchanged()
                 self.stopped()
-                exchange(self.standby)
-                require(self.position() == destination, "package")
+                if restoring:
+                    self.check_intent()
+                yield
+
+    def switch(self, source, destination):
+        with self.offline(source, destination):
+            exchange(self.standby)
+            require(self.position() == destination, "package")
 
     def validate(self, release, *, since=0):
         until = time.monotonic() + 28
@@ -939,18 +983,15 @@ class Upgrade:
         require(self.position() == release and unit() == (pid, "active", "running"), "service")
 
     def start(self, release):
-        self.stopped()
-        require(self.position() == release, "package")
-        with databases(release.version):
-            self.unchanged()
-            self.stopped()
-        started = time.time_ns()
+        with self.offline(release, release):
+            started = time.time_ns()
         ctl("--job-mode=fail", "start", UNIT, timeout=24)
         if release == self.new:
             emit(stage="verify")
         self.validate(release, since=started)
 
     def restore(self):
+        self.check_intent()
         current = self.position()
         pid, state, sub = unit()
         if current == self.old and pid:
@@ -962,7 +1003,7 @@ class Upgrade:
             self.stop(pid, self.old)
         elif state not in ("inactive", "failed"):
             require(sub in ("auto-restart", "auto-restart-queued"), "recovery")
-            with databases(self.old.version, locked=True):
+            with databases(self.old.version, locked=True, legacy_models=self.legacy_models):
                 require(not unit()[0], "recovery")
                 ctl("--job-mode=fail", "stop", UNIT, timeout=30)
         if current == self.new:
@@ -970,7 +1011,7 @@ class Upgrade:
         self.start(self.old)
 
     def finish(self):
-        require(read(JOURNAL, 4096) == self.intent, "recovery")
+        self.check_intent()
         JOURNAL.unlink()
         sync(BASE)
 
