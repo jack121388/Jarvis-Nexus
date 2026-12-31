@@ -1,4 +1,4 @@
-"""Private journal for one desktop's resumable transfers. Accessed by one worker."""
+"""Private journal for one desktop's resumable transfers. One writer at a time."""
 from __future__ import annotations
 
 import json
@@ -106,7 +106,7 @@ def _json(record):
 class Store:
     """Keep the potentially large tree on disk, with atomic job/entry checkpoints."""
 
-    def __init__(self, root):
+    def __init__(self, root, *, shared=False):
         folder = Path(root) / "transfers"
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         _private(folder, folder=True)
@@ -121,7 +121,11 @@ class Store:
                 _private(Path(str(path) + suffix))
             except FileNotFoundError:
                 pass
-        self.db = sqlite3.connect(path, timeout=1)
+        # In shared mode Worker holds its lock through every SQLite call,
+        # including transaction boundaries, cursor iteration and shutdown.
+        if shared and not sqlite3.threadsafety:
+            raise OSError("SQLite does not support threaded access")
+        self.db = sqlite3.connect(path, timeout=1, check_same_thread=not shared)
         try:
             # An exclusive connection prevents a second window from executing
             # the same intent. WAL still makes recovery cheap after a crash.
