@@ -90,10 +90,16 @@ class _Reader:
                 with _release(_PTR()) as row:
                     count = _LONG()
                     status = fetch(300, 1, ct.byref(row), ct.byref(count))
-                    if status < 0 or status == 1:  # WBEM_S_FALSE: no more rows
+                    if status == 1:  # WBEM_S_FALSE: no more rows
+                        return rows
+                    if status < 0:
                         break
                     if row and count.value == 1:
                         rows.append(tuple(self._get(row, key) for key in keys))
+            if keys == ("HealthStatus",):
+                # Enumeration stopped early. Preserve known disk warnings
+                # without presenting a partial result as a healthy machine.
+                rows.append((None,))
             return rows
 
 
@@ -123,7 +129,8 @@ def _gpu_sensors(reader, namespace, adapter):
 def _sensors(reader, adapter=None):
     disks = reader.read(r"ROOT\Microsoft\Windows\Storage",
                         "SELECT HealthStatus FROM MSFT_PhysicalDisk", ("HealthStatus",))
-    status = worst_health({0: "ok", 1: "warning", 2: "critical"}.get(value) for value, in disks)
+    status = worst_health({0: "ok", 1: "warning", 2: "critical"}.get(value)
+                          if type(value) is int else None for value, in disks)
     # Do not use ACPI thermal zones as a stand-in for CPU temperature. A CPU
     # package temperature is optional when a monitor already exposes one.
     result = {}

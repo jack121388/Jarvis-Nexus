@@ -8,6 +8,7 @@ import platform
 import re
 
 from .stats_common import Nvidia, Probe, Process, worst_health
+from .stats_pci import linux_adapter
 
 
 def _text(path, limit=4096):
@@ -204,16 +205,16 @@ class Linux(Probe):
             if any(key in out for key in ("gpu_name", "gpu_pct", "gpu_mhz", "vram_total", "gpu_temp_c")):
                 return
         choices = []
-        for card in (self.sys / "class/drm").glob("card[0-9]*"):
+        for card in sorted((self.sys / "class/drm").glob("card[0-9]*")):
             if not re.fullmatch(r"card\d+", card.name):
                 continue
             node = card / "device"
             name = _text(node / "product_name")
             vendor = _int(node / "vendor")
             product = _int(node / "device")
-            if not name and vendor is not None and product is not None:
-                make = {0x10de: "NVIDIA", 0x1002: "AMD", 0x8086: "Intel"}.get(vendor, f"{vendor:04x}")
-                name = f"{make} 0x{product:04x}"
+            identified = bool(name and name.isprintable())
+            if not identified:
+                name, identified = linux_adapter(node, vendor, product, _text(node / "uevent"))
             sensors = list(node.glob("hwmon/hwmon*"))
             # Do not display memory junction temperatures as GPU core readings.
             temps = [v for sensor in sensors for label, v in _temperatures(sensor)
@@ -223,9 +224,17 @@ class Linux(Probe):
                            vram_used=_int(node / "mem_info_vram_used"),
                            vram_total=_int(node / "mem_info_vram_total"),
                            gpu_temp_c=max(temps, default=None))
-            choices.append(reading)
+            if reading["gpu_pct"] is not None and not 0 <= reading["gpu_pct"] <= 100:
+                reading["gpu_pct"] = None
+            if reading["vram_total"] is not None and not 0 < reading["vram_total"] < 2**64:
+                reading["vram_total"] = None
+            rank = (reading["gpu_pct"] is not None, reading["vram_total"] or 0,
+                    bool(reading["gpu_mhz"] or reading["gpu_temp_c"]), identified, bool(name))
+            choices.append((rank, reading))
         if choices:
-            out.update(max(choices, key=lambda a: (a["gpu_pct"] is not None, a["vram_total"] or 0)))
+            # Prefer one device with real readings over an empty framebuffer.
+            # Never combine a display adapter's name with another GPU's data.
+            out.update(max(choices, key=lambda choice: choice[0])[1])
 
     def _power(self, out):
         external, batteries, states = [], [], []

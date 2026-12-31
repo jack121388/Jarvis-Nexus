@@ -58,8 +58,13 @@ class Probe:
 
 
 def worst_health(values) -> str | None:
+    """Report a known fault even in a partial scan, never a partial all-clear."""
     observed = set(values)
-    return next((k for k in ("critical", "warning", "ok") if k in observed), None)
+    if "critical" in observed:
+        return "critical"
+    if "warning" in observed:
+        return "warning"
+    return "ok" if observed == {"ok"} else None
 
 
 def bind(lib, name, result, *args):

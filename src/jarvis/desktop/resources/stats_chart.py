@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
 
 from ..design import color
 from ..i18n import tr
-from .stats_data import METRICS, RANGES, quantity, summary
+from .stats_data import METRICS, RANGES, quantity, sensor_hint, summary, tooltip
 
 
 _INK = {
@@ -148,8 +148,10 @@ class MetricButton(QAbstractButton):
         self.short = quantity(row.get("disk_pct"), "%") if self.key == "disk" else self.value
         self.warning = self.key == "disk" and row.get("disk_health") in ("warning", "critical")
         caption = "  ".join((self.title, self.value, self.note))
+        hint = sensor_hint(self.key, row)
         self.setAccessibleName(caption)
-        self.setToolTip(caption)
+        self.setAccessibleDescription(hint)
+        self.setToolTip(tooltip(caption + "\n" + hint if hint else caption))
         self.update()
 
     def keyPressEvent(self, event):
@@ -220,6 +222,8 @@ class Timeline(QWidget):
         if not rows or not self.cursor_time or self.cursor_time < rows[0]["ts"]:
             self.cursor_time = None
         self.plot = _Plot(key, rows, duration)
+        if not self.plot.has_data:
+            self.cursor_time = None
         self.setAccessibleName(tr("{}，最近 {}", tr(METRICS[key][0]), tr(RANGES[duration])))
         self._describe()
         self.update()
@@ -238,6 +242,9 @@ class Timeline(QWidget):
                            for key, label, _ in self.plot.series)
 
     def _describe(self):
+        if not self.plot.has_data:
+            self.setAccessibleDescription(tr("设备未提供此项数据") if self.plot.times else "")
+            return
         instruction = tr("用左右方向键查看采样值，按 Esc 返回最新数据。")
         if self.plot.rows:
             row = self.plot.rows[self._index()]
@@ -251,11 +258,14 @@ class Timeline(QWidget):
 
     def mouseMoveEvent(self, event):
         rect = self.plot.rect
-        if self.plot.times and rect.contains(event.position()) and rect.width() > 0:
+        if self.plot.has_data and rect.contains(event.position()) and rect.width() > 0:
+            previous = self._index()
             target = self.plot.end - self.plot.duration * (rect.right() - event.position().x()) / rect.width()
             self.cursor_time = target
             if abs(target - self.plot.times[self._index()]) > max(self.plot.gap, self.plot.duration / rect.width() * 6):
                 self.cursor_time = None
+            if self._index() != previous:
+                self._describe()
             self.update()
         elif self.cursor_time is not None:
             self.clear_cursor()
@@ -278,7 +288,7 @@ class Timeline(QWidget):
             i = len(times) - 1
         target = {Qt.Key_Left: i - 1, Qt.Key_Right: i + 1,
                   Qt.Key_Home: 0, Qt.Key_End: len(times) - 1}.get(event.key())
-        if target is None or not times:
+        if target is None or not self.plot.has_data:
             return super().keyPressEvent(event)
         self.cursor_time = times[max(0, min(target, len(times) - 1))]
         self._describe()

@@ -1,10 +1,13 @@
 """Presentation of host-reported samples. A missing counter is never zero."""
 
 from collections import deque
+from html import escape
+import re
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
 
+from ...resources.stats_pci import adapter_label
 from ..i18n import tr
 
 
@@ -43,6 +46,37 @@ def _text(value):
     if not isinstance(value, str):
         return ""
     return " ".join("".join(c for c in value[:256] if c.isprintable() or c.isspace()).split())
+
+
+def tooltip(text):
+    # Qt guesses rich text in tooltips even on a plain-text label. Keep
+    # arbitrary device names and model strings literal.
+    if "<" in text or "&" in text:
+        return "<qt>" + escape(text).replace("\n", "<br>") + "</qt>"
+    return text
+
+
+def gpu_name(row):
+    name = row.get("gpu_name") or ""
+    # Older Linux peers sent unknown PCI vendors as “1013 0x00b8”.
+    match = re.fullmatch(r"([a-f0-9]{4}) 0x([a-f0-9]{4})", name, re.I)
+    if match:
+        name = adapter_label(int(match[1], 16), int(match[2], 16))
+    if re.fullmatch(r"PCI [A-F0-9]{4}:[A-F0-9]{4}", name):
+        return tr("显示适配器 {}", name)
+    return name or tr("显卡型号未提供")
+
+
+def sensor_hint(key, row):
+    if key == "disk":
+        if not row.get("disk_health"):
+            return tr("设备未提供完整的磁盘健康数据。磁盘空间和读写速度无法说明健康状况。")
+        return tr("容量仅统计系统盘，健康状态取系统报告中最差的一项。")
+    if key == "gpu" and "gpu_pct" not in row and "vram_pct" not in row:
+        return tr("设备未提供 GPU 使用率和显存占比。")
+    if key in ("cpu", "gpu", "frequency", "temp") and row.get("os", "").startswith("Windows"):
+        return tr("部分硬件监控传感器每分钟更新一次。")
+    return ""
 
 
 def _counters(raw):
@@ -180,14 +214,16 @@ def quantity(value, unit, digits=1):
 
 def volume(data, key):
     used, total = data.get(key + "_used"), data.get(key + "_total")
-    if used is None and not total:
-        return DASH
-    return quantity(used, "B") + " / " + quantity(total or None, "B")
+    if used is None:
+        return tr("总计") + " " + quantity(total, "B") if total else DASH
+    if not total:
+        return tr("已用") + " " + quantity(used, "B")
+    return quantity(used, "B") + " / " + quantity(total, "B")
 
 
 def health(data):
     state = data.get("disk_health")
-    return tr({"ok": "正常", "warning": "警告", "critical": "严重"}.get(state, "未知"))
+    return tr({"ok": "正常", "warning": "警告", "critical": "严重"}.get(state, "不可用"))
 
 
 def uptime(data):
@@ -226,10 +262,19 @@ def summary(key, row):
     if key == "memory":
         return quantity(row.get("mem_pct"), "%"), volume(row, "mem")
     if key == "gpu":
-        main = quantity(row.get("gpu_pct"), "%")
-        if main == DASH and "vram_pct" in row:
+        if "gpu_pct" in row:
+            main = quantity(row["gpu_pct"], "%")
+        elif "vram_pct" in row:
             main = tr("显存 {}", quantity(row["vram_pct"], "%"))
-        return main, row.get("gpu_name") or DASH
+        elif "gpu_temp_c" in row:
+            main = quantity(row["gpu_temp_c"], "°C")
+        elif "gpu_mhz" in row:
+            main = quantity(row["gpu_mhz"], "MHz")
+        elif "vram_total" in row or "vram_used" in row:
+            main = tr("显存 {}", volume(row, "vram"))
+        else:
+            main = tr("无读数")
+        return main, gpu_name(row)
     if key == "frequency":
         return ("CPU " + quantity(row.get("cpu_mhz"), "MHz"),
                 "GPU " + quantity(row.get("gpu_mhz"), "MHz"))

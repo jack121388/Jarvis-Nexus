@@ -170,6 +170,9 @@ class Mac(Probe):
                 break
             info = _diskutil("info", "-plist", disk, timeout=min(1, remaining))
             states.append({"Verified": "ok", "Failing": "critical"}.get(info.get("SMARTStatus")))
+        if len(states) < len(disks):
+            # A timeout, invalid identifier or the per-scan cap left a gap.
+            states.append(None)
         return worst_health(states)
 
     def processes(self):

@@ -15,7 +15,10 @@ from ..design import icon, tool
 from ..i18n import tr
 from .labels import error_text, role_name
 from .stats_chart import MetricButton, Timeline, face, ink, stamp
-from .stats_data import DASH, METRICS, RANGES, Samples, battery, details, quantity, snapshot, uptime
+from .stats_data import (
+    DASH, METRICS, RANGES, Samples, battery, details, gpu_name, quantity, sensor_hint, snapshot,
+    tooltip, uptime,
+)
 
 
 _ROUTES = {"local": "本机", "direct": "直连", "relay": "中继", "https": "HTTPS", "offline": "离线",
@@ -33,10 +36,10 @@ class _Line(QLabel):
         self.setProperty("muted", muted)
         self.setFont(face(self, size, strong))
         self.setMinimumHeight(self.fontMetrics().height())
-        self.value = self.hint = ""
+        self.value = self.hint = self.compact = ""
 
-    def display(self, value, hint=""):
-        self.value, self.hint = value, hint
+    def display(self, value, hint="", compact=""):
+        self.value, self.hint, self.compact = value, hint, compact
         self.setAccessibleName(value)
         self.setAccessibleDescription(hint)
         self._fit()
@@ -46,9 +49,12 @@ class _Line(QLabel):
         self._fit()
 
     def _fit(self):
-        visible = self.fontMetrics().elidedText(self.value, Qt.ElideRight, self.width())
+        metrics = self.fontMetrics()
+        text = self.compact if self.compact and metrics.horizontalAdvance(self.value) > self.width() else self.value
+        visible = metrics.elidedText(text, Qt.ElideRight, self.width())
         self.setText(visible)
-        self.setToolTip("\n".join(s for s in (self.value if visible != self.value else "", self.hint) if s))
+        self.setToolTip(tooltip("\n".join(
+            s for s in (self.value if visible != self.value else "", self.hint) if s)))
 
 
 class _Marker(QWidget):
@@ -111,7 +117,9 @@ class _Readings(QWidget):
             marker.setVisible(bool(tone))
             marker.update()
             label.display(name)
-            value.display(reading, name)
+            hint = sensor_hint(key, row) if (key, i) == ("disk", 3) else ""
+            value.display(reading if reading != DASH else tr("无读数"), hint or name,
+                          DASH if reading == DASH else "")
             self.layout().setStretch(i, 16 if (key, i) in (("gpu", 1), ("disk", 2)) else 10)
 
 
@@ -201,6 +209,8 @@ class Page(QWidget):
         self.hub = hub
         self.role = hub.role
         self._source = None
+        self._route = ""
+        self._route_epoch = 0
         self._active = self._closed = self._pending = False
         self._cancelled = Event()
         self._jobs = set()
@@ -385,6 +395,12 @@ class Page(QWidget):
             blocked = "denied"
         else:
             blocked = ""
+        route = blocked or route
+        if route != self._route:
+            # A peer can move between relay and direct transport without a
+            # new grant. Keep its history, but discard the old route's timing.
+            self._route, self.latency = route, None
+            self._route_epoch += 1
         source = (self.role, self.hub.binding(self.role), blocked)
         if source == self._source:
             if self._active:
@@ -432,6 +448,7 @@ class Page(QWidget):
         if not self._active or self._closed or not self._source or self._source[2]:
             return
         role, binding, _ = self._source
+        requested_route = self._route_epoch
         cancelled = self._cancelled
         self._timer.stop()
         if role in self._jobs:
@@ -467,7 +484,7 @@ class Page(QWidget):
                 if not processes:
                     data["processes"] = []
                 self.samples.add(data, history, count)
-                self.latency = result[1]
+                self.latency = result[1] if self._route_epoch == requested_route else None
                 self.error = ""
             else:
                 self.samples = Samples()
@@ -485,7 +502,7 @@ class Page(QWidget):
 
     def _header(self):
         row = self.samples.live[-1] if self.samples.live else {}
-        route = self.hub.route(self.role) if not self._closed else "offline"
+        route = self._route if not self._closed else "offline"
         paused = self.pause.isChecked()
         pending = self.role in self._jobs
         enabled = bool(self._source and not self._source[2] and not self._closed)
@@ -509,17 +526,25 @@ class Page(QWidget):
         else:
             last = self.hub.last_seen(self.role) if not self._closed else 0
             self.power.display(tr("上次在线 {}", stamp(last, "yyyy-MM-dd HH:mm:ss")) if last else DASH)
-        if route == "connected" and self.role == self.hub.role:
+        if self.error in ("denied", "unauthorized", "access"):
+            route = "denied"
+        elif self.error in ("offline", "unsupported"):
+            route = self.error
+        elif route == "connected" and self.role == self.hub.role:
             route = "local"
         elif route == "server" and self.role == "server":
             route = "connected"
         link = tr(_ROUTES.get(route, "未知"))
-        if self.latency is not None:
-            link += "   ·   " + quantity(self.latency * 1000, "ms", 1)
-        self.route.display(link, tr("请求往返耗时，包含设备采集与传输时间。"))
+        if self.latency is not None and route in ("direct", "relay", "https", "connected", "server"):
+            elapsed = quantity(self.latency * 1000, "ms", 1)
+            self.route.display(link + " · " + tr("请求 {}", elapsed),
+                               tr("请求往返耗时，包含设备采集与传输时间。"), link + " · " + elapsed)
+        else:
+            self.route.display(link)
         if row:
             date = stamp(row["ts"])
             self.updated.display(tr("已暂停 · {}", date) if paused else tr("采样于 {}", date),
+                                 tr("已暂停自动刷新，显示上次采样的本地时间。") if paused else
                                  tr("显示本地时间，每 2 秒自动刷新一次。"))
         else:
             self.updated.display(tr("正在读取…") if pending else DASH)
@@ -555,7 +580,7 @@ class Page(QWidget):
         row = self.samples.live[-1] if self.samples.live else {}
         self.heading.display(tr(METRICS[self.key][0]))
         descriptions = {
-            "cpu": row.get("cpu_name") or DASH, "gpu": row.get("gpu_name") or DASH,
+            "cpu": row.get("cpu_name") or DASH, "gpu": gpu_name(row),
             "disk": tr("所有磁盘的读写速度"),
             "network": tr("设备收发速度"),
             "memory": tr("物理内存使用率"),
@@ -563,9 +588,6 @@ class Page(QWidget):
             "frequency": tr("设备报告的 CPU 和 GPU 频率"),
             "battery": tr("电池剩余电量"),
         }
-        hint = tr("容量仅统计系统盘，健康状态取系统报告中最差的一项。") if self.key == "disk" else ""
-        if self.key in ("cpu", "gpu", "frequency", "temp") and row.get("os", "").startswith("Windows"):
-            hint = tr("部分硬件监控传感器每分钟更新一次。")
-        self.hardware.display(descriptions[self.key], hint)
+        self.hardware.display(descriptions[self.key], sensor_hint(self.key, row))
         self.chart.display(self.key, self.samples.window(self.span), self.span)
         self.readings.display(self.key, row)
