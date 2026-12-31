@@ -264,6 +264,10 @@ class Journal:
                                 code=code, created=row["created"], **fields)
             if not history:
                 self._event(task, "status", code)
+        if not history and not attempting and (not old or old["queue_version"] != stamp):
+            dispatch = getattr(getattr(self.store, "workflows", None), "dispatch", None)
+            if dispatch:
+                dispatch.admit(row["id"], row["device"], body)
 
     def queue_changed(self, cid, tid=None):
         if tid is None:

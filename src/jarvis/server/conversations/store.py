@@ -748,7 +748,8 @@ class Store:
         body.pop("retryOriginDevice", None)
         if replay != origin:
             body["retryOriginDevice"] = replay
-        for field in ("_sourceFiles", "_originPrefix", "_queueVersion", "_localOnly", "_legacyInterrupted"):
+        for field in ("_sourceFiles", "_originPrefix", "_queueVersion", "_localOnly",
+                      "_legacyInterrupted", "_dispatchRole"):
             body.pop(field, None)
         return dict(id=row["id"], created=row["created"], device=row["device"], **body)
 
@@ -1488,7 +1489,12 @@ class Store:
         if turn.get("unscoped"):
             targets.update(auto="按我的要求选择设备，未指定时使用服务器的独立工作目录，不关联任何项目。",
                            server="本轮默认使用服务器 S 的独立工作目录，不关联任何项目。")
-        body = ("【工作环境】" + turn.get("_originPrefix", "") + targets[turn["target"]] + "\n\n"
+        target = targets[turn["target"]]
+        scheduled = turn.get("_dispatchRole")
+        if turn["target"] == "auto" and scheduled in ("server", "mac", "windows"):
+            target = (targets[scheduled] + "这是自动选定的工作设备。以我明确指定的设备和方向为准。"
+                      "先核实工具和文件是否可用，未经授权不要跨设备传输或换机执行。")
+        body = ("【工作环境】" + turn.get("_originPrefix", "") + target + "\n\n"
                 + instructions + body)
         return {"id": tid, "text": body, "images": images}
 
@@ -1513,7 +1519,7 @@ class Store:
             except OSError:
                 pass
 
-    def _activate(self, cid, tid, device, message, cwd, remote, *, queued=False):
+    def _activate(self, cid, tid, device, message, cwd, remote, *, queued=False, placement_source=""):
         """Called with the lock held. Moving a queued message into history is atomic."""
         now = time.time()
         # History uses (created, rowid) as its cursor. A backwards clock
@@ -1540,6 +1546,9 @@ class Store:
         if self.tasks:
             digest = turn.get("_promptHash") or self._prompt_hash(tid, turn, instructions)
             self.tasks.activated(cid, tid, device, turn, now, digest)
+            dispatch = getattr(getattr(self, "workflows", None), "dispatch", None)
+            if dispatch:
+                dispatch.admit(tid, device, turn, source=placement_source, queued=queued)
         return tid, turn, cwd, remote, instructions, agents.limit(self.db)["value"]
 
     def _launch(self, cid, job):
@@ -1811,7 +1820,8 @@ class Store:
                     if remote_id:
                         self.db.execute("INSERT INTO remote_turns VALUES(?,?)", (tid,remote_id))
                 if replacement:
-                    job = self._activate(branch_id, uid(), device, replacement, cwd, remote)
+                    job = self._activate(branch_id, uid(), device, replacement, cwd, remote,
+                                         placement_source=anchor if action == "retry" else "")
                 self.db.execute("INSERT INTO send_receipts VALUES(?,?,?,?)", (device,rid,digest,branch_id))
             if replacement:
                 self._launch(branch_id,job)
@@ -1929,7 +1939,8 @@ class Store:
                 if active:
                     packet = self._insert_pending(cid, tid, device, message, mode == "steer", raw=True)
                 else:
-                    job = self._activate(cid, tid, device, message, cwd, chat and chat["remote"])
+                    job = self._activate(cid, tid, device, message, cwd, chat and chat["remote"],
+                                         placement_source=req.get("proposalTurn", ""))
                 if request_id:
                     self.db.execute("INSERT INTO send_receipts VALUES(?,?,?,?)",
                                     (device, request_id, digest, cid))
@@ -2524,7 +2535,13 @@ class Store:
         snapshot = None
         try:
             if self.tasks:
-                self.tasks.prepare(cid, cancel)
+                dispatch = getattr(getattr(self, "workflows", None), "dispatch", None)
+                if dispatch:
+                    dispatch.prepare(cid, cancel, turn, instructions)
+                while self.tasks.prepare(cid, cancel) and dispatch and turn.get("_dispatchRole"):
+                    # The peer dropped after selection. Recheck the original
+                    # assignment on reconnect before opening the engine.
+                    dispatch.prepare(cid, cancel, turn, instructions)
                 started = time.monotonic()
                 cancel.before_submit = lambda: self.tasks.submitting(cid, cancel)
             if cancel.is_set():
@@ -2543,7 +2560,10 @@ class Store:
                 snapshot = self.snapshots
                 if snapshot:
                     snapshot.begin(cid, tid, cwd)
-                with self.tasks.pin(cancel) if self.tasks else nullcontext():
+                bridge = getattr(self, "resource_bridge", None)
+                writable = turn.get("collaboration", "default") == "default"
+                with (self.tasks.pin(cancel) if self.tasks else nullcontext()), \
+                        (bridge.turn(cid, cancel, cwd, writable=writable) if bridge else nullcontext()):
                     if not getattr(self.engine, "supports_submission_event", False):
                         cancel.on_submitting()  # Uninstrumented engines may submit immediately.
                     if not cancel.is_set():

@@ -172,7 +172,7 @@ class Recovery(Journal):
             self._wake_slots.release()
 
     def prepare(self, cid, active):
-        """Wait before opening Codex. No task, project or SQLite lock during wake."""
+        """Wait before opening Codex. Return true after an offline wait."""
         store = self.store
         while not active.is_set() and not self.closed.is_set():
             wake = False
@@ -190,8 +190,12 @@ class Recovery(Journal):
                         with self._write():
                             self._transition(row, "running", "online", role="server", started=time.time())
                         store.tick()
-                    return
+                        return True
+                    return False
                 if row["status"] != "waiting_device" or not row["wake"]:
+                    dispatch = getattr(getattr(store, "workflows", None), "dispatch", None)
+                    if dispatch:
+                        dispatch.registry.offline(row["target"])
                     wake = not row["wake"]
                     with self._write():
                         self._transition(row, "waiting_device", "offline", role=row["target"],
@@ -596,7 +600,7 @@ class Recovery(Journal):
             message["_originPrefix"] = store._origin_prefix(device if device in PEERS else origin or replay,
                                                            origin or replay)
         new = uid()
-        job = store._activate(cid, new, device, message, cwd, chat["remote"])
+        job = store._activate(cid, new, device, message, cwd, chat["remote"], placement_source=tid)
         self._change(self._row(new), parent=tid, name=row["name"])
         if row["status"] in ("paused", "waiting_user"):
             row = self._transition(row, "cancelled", "cancelled", successor=new)
