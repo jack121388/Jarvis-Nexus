@@ -322,7 +322,9 @@ class Devices(_Connections):
         elif need and not show_settings:
             note += "\n" + reason(need)
         failed = self._save_failed or remote.revocation_pending
-        if failed:
+        if remote.revocation_pending:
+            note = tr("共享已暂停，但未能保存关闭设置。重启后共享可能恢复，请在退出前再次关闭共享。")
+        elif failed:
             note = tr("未能保存，请核对后重试") + "\n" + note
         style = "color: " + color("error") + ";" if failed else ""
         if self.sharing.note.styleSheet() != style:

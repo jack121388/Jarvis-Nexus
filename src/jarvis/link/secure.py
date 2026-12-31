@@ -145,7 +145,7 @@ def _transfer(wire, local):
                     tx_due = float("inf")
 
 
-def relay(left: socket.socket, right: socket.socket, *, allowed=None):
+def relay(left: socket.socket, right: socket.socket, *, allowed=None, revoked=None):
     """Own two connected local sockets until both directions finish or access ends."""
     with left, right:
         left.setblocking(False)
@@ -163,6 +163,9 @@ def relay(left: socket.socket, right: socket.socket, *, allowed=None):
             reads = [s for s, data in pending.items() if data == b""]
             writes = [peers[s] for s, data in pending.items() if data]
             ready, writable, _ = select.select(reads, writes, [], max(0., check_at - monotonic()))
+            # A local stop can arrive during select, between full policy checks.
+            if revoked is not None and revoked.is_set():
+                return
             if monotonic() >= check_at:
                 continue
             for source in ready:
@@ -174,6 +177,8 @@ def relay(left: socket.socket, right: socket.socket, *, allowed=None):
                 if not data:
                     peers[source].shutdown(socket.SHUT_WR)
             for dest in writable:
+                if revoked is not None and revoked.is_set():
+                    return
                 source = peers[dest]
                 try:
                     size = dest.send(pending[source])

@@ -27,6 +27,7 @@ class Host:
         self.role, self.transport = role, transport
         self._lock = threading.RLock()
         self._enabled = self._closed = False
+        self._revoked = None
         self._epoch = 0
         self.services = {}
         if role not in protocol.ROLES or not root.is_absolute():
@@ -63,19 +64,26 @@ class Host:
 
     @property
     def enabled(self):
-        return self._enabled and not self._closed
+        revoked = self._revoked
+        return self._enabled and not self._closed and (revoked is None or not revoked.is_set())
 
     @property
     def epoch(self):
         return self._epoch
 
-    def set_enabled(self, enabled):
-        enabled = bool(enabled)
+    def set_enabled(self, enabled, *, revoked=None):
         with self._lock:
-            if self._closed or self.enabled == enabled:
+            if self._closed:
+                return
+            enabled = bool(enabled and (revoked is None or not revoked.is_set()))
+            if self._enabled and enabled and self._revoked is not revoked:
+                # Off and on may both happen between two desktop refreshes.
+                self.set_enabled(False)
+            if self._enabled == enabled:
                 return
             self._epoch += 1
             self._enabled = False
+            self._revoked = revoked if enabled else None
             try:
                 for service in self.services.values():
                     if hasattr(service, "set_enabled"):

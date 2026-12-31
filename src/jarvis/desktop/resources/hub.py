@@ -39,6 +39,7 @@ class Hub(QObject):
         self.window, self.scope, self.transport = window, scope, transport
         self.role = window.s.data["device"]
         self.root = settings_directory() / "resources" / protocol.binding(scope)
+        self._consent = access.consent(window.s.api.base, scope)
         self.dialog = self._copy = None
         self._current = {}
         self._seen = {}
@@ -91,9 +92,11 @@ class Hub(QObject):
         w, peer = self.window, protocol.SIBLING[self.role]
         active = (not w._locked and not w._closed and not w.s.authorization_lost
                   and self.scope == access.scope_of(w.s.data)
-                  and w.remote.sharing_requested and not w.remote.revocation_pending
-                  and access.enabled(w.s.api.base, self.scope))
-        self.host.set_enabled(active)
+                  and w.remote.sharing_requested and not w.remote.revocation_pending)
+        # Existing local and remote leases stop even while deletion is blocked.
+        revoked = self._consent.revoked
+        active = active and access.enabled(w.s.api.base, self.scope, expected=self._consent)
+        self.host.set_enabled(active, revoked=revoked)
         signals = w.s.data.get("resources") or {}
         pair = w.s.data.get("pairedDevice")
         if w.s.online and "pairedDevice" in w.s.data:

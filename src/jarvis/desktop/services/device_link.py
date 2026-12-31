@@ -112,6 +112,12 @@ class Link:
             delay = 1 if network.wait(stop, delay) else min(45, delay * 2)
 
     def _connect(self, stop, token, scope, network):
+        try:
+            consent = access.consent(self.base, scope)
+        except (ValueError, OSError):
+            # Keep the authenticated API available without hosting this connection.
+            consent = None
+
         def stopped():
             return stop.is_set() or network.changed()
 
@@ -137,26 +143,38 @@ class Link:
         ended = threading.Event()
 
         def allowed():
-            return not (ended.is_set() or stopped()) and access.enabled(self.base, scope)
+            return (consent is not None and not (ended.is_set() or stopped())
+                    and access.enabled(self.base, scope, expected=consent)
+                    and not (ended.is_set() or stopped()))
 
-        def forward(stream):
+        def forward(stream, revoked):
+            def live():
+                return not revoked.is_set() and allowed() and not revoked.is_set()
+
             # Only the existing local OpenSSH listener is reachable. Its host key
             # and user authentication still apply end to end.
             try:
                 with stream:
-                    if allowed():
+                    if live():
                         local_ssh = socket.create_connection(("127.0.0.1", 22), timeout=3)
-                        secure.relay(stream, local_ssh, allowed=allowed)
+                        if not live():
+                            local_ssh.close()
+                            return
+                        secure.relay(stream, local_ssh, allowed=live, revoked=revoked)
             except OSError:
                 pass
 
         def accept(kind, stream):
             if kind in ("resource", "roster", "pair"):
                 self.resources.accept(registration, kind, stream)
-            elif kind == "ssh" and allowed():
-                threading.Thread(target=forward, args=(stream,), name="Jarvis local SSH", daemon=True).start()
-            else:
+                return
+            if kind != "ssh" or consent is None:
                 raise PermissionError
+            # Pin this stream before dispatch, including a still queued worker.
+            revoked = consent.revoked
+            if not allowed() or revoked.is_set():
+                raise PermissionError
+            threading.Thread(target=forward, args=(stream, revoked), name="Jarvis local SSH", daemon=True).start()
 
         def publish(channels, _):
             self._publish(stop, channels, network)
