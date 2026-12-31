@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import QObject, Qt
 from PySide6.QtGui import QTextCursor
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QPlainTextEdit, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QPlainTextEdit, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
 from ...agent_names import MAX_NAME_LENGTH, MAX_NAMES, clean_name, clean_names, name_key
@@ -54,6 +54,7 @@ class AgentNames(QObject):
 
     def __init__(self, page):
         super().__init__(page)
+        self.w = page.w
         self.parent_dialog = page.dialog
         self.s = page.w.s
         self.api = self.s.api
@@ -62,7 +63,17 @@ class AgentNames(QObject):
         self.edit = labeled(_button, "编辑", self._open)
         self.edit.setAttribute(Qt.WA_LayoutUsesWidgetRect)
         self.edit.setObjectName("editAgentNames")
-        self.summary = page.row("员工名单", self.edit).note
+        self.profiles = labeled(_button, "员工档案", self._profiles)
+        self.profiles.setAttribute(Qt.WA_LayoutUsesWidgetRect)
+        self.profiles.setObjectName("editEmployeeProfiles")
+        controls = QWidget()
+        controls.setFocusProxy(self.edit)
+        buttons = QHBoxLayout(controls)
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.setSpacing(8)
+        buttons.addWidget(self.edit)
+        buttons.addWidget(self.profiles)
+        self.summary = page.row("员工名单", controls).note
         self.summary.show()
         self.connection = self.s.changed.connect(self.sync)
         self.sync()
@@ -84,6 +95,10 @@ class AgentNames(QObject):
 
     def _render(self):
         self.edit.setEnabled(self.supported and not self.closed)
+        # A legacy server supports the plain list without exposing any profile data.
+        self.profiles.setVisible(self._profile_support())
+        self.profiles.setEnabled(self._profile_support() and self.edit.isEnabled() and self.s.online
+                                 and not self.s.loading)
         if self.closed:
             text = tr("连接已变更")
         elif not self.supported:
@@ -93,6 +108,17 @@ class AgentNames(QObject):
             text = tr("{} 个名字", len(names)) if names else tr("自动命名")
         self.summary.setText(text)
         self.edit.setAccessibleDescription(tr("{} · {}", tr("员工名单"), text))
+
+    def _profile_support(self):
+        revision = self.s.data.get("employeeRevision")
+        return type(revision) is int and 0 <= revision < 2**53
+
+    def _profiles(self):
+        self.sync()
+        if not self._profile_support() or not self.profiles.isEnabled() or self.editor:
+            return
+        from ..office.employees import edit
+        edit(self.w, self.parent_dialog)
 
     def refresh_ui(self):
         self._render()
@@ -112,12 +138,19 @@ class AgentNames(QObject):
         self.editor = None
 
     def can_close(self):
+        profiles = getattr(self.w, "_employees_dialog", None)
+        if (profiles and isValid(profiles) and profiles.parentWidget() is self.parent_dialog
+                and not profiles.close()):
+            return False
         return self.editor is None or self.editor.close()
 
     def detach(self):
         if not self.closed:
             self.closed = True
             QObject.disconnect(self.connection)
+            profiles = getattr(self.w, "_employees_dialog", None)
+            if profiles and isValid(profiles) and profiles.parentWidget() is self.parent_dialog:
+                profiles.done(QDialog.Rejected)
             if self.editor:
                 self.editor.done(QDialog.Rejected)
             self.current = None
@@ -253,6 +286,7 @@ class _Editor(QDialog):
         conflict = self.conflict
         self.remote.setVisible(conflict)
         self.note.setText(tr("上方是服务器版本，下方是你的编辑。保存将替换服务器版本。") if conflict
+                          else tr("每行一个名字。要改名并保留原档案，请在员工档案中修改。") if self.owner._profile_support()
                           else tr("每行一个名字。新员工按顺序使用空闲的名字，没有可用名字时自动命名。"))
         self.count.setText(f"{count} / {MAX_NAMES}")
         idle = not self.pending and not self.field.composing
@@ -304,6 +338,20 @@ class _Editor(QDialog):
         if self.owner.editor is not self or previous is not self.snapshot or not self.save.isEnabled():
             return
         names = _parse(self.field.message_text())[0]
+        if self.owner._profile_support():
+            kept = {name_key(name) for name in names}
+            removed = sum(name_key(name) not in kept for name in previous["names"])
+            if removed:
+                epoch = self.s.connection_epoch
+                if not confirm_action(self, tr("员工名单"), tr("继续保存将删除 {} 份员工档案。改名并保留档案请使用员工档案。", removed),
+                                      tr("删除并保存"), cancel=tr("继续编辑")):
+                    return
+                if not isValid(self) or self.owner.editor is not self:
+                    return
+                self.owner.sync()
+                if (self.owner.editor is not self or self.snapshot is not previous or not self.save.isEnabled()
+                        or self.s.connection_epoch != epoch or _parse(self.field.message_text())[0] != names):
+                    return
         body = {"revision": previous["revision"], "names": names}
         ticket = self.pending = {"epoch": self.s.connection_epoch}
         self.notice = ""
