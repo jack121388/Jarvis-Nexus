@@ -137,12 +137,18 @@ _VALUE = re.compile(r"(?i:[0-9a-f]{64}|[0-9a-f]{32}|sha-?256|python|cmake|ctest|
 _PUNCT = re.compile(r"[\s,，、。！？!?]+|[.](?=$|\s)|-(?=moi\b)", re.I)
 
 
-def normalize(text):
+def canonical(text):
+    """Fold spelling only, after the caller has protected quoted paths."""
     require(not re.search(r"(?<![a-zA-Z])EST(?![a-zA-Z])", text), UNSUPPORTED)
     text = unicodedata.normalize("NFC", text).replace("’", "'")
     text = re.sub(r"週(?=[一二三四五六日天1-7])", "周", text)
     for old, new in _TRADITIONAL.items():
         text = text.replace(old, new)
+    return text
+
+
+def normalize(text):
+    text = canonical(text)
     words = []
     pos = clocks = 0
     while pos < len(text):

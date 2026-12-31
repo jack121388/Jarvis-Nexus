@@ -6,6 +6,7 @@ import re
 import unicodedata
 
 from ..values import require
+from . import _language_projects as projects
 from ._language_phrases import UNSUPPORTED as _UNSUPPORTED, normalize
 from ._language_time import ZONE_NAME, _number, schedule
 from ._step_paths import path
@@ -19,6 +20,10 @@ _PATH = "请用双引号标出绝对路径，或在编辑器中单独填写"
 _METRIC = "请明确一项资源指标、比较方式和百分比，例如磁盘剩余不足 20%"
 _REPO = "请提供公开的 GitHub 仓库，格式为所有者/仓库名"
 _CHANNEL = "通知只按已授权渠道和免打扰设置发送。请在通知设置中确认接收渠道。"
+_APPROVAL = "执行设备必须另行批准当前项目内容及所选方案。"
+_SYNC_ROOT = ("同步会把源目录复制到已有的目标目录下。请核对同名子目录中的项目，"
+              "同步后内容有变化时，需在接收设备重新批准。")
+_OUTCOME = "通知步骤会等待所有前置步骤成功。工作流失败时，系统仍可按通知偏好发送失败提醒。"
 _FETCH = ("首次检测仅记录基准。后续更新时下载该提交的临时副本并核对项目源码，只有与执行设备已批准的本地源码"
           "完全一致才可运行，不修改本地项目。版本不同或未授权时等待复核。")
 
@@ -65,17 +70,23 @@ def _absolute(role, value):
     return path(role or ("server" if value.startswith("/") else "windows"), value) if value else ""
 
 
-def _extract(text):
+def _arguments(text):
     paths = []
 
     def quoted(match):
         paths.append(next(s for s in match.groups() if s))
-        return " "
+        return " " + projects.SLOT + " "
 
     text = _QUOTED.sub(quoted, text)
-    require(len(paths) <= 2 and not re.search(r'["“”「」『』«»„]', text), _PATH)
+    require(not re.search(r'["“”「」『』«»„]', text), _PATH)
     text = " ".join(text.translate(str.maketrans("０１２３４５６７８９：％，＋－", "0123456789:%,+-")).split())
     require(not _FORBIDDEN.search(text), _UNSUPPORTED)
+    return text, paths
+
+
+def _extract(text, paths):
+    require(len(paths) <= 2, _PATH)
+    text = " ".join(text.replace(projects.SLOT, " ").split())
     repos, branch = [], ""
     if "github" in text.lower():
         # A sentence can end with the repository or branch name. Keep internal
@@ -105,7 +116,7 @@ def _extract(text):
         if repos:
             validate_repository({"repo": repos[0], "branch": branch})
     require(not re.search(r"[/\\]", ZONE_NAME.sub(" ", text)), _PATH)
-    return normalize(text), paths, repos[0] if repos else "", branch
+    return normalize(text), repos[0] if repos else "", branch
 
 
 def _metric(text, questions):
@@ -206,13 +217,36 @@ def _transfer(text, paths, questions):
     return source, dict(source=_absolute(source, src), target=target, destination=_absolute(target, dst))
 
 
-def _steps(text, trigger, paths, warnings, questions):
+def _steps(text, trigger, paths, warnings, questions, plan=None):
     steps = []
 
     def add(action, name, role, params=None, needs=None):
         key = f"s{len(steps) + 1}"
         steps.append(dict(id=key, action=action, role=role, name=name, params=params or {}, needs=needs or []))
         return key
+
+    def recipes(role, root, recipe, actions, previous=None, *, fetch=False):
+        for action in actions:
+            params = dict(root=root, recipe=recipe + "-" + action if recipe else "")
+            if fetch:
+                params["fetch"] = "github"
+            name = "构建项目" if action == "build" else "测试项目"
+            previous = [add(action, name, role, params, previous)]
+        return previous
+
+    if plan:
+        previous = []
+        if plan.transfer:
+            previous = [add("sync", "单向同步项目", *plan.transfer)]
+            warnings.append(_SYNC_ROOT)
+        warnings.append(_APPROVAL)
+        leaves = []
+        for project in plan.projects:
+            leaves.extend(recipes(project.role, project.root, project.recipe, project.actions, previous))
+        if plan.notify:
+            warnings.extend((_CHANNEL, _OUTCOME))
+            add("notify", "通知工作流结果", "server", needs=leaves)
+        return steps
 
     notify, health = "通知" in text, "检查" in text or "诊断" in text
     backup, sync = "备份" in text, "同步" in text
@@ -286,20 +320,14 @@ def _steps(text, trigger, paths, warnings, questions):
             root = _absolute(role, paths.pop(0)) if paths else ""
             if not root:
                 questions.append("请填写已在执行设备上授权的本地项目目录")
-            recipes = [key for key, expr in (("python", "python"), ("cmake", "cmake|ctest"))
+            choices = [key for key, expr in (("python", "python"), ("cmake", "cmake|ctest"))
                        if re.search(expr, text, re.I)]
-            require(len(recipes) <= 1, "请为构建和测试选择同一种项目类型")
-            if not recipes:
+            require(len(choices) <= 1, "请为构建和测试选择同一种项目类型")
+            if not choices:
                 questions.append("请选择 Python 或 CMake 对应的构建和测试方案")
-            warnings.append("执行设备必须另行批准当前项目内容及所选方案。")
-            previous = []
-            for action, name, requested in (("build", "构建项目", build), ("test", "测试项目", test)):
-                if requested:
-                    recipe = recipes[0] + "-" + action if recipes else ""
-                    params = dict(root=root, recipe=recipe)
-                    if fetch:
-                        params["fetch"] = "github"
-                    previous = [add(action, name, role, params, previous)]
+            warnings.append(_APPROVAL)
+            actions = [action for action, requested in (("build", build), ("test", test)) if requested]
+            recipes(role, root, choices[0] if choices else "", actions, fetch=fetch)
     require(not paths, _PATH)
     if notify:
         warnings.append(_CHANNEL)
@@ -331,11 +359,21 @@ def draft(text, offset=0, zone=""):
             and type(zone) is str and len(zone) <= 80 and (not zone or re.fullmatch(
                 r"[a-zA-Z0-9_+-]+(?:/[a-zA-Z0-9_+-]+){0,3}", zone)), "请核对工作流时区")
     warnings, questions = [], []
-    text, paths, repo, branch = _extract(text)
+    text, paths = _arguments(text)
+    plan = projects.parse(text, paths)
+    if plan:
+        text, paths, repo, branch = plan.trigger, [], "", ""
+    else:
+        text, repo, branch = _extract(text, paths)
     trigger = _trigger(text, offset, zone, paths, repo, branch, warnings, questions)
-    steps = _steps(text, trigger, paths, warnings, questions)
+    if plan and questions:
+        raise ValueError(questions[0])
+    steps = _steps(text, trigger, paths, warnings, questions, plan)
     require(steps, _UNSUPPORTED)
-    definition = dict(name=_title(trigger, steps), trigger=trigger, steps=steps)
+    name = _title(trigger, steps)
+    if plan:
+        name = "同步后处理项目" if plan.transfer else "在 Windows 和 Mac 上并行处理项目"
+    definition = dict(name=name, trigger=trigger, steps=steps)
     if not questions:
         definition = validate(definition)
     return dict(definition=definition, warnings=warnings, questions=questions)
