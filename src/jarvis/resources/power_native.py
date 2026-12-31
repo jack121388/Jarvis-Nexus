@@ -32,6 +32,18 @@ def run(*args):
     return result.stdout
 
 
+def _run_action(*args):
+    try:
+        run(*args)
+    except ResourceError as error:
+        # A started helper can exit nonzero after losing the OS reply (e.g.
+        # busctl's own deadline precedes our process deadline).
+        if error.code == "power_failed":
+            return "uncertain"
+        raise
+    return "submitted"
+
+
 def _linux_check(action):
     answer = run(*_LOGIN, "Can" + _METHODS[action]).strip()
     if answer == b's "yes"':
@@ -128,8 +140,7 @@ def _mac(action, probe):
             return "unsupported"
         if probe:
             return "available"
-        run("/usr/bin/pmset", "sleepnow")
-        return "submitted"
+        return _run_action("/usr/bin/pmset", "sleepnow")
 
     class Descriptor(ct.Structure):
         _fields_ = [("kind", ct.c_uint32), ("data", ct.c_void_p)]
@@ -157,6 +168,8 @@ def _mac(action, probe):
             return "power_failed"
         # kAENoReply. A successful send is not proof of shutdown.
         result = ae.AESendMessage(ct.byref(event), ct.byref(reply), 1, 240)
+        if result == -1712:  # errAETimeout
+            return "uncertain"
         return "submitted" if not result else "power_failed"
     finally:
         for item in (reply, event, target):
@@ -176,8 +189,7 @@ def _action(action, probe):
             status = _linux_check(action)
             if probe or status != "available":
                 return status
-            run(*_LOGIN, _METHODS[action], "b", "false")
-            return "submitted"
+            return _run_action(*_LOGIN, _METHODS[action], "b", "false")
     except (OSError, AttributeError, ct.ArgumentError):
         return "unsupported"
     except ResourceError as error:

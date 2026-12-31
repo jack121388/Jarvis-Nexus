@@ -38,6 +38,8 @@ from .protocol import ResourceError
 GRACE = 10
 MAX_DELAY = 30 * 86400
 PROFILE_TTL = 30 * 86400
+SEND_INTERVAL = 15
+_LATE_LIMIT = 30
 _MAX_AGE = PROFILE_TTL
 _TICKET = re.compile("[0-9a-f]{32}")
 
@@ -49,6 +51,13 @@ def _check(value, code="invalid"):
 
 def _ticket(value):
     return isinstance(value, str) and bool(_TICKET.fullmatch(value))
+
+
+def response_metadata(response, *, write=False):
+    """Power RPCs have exactly one metadata dictionary and no binary body."""
+    _check(type(response) is tuple and len(response) == 2 and type(response[0]) is dict
+           and type(response[1]) is bytes and not response[1], "uncertain" if write else "protocol")
+    return response[0]
 
 
 def _fields(pairs):
@@ -111,11 +120,12 @@ def wake_required(host, target, identity, relays=None):
         with protocol.pinned({"server": server, target: identity, relay: binding}):
             verify()
             try:
-                route, data = host.call(relay, "power.relay", query)
+                route = response_metadata(host.call(relay, "power.relay", query))
             except (ResourceError, OSError):
                 # A failed read is safe to skip. Never repeat an attempted send.
                 continue
-            if data or type(route) is not dict or route.get("state") != "ready" or not _ticket(route.get("profile")):
+            if (route.get("state") != "ready"
+                    or route.get("wake", "unknown") not in ("on", "unknown") or not _ticket(route.get("profile"))):
                 continue
             if route.get("automatic") is not True:
                 reason = "denied"
@@ -126,10 +136,10 @@ def wake_required(host, target, identity, relays=None):
                 # A task can be cancelled while the local relay is discovering
                 # interfaces, or while a remote channel is opening.
                 with protocol.guarded(lambda: lease.active(host)):
-                    result, data = host.call(relay, "power.wake_required", dict(query, profile=route["profile"]))
+                    response = host.call(relay, "power.wake_required", dict(query, profile=route["profile"]))
             except OSError:
                 raise ResourceError("uncertain") from None
-            _check(not data and result == {"state": "sent"}, "uncertain")
+            _check(response_metadata(response, write=True) == {"state": "sent"}, "uncertain")
             return {"state": "sent", "relay": relay}
     verify()
     raise ResourceError(reason)
@@ -272,6 +282,12 @@ class Service:
             _check(when > previous.when, "power_time")
         now = math.ceil(time.time())
         _check(not when or GRACE <= when - now <= MAX_DELAY, "power_time")
+        if operation == "wake":
+            # All targets share one relay's send interval. Reject a known
+            # conflict before replacing a cancellable ticket or promising it.
+            _check(when - time.time() >= self._next_send - time.monotonic(), "rate_limited")
+            _check(all(other is previous or other.operation != "wake" or abs(other.when - when) >= SEND_INTERVAL
+                       for other in self._jobs.values()), "rate_limited")
         job = _Job(operation, when or now + GRACE, source, identity, owner, target, binding, profile,
                    earliest=time.monotonic() + GRACE)
         self._jobs[target] = job
@@ -306,8 +322,12 @@ class Service:
     def _valid_job(self, job):
         # The scheduling device may itself be asleep. A live revocation,
         # unlike being offline, invalidates its outstanding requests.
-        if self._peer_status and job.source != self.role:
+        if self._peer_status:
             self._target_state(job.source)
+            if job.operation == "wake" and job.target != job.source:
+                # A live denial must cancel the plan even if the target goes
+                # offline again before the scheduled instant.
+                self._target_state(job.target)
         return (self._jobs.get(job.target) is job and self._enabled and not self._closed
                 and self._identity(job.source) == job.identity and self._identity(self.role) == job.destination
                 and self._identity(job.target) == job.binding)
@@ -316,17 +336,18 @@ class Service:
         # The initiating RPC has ended. Revalidate the service grant and all
         # registrations independently, including after suspend or a clock jump.
         target = job.target
+        earliest = job.earliest
         try:
             while True:
                 # A wall-clock correction must not shorten the cancellation window.
-                delay = max(job.when - time.time(), job.earliest - time.monotonic())
+                delay = max(job.when - time.time(), earliest - time.monotonic())
                 if job.stopped.wait(max(0., min(15., delay))):
                     return
                 with self._lock:
                     _check(self._valid_job(job), "changed")
                     remaining = job.when - time.time()
-                    _check(remaining >= -30, "missed")
-                    if remaining > 0 or time.monotonic() < job.earliest:
+                    _check(remaining >= -_LATE_LIMIT, "missed")
+                    if remaining > 0 or time.monotonic() < earliest:
                         continue
                     if job.operation != "wake":
                         # Once claimed, cancellation must report a conflict. Do
@@ -338,9 +359,15 @@ class Service:
                 with self._lock:
                     def due():
                         _check(self._valid_job(job), "changed")
-                        _check(job.when <= time.time() <= job.when + 30, "missed")
+                        _check(job.when <= time.time() <= job.when + _LATE_LIMIT, "missed")
 
                     due()
+                    # A previous scheduled wake can submit a little late.
+                    # Wait before this job's first attempt, still cancellable,
+                    # then rediscover interfaces and check the deadline again.
+                    if time.monotonic() < self._next_send:
+                        earliest = self._next_send
+                        continue
                     value = self._load(target, job.binding, job.destination)
                     _check(value and value["profile"] == job.profile, "changed")
                     self._send(value, interfaces, automatic=False, authorize=due)
@@ -409,10 +436,18 @@ class Service:
             server = record["owner"]
         else:
             return False
-        return (protocol.valid_binding(server) and self._identity("server") == server
-                and grant["source"] in tuple(protocol.SIBLING)
-                and protocol.valid_binding(grant["identity"])
-                and self._identity(grant["source"]) == grant["identity"])
+        source = grant["source"]
+        if not (protocol.valid_binding(server) and self._identity("server") == server
+                and source in tuple(protocol.SIBLING) and protocol.valid_binding(grant["identity"])
+                and self._identity(source) == grant["identity"]):
+            return False
+        # The granting desktop may be asleep. A live withdrawal is distinct
+        # from an offline registration and cannot authorize a task wake.
+        try:
+            self._target_state(source)
+        except (ResourceError, OSError):
+            return False
+        return True
 
     def _route(self, record, interfaces):
         if not record:
@@ -428,9 +463,13 @@ class Service:
         else:
             state = "ready"
         automatic = state != "expired" and self._automatic(record)
-        return dict(state=state, at=record["at"], profile=record["profile"], can_postpone=True,
-                    automatic=automatic, renew=state == "ready" and not automatic and bool(record["approval"]),
-                    medium=card["medium"], wake=card["wake"], **self._status(record["target"])), match
+        route = dict(state=state, at=record["at"], profile=record["profile"], can_postpone=True,
+                     automatic=automatic, renew=state == "ready" and not automatic and bool(record["approval"]),
+                     medium=card["medium"], wake=card["wake"], **self._status(record["target"]))
+        remaining = math.ceil(self._next_send - time.monotonic())
+        if remaining > 0:
+            route["retry_after"] = min(remaining, SEND_INTERVAL)
+        return route, match
 
     def _target_state(self, target):
         _check(callable(self._peer_status), "unsupported")
@@ -439,26 +478,51 @@ class Service:
         _check(state in ("connected", "server", "direct", "relay", "offline"), "unsupported")
         return state
 
-    def _send(self, record, interfaces, automatic, authorize):
+    def _send(self, record, interfaces, automatic, authorize, *, immediate_source=None):
         target = record["target"]
         route, match = self._route(record, interfaces)
         _check(route["state"] == "ready" and match is not None, route["state"])
         _check(target not in self._enrolling, "busy")
-        _check(self._target_state(target) == "offline", "already_online")
+        authorize()
         if automatic:
             _check(route["automatic"] and self._automatic(record), "denied")
-        authorize()
-        _check(0 <= time.time() - record["at"] < _MAX_AGE, "expired")
+        _check(self._target_state(target) == "offline", "already_online")
+        if immediate_source is not None:
+            _check(protocol.authorized(), "denied")
+        _check(self._identity(target) == record["identity"] and self._identity(self.role) == record["owner"], "changed")
+        wall = time.time()
+        _check(0 <= wall - record["at"] < _MAX_AGE, "expired")
+        if immediate_source is not None:
+            # An on-demand wake must not consume a previously accepted slot,
+            # including while a due job is rediscovering its interfaces.
+            _check(not any(job.operation == "wake" and -_LATE_LIMIT <= job.when - wall < SEND_INTERVAL
+                           for job in self._jobs.values()), "rate_limited")
         now = time.monotonic()
         _check(now >= self._next_send, "rate_limited")
         if automatic:
             _check(now >= self._next_auto.get(target, 0.), "rate_limited")
             self._next_auto[target] = now + 300.
-        self._next_send = now + 15.
+        self._next_send = now + SEND_INTERVAL
+        # An immediate attempt has no queued job. Keep its outcome visible
+        # after a lost RPC reply, without touching a separate scheduled wake.
+        receipt = None
+        if immediate_source is not None:
+            receipt = dict(operation="wake", when=int(wall), source=immediate_source,
+                           id=secrets.token_hex(16), state="uncertain")
         try:
             lan.send(match, record["card"]["mac"])
+        except ResourceError as error:
+            if error.code != "uncertain":  # A failed adapter check did not send a packet.
+                receipt = None
+            raise
         except OSError:
             raise ResourceError("uncertain") from None
+        else:
+            if receipt:
+                receipt["state"] = "sent"
+        finally:
+            if receipt:
+                self._last[target] = receipt
         return {"state": "sent"}
 
     def _relay(self, source, action, params, owner, generation):
@@ -506,8 +570,9 @@ class Service:
                 _check(networks, "wrong_lan")
                 authorize()
                 with protocol.pinned({target: identity}):
-                    reply, block = self._call(target, "power.adapters", {"confirmed": True, "networks": networks})
-                _check(not block and type(reply) is dict and reply.keys() == {"adapters"})
+                    response = self._call(target, "power.adapters", {"confirmed": True, "networks": networks})
+                reply = response_metadata(response)
+                _check(reply.keys() == {"adapters"})
                 cards = reply["adapters"]
                 _check(type(cards) is list and len(cards) <= 16
                        and all(_adapter(item) and item["lan"] in networks for item in cards))
@@ -552,7 +617,8 @@ class Service:
                 return self._route(value, interfaces)[0]
             _check(target not in self._enrolling, "busy")
             if action in ("wake", "wake_required"):
-                return self._send(value, interfaces, automatic=action == "wake_required", authorize=authorize)
+                return self._send(value, interfaces, automatic=action == "wake_required", authorize=authorize,
+                                  immediate_source=source)
             route, _ = self._route(value, interfaces)
             if action == "automatic":
                 if params["enabled"]:
