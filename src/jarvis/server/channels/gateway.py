@@ -87,7 +87,7 @@ class Gateway:
             if thread.ident is not None:
                 thread.join()
         self.db.close()
-        self.notices.context = None
+        self.notices.retire()
         self.inbox.cache.clear()
 
     def _send_notice(self, hook, expires, text):
@@ -171,6 +171,7 @@ class Gateway:
             mobile.retire_legacy_deliveries(db)
         set_peer(self.store, self.channel, self.peer, stop=self.stop, generation=self.generation)
         if self.peer:
+            self.notices.restore()
             # A queued delivery can survive restart. Reuse only a still-valid
             # owner hook from this exact generation, never a previous binding.
             for recent in db.execute("SELECT hook,expires FROM pending ORDER BY expires DESC"):
@@ -355,16 +356,18 @@ class Gateway:
         try:
             with self.lock:
                 row = self.db.execute("""
-                    SELECT chat,turn FROM pending p WHERE chat IS NOT NULL AND NOT detached
-                    AND EXISTS (SELECT 1 FROM pending s WHERE s.body='/停止' AND s.rowid > p.rowid
-                                AND s.route IS p.route)
-                    LIMIT 1
+                    SELECT p.chat,p.turn,s.route,s.handoff FROM pending p
+                    JOIN pending s ON s.body='/停止' AND s.rowid > p.rowid AND s.route IS p.route
+                    WHERE p.chat IS NOT NULL AND NOT p.detached
+                    ORDER BY s.rowid LIMIT 1
                 """).fetchone()
             if row:
-                self.session.stop(self.peer, expected=tuple(row))
+                expected = row["chat"], row["turn"]
+                if row["handoff"] and tuple(json.loads(row["handoff"])["expected"]) == expected:
+                    self.session.stop(self.peer, expected=expected, expected_route=row["route"])
         except sqlite3.Error:
             self.report("storage_error")
-        except PhoneError:
+        except (ValueError, TypeError, KeyError):
             return  # The durable stop reports an expired selection.
 
     def _claim_receipt(self):
@@ -460,6 +463,13 @@ class Gateway:
                 db.execute("UPDATE pending SET detached=1 WHERE chat IS NOT NULL")
             return result
         if command == "/停止":
+            if not row["handoff"]:
+                raise PhoneError(handoff.STALE)
+            expected = tuple(json.loads(row["handoff"])["expected"])
+            with self.store.lock:
+                current = self.session._current(self.peer) or ("", "")
+                if tuple(current) != expected or self.session.handoff.route(self.peer) != row["route"]:
+                    raise PhoneError(handoff.STALE)
             with self.lock, self.db as db:
                 self.inbox.need_number = True
                 self.inbox.offer = None
@@ -473,9 +483,18 @@ class Gateway:
                 # after a restart, cannot cancel messages sent after /停止.
                 # Don't announce a stopped task after its stop confirmation.
                 db.execute("UPDATE pending SET stop_requested=1,receipt_pending=0 "
-                           "WHERE chat IS NOT NULL AND NOT detached")
-            expected = tuple(json.loads(row["handoff"])["expected"]) if row["handoff"] else None
-            result = self.session.stop(self.peer, expected=expected)
+                           "WHERE chat=? AND turn=? AND route IS ? AND NOT detached", (*expected, row["route"]))
+            result = self.session.stop(self.peer, expected=expected, expected_route=row["route"],
+                                       request_id=row["rid"])
+            # A synchronous cancellation can already be terminal here. Its
+            # confirmation replaces only this exact turn's pending stop reply.
+            if all(expected) and self.valid(row["hook"], row["expires"]):
+                with self.store.lock:
+                    terminal = self.session.handoff.task_state(*expected) == "cancelled"
+                if terminal:
+                    with self.lock, self.db as db:
+                        db.execute("DELETE FROM pending WHERE chat=? AND turn=? AND route IS ? "
+                                   "AND stop_requested AND NOT detached", (*expected, row["route"]))
             return result + (f"已取消 {cancelled} 条排队消息。" if cancelled else "")
         if command == "/状态":
             return self.session.status(self.peer)

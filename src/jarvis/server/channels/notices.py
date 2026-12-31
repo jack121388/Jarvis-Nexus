@@ -33,11 +33,23 @@ def replied(db, turn, question=""):
     db.execute("INSERT OR REPLACE INTO notice_replies VALUES(?,?,?)", (turn, question, int(time.time())))
 
 
-def authorized(g):
-    return (not g.ending() and bool(g.peer)
+def _bound(g):
+    return (bool(g.peer)
             and (not hasattr(g.store, "channel_peers") or g.store.channel_peers.get(g.channel) == g.peer)
             and (not hasattr(g.store, "channel_generations")
                  or g.store.channel_generations.get(g.channel) == g.generation))
+
+
+def authorized(g):
+    return not g.ending() and _bound(g)
+
+
+class _ReplyWindow:
+    """In-process handover only. Do not serialize reply credentials or expose them in repr."""
+
+    def __init__(self, g, context):
+        self.owner = (g.generation, g.peer)
+        self.context = context
 
 
 def _expire(db, now):
@@ -120,6 +132,35 @@ class Delivery:
         if not self.context or expires >= self.context[1]:
             self.context = (hook, expires)
             self.wake.set()
+
+    def retire(self):
+        # The supervisor can replace a failed worker without replacing the
+        # owner. A deliberate stop, auth error or config change must not hand
+        # over a callback. This runs after joining the sender and receiver.
+        context, self.context = self.context, None
+        g = self.gateway
+        if not context or not g.generation or g.stop.is_set() or not g.valid(*context):
+            return
+        if not hasattr(g.store, "channel_generations"):
+            return
+        with g.store.lock:
+            if not g.stop.is_set() and _bound(g):
+                if not hasattr(g.store, "_channel_reply_windows"):
+                    g.store._channel_reply_windows = {}
+                g.store._channel_reply_windows[g.channel] = _ReplyWindow(g, context)
+
+    def restore(self):
+        # Consume once, after checking the database binding and before
+        # considering pending messages with potentially newer reply windows.
+        g = self.gateway
+        if not getattr(g.store, "_channel_reply_windows", None):
+            return
+        with g.store.lock:
+            if authorized(g):
+                window = g.store._channel_reply_windows.pop(g.channel, None)
+                if (window and window.owner == (g.generation, g.peer)
+                        and g.valid(*window.context)):
+                    self.remember(*window.context)
 
     def _claim(self):
         g = self.gateway

@@ -63,6 +63,9 @@ def set_peer(store, channel, peer, *, stop=None, generation=""):
                     store.db.execute(f"""UPDATE {table} SET current=0 WHERE peer=? AND current=1 AND EXISTS(
                         SELECT 1 FROM channel_dispatch d WHERE d.turn={table}.turn AND d.generation<>?)
                     """, (peer, generation))
+        # A retired worker may briefly leave a reply window for a same-owner
+        # reconnect. Even a temporary unbind retires that window irrevocably.
+        getattr(store, "_channel_reply_windows", {}).pop(channel, None)
         store.channel_peers[channel] = peer
         store.channel_generations[channel] = generation
         store.tick()
@@ -346,6 +349,8 @@ class Session:
             return ("waiting" if active.pending_question() else "running"), None
         if task_state in ("queued", "waiting_device"):
             return task_state, None
+        if task_state == "cancelled":
+            return "stopped", _STATUS["stopped"]
         if task_state in ("paused", "waiting_user"):
             state = "paused" if task_state == "paused" else "review"
             return state, _STATUS[state]
@@ -413,7 +418,30 @@ class Session:
                 project = self.store._chat(current[0])["project"]
                 return current[0], current[1], self.store.project_path(project), answer
 
-    def stop(self, peer: str, *, expected: tuple[str, str] | None = None) -> str:
+    def _cancel_deferred(self, peer, current, route, rid):
+        """Cancel only the exact waiting head, using Task Center's durable receipt."""
+        cid, tid = current
+        tasks = getattr(self.store, "tasks", None)
+        if not tasks or self.handoff.task_state(cid, tid) not in ("queued", "waiting_device"):
+            return False
+
+        def bound():
+            self.handoff.authorize(peer)
+            check(self._current(peer) == current and self.handoff.route(peer) == route
+                  and self.store._head_id(cid) == tid and cid not in self.store.running, STALE)
+            if not route:
+                check(turn_authorized(self.store, self._channel, cid, tid), STALE)
+
+        task = tasks.handle(self._channel, dict(action="detail", id=tid), authorize=bound)["task"]
+        check(task["chat"] == cid and task["turn"] == tid and task["kind"] == "turn"
+              and "cancel" in task["actions"] and task["status"] in ("queued", "waiting_device"), STALE)
+        request = dict(action="cancel", id=tid, version=task["version"], requestId=rid, confirm=True)
+        result = tasks.handle(self._channel, request, authorize=bound)["task"]
+        check(result["id"] == tid and result["status"] == "cancelled", STALE)
+        return True
+
+    def stop(self, peer: str, *, expected: tuple[str, str] | None = None,
+             expected_route=_CURRENT_CHAT, request_id=None) -> str:
         with self.store.lock:
             if self.handoff.live is not None:
                 self.handoff.authorize(peer)
@@ -421,8 +449,13 @@ class Session:
             if not current or (expected is not None and tuple(current) != expected):
                 return self._missing
             cid, tid = current
+            if expected_route is not _CURRENT_CHAT:
+                check(self.handoff.route(peer) == expected_route, STALE)
             active = self.store.running.get(cid)
             if not active or active.id != tid:
+                if (not active and expected and expected_route is not _CURRENT_CHAT and request_id
+                        and self._cancel_deferred(peer, current, expected_route, request_id)):
+                    return _STATUS["stopped"]
                 if self._read(cid, tid)[0] == "stopped":
                     return _STATUS["stopped"]
                 return f"当前没有可停止的{self._name}任务。"
