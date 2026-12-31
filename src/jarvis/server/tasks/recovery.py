@@ -8,7 +8,7 @@ import sqlite3
 import threading
 import time
 
-from ..conversations import agents, personalization
+from ..conversations import agents, employees, personalization
 from ..values import require, uid
 from .journal import BINDING, MOBILE, PEERS, Journal, body_of
 
@@ -361,7 +361,7 @@ class Recovery(Journal):
             cwd = store.project_path(chat["project"])
             turn = body_of(self.db.execute("SELECT content FROM turns WHERE id=?", (tid,)).fetchone())
             require(turn.get("state") == "stopped" and self._local(tid, turn), _UNCERTAIN)
-            instructions = personalization.prompt(self.db)
+            instructions = employees.prompt(store, tid, turn, personalization.prompt(self.db))
             require(row["prompt_hash"] and row["prompt_hash"] == store._prompt_hash(tid, turn, instructions),
                     _CHANGED)
             require(self._availability(row) != "changed", _UNBOUND)

@@ -17,7 +17,8 @@ from pathlib import Path
 from ..channels.session import chat_origins, current_chats
 from ..projects import editing
 from ..codex import engine as codex
-from . import agents, personalization
+from . import agents, employees, personalization
+from ..tasks import deliveries
 from ..projects import workspace
 from ..values import clean, filename, require, uid, validate_request_id
 
@@ -404,6 +405,7 @@ class Store:
                 self.db.execute("ALTER TABLE chats ADD COLUMN scene INTEGER NOT NULL DEFAULT 0 "
                                 f"CHECK(typeof(scene)='integer' AND scene >= 0 AND scene < {_SCENE_COUNT})")
             agents.recover(self.db)
+            deliveries.install(self.db)
             personalization.recover(self.db)
             # A remote operation may already have completed before a crash. Keep
             # its receipt and never start a second compaction of the same head.
@@ -742,6 +744,7 @@ class Store:
     @classmethod
     def _public_turn(cls, row):
         body = _message_body(row, history=True)
+        deliveries.publish(body)
         body["tools"] = _tool_rows(body)
         origin, replay = cls._origin_devices(body, row["device"])
         body["originDevice"] = origin
@@ -1080,10 +1083,13 @@ class Store:
                          personalizationRevision=personalization.revision(self.db),
                          agentLimit=agents.limit(self.db),
                          agentNames=agents.names(self.db),
+                         employeeRevision=employees.revision(self.db),
+                         employeeIds=employees.identities(self.db),
                          subagents=dict(active=agents.active_count(self.db), rev=self._agent_rev),
                          projects=projects, initialProject=self.initial_project, defaultProject=default_project,
                          chats=chats, turns=turns, queue=[],
                          drafts=[], question=question, after=after if anchor else "")
+            state["delivery"] = deliveries.summary(self, cid) if cid else {}
             if changes:
                 state["changes"] = 1
                 members = {}
@@ -1533,7 +1539,7 @@ class Store:
         # Capture once at activation, including when a queued message starts.
         # A missing remote ID must still be verifiable without storing a second
         # copy of private instructions in the message history.
-        instructions = personalization.prompt(self.db)
+        instructions = employees.prompt(self, tid, turn, personalization.prompt(self.db))
         if instructions:
             turn["_promptHash"] = self._prompt_hash(tid, turn, instructions)
         if queued:
@@ -2264,7 +2270,7 @@ class Store:
                 else:
                     if events:
                         self._write_events(cid, active)
-                    agents_changed = agents.write(self.db, cid, active.id, active.subagents, active.final)
+                    agents_changed = agents.write(self.db, cid, active.id, active.subagents, active.final, store=self)
                     if turn is not None:
                         self.db.execute("UPDATE turns SET content=? WHERE id=?",
                                         (json.dumps(turn, ensure_ascii=False), active.id))
@@ -2581,9 +2587,13 @@ class Store:
         except Exception as e:
             if isinstance(e, RuntimeError):
                 with suppress(UnicodeEncodeError):
-                    detail = str(e)[:500]
-                    detail.encode("utf-8")
-                    error = detail
+                    detail = str(e)
+                    if ("【Jarvis 自定义指令】" not in detail and
+                            not any(line.strip() in detail for line in instructions.splitlines()
+                                    if len(line.strip()) >= 6)):
+                        detail = detail[:500]
+                        detail.encode("utf-8")
+                        error = detail
         finally:
             if snapshot:
                 # Snapshotting cannot change a confirmed model outcome. Do not
@@ -2591,6 +2601,10 @@ class Store:
                 with suppress(Exception):
                     state = "stopped" if cancel.is_set() and not cancel.terminal else outcome
                     snapshot.finish(tid, dict(turn, state=state, error=error))
+            items = []
+            if outcome == "done" and (not cancel.is_set() or cancel.terminal):
+                with suppress(Exception):
+                    items = deliveries.record(self, cid, tid, dict(turn, state="done"), cwd)
             with self.changed:
                 turn["state"], turn["error"] = outcome, error
                 turn["duration"] = round(time.monotonic() - started, 2)
@@ -2600,6 +2614,8 @@ class Store:
                     turn["_localOnly"] = True
                 _finish_tools(turn)
                 wake.notify()  # A late stream flush must not overwrite the frozen result.
+                if items and turn["state"] == "done":
+                    turn["_deliveries"] = items
                 self._end_turn(cid, cancel, turn)
                 # Retain ownership until commit. A watch or snapshot can complete
                 # the same write during backoff, even after a long external lock.

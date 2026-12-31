@@ -32,6 +32,8 @@ from .tasks import Tasks
 from .tasks.timeline import Timeline
 from .tasks.notifications import Notifications
 from .tasks.snapshots import Snapshots
+from .tasks import deliveries
+from .conversations import employees
 from .workflows import Workflows
 from .resource_bridge import ResourceBridge
 from .conversations.history_search import prepare_search, search_history, search_messages
@@ -218,6 +220,7 @@ class Server(ThreadingHTTPServer):
             self.links = DeviceLinks(self, watch_enrollment, server_pin=config.get("server"))
             self._cleanup.callback(self.links.close)
             self.store.online = self.gate.online
+            self.store.employee_identity = self.gate.resource_identity
             self.store.link_status = self.links.status
             self.store.resources = Host(self.store.root / "resources", "server", self.links.resources)
             self._cleanup.callback(self.store.resources.close)
@@ -501,9 +504,9 @@ class Handler(BaseHTTPRequestHandler):
                 require(self.headers.get_content_type() == "application/json")
                 length = int(lengths[0])
                 feature = path in ("/api/tasks", "/api/timeline", "/api/snapshots", "/api/notifications",
-                                   "/api/workflows")
+                                   "/api/workflows", "/api/employees", "/api/deliveries")
                 if feature:
-                    limit = 262144 if path == "/api/workflows" else 65536
+                    limit = {"/api/workflows": 262144, "/api/employees": 8 << 20}.get(path, 65536)
                     require(self.path == path and length <= limit and device in ("windows", "mac"))
                 if path in ("/api/channels", "/api/desktop", "/api/desktop/stream",
                             "/api/link/invite", "/api/link/revoke", "/api/link/stream"):
@@ -552,6 +555,14 @@ class Handler(BaseHTTPRequestHandler):
                     authorize()
                     if path == "/api/timeline":
                         result = store.timeline.handle(device, req)
+                    elif path == "/api/employees":
+                        result = employees.handle(store, device, req, authorize=authorize)
+                    elif path == "/api/deliveries":
+                        with self.server.workspace_slots:
+                            result = deliveries.handle(store, device, req, authorize=authorize)
+                        if isinstance(result, bytes):
+                            authorize()
+                            return self.respond(result, "application/octet-stream")
                     else:
                         service = {"/api/tasks": store.tasks, "/api/snapshots": store.snapshots,
                                    "/api/notifications": store.notifications,
@@ -665,6 +676,7 @@ class Handler(BaseHTTPRequestHandler):
                                          remoteDesktop=1 if device in ("mac", "windows") else 0,
                                          taskCenter=1 if device in ("mac", "windows") else 0,
                                          workflows=1 if device in ("mac", "windows") else 0,
+                                         employees=1 if device in ("mac", "windows") else 0,
                                          resources={role: supported(role) for role in ("server", "windows", "mac")}
                                          if self.server.store.resources.enabled else {},
                                          desktopScope=gate.desktop_scope(device, self.client_address),
