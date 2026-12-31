@@ -1,3 +1,3 @@
 """Jarvis desktop client."""
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
