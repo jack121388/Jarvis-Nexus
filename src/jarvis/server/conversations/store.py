@@ -116,6 +116,7 @@ class ActiveTurn(threading.Event):
         self.steering = queue.Queue()
         self.attempts = {}
         self.question = None
+        self.had_question = False
         # An input RPC takes precedence. Retain earlier optional questions
         # and their stable IDs while the model continues to work.
         self.rpc_pending = False
@@ -2133,9 +2134,30 @@ class Store:
                     self.tick()
 
     def _question_changed(self, active):
+        # The receipt and its delivery update can outlive the input RPC.
+        active.had_question = True
         if self.tasks:
             self.tasks.question(active)
         self.tick()
+
+    def _running_head(self, cid, active):
+        # Called inside the write transaction. A different server process
+        # may already have recovered this chat or started a successor.
+        return self.db.execute("""
+            SELECT project FROM chats WHERE id=? AND status='running' AND
+                (SELECT id FROM turns WHERE chat=chats.id
+                 ORDER BY created DESC,rowid DESC LIMIT 1)=?
+        """, (cid, active.id)).fetchone()
+
+    def _owns_question_turn(self, cid, active):
+        if self._running_head(cid, active):
+            return True
+        if not active.is_set():
+            # Release only this obsolete local waiter. The new owner controls
+            # the persisted turn and its queue.
+            active.set()
+            self.tick()
+        return False
 
     def answer(self, req, device):
         """Only the first response to the current, still-live request may win."""
@@ -2144,7 +2166,10 @@ class Store:
         with self.changed:
             active = self.running.get(cid)
             question = active.pending_question() if active else None
-            require(question and question["id"] == clean(req.get("id"), 32),
+            # Older clients identify the request by its random ID alone.
+            # Newer ones also pin the observed turn, including across handoff.
+            require(question and question["id"] == clean(req.get("id"), 32)
+                    and ("expectedTurn" not in req or req["expectedTurn"] == active.id),
                     "问题已在另一端回答或不再有效")
             submitted = req.get("answers")
             questions = question["questions"]
@@ -2177,6 +2202,7 @@ class Store:
                     message["unscoped"] = True
                 with self._interactive_write(), self.db:
                     self.db.execute("BEGIN IMMEDIATE")
+                    require(self._owns_question_turn(cid, active), "问题已在另一端回答或不再有效")
                     packet = self._insert_pending(cid, uid(), device, message, True,
                                                   answer_origin=active.origin)
                 active.async_questions.popitem(last=False)
@@ -2254,17 +2280,15 @@ class Store:
         self.db.execute("PRAGMA busy_timeout=0")
         try:
             with self.db:
-                if final or events or active.subagents or self.tasks:
+                if final or active.had_question or events or active.subagents or self.tasks:
                     self.db.execute("BEGIN IMMEDIATE")
                 if final:
-                    # Never overwrite a newer head or replay its queue if another
-                    # process already recovered this chat during a prolonged lock.
-                    head = self.db.execute("""
-                        SELECT project, status, (SELECT id FROM turns WHERE chat=chats.id
-                            ORDER BY created DESC,rowid DESC LIMIT 1) AS latest
-                        FROM chats WHERE id=?
-                    """, (cid,)).fetchone()
-                    superseded = not head or head["status"] != "running" or head["latest"] != active.id
+                    head = self._running_head(cid, active)
+                    superseded = head is None
+                elif active.had_question and not self._owns_question_turn(cid, active):
+                    # Neither a late answer nor a delayed delivery receipt may
+                    # turn a recovered, stopped record back into a running one.
+                    return False
                 if superseded:
                     agents.clear_name_uses(self.db, active.id)
                 else:
@@ -2331,7 +2355,8 @@ class Store:
         def ask(questions, ended=None, on_delivery=None, item_id=None):
             with self.changed:
                 def live():
-                    return (self.running.get(cid) is cancel and cancel.final is None and not cancel.is_set()
+                    return (self.running.get(cid) is cancel and cancel.final is None
+                            and not cancel.terminal and not cancel.is_set()
                             and not (ended and ended.is_set()))
 
                 if not live() or cancel.question:

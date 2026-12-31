@@ -8,7 +8,7 @@ import re
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QTextCursor
 from PySide6.QtWidgets import (
-    QButtonGroup, QHBoxLayout, QLabel, QPushButton, QRadioButton, QScrollArea,
+    QButtonGroup, QHBoxLayout, QLabel, QMessageBox, QPushButton, QRadioButton, QScrollArea,
     QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
@@ -18,6 +18,10 @@ from ..design import color, confirm_action, icon, motion_curve, motion_enabled, 
 from ..overlay import Overlay
 from ..services.local_drafts import DraftError
 from .answer_text import TextOnlyEdit
+
+
+def _valid_answer(value):
+    return 0 < len(value) <= 8000 and not re.search(r"[\x00\ud800-\udfff]", value)
 
 
 def question_signature(request):
@@ -171,17 +175,18 @@ class _Input(TextOnlyEdit):
     def text(self):
         return self.message_text()
 
+    def consume_rejection(self):
+        if not self.rejected_file():
+            return False
+        self._rejected_revision = None
+        return True
+
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if self.editing_candidate() or event.isAutoRepeat():
                 event.accept()
                 return
             if not event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-                # Enter after a refused file must not send the old answer.
-                if self.rejected_file():
-                    self._rejected_revision = None
-                    event.accept()
-                    return
                 self.advance.emit()
                 event.accept()
                 return
@@ -334,6 +339,7 @@ class _Choice(QWidget):
 
 class _Page(QScrollArea):
     selectionChanged = Signal()
+    advanceRequested = Signal()
 
     def __init__(self, question, dialog):
         super().__init__()
@@ -401,8 +407,19 @@ class _Page(QScrollArea):
         self.field.textChanged.connect(dialog.edited)
         self.field.fileRejected.connect(dialog.input_changed)
         self.field.compositionChanged.connect(dialog.input_changed)
-        self.field.advance.connect(dialog.advance)
+        self.field.advance.connect(self._enter)
+        self.advanceRequested.connect(dialog.advance)
         self.field.compositionChanged.connect(self._preedit)
+
+    def _enter(self):
+        # Tab through the editor without changing a suggestion. Return in the
+        # editor selects its retained text first, just like clicking into it.
+        if not self.field.isVisible() or not self.field.isEnabled():
+            return
+        if self.other and not self.other.isChecked():
+            self.other.setChecked(True)
+            return
+        self.advanceRequested.emit()
 
     def manual_label(self):
         # Choices come from the model and can themselves be called "Other"
@@ -514,6 +531,7 @@ class _Page(QScrollArea):
         if checked:
             other = index == len(self.choices)
             if not other:
+                self.field.consume_rejection()
                 self._focus_timer.stop()
                 if self.field.hasFocus():
                     self.group.button(index).setFocus()
@@ -555,7 +573,9 @@ class _Page(QScrollArea):
         i = self.group.checkedId()
         if 0 <= i < len(self.choices):
             return self.choices[i]["label"].strip()
-        return self.field.text().strip() if not self.field.isHidden() else ""
+        if self.choices and (not self.other or not self.other.isChecked()):
+            return ""
+        return self.field.text().strip()
 
     def record(self):
         choice = self.group.checkedId()
@@ -593,6 +613,7 @@ class _Questions(Overlay):
         self.w = w
         self.s = w.s
         self.key = key
+        self._blocking = request.get("isBlocking", "collaboration" not in request)
         self.connection = _connection(self.s)
         self.drafts = getattr(getattr(w, "local_drafts", None), "answers", None)
         self.restoring = self.uncertain = False
@@ -655,6 +676,7 @@ class _Questions(Overlay):
         self._revision = 0
         self._pressed = self._mouse_press = None
         self.next = _PageButton(tr("下一题"), self._confirm)
+        self.next.setAccessibleName(self.next.text())
         self.next.installEventFilter(self)
         self.next.pressed.connect(self._press)
         # A mouse press must not cancel preedit and submit the previous text.
@@ -701,10 +723,22 @@ class _Questions(Overlay):
                 and self.connection == _connection(self.s) and self.key == _live_key(self.w))
 
     def retire(self):
+        if self.retired:
+            return
         self.retired = True
-        self.w._question_dialogs.pop(self.key, None)
+        if self.w._question_dialogs.get(self.key) is self:
+            del self.w._question_dialogs[self.key]
         self.close()
         self.deleteLater()
+
+    def hideEvent(self, event):
+        # A retry confirmation runs a nested event loop and is a separate
+        # window. Hiding its parent alone can leave the next form blocked.
+        if not event.spontaneous():
+            for box in self.findChildren(QMessageBox):
+                if box.parentWidget() is self and box.isVisible():
+                    box.reject()
+        super().hideEvent(event)
 
     def sync(self):
         if self.retired:
@@ -720,7 +754,7 @@ class _Questions(Overlay):
             self.retire()
             return
         if not self._current():
-            if self.submitted and _waiting(chat) != self.key[3]:
+            if (self.submitted or self._blocking) and _waiting(chat) != self.key[3]:
                 self.retire()
                 return
             # A direct request can temporarily cover a pending async question.
@@ -803,13 +837,15 @@ class _Questions(Overlay):
         # Keep the latter and the full submit label on a crowded row.
         self.previous.setText(tr("上一题"))
         self.previous.setIcon(QIcon())
+        caption = self.next.accessibleName()
+        self.next.setText(caption)
         multi = self.pages.count() > 1
         minimum = self.next.sizeHint().width()
         if multi:
             minimum += self.previous.sizeHint().width() + 8
         show_later = minimum + self.defer.sizeHint().width() + 10 <= width
         self.defer.setVisible(show_later)
-        self.dismiss.setToolTip(tr("关闭") if show_later else tr("稍后回答"))
+        self.dismiss.setToolTip(tr("关闭") if show_later or self.sending else tr("稍后回答"))
         self.dismiss.setAccessibleName(self.dismiss.toolTip())
         if multi and minimum > width:
             self.previous.setText("")
@@ -817,6 +853,13 @@ class _Questions(Overlay):
             self.previous.setToolTip(tr("上一题"))
         else:
             self.previous.setToolTip("")
+        # Some translations of "Review and retry" can exceed the whole row
+        # even beside an icon. Keep the full instruction for assistive tools.
+        available = width - (self.previous.sizeHint().width() + 8 if multi else 0)
+        if (self.uncertain and self.pages.currentIndex() == self.pages.count() - 1
+                and self.next.sizeHint().width() > available):
+            self.next.setText(tr("重试"))
+        self.next.setToolTip(caption if self.next.text() != caption else "")
 
     def _heading(self, available=None):
         page = self.pages.currentWidget()
@@ -846,8 +889,13 @@ class _Questions(Overlay):
             budget = width - reserve - 10
             if full > width - 160 or metrics.horizontalAdvance(short) + 38 <= budget < full + 40:
                 text = short
+            # Even the translated short form may cover the edit shortcut and
+            # counter. Keep the device name and the full accessible hint.
+            space = width - 10 - (0 if self.write.isHidden() else 40)
+            if metrics.horizontalAdvance(text) + 38 > space - min(110, font.horizontalAdvance(tr("回答")) + 12):
+                text = self._reference
             self.context.setText(text)
-            self.context.setFixedWidth(metrics.horizontalAdvance(text) + 38)
+            self.context.setFixedWidth(max(metrics.horizontalAdvance(text) + 38, self.context.sizeHint().width()))
             width = max(1, width - self.context.width() - 10)
         label = page.manual_label()
         if not self.write.isHidden():
@@ -857,7 +905,7 @@ class _Questions(Overlay):
             self.write.setToolTip(label)
             self.write.setAccessibleName(label)
             self.write.setToolButtonStyle(Qt.ToolButtonTextBesideIcon if wide else Qt.ToolButtonIconOnly)
-            self.write.setFixedWidth(wanted if wide else 30)
+            self.write.setFixedWidth(max(wanted, self.write.sizeHint().width()) if wide else 30)
             width = max(1, width - self.write.width() - 10)
         long = extent > width or multiline
         if long and page.long_title.text() != title:
@@ -942,10 +990,10 @@ class _Questions(Overlay):
         elif not self.s.online:
             reason = tr("等待重新连接，回答会留在此窗口。")
         elif self.check_after is not None:
-            reason = tr("提交结果未确认，正在核对问题…")
+            reason = self.error or tr("提交结果未确认，正在核对问题…")
         elif not page.field.isHidden() and page.field.rejected_file():
             reason = tr("这里只能发文字。请在对话输入框添加附件。")
-        elif len(answer) > 8000 or "\x00" in answer:
+        elif answer and not _valid_answer(answer):
             reason = tr("每题最多 8,000 字，请检查回答内容。")
         elif self.uncertain and not reason:
             reason = tr("上次提交结果未确认，请核对后再重试。")
@@ -958,18 +1006,21 @@ class _Questions(Overlay):
         self.status.setText(reason)
         self.status.setVisible(bool(reason))
         self.pages.setEnabled(not self.sending)
+        # Hiding a submitted form cannot defer or withdraw its request.
+        self.defer.setText(tr("关闭") if self.sending else tr("稍后回答"))
         self.context.setEnabled(not self.sending and not page.field.composing)
         self.write.setEnabled(not self.sending and not page.field.composing)
         self.previous.setVisible(count > 1)
         self.previous.setEnabled(not self.sending and index > 0)
         caption = tr("下一题") if not final else tr("核对并重试") if self.uncertain else tr("提交回答")
-        relayout = relayout or caption != self.next.text()
-        self.next.setText(caption)
+        if caption != self.next.accessibleName():
+            self.next.setAccessibleName(caption)
+            self.next.setText(caption)
+            relayout = True
         if relayout and self.isVisible():
             self._fit_overlay()
         self.next.setEnabled(not self.sending and not self.submitted and not page.field.composing
-                             and 0 < len(answer) <= 8000
-                             and "\x00" not in answer and (not final or self._can_submit()))
+                             and _valid_answer(answer) and (not final or self._can_submit()))
 
     def _can_submit(self):
         return (self.s.online and not self.s.loading and self.check_after is None
@@ -1008,8 +1059,13 @@ class _Questions(Overlay):
     def advance(self):
         if self.retired or not self.isVisible() or not self._current() or not self.next.isEnabled():
             return
-        field = self.pages.currentWidget().field
+        page = self.pages.currentWidget()
+        field = page.field
         if field.composing or field.commit_guard.isActive():
+            return
+        # Enter and the primary button must both guard the pre-paste text.
+        if not field.isHidden() and field.consume_rejection():
+            self.input_changed()
             return
         index = self.pages.currentIndex()
         if index + 1 < self.pages.count():
@@ -1021,7 +1077,7 @@ class _Questions(Overlay):
         for i in range(self.pages.count()):
             page = self.pages.widget(i)
             value = page.answer()
-            if not value or len(value) > 8000 or "\x00" in value:
+            if not _valid_answer(value):
                 self.go(i)
                 return
             answers[page.question["id"]] = {"answers": [value]}
@@ -1081,6 +1137,10 @@ class _Questions(Overlay):
             elif rejected:
                 # A failed retry does not resolve the first attempt's delivery.
                 self.error = str(error)
+                if status in (400, 409):
+                    # A competing reply or stop may have won. Do not enable
+                    # another click against a snapshot started before the error.
+                    self.check_after = getattr(s, "state_started", None)
                 self.sync()
             else:
                 self.uncertain = True
@@ -1088,8 +1148,8 @@ class _Questions(Overlay):
                 self.sync()
             s.refresh()
 
-        _, cid, _, group, _ = self.key
-        self.s.api.post("answer", dict(chat=cid, id=group, answers=answers),
+        _, cid, turn, group, _ = self.key
+        self.s.api.post("answer", dict(chat=cid, expectedTurn=turn, id=group, answers=answers),
                         lambda reply: finish(isinstance(reply, dict) and reply.get("ok") is True),
                         lambda error: finish(False, error))
 
