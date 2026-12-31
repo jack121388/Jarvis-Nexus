@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
 from shiboken6 import isValid
 
 
+from ._combo_selection import bind_combo_popup
 from .i18n import tr
 _LIGHT = dict(
     bg="#ffffff", side="#faf8f7", fg="#1a1c1f", muted="#6b6c6f",
@@ -916,6 +917,8 @@ class _ControlEvents(QObject):
         if (kind == QEvent.Type.DynamicPropertyChange and widget is self.parent()
                 and event.propertyName() == b"reduceMotion"):
             self._motion_changed()
+        elif kind == QEvent.Type.Show and isinstance(widget, QAbstractItemView):
+            bind_combo_popup(widget)
         elif kind == QEvent.Type.Leave and isinstance(widget, (QToolButton, QPushButton)):
             _leave_button(widget)
         elif kind in (QEvent.Type.Show, QEvent.Type.Hide) and (
