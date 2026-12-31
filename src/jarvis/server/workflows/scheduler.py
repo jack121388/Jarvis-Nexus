@@ -17,6 +17,7 @@ class Scheduler:
         self.wake, self.stopped = threading.Event(), threading.Event()
         self._jobs = {}
         self._retry_after = {}
+        self._step_cursor = (0., 0)
         self._sweep = self._warning = 0.
         self._thread = threading.Thread(target=self._run, name="Jarvis workflows", daemon=True)
 
@@ -113,19 +114,31 @@ class Scheduler:
         running = [job for job in self._jobs.values() if job.run]
         if len(running) >= 4 or any(job.exclusive for job in running):
             return
-        # A submitted recipe may still have a pending receipt even though
-        # its short polling worker has returned. Reserve that scope as well.
-        pending = [Step(self, self.repo.run(row["run"]), row) for row in self.db.execute("""
-            SELECT * FROM workflow_steps WHERE status='running' AND lease=''
-            AND action IN ('build','test','service')
-        """)]
+        # A lost connection while checking a submitted recipe cannot release
+        # its workspace. An offline step that never submitted holds no scope.
+        pending = []
+        for row in self.db.execute("""
+            SELECT * FROM workflow_steps
+            WHERE run IN (SELECT id FROM workflow_runs WHERE ended IS NULL)
+            AND lease='' AND action IN ('build','test','service')
+            AND (status='running' OR (status='waiting_device' AND verify=1 AND action<>'service'))
+        """):
+            if row["status"] == "waiting_device" and not json.loads(row["checkpoint"]).get("sent"):
+                continue
+            pending.append(Step(self, self.repo.run(row["run"]), row))
+        # Rotate the bounded scan past a page of conflicting scopes. Keep
+        # live receipt checks first, irrespective of the previous page.
         rows = self.db.execute("""
-            SELECT s.* FROM workflow_steps s JOIN workflow_runs r ON s.run=r.id
+            SELECT s.rowid AS position,s.* FROM workflow_steps s JOIN workflow_runs r ON s.run=r.id
             WHERE s.due<=? AND
         """ + ELIGIBLE + """
-            ORDER BY (s.status='running') DESC,s.due,s.rowid LIMIT 128
-        """, (now,))
-        for row in rows:
+            ORDER BY (s.status='running') DESC,
+                (s.status<>'running' AND (s.due,s.rowid)<=(?,?)),s.due,s.rowid LIMIT 128
+        """, (now, *self._step_cursor))
+        self._step_cursor = (0., 0)
+        for index, row in enumerate(rows, 1):
+            if index == 128:
+                self._step_cursor = (row["due"], row["position"])
             if row["key"] in self._jobs or row["key"] in self._retry_after:
                 continue
             job = Step(self, self.repo.run(row["run"]), row)
