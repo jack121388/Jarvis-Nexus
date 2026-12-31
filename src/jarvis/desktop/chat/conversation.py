@@ -705,6 +705,7 @@ class Conversation(QWidget):
         self._sent_after = None
         self._moving = self._clamping = self._refreshing = self._was_loading = False
         self._anchor = self._wanted = self._manual = self._marked = None
+        self._unread_anchor = None
         self._tracking = self._result = self._excerpt = None
         self._receipt = None
         self._retry_at = 0
@@ -1083,7 +1084,7 @@ class Conversation(QWidget):
         if changed and not s.focus:
             a = c.get("activity") or {}
             if not self._anchor and a.get("unread") and not a.get("manual") and a["turn"] in self.rows:
-                self._anchor = Anchor(a["turn"], -18, True)
+                self._anchor = self._unread_anchor = Anchor(a["turn"], -18, True)
                 self._follow = False
             elif self._anchor and self._anchor.turn not in self.rows:
                 if self._anchor.turn in data.get("earlier", []):
@@ -1241,6 +1242,7 @@ class Conversation(QWidget):
             self._jump.start(0)
         self._selection_hold = None
         self._reading_revision += 1
+        self._unread_anchor = None
         self._sent_after = None
         self._tracking = self._wanted = None
 
@@ -1456,6 +1458,7 @@ class Conversation(QWidget):
             self._anchor = Anchor(turn_id, -18, reply=unread)
             self._jump.start(0)
             if unread:
+                self._unread_anchor = self._anchor
                 return
             row.prompt.theme(True)
             QTimer.singleShot(1500, row.prompt.bubble, row.prompt.theme)
@@ -1593,6 +1596,13 @@ class Conversation(QWidget):
             return
         if office:
             self._check.stop()
+        elif (self._anchor and self._anchor is self._unread_anchor and not self._tracking
+              and self._anchor.turn == key[1] == self._latest_id and not a.get("manual")
+              and self.bar.value() == self.bar.maximum() and available == row.body.height()):
+            # A short unread reply may already fit at the end. Once seen,
+            # release only its automatic pin so remote replies keep following.
+            self._anchor = self._unread_anchor = None
+            self._follow = True
         self._marked = key
 
         def failed(_):

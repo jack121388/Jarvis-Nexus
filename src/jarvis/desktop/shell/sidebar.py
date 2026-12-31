@@ -5,9 +5,9 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 import time
 
-from PySide6.QtCore import (QAbstractListModel, QEvent, QModelIndex, QPoint, QRect, QSettings, QSize,
-                            Qt, QTimer, QVariantAnimation)
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtCore import (QAbstractListModel, QEvent, QItemSelectionModel, QModelIndex, QPoint, QRect,
+                            QSettings, QSize, Qt, QTimer, QVariantAnimation)
+from PySide6.QtGui import QAccessible, QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QListView, QMenu, QProgressBar, QPushButton, QSizePolicy, QStyle, QStyledItemDelegate,
@@ -110,21 +110,41 @@ class _Rows(QAbstractListModel):
             return row.description
         return None
 
-    def replace(self, rows):
+    def replace(self, rows, positions=None):
         # Streaming text is not part of a sidebar row. An unchanged index
         # must not disturb the user's active item, scroll position or menu.
-        if len(rows) == len(self.items) and all(
-            (a.key, a.pinned) == (b.key, b.pinned) for a, b in zip(rows, self.items)
+        if len(rows) != len(self.items) or any(
+            (a.key, a.pinned) != (b.key, b.pinned) for a, b in zip(rows, self.items)
         ):
-            before, self.items = self.items, rows
-            for i, row in enumerate(rows):
-                if row != before[i]:
-                    self.dataChanged.emit(self.index(i), self.index(i))
-            return
-        self.beginResetModel()
-        self.items = rows
-        self.positions = {row.key: i for i, row in enumerate(rows)}
-        self.endResetModel()
+            # A new chat may simultaneously displace the last preview row.
+            # Preserve the other rows' persistent indexes and accessible IDs.
+            if positions is None:
+                positions = {row.key: i for i, row in enumerate(rows)}
+            removed = [i for i, row in enumerate(self.items) if row.key not in positions]
+            added = [i for i, row in enumerate(rows) if row.key not in self.positions]
+            kept = [(row.key, row.pinned) for row in self.items if row.key in positions]
+            if (len(positions) != len(rows) or len(self.positions) != len(self.items)
+                    or kept != [(row.key, row.pinned) for row in rows if row.key in self.positions]
+                    or any(span and span[-1] - span[0] + 1 != len(span) for span in (removed, added))):
+                self.beginResetModel()
+                self.items, self.positions = rows, positions
+                self.endResetModel()
+                return
+            self.items = self.items.copy()
+            if removed:
+                self.beginRemoveRows(QModelIndex(), removed[0], removed[-1])
+                del self.items[removed[0]:removed[-1] + 1]
+                self.positions = {key: i for i, (key, _) in enumerate(kept)}
+                self.endRemoveRows()
+            if added:
+                self.beginInsertRows(QModelIndex(), added[0], added[-1])
+                self.items[added[0]:added[0]] = rows[added[0]:added[-1] + 1]
+                self.positions = positions
+                self.endInsertRows()
+        before, self.items = self.items, rows
+        for i, row in enumerate(rows):
+            if row != before[i]:
+                self.dataChanged.emit(self.index(i), self.index(i))
 
     def find(self, key):
         return self.index(self.positions.get(key, -1))
@@ -414,6 +434,9 @@ class _Tree(QListView):
         self.setStyleSheet("QListView#projectTree { border: none; background: transparent; padding: 0; }")
         self.setItemDelegate(_Delegate(self))
         self.setModel(_Rows(self))
+        self.model().modelAboutToBeReset.connect(self._rows_changing)
+        self.model().rowsAboutToBeRemoved.connect(self._rows_changing)
+        self.model().rowsAboutToBeInserted.connect(self._rows_changing)
         self._pressed = None
         self._compose_on_open = None
         self._last_open = None
@@ -447,14 +470,30 @@ class _Tree(QListView):
                 key = row.key, stop_task.target(self.sidebar.s, self.sidebar.chats.get(row.key))
             return key, action, self.sidebar.location()
 
-    def reset(self):
+    def _rows_changing(self):
+        # Qt skips table change events while its accessibility bridge is
+        # inactive. A previously queried list then retains stale row cells
+        # even after reactivation. Retire only this list's cached interface.
+        if not QAccessible.isActive() and self.model().persistentIndexList():
+            interface = QAccessible.queryAccessibleInterface(self)
+            if interface:
+                QAccessible.deleteAccessibleInterface(QAccessible.uniqueId(interface))
         self._settle()
-        if getattr(self, "_pressed", None):
+        if self._pressed:
             self._cancel_open()
         self._pressed = None
         self.pressed_key = None
         self._auto_bottom = False
-        super().reset()
+
+    def sync_selection(self, key):
+        # The current index is a keyboard cursor. The selected item reflects
+        # the open conversation even when the user browses other rows.
+        selection = self.selectionModel()
+        active = self.model().find(key)
+        if not active.isValid():
+            selection.clearSelection()
+        elif selection.selectedIndexes() != [active]:
+            selection.select(active, QItemSelectionModel.ClearAndSelect)
 
     def _settle(self):
         self.fade.finish()
@@ -1236,6 +1275,7 @@ class Sidebar(QWidget):
         reopened = self._opened != opened
         self._opened = opened
         if model.items == rows and self._current == selected and not reopened:
+            tree.sync_selection(selected)
             return
         current = tree.currentIndex().data(Qt.UserRole)
         focused = tree.hasFocus() and tree.viewport().rect().intersects(tree.visualRect(tree.currentIndex()))
@@ -1248,9 +1288,10 @@ class Sidebar(QWidget):
         # selection made after the navigation started.
         if navigated and current in positions and tree.browsing():
             navigated = False
-        model.replace(rows)
+        model.replace(rows, positions)
+        tree.sync_selection(selected)
         # Keep a stable visible anchor when a live update promotes another row.
-        focus = selected if navigated else current
+        focus = selected if navigated or current not in positions else current
         if self._current and self._current != selected:
             tree.selection.play(self._current, selected)
         self._current = selected
