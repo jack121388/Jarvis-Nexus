@@ -12,6 +12,7 @@ from shiboken6 import isValid
 from .._selection import bind_selection, selected_row
 from ..design import color, icon, tool
 from ..i18n import bind, project_name, tr
+from . import _snapshot_receipts as receipts
 from ._center_view import Button, Caption, stamp
 from ._snapshot_view import Preview, STATES, STATUS, configure, confirm, tip
 
@@ -50,6 +51,7 @@ class Page(QWidget):
         self._closed = self._writing = self._prompt = False
         self._scope = self._session()
         self._ticket = self._settings = self._detail = self._patch = None
+        self._delivery_check, self._matches = "", None
         self._rows, self._wanted, self._selected = [], "", ""
         self._offset = self._total = 0
         self._names = {}
@@ -110,6 +112,8 @@ class Page(QWidget):
         self.title = Caption()
         self.title.setProperty("heading", True)
         self.summary = Caption()
+        self.delivery_match = Caption()
+        self.delivery_match.setObjectName("snapshotDeliveryMatch")
         self.preview = Preview()
         heading = QHBoxLayout()
         heading.setSpacing(2)
@@ -135,6 +139,7 @@ class Page(QWidget):
         self.preview.verticalScrollBar().valueChanged.connect(self._position)
         body.addLayout(heading)
         body.addWidget(self.summary)
+        body.addWidget(self.delivery_match)
         body.addWidget(self.preview, 1)
         self.splitter.addWidget(pane)
         self.splitter.setSizes([230, 470])
@@ -177,6 +182,9 @@ class Page(QWidget):
         if not self._closed and self._scope != self._session():
             self._scope = self._session()
             self._removed()
+        elif self._matches and not self._matches.live(self.s):
+            self._delivery_check, self._matches = "", None
+            self._render_match()
 
     def _removed(self, *_):
         if self._closed:
@@ -192,6 +200,7 @@ class Page(QWidget):
 
     def _empty(self, hint):
         self._hint, self._detail, self._patch = hint, None, None
+        self._delivery_check, self._matches = "", None
         with QSignalBlocker(self.files):
             self.files.clear()
         self._render()
@@ -266,6 +275,15 @@ class Page(QWidget):
             self._options()
         if polling and previous == current and (self._wanted or not rows):
             self._render()
+            # A receipt can be published or withdrawn while the snapshot
+            # version stays the same. Never reset the selection or diff for it.
+            check = receipts.check(data)
+            if self._detail and current and check != self._delivery_check:
+                self._delivery_check, self._matches = "", None
+                self._render_match()
+                if check:
+                    self._post(dict(action="detail", task=current["id"]),
+                               lambda reply: self._inspect(reply, polling=True))
             return
         if self.task.currentData():
             self._choose()
@@ -319,13 +337,22 @@ class Page(QWidget):
         if tid:
             self._post(dict(action="detail", task=tid), self._inspect)
 
-    def _inspect(self, data):
+    def _inspect(self, data, polling=False):
         files = data["files"]
         if (data["task"] != self.task.currentData() or not _ID.fullmatch(data["version"])
                 or not isinstance(files, list) or len(files) > 256 or not all(map(_valid_file, files))
                 or len({row["id"] for row in files}) != len(files)
                 or type(data["limited"]) is not bool or data["state"] not in (*STATES, "ready")):
             raise ValueError()
+        project = next((r["project"] for r in self._rows if r["id"] == data["task"]
+                        and r.get("version") == data["version"] and r["state"] == "ready"), None)
+        self._delivery_check, self._matches = receipts.check(data), receipts.read(data, project)
+        if self._matches and not self._matches.live(self.s):
+            self._delivery_check, self._matches = "", None
+        data = {k: v for k, v in data.items() if k not in ("deliveryMatches", "deliveryCheck")}
+        if polling and data == self._detail:
+            self._render_match()
+            return
         self._detail = data
         self._hint = STATES.get(data["state"], "")
         self._display_files()
@@ -391,6 +418,13 @@ class Page(QWidget):
             self.position.setAccessibleName(tr("第 %s 个改动块") % index)
             self.preview.viewport().update()
 
+    def _render_match(self):
+        row = self._current()
+        text = self._matches.label(row["id"]) if row and self._matches and self._patch else ""
+        self.delivery_match.setText(text)
+        self.delivery_match.setToolTip(tip(text) if text else "")
+        self.delivery_match.setVisible(bool(text))
+
     def _render(self):
         row, delta = self._current(), self._patch
         self.stack.setCurrentWidget(self.splitter if self._detail and self._detail["files"] else self.message)
@@ -423,6 +457,7 @@ class Page(QWidget):
             self.title.setToolTip("")
             self.summary.clear()
             self.preview.clear()
+        self._render_match()
         self.fit.setVisible(bool(row and delta and delta["patch"] and not delta.get("binary")))
         for widget in (self.back, self.forward, self.position):
             widget.setVisible(len(self.preview.hunks) > 1)

@@ -12,6 +12,7 @@ import time
 from ...resources import files_paths as fs
 from ..values import uid
 from . import _snapshot_checkpoint as checkpoints, _snapshot_files as files, _snapshot_store as storage
+from . import _snapshot_receipts as receipts
 from ._snapshot_restore import publish, recover
 
 
@@ -459,14 +460,21 @@ class Snapshots:
                 _check(isinstance(req[field], str) and re.fullmatch("[0-9a-f]{32}", req[field]))
         with self._gate, self._database.open() as db:
             _check(not self._closed, _MISSING)
-            if authorize:
-                authorize()
+            if authorize is not None and (not callable(authorize) or authorize() is False):
+                raise PermissionError
             self._recover(db)
             projects = self._projects()
             storage.prune(db, projects)
             self._review(db)
             if action == "list":
-                return self._list(db, projects, req)
+                result = self._list(db, projects, req)
+                if "focus" in req and authorize:
+                    task = next((t for t in result["tasks"] if t["id"] == req["focus"]), None)
+                    with suppress(Exception):
+                        receipts.attach(self.store, result, task)
+                    if authorize() is False:
+                        raise PermissionError
+                return result
             if action == "settings":
                 if authorize:
                     authorize()
@@ -474,7 +482,13 @@ class Snapshots:
             task = db.execute("SELECT * FROM records WHERE id=?", (req["task"],)).fetchone()
             _check(task and task["project"] in projects, _MISSING)
             if action == "detail":
-                return self._visible(task["id"], self._detail(db, task))
+                result = self._detail(db, task)
+                if result["files"] and authorize:
+                    with suppress(Exception):
+                        receipts.attach(self.store, result, task, db)
+                    if authorize() is False:
+                        raise PermissionError
+                return self._visible(task["id"], result)
             if action == "restore":
                 return self._restore(db, task, req, authorize)
             _check(task["state"] in ("ready", "uncertain", "applying"), _MISSING)
