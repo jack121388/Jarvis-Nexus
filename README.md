@@ -27,126 +27,118 @@ I primarily use Codex as my main tool. Therefore, currently, I have only impleme
 
 ## Deployment Guide
 
-### 1. Prepare your computer and server
+### 1. Prepare Ubuntu
 
-- **Computer** — Install Google Chrome. Use the system OpenSSH client on Windows or macOS and check `ssh -V` in a terminal.
-- **Server** — Use Ubuntu 22.04 or later with systemd, direct SSH access, an Ed25519 host key and access to Codex. Use a non-root account with SSH key access and passwordless sudo for setup. Check that `sudo -n true` succeeds on the server. If your SSH key has a passphrase, unlock it in your SSH agent first.
+- Use Ubuntu 22.04+ (x64 or ARM64) with systemd, cgroup v2, a static public IPv4 and access to Codex. Keep port 3478 free.
+- In the cloud security group and host firewall, allow SSH from the first computer and open **TCP 8787**, **TCP/UDP 3478** and **UDP 49160–49259**.
+- Enable an Ed25519 SSH host key. Sign in by key as a non-root user and verify passwordless sudo with `sudo -n true`.
 
 ### 2. Install Jarvis
 
-- [Windows x64](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Setup-Windows-x64.exe) — On Windows 10 build 17763 or later, run the installer, choose a language, confirm the folder and click **Install**.
-- [Apple Silicon Mac](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-macOS-arm64.dmg) — On macOS 15 or later, open the DMG, double-click **Install Jarvis** (安装 Jarvis), choose a language, click **Continue**, then **Install and open**.
+Install Chrome and check `ssh -V` on your first computer. The installer defaults to Simplified Chinese.
 
-The default language is Simplified Chinese. If you ran Windows Setup as administrator or in silent mode, open Jarvis from Start. The Windows installer is unsigned. The Mac installer is ad hoc signed and not notarized. See [Apple’s guide to opening apps safely](https://support.apple.com/en-us/102445).
+- [Windows x64](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Setup-Windows-x64.exe) (Windows 10 build 17763 or later) — Run the installer and click **Install**. If needed, open Jarvis from Start.
+- [Apple Silicon Mac](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-macOS-arm64.dmg) (macOS 15 or later) — Open the DMG, double-click **Install Jarvis**, then choose **Continue → Install and open**. If macOS blocks the installer, see [Apple’s guide](https://support.apple.com/en-us/102445).
 
-### 3. Connect to your server
+Both installers include the [Linux server](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Server-Linux.tar.gz). The [network guard](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Network-Linux.tar.gz) is optional for servers already running Mihomo.
 
-Follow the wizard to install Tailscale and sign in on this computer. Automatic registration requires **the same Tailscale account on both devices**, even on a shared network.
+### 3. Deploy from the first computer
 
-- **New server** — Choose **Automatic setup** if a server list appears. Enter the SSH address, such as `ubuntu@203.0.113.10`. Click **Choose private key** or leave the field empty to use the default key or SSH agent. Click **Next**.
-- **Second computer** — Select the server you set up with the wizard on your first computer and click **Check connection**. If registered, confirm permissions, click **Continue** and go to step 4. Otherwise, click **Register this computer** and follow the SSH steps above with the **same server username** as on the first computer. Each server accepts one Windows PC and one Mac.
+1. Choose **Deploy a server** and enter `username@public_IPv4` or a direct SSH alias. Use **Choose private key** or leave it blank for the default key or agent. Unlock encrypted keys in the agent first.
+2. Click **Next**, review the permissions, then accept and click **Deploy**. Trust only your own devices. Paired computers can control each other without further prompts. Codex can run commands and delete files as the server user.
+3. If asked, click **Copy verification command** and run it in the cloud server console. Check the box and click **Confirm and continue** only if the SHA256 fingerprints match exactly.
+4. If needed, enable device code login under **Open security settings**. Click **Sign in with ChatGPT** and enter the code only on the [OpenAI authorization page](https://auth.openai.com/codex/device). Click **Open Jarvis**.
 
-**Only register trusted computers.** On each computer, review **Permissions** and grant the group full management access. Authorized computers can then control one another without further confirmation on either side. Codex can run commands and modify or delete files as the server user. For SSH setup, check the box and click **Deploy**.
+### 4. Pair a second computer
 
-For an unknown SSH host, click **Copy verification command** and run it in the server console. If the fingerprints match, tick the box and click **Confirm and continue**. If Chrome opens a Tailscale authorization page, approve the server with the same account. Jarvis installs the dependencies, registers this computer and starts a background service.
+Install Jarvis on your second computer. Each server accepts one Windows PC and one Mac.
 
-### 4. Sign in and verify
+1. On the first computer, choose **Settings → Devices and permissions → Generate one-time pairing code → Copy pairing code**.
+2. On the second, choose **Pair this computer**, paste the code within five minutes and click **Next**. Verify the address, accept the permissions, then select **Confirm pairing → Open Jarvis**. Keep the code private.
 
-If prompted to sign in, enable device code login under **Open security settings** if needed. Click **Sign in with ChatGPT** to open Chrome automatically. To return, click **Reopen authorization**. Enter the code only on the [OpenAI device authorization page](https://auth.openai.com/codex/device). Click **Open Jarvis** and check that **Server** shows a green dot.
+### Optional setup
 
-**Windows ↔ Mac (optional)** — Unlock both computers and connect them to the same Jarvis server. Allow UDP between the devices on your Tailscale network.
+- **Remote desktop** — On the host, allow remote control under **Settings → Devices and permissions**. On Mac, use **Open system permissions** to grant Screen Recording and Accessibility. Run Jarvis without administrator privileges on Windows.
+- **DingTalk** — Open **Settings → Mobile chats** and click **Add** beside **DingTalk**. Scan the QR code in Chrome with DingTalk, choose your organization and click **Create Jarvis**. Approve the prompts and send the full `绑定 <code>` line only in the bot’s private chat.
+- **WeChat ClawBot** — Click **Add** beside **WeChat ClawBot**. Scan and confirm with your own WeChat account. Enter any PIN only in Jarvis. Your previous assistant may disconnect.
 
-1. On the computer you want to control, check **Jarvis → Settings → Devices and permissions**. Allow remote control by paired devices.
-2. On Mac, click **Open system permissions** if shown. Grant Screen Recording to Jarvis, then return to the same page for Accessibility. Reopen Jarvis if prompted. On Windows, run Jarvis without administrator privileges.
-3. Return to the main window. On the other computer, select the host in **Office** or the chat header and click **Remote desktop**. The host can click **Stop sharing** at any time.
+**SSH file access** — Keep Jarvis running with remote control enabled. On the target, enable OpenSSH on `127.0.0.1:22` and authorize Ubuntu’s dedicated public key from `127.0.0.1`. On Ubuntu, install `netcat-openbsd` and add the relevant block to `~/.ssh/config`. Replace the username and key path. Check the host fingerprint on first use of `sftp jarvis-w` or `sftp jarvis-m`.
 
-**Linux virtual desktop (optional)** — After deployment, SSH into Ubuntu with the account from step 3. Only this account should own and have write access to `~`, `~/.config` and `~/.config/jarvis`. Run once to grant registered computers access.
+```sshconfig
+Host jarvis-w
+    User WINDOWS_LOGIN
+    IdentityFile ~/.ssh/jarvis-w
+    ProxyCommand /usr/bin/nc -U ~/.config/jarvis/link/windows.sock
+
+Host jarvis-m
+    User MAC_LOGIN
+    IdentityFile ~/.ssh/jarvis-m
+    ProxyCommand /usr/bin/nc -U ~/.config/jarvis/link/mac.sock
+```
+
+**Linux desktop** — Run these commands on Ubuntu as the deployment user, then choose **Server → Remote desktop**.
 
 ```sh
 sudo apt-get update &&
 sudo apt-get install -y --no-install-recommends xvfb xauth openbox pcmanfm xterm dbus libxtst6 libxext6 python3-xlib python3-tk fonts-noto-cjk &&
 install -m 600 /dev/null "$HOME/.config/jarvis/linux-desktop.enabled"
 ```
-
-Select **Server → Remote desktop**. This separate desktop can access the server account’s files. Save your work before disconnecting, as this closes the desktop and its apps. Delete `~/.config/jarvis/linux-desktop.enabled` to revoke access.
-
-For Codex file access, enable SSH on the target computer and authorize the server user’s public key. In the server’s `~/.ssh/config`, map `jarvis-w` (Windows) or `jarvis-m` (Mac) to the computer’s Tailscale IP and login name. Verify with `sftp jarvis-w` or `sftp jarvis-m`.
-
-> Both desktop installers include the [Linux server](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Server-Linux.tar.gz). Skip the [optional network guard](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Network-Linux.tar.gz) unless the server already has a separate Mihomo configuration.
-
-### 5. Connect DingTalk (optional)
-
-1. In **Settings → Mobile chats**, click **Add** next to **DingTalk**, or click the DingTalk phone in **Office**.
-2. Scan the code in Chrome with DingTalk. Select your organization and follow the prompts. In Jarvis, verify the organization and click **Create Jarvis**. If Chrome requests permissions, approve them and click **Authorized, continue** in Jarvis.
-3. Open a private chat with **Jarvis** in that organization. Send the full `绑定 <code>` message shown in Jarvis. Keep this code private.
-
-### 6. Connect WeChat ClawBot (optional)
-
-1. In **Settings → Mobile chats**, click **Add** next to **WeChat ClawBot**, or click the WeChat phone in **Office**.
-2. Scan the QR code with your own WeChat account and confirm on your phone. This may disconnect an existing ClawBot assistant. If you see a PIN, enter it only in Jarvis.
-3. Send a test message in your private chat with ClawBot.
-
-**Only link your own accounts.** A linked private chat can instruct Jarvis to run commands and change files.
 
 ## 部署教程
 
-### 1. 准备电脑和服务器
+### 1. 准备 Ubuntu 服务器
 
-- **电脑**　安装 Google Chrome，使用 Windows 或 macOS 系统的 OpenSSH 客户端，在终端运行 `ssh -V` 确认版本。
-- **服务器**　使用带 systemd 的 Ubuntu 22.04 或更高版本，确保能直连 SSH、已启用 Ed25519 主机密钥且服务器能访问 Codex。使用能通过 SSH 密钥登录、能免密安装依赖和配置服务的普通用户，在服务器上确认 `sudo -n true` 执行成功。私钥有口令时，先在 SSH 代理中解锁。
+- 使用 Ubuntu 22.04 或更高版本（x64 或 ARM64），需支持 systemd 和 cgroup v2，具有固定公网 IPv4，能访问 Codex。为 Jarvis 留出空闲的 3478 端口。
+- 在云安全组和服务器防火墙放行 **TCP 8787**、**TCP 和 UDP 3478**、**UDP 49160–49259**，并允许第一台电脑访问 SSH 端口。
+- 使用支持 SSH 密钥登录和免密 sudo 的普通账户，在 Ubuntu 上确认 `sudo -n true` 执行成功。SSH 服务端需启用 Ed25519 主机密钥。
 
 ### 2. 安装 Jarvis
 
-- [Windows x64](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Setup-Windows-x64.exe)　需 Windows 10 内部版本 17763 或更高，运行安装程序，选择语言，确认安装目录后点「安装」。
-- [Apple Silicon Mac](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-macOS-arm64.dmg)　需 macOS 15 或更高，打开 DMG，双击「安装 Jarvis」（Install Jarvis），选择语言，点「继续」，再点「安装并打开」。
+安装 Google Chrome。在第一台电脑的终端运行 `ssh -V`，确认系统自带的 OpenSSH 可用。安装时可选语言，默认简体中文。
 
-默认语言为简体中文。如果在 Windows 上以管理员身份安装或使用静默安装，请从开始菜单打开 Jarvis。Windows 安装包未签名，Mac 安装助手使用临时签名，未经公证，参见 [Apple 的安全打开说明](https://support.apple.com/zh-cn/102445)。
+- [Windows x64](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Setup-Windows-x64.exe)　需 Windows 10 内部版本 17763 或更高。运行安装程序，点「安装」。如未自动打开，从开始菜单启动 Jarvis。
+- [Apple Silicon Mac](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-macOS-arm64.dmg)　需 macOS 15 或更高。打开 DMG，双击「安装 Jarvis」，点「继续」→「安装并打开」。如 macOS 拦截安装，请参考 [Apple 的说明](https://support.apple.com/zh-cn/102445)。
 
-### 3. 连接服务器
+两个安装包均已内置 [Linux 服务端](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Server-Linux.tar.gz)。已配置 Mihomo 的服务器可选用[网络守护包](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Network-Linux.tar.gz)。
 
-按向导提示在电脑上安装并登录 Tailscale。**电脑和服务器必须使用同一个 Tailscale 账号才能自动登记。** 同一私网内的不同账号无法自动登记。
+### 3. 在第一台电脑上部署
 
-- **新服务器**　如果看到服务器列表，点击「自动部署或登记」。输入 SSH 地址，例如 `ubuntu@203.0.113.10`。点「选择私钥」选中本机私钥文件，使用默认密钥或 SSH 代理时留空。点「下一步」。
-- **第二台电脑**　选中第一台电脑通过向导部署的服务器，点「检查连接」。已登记则确认权限，点「继续」进入第 4 步。未登记则点「登记这台电脑」，用**首次部署的服务器用户名**按上面的 SSH 步骤操作。每台服务器可登记 Windows 和 Mac 各一台。
+1. 选「部署服务器」，填写 `用户名@服务器公网IPv4` 或可直连的 SSH 别名。点「选择私钥」，使用默认密钥或 SSH 代理时留空。私钥有口令时，先在 SSH 代理中解锁。
+2. 点「下一步」，核对并同意权限，点「开始部署」。只配对可信电脑。配对后电脑可互相控制，无需逐次确认。Codex 可用服务器账户执行命令、删除文件。
+3. 如提示核对 SSH 指纹，点「复制核对命令」，在云厂商的服务器控制台运行。确认 SHA256 指纹完全一致再勾选，点「确认并继续」。
+4. 如需登录，点「使用 ChatGPT 登录」。尚未启用设备码登录时，先点「打开安全设置」开启。只在 [OpenAI 授权页](https://auth.openai.com/codex/device) 输入设备码。完成后点「进入 Jarvis」。
 
-**只登记可信电脑。** 在每台电脑的「权限」步骤核对并同意授予本组设备完整管理权限。授权后，组内电脑可以互相控制，连接双方都无需逐次确认。Codex 能以服务器账户执行命令、修改或删除文件。通过 SSH 部署时，勾选同意后点「开始部署」。
+### 4. 配对第二台电脑
 
-遇到未知的 SSH 主机时，点「复制核对命令」，在服务器控制台运行，指纹完全一致后再勾选确认，点「确认并继续」。若 Chrome 打开 Tailscale 授权页，请用同一账号授权服务器。Jarvis 会自动安装依赖、登记本机并启动后台服务。
+每台服务器可登记 Windows 和 Mac 各一台。先在第二台电脑上安装 Jarvis。
 
-### 4. 登录并验证
+1. 在已连接的电脑上打开「设置 → 设备与权限」，点「生成一次性配对码」，再点「复制配对码」。
+2. 在第二台电脑上选「配对这台电脑」，5 分钟内粘贴配对码，点「下一步」。核对地址并同意权限，点「确认配对」→「进入 Jarvis」。请勿分享配对码。
 
-如需登录且尚未启用设备码登录，先点「打开安全设置」开启。点「使用 ChatGPT 登录」，Chrome 会自动打开。需要时可点「重新打开授权页」。只在 [OpenAI 设备授权页](https://auth.openai.com/codex/device) 输入设备码。点「进入 Jarvis」，确认「服务器」旁显示绿点。
+### 可选配置
 
-**Windows 与 Mac 互连（可选）**　两台电脑保持解锁，连接同一台 Jarvis 服务器，并允许两台设备在 Tailscale 私网内通过 UDP 互通。
+- **远程桌面**　在被控电脑的「设置 → 设备与权限」中允许远程控制。Mac 点「打开系统权限设置」，按提示授予录屏和辅助功能权限。Windows 用普通权限运行 Jarvis。
+- **钉钉**　在「设置 → 手机对话」点「钉钉」旁的「添加」。用钉钉扫描 Chrome 中的二维码，选择组织，点「确认创建 Jarvis」。按提示完成授权，仅在 Jarvis 机器人单聊发送完整的 `绑定 <口令>`。
+- **微信 ClawBot**　在同一页面点「微信 ClawBot」旁的「添加」。用本人微信扫码并确认，如有验证码只在 Jarvis 内输入。原助手可能会断开。
 
-1. 在被控电脑的 Jarvis 中打开「设置 → 设备与权限」，确认已允许配对设备远程控制本机。
-2. Mac 上若出现「打开系统权限设置」，点击后允许 Jarvis 录屏，再回到本页按提示开启「辅助功能」。如系统要求，请重新打开 Jarvis。Windows 请以普通权限运行 Jarvis。
-3. 回到 Jarvis 主界面。在另一台电脑的「办公室」或对话顶栏选择被控电脑，点「远程桌面」。被控端可随时点「停止共享」。
+**通过 SSH 管理文件**　在目标电脑上保持 Jarvis 运行并允许远程控制，启用监听 `127.0.0.1:22` 的 OpenSSH，授权 Ubuntu 账户的专用公钥从 `127.0.0.1` 登录。在 Ubuntu 上安装 `netcat-openbsd`，将对应配置加入 `~/.ssh/config`。替换登录名和私钥路径后，运行 `sftp jarvis-w` 或 `sftp jarvis-m` 并核对主机指纹。
 
-**Linux 虚拟桌面（可选）**　部署完成后，用第 3 步的 SSH 账户登录 Ubuntu。`~`、`~/.config` 和 `~/.config/jarvis` 必须归该账户所有，且仅限本人写入。执行一次下方命令，允许已登记的电脑访问。
+```sshconfig
+Host jarvis-w
+    User WINDOWS_LOGIN
+    IdentityFile ~/.ssh/jarvis-w
+    ProxyCommand /usr/bin/nc -U ~/.config/jarvis/link/windows.sock
+
+Host jarvis-m
+    User MAC_LOGIN
+    IdentityFile ~/.ssh/jarvis-m
+    ProxyCommand /usr/bin/nc -U ~/.config/jarvis/link/mac.sock
+```
+
+**Linux 桌面**　用部署账户登录 Ubuntu，执行下列命令，再选「服务器 → 远程桌面」。
 
 ```sh
 sudo apt-get update &&
 sudo apt-get install -y --no-install-recommends xvfb xauth openbox pcmanfm xterm dbus libxtst6 libxext6 python3-xlib python3-tk fonts-noto-cjk &&
 install -m 600 /dev/null "$HOME/.config/jarvis/linux-desktop.enabled"
 ```
-
-在 Jarvis 中选「服务器」→「远程桌面」。独立桌面能访问该服务器账户的文件。断开会关闭桌面和其中的程序，请先保存工作。删除 `~/.config/jarvis/linux-desktop.enabled` 可撤销访问。
-
-如需让 Codex 管理电脑文件，请在目标电脑启用 SSH 并授权服务器用户的公钥。在服务器的 `~/.ssh/config` 中，将 `jarvis-w`（Windows）或 `jarvis-m`（Mac）指向对应电脑的 Tailscale 地址和登录用户名，再运行 `sftp jarvis-w` 或 `sftp jarvis-m` 验证。
-
-> 桌面安装包已内置 [Linux 服务端](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Server-Linux.tar.gz)。[网络守护包](https://raw.githubusercontent.com/jack121388/Jarvis-Nexus/main/Jarvis-Network-Linux.tar.gz)仅供已单独配置 Mihomo 的服务器选用，首次部署可跳过。
-
-### 5. 接入钉钉（可选）
-
-1. 在「设置 → 手机对话」点「钉钉」旁的「添加」，也可以在「办公室」点钉钉手机。
-2. 用钉钉扫描 Chrome 中的二维码，选择组织并按提示登录。回到 Jarvis 核对组织，点「确认创建 Jarvis」。若 Chrome 提示授权，完成后回到 Jarvis 点「已授权，继续」。
-3. 在该组织中搜索「Jarvis」，打开机器人单聊，发送 Jarvis 显示的完整消息 `绑定 <口令>`。请勿分享口令。
-
-### 6. 接入微信 ClawBot（可选）
-
-1. 在「设置 → 手机对话」点「微信 ClawBot」旁的「添加」，也可以在「办公室」点微信手机。
-2. 用本人微信扫码，在手机上确认。确认后，原来的 ClawBot 助手可能会断开。若手机显示验证码，只在 Jarvis 中输入。
-3. 在微信里给 ClawBot 发一条私聊消息测试。
-
-**只绑定本人账号。** 绑定后可以通过单聊让 Jarvis 执行命令、修改文件。
