@@ -277,15 +277,23 @@ class DesktopSharing(QObject):
 
     def _open(self, key, selected):
         companion = isinstance(selected, DesktopHost)
-        for widget in (self._viewer, self._bar):
-            if widget:
-                if ((companion or isinstance(self._view_target, DesktopHost))
-                        and (not self._viewer or self._peer != key)):
-                    self.window.notify(reason("busy"))
-                    return
-                _activated(widget)
+        if self._viewer:
+            target = self._view_target
+            if self._peer != key or companion != isinstance(target, DesktopHost):
+                self.window.notify(reason("busy"))
                 return
-        if self._stream or self._opening_offer:
+            # A directory entry may go from listening to connected. Match the
+            # registration and its origin, never the display name or state.
+            if companion:
+                matches = selected.ref == target.ref and selected.origin == target.origin
+            else:
+                matches = selected is not None and selected == target
+            if not matches or not self._valid() or not self._same_target():
+                self.window.notify(reason("updated"))
+                return
+            _activated(self._viewer)
+            return
+        if self._bar or self._stream or self._opening_offer:
             self.window.notify(reason("busy"))
             return
         if companion:
