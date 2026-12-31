@@ -84,6 +84,14 @@ class Worker:
             self._prune(0)
             return
         job = self.jobs.get(args[0])
+        if op == "cleanup":
+            if job and job.status == "cancelled" and job.transfer:
+                # The durable state stays cancelled until cleanup succeeds.
+                # A crash here must never turn this into a resumable copy.
+                job.status = "cancelling"
+                self.aborts.append((job, True))
+                self.report(job)
+            return
         if not job or job.status in FINISHED:
             return
         if op == "cancel" and job.status != "cancelling":
@@ -94,7 +102,7 @@ class Worker:
                     self._cancel(job)
                     self._finish(job)
                     return
-                self.aborts.append(job)
+                self.aborts.append((job, False))
         elif op == "pause" and job.status in ("running", "queued", "retrying"):
             job.status = "pausing" if self.current is job else "paused"
         elif op == "resume" and job.status in ("paused", "failed", "retrying") and not job.intent:
@@ -183,27 +191,51 @@ class Worker:
             self.store.save(job)
             self.saved = now
 
-    def _cancel(self, job):
-        job.error = "uncertain" if job.intent else ""
+    def _cancel_error(self, job):
+        if job.intent:
+            return "uncertain"
+        if job.transfer and job.phase == "copy" and job.position < job.count:
+            # An abort acknowledges cleanup even if publication succeeded.
+            # Do not promise that the destination is absent after a lost ack.
+            if self.store.get(job, job.position).state == "committing":
+                return "uncertain"
+        return ""
+
+    def _cancel(self, job, *, cleanup=False):
+        if not cleanup:
+            job.error = self._cancel_error(job)
+        elif job.error == "abort_pending":
+            job.error = ""
         job.intent = ""
         if job.transfer:
             try:
-                self.call(job, job.target, "files.abort", {"transfer": job.transfer})
+                answer, _ = self.call(job, job.target, "files.abort", {"transfer": job.transfer})
+                if not isinstance(answer, dict) or answer.get("ok") is not True:
+                    raise ResourceError("uncertain")
+                job.transfer = ""
             except ResourceError:
-                # Only the server's scoped temporary stage can be left behind.
-                job.error = "abort_pending"
+                # Keep the opaque handle in the private journal for manual
+                # cleanup, bound only to the original receiving registration.
+                job.error = job.error or "abort_pending"
         job.status = "cancelled"
 
     def _flush_aborts(self):
         # Inactive jobs may own a paused stage. Release it at the next RPC
         # boundary instead of waiting for a different large transfer to finish.
         while self.aborts:
-            job = self.aborts.pop()
-            self._cancel(job)
-            self._finish(job)
+            job, cleanup = self.aborts.pop()
+            self._cancel(job, cleanup=cleanup)
+            if cleanup:
+                self.store.save(job)
+                # Refresh the row without firing completion callbacks again.
+                self.emit(("cleanup", job.snapshot()))
+            else:
+                self._finish(job)
 
     def _finish(self, job):
-        job.prompt, job.versions, job.transfer = {}, {}, ""
+        job.prompt, job.versions = {}, {}
+        if job.status != "cancelled":
+            job.transfer = ""
         results, job.results = job.results, []
         self._save(job, results)
         self._prune(200)
@@ -251,7 +283,7 @@ class Worker:
         self.current = None
 
     def _prune(self, keep):
-        finished = [job for job in self.jobs.values() if job.status in FINISHED]
+        finished = [job for job in self.jobs.values() if job.status in FINISHED and not (keep and job.transfer)]
         for job in finished[:max(0, len(finished) - keep)]:
             self.store.forget(job)
             self.jobs.pop(job.id)
@@ -287,8 +319,9 @@ class Worker:
                     self.store.save(job)
                 elif job.status in ACTIVE:
                     if job.status == "cancelling":
-                        job.status, job.error = "cancelled", "abort_pending" if job.transfer else ""
-                        job.transfer, job.versions, job.results, job.prompt = "", {}, [], {}
+                        job.status = "cancelled"
+                        job.error = self._cancel_error(job) or ("abort_pending" if job.transfer else "")
+                        job.versions, job.results, job.prompt = {}, [], {}
                     else:
                         job.status, job.error = "paused", "interrupted"
                     self.store.save(job)

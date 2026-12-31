@@ -232,6 +232,7 @@ class Page(QWidget):
         detail.addWidget(self.note)
         footer = QHBoxLayout()
         self.folder = self._button(footer, self._browse)
+        self.origin = self._button(footer, self._browse_source)
         footer.addStretch()
         self.cancel = self._button(footer, self._cancel)
         self.action = self._button(footer, self._activate)
@@ -267,6 +268,7 @@ class Page(QWidget):
         _caption(self.clear, "trash", "清除已结束记录")
         _caption(self.cancel, "cancel", "取消传输")
         _caption(self.folder, "folderOpen", "打开目标文件夹")
+        _caption(self.origin, "folder", "打开源文件夹")
         self.refresh(force=True)
 
     def _tick(self):
@@ -300,6 +302,17 @@ class Page(QWidget):
                 return
             self.hub.browse(job["target"], job["directory"])
 
+    def _browse_source(self):
+        job = self._selected()
+        if not job or not job.get("source_id"):
+            return
+        if self.hub.binding(job["source"]) != job["source_id"]:
+            self.hub.notify(error_text("changed"))
+            return
+        source = job["current"] or job["paths"][0]
+        module = path_module(source)
+        self.hub.browse(job["source"], module.dirname(module.normpath(source)))
+
     def _cancel(self):
         job = self._selected()
         if job and job["status"] not in FINISHED:
@@ -310,7 +323,9 @@ class Page(QWidget):
         if not job or (row is not None and row is not self.list.currentItem()):
             return
         state, group = job["status"], job["id"]
-        if state in WAITING:
+        if job.get("cleanup"):
+            self.manager.cleanup(group)
+        elif state in WAITING:
             self.manager.prompt(group)
         elif state in ("queued", "running", "retrying"):
             self.manager.pause(group)
@@ -344,6 +359,12 @@ class Page(QWidget):
         notes = []
         if job["error"]:
             notes.append(failure(job["error"]))
+        reselect = state == "failed" and job["error"] in ("changed", "not_found", "incomplete_tree")
+        self.origin.setVisible(reselect)
+        if reselect and job["error"] == "changed":
+            notes.append(tr("若源文件已修改，请重新选择文件并新建传输。重试只会使用原版本。"))
+        if job.get("cleanup"):
+            notes.append(tr("目标设备上线后可重试清理。清除记录后将无法重试。"))
         if job["verified"]:
             notes.append(tr("已通过 SHA-256 校验的文件数为 {}", job["verified"]))
         if job["moved"]:
@@ -354,11 +375,14 @@ class Page(QWidget):
         self.note.setVisible(bool(notes))
         self.cancel.setVisible(state not in FINISHED)
         self.cancel.setEnabled(state != "cancelling" and not self.manager.unavailable)
-        self.action.setVisible(state not in FINISHED and not job["intent"] and not self.manager.unavailable)
+        self.action.setVisible((state not in FINISHED or bool(job.get("cleanup")))
+                               and not job["intent"] and not self.manager.unavailable)
         self.action.setEnabled(state not in ("pausing", "cancelling"))
         glyph, text = {"paused": ("play", "继续"), "failed": ("retry", "重试"),
                        "confirm": ("transfer", "确认移动"), "conflict": ("files", "处理冲突")}.get(
                            state, ("pause", "暂停"))
+        if job.get("cleanup"):
+            glyph, text = "retry", "重试清理"
         _caption(self.action, glyph, text)
         self._fit()
 
@@ -412,7 +436,9 @@ class Page(QWidget):
 
     def _fit(self):
         room = self.width() - 40
-        for button in (self.action, self.cancel, self.folder, self.clear):
+        for button in (self.action, self.cancel, self.folder, self.origin, self.clear):
+            if button.isHidden() and button is not self.clear:
+                continue
             width = button.fontMetrics().horizontalAdvance(button.text()) + 46
             full = room >= width + 80 or button is self.clear and width < self.width() * .6
             button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon if full else Qt.ToolButtonIconOnly)

@@ -102,6 +102,9 @@ class Manager(QObject):
     def cancel(self, group):
         self._post("cancel", group)
 
+    def cleanup(self, group):
+        self._post("cleanup", group)
+
     def clear_finished(self):
         self._post("clear")
 
@@ -174,7 +177,9 @@ class Manager(QObject):
             if (self._dialog and isValid(self._dialog) and self._dialog.group == group
                     and status not in WAITING):
                 self._dialog.reject()
-            if op == "job":
+            if op == "cleanup" and job["cleanup"]:
+                self.hub.notify(failure("abort_pending"))
+            elif op == "job":
                 if status in WAITING:
                     self.prompt(group)
                 elif status == "done":

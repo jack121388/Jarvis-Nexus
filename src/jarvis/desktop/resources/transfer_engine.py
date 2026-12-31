@@ -255,16 +255,41 @@ class Engine:
         require(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest), "checksum")
         return digest
 
+    def _discard_stage(self):
+        job = self.job
+        result, _ = self._call(job.target, "abort", {"transfer": job.transfer})
+        require(result.get("ok") is True, "uncertain")
+        job.transfer, job.offset = "", 0
+
     def _file(self, item, params):
         job = self.job
+        if item.state == "committing":
+            # A begin can create a new stage if a lost receipt has expired.
+            # Only replay the original commit, never recreate a deleted file.
+            require(job.transfer and job.offset == item.size, "uncertain")
+            self.owner.activity = "verifying"
+            if not item.digest:  # A journal written before 2.3.
+                item.digest = self._digest(job.source, item.path, item.version)
+                self._source(item)
+                self.store.save(job, item)
+            self._publish(item, replay=True)
+            return
         if item.state == "reset":
-            self._call(job.target, "abort", {"transfer": job.transfer})
-            item.state = job.transfer = ""
+            self._discard_stage()
+            item.state = ""
         if not job.transfer:
             job.transfer = secrets.token_hex(16)
             self.store.save(job, item)
         params.update(size=item.size, replace=item.replace, transfer=job.transfer)
-        reply, _ = self._call(job.target, "begin", params)
+        try:
+            reply, _ = self._call(job.target, "begin", params)
+        except ResourceError as exc:
+            if exc.code == "changed":
+                # Revalidate source, containing folder and overwrite grant
+                # before retiring an invalid stage on explicit retry.
+                item.state = "review_stage"
+                self.store.save(job, item)
+            raise
         offset = reply.get("offset")
         require(type(offset) is int and 0 <= offset <= item.size)
         job.offset = offset
@@ -291,27 +316,33 @@ class Engine:
             digest = self._digest(job.source, item.path, item.version)
             require(checksum is None or checksum.hexdigest() == digest, "checksum")
             self._source(item)
-            # Until the first commit has a definite outcome, recovery may
-            # consult its receipt but must never switch to a new transfer ID.
-            replay = item.state == "committing"
-            if not replay:
-                item.state = "committing"
-                self.store.save(job, item)
-            try:
-                receipt, _ = self._call(job.target, "commit", {"transfer": job.transfer, "sha256": digest})
-            except ResourceError as exc:
-                if not replay and exc.code in ("exists", "changed", "offline", "busy", "denied"):
-                    item.state = ""
-                    self.store.save(job, item)
-                raise
         except ResourceError as exc:
             if exc.code == "checksum":
                 item.state = "reset"
                 self.store.save(job, item)
             raise
+        # A pause/cancel may have arrived during the last source check.
+        # Only mark publication uncertain once we are ready to dispatch it.
+        self.owner.checkpoint(job)
+        item.state, item.digest = "committing", digest
+        self.store.save(job, item)
+        self._publish(item, replay=False)
+
+    def _publish(self, item, *, replay):
+        job = self.job
+        try:
+            receipt, _ = self._call(job.target, "commit", {"transfer": job.transfer, "sha256": item.digest})
+        except ResourceError as exc:
+            if replay and exc.code == "not_found":
+                raise ResourceError("uncertain") from None
+            if not replay and exc.code in ("exists", "changed", "offline", "busy", "denied", "checksum"):
+                item.state = "reset" if exc.code == "checksum" else ""
+                item.digest = ""
+                self.store.save(job, item)
+            raise
         _entry(receipt, item.destination)
         require(receipt["kind"] == "file" and receipt["size"] == item.size, "checksum")
-        item.installed, item.digest = receipt["version"], digest
+        item.installed = receipt["version"]
         self.owner.activity = ""
         job.transfer = ""
         job.verified += 1
@@ -340,7 +371,8 @@ class Engine:
         params = dict(parent=folder, parentIdentity=parent_id, name=name)
         self._source(item)
         if item.state == "merged":
-            require(self._stat(job.target, item.destination).get("identity") == item.installed, "changed")
+            current = self._stat(job.target, item.destination, True)
+            require(current and current.get("identity") == item.installed, "changed")
             return
         if (job.move and job.target == job.source and item.parent == -1
                 and not item.replace and not job.transfer):
@@ -374,16 +406,15 @@ class Engine:
         self._source(item)
         require(self._stat(job.target, folder).get("identity") == identity, "changed")
         current = self._stat(job.target, item.destination, True)
-        if (current["version"] if current else "") != item.replace:
-            if job.transfer:
-                result, _ = self._call(job.target, "abort", {"transfer": job.transfer})
-                require(result.get("ok") is True, "uncertain")
-                job.transfer, job.offset = "", 0
+        changed = (current["version"] if current else "") != item.replace
+        if job.transfer and (changed or item.state == "review_stage"):
+            self._discard_stage()
+        if changed:
             item.replace = item.destination = ""
             # Forget the batch grant for this kind. Release the item's name
             # reservation before asking, so a fresh choice can include replace.
             job.policies[item.kind] = job.policies[""] = "ask"
-        item.state = ""
+        item.state = item.installed = ""
         self.store.save(job, item)
 
     def _copy(self):
@@ -402,7 +433,7 @@ class Engine:
                     item.state = "renamed"
                     item.destination = _name(folder, path_module(item.path).basename(item.path))
                     job.moved += 1
-            if item.state == "review":
+            if item.state in ("review", "review_stage"):
                 self._review(item, folder, identity)
             if not self._choose(item, folder):
                 return
@@ -411,7 +442,7 @@ class Engine:
                     try:
                         self._put(item, identity)
                     except ResourceError as exc:
-                        if not job.intent and not item.state and exc.code in ("exists", "changed"):
+                        if not job.intent and item.state in ("", "merged") and exc.code in ("exists", "changed"):
                             item.state = "review"
                             self.store.save(job, item)
                         raise
@@ -438,7 +469,9 @@ class Engine:
 
     def _check_move(self):
         job = self.job
-        # Verify the entire batch before retiring the first copied source.
+        # A pause or failure invalidates an earlier partial verification.
+        # No source has been retired yet, so check the entire batch again.
+        job.phase, job.position = "check", 0
         while job.position < job.count:
             self.owner.checkpoint(job)
             item = self.store.get(job, job.position)
@@ -485,7 +518,7 @@ class Engine:
             self._scan()
         if job.status == "running" and job.phase == "copy":
             self._copy()
-        if job.phase == "check":
+        if job.phase == "check" or (job.phase == "remove" and job.position == job.count):
             self._check_move()
         if job.phase == "remove":
             self._remove()

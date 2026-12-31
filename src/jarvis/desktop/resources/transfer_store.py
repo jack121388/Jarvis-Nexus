@@ -59,6 +59,8 @@ class Job:
         data["paths"] = tuple(self.paths)
         data["prompt"] = self.prompt.copy()
         data["target_id"] = self.pins.get(self.target, "")
+        data["source_id"] = self.pins.get(self.source, "")
+        data["cleanup"] = self.status == "cancelled" and bool(self.transfer)
         return data
 
 
