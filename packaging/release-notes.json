@@ -1,468 +1,468 @@
 {
   "schema": 1,
-  "version": "2.5.0",
+  "version": "2.6.0",
   "notes": {
     "zh-CN": [
-      "跨设备构建与任务恢复",
-      "可以在同一工作流里安排 Windows 和 Mac 分别构建或测试项目。",
-      "可选择保留构建产物和报告，下载时自动核对完整性。",
-      "工作流步骤超时后会提示复核，避免重复执行结果不明的操作。",
-      "办公室按顺序显示员工汇报。改进手机渠道状态显示与设备配对。"
+      "在设置中升级 Jarvis 服务器",
+      "通过安装向导部署的 Ubuntu 服务器，可用 SSH 密钥从桌面端升级。",
+      "升级前会核对服务器身份和当前任务。升级只重启 Jarvis 服务。",
+      "远程连接会检查设备是否已重新配对。撤销共享后会停止现有连接。",
+      "在 Mac 上从插件保存文件后，改进了窗口和键盘焦点的恢复。"
     ],
     "en-US": [
-      "Cross-device builds and task recovery",
-      "Use one workflow to build or test projects independently on Windows and Mac.",
-      "You can keep build artifacts and reports. Their integrity is checked automatically during download.",
-      "If a workflow step times out, you’ll be asked to review the result to avoid repeating an operation whose outcome is unclear.",
-      "The office shows staff updates in order. Mobile channel status messages and device pairing have been improved."
+      "Upgrade the Jarvis server in Settings",
+      "You can use an SSH key in the desktop app to upgrade an Ubuntu server deployed with the setup wizard.",
+      "The upgrade checks the server’s identity and current tasks first. Only the Jarvis service restarts.",
+      "Remote connections check whether a device has been paired again. Revoking sharing ends existing connections.",
+      "On Mac, window and keyboard focus are restored more reliably after you save a file from a plugin."
     ],
     "zh-TW": [
-      "跨裝置建置與任務復原",
-      "可在同一個工作流程中，安排 Windows 和 Mac 分別建置或測試專案。",
-      "可選擇保留建置產物和報告，下載時會自動驗證完整性。",
-      "工作流程步驟逾時後，系統會提示您複核結果，避免重複執行結果不明的操作。",
-      "「辦公室」會依序顯示員工回報。改善手機通道的狀態顯示和裝置配對。"
+      "在「設定」中升級 Jarvis 伺服器",
+      "透過安裝精靈部署的 Ubuntu 伺服器，可在桌面應用程式中使用 SSH 金鑰升級。",
+      "升級前會核對伺服器身分和目前的任務。升級時只會重新啟動 Jarvis 服務。",
+      "建立遠端連線時會檢查裝置是否已重新配對。撤銷分享後，現有連線會中斷。",
+      "在 Mac 上透過外掛程式儲存檔案後，視窗和鍵盤焦點現在能更穩定地恢復。"
     ],
     "zh-HK": [
-      "跨設備構建及任務恢復",
-      "可在同一個工作流程中安排 Windows 和 Mac 分別構建或測試項目。",
-      "可選擇保留構建產物及報告，下載時會自動驗證完整性。",
-      "工作流程步驟逾時後，系統會提示你覆核結果，避免重複執行結果不明的操作。",
-      "「辦公室」會依次顯示員工匯報。改善手機渠道的狀態顯示及設備配對。"
+      "在「設定」中升級 Jarvis 服務器",
+      "透過安裝精靈部署的 Ubuntu 服務器，可在桌面應用程式中使用 SSH 密鑰升級。",
+      "升級前會核對服務器身份及目前的任務。升級時只會重新啟動 Jarvis 服務。",
+      "建立遙距連接時會檢查設備是否已重新配對。撤銷共享後，現有連接會中斷。",
+      "在 Mac 上透過插件保存文件後，視窗及鍵盤焦點現在能更穩定地恢復。"
     ],
     "ja-JP": [
-      "デバイスをまたぐビルドとタスクの復旧",
-      "同じワークフロー内で、Windows と Mac にそれぞれプロジェクトのビルドやテストを割り当てられるようになりました。",
-      "ビルド成果物とレポートの保存を選択できます。ダウンロード時に整合性が自動で検証されます。",
-      "ワークフローのステップがタイムアウトすると、結果の確認を求められます。結果が不明な操作の重複実行を防げます。",
-      "オフィスではスタッフの報告が順番に表示されます。モバイルチャンネルの状態表示とデバイスのペアリングを改善しました。"
+      "設定から Jarvis サーバーをアップグレード",
+      "セットアップウィザードでデプロイした Ubuntu サーバーを、デスクトップアプリから SSH 鍵を使ってアップグレードできるようになりました。",
+      "アップグレード前にサーバーの識別情報と現在のタスクを確認します。再起動するのは Jarvis サービスのみです。",
+      "リモート接続時にデバイスが再ペアリングされたかどうかを確認します。共有を解除すると既存の接続が切断されます。",
+      "Mac でプラグインからファイルを保存した後、ウィンドウとキーボードフォーカスがより確実に元に戻るようになりました。"
     ],
     "ko-KR": [
-      "장치 간 빌드와 작업 복구",
-      "하나의 워크플로에서 Windows와 Mac이 각각 프로젝트를 빌드하거나 테스트하도록 설정할 수 있습니다.",
-      "빌드 산출물과 보고서의 보관 여부를 선택할 수 있습니다. 다운로드할 때 무결성이 자동으로 검증됩니다.",
-      "워크플로 단계의 실행 시간이 초과되면 결과 검토를 요청합니다. 결과가 불분명한 동작을 반복하는 일을 방지할 수 있습니다.",
-      "사무실에 직원들의 보고가 순서대로 표시됩니다. 모바일 채널 상태 표시와 장치 페어링을 개선했습니다."
+      "설정에서 Jarvis 서버 업그레이드",
+      "설치 마법사로 배포한 Ubuntu 서버를 데스크톱 앱에서 SSH 키로 업그레이드할 수 있습니다.",
+      "업그레이드 전에 서버의 신원과 현재 작업을 확인합니다. 업그레이드 시 Jarvis 서비스만 다시 시작합니다.",
+      "원격 연결 시 장치가 다시 페어링되었는지 확인합니다. 공유 권한을 취소하면 기존 연결이 종료됩니다.",
+      "Mac에서 플러그인을 통해 파일을 저장한 후 창과 키보드 포커스가 더 안정적으로 복원되도록 개선했습니다."
     ],
     "am": [
-      "በተለያዩ መሣሪያዎች ላይ ፕሮጀክቶችን መገንባትና የተቋረጡ ስራዎችን ከቆሙበት ማስቀጠል",
-      "በአንድ የስራ ፍሰት ውስጥ በWindows እና Mac ላይ ፕሮጀክቶችን ለየብቻ ለመገንባት ወይም ለመፈተን ማቀድ ይችላሉ።",
-      "የግንባታ ውጤቶችንና ሪፖርቶችን ማቆየት ይችላሉ። ሲያወርዱ ሙሉነታቸው በራስ-ሰር ይረጋገጣል።",
-      "የስራ ፍሰት ደረጃ ጊዜው ሲያልቅ ውጤቱን እንዲፈትሹ ይጠየቃሉ። ይህም ውጤቱ ግልጽ ያልሆነ ተግባር በድጋሚ እንዳይፈጸም ይረዳል።",
-      "«ቢሮ» የሰራተኞችን ሪፖርቶች በቅደም ተከተል ያሳያል። የስልክ ሰርጥ ሁኔታ አቀራረብና መሣሪያዎችን ማጣመር ተሻሽለዋል።"
+      "የJarvis ሰርቨርን በ«ቅንብሮች» ውስጥ አሻሽል",
+      "በመጫኛ አዋቂው የተጫነ የUbuntu ሰርቨርን ከዴስክቶፕ መተግበሪያው በSSH ቁልፍ ማሻሻል ይችላሉ።",
+      "ከማሻሻያው በፊት የሰርቨሩ ማንነትና በሂደት ላይ ያሉ ስራዎች ይፈተሻሉ። እንደገና የሚጀምረው የJarvis አገልግሎት ብቻ ነው።",
+      "የርቀት ግንኙነቶች መሣሪያው እንደገና መጣመሩን ይፈትሻሉ። የማጋራት ፈቃድ ሲሰረዝ ነባር ግንኙነቶች ይቋረጣሉ።",
+      "በMac ላይ ከተሰኪ ፋይል ካስቀመጡ በኋላ የመስኮቱና የቁልፍ ሰሌዳው ትኩረት አሁን በተሻለ ሁኔታ ይመለሳል።"
     ],
     "ar": [
-      "البناء عبر الأجهزة واستعادة المهام",
-      "يمكنك استخدام مسار عمل واحد لبناء المشاريع أو اختبارها على كل من Windows وMac بشكل مستقل.",
-      "يمكنك اختيار الاحتفاظ بمخرجات البناء والتقارير. يجري التحقق من سلامتها تلقائيًا أثناء التنزيل.",
-      "عند انتهاء مهلة خطوة في مسار العمل، سيُطلب منك مراجعة النتيجة لتجنّب تكرار إجراء لم تتضح نتيجته.",
-      "يعرض «المكتب» تقارير أعضاء الفريق بالترتيب. حسّنّا عرض حالة قناة الهاتف وإقران الأجهزة."
+      "ترقية خادم Jarvis من الإعدادات",
+      "يمكنك استخدام مفتاح SSH في تطبيق سطح المكتب لترقية خادم Ubuntu نُشر باستخدام معالج التثبيت.",
+      "يجري التحقق من هوية الخادم والمهام الحالية قبل الترقية. تقتصر إعادة التشغيل على خدمة Jarvis.",
+      "عند الاتصال عن بُعد، يجري التحقق مما إذا كان الجهاز قد أُقرن من جديد. يؤدي إلغاء المشاركة إلى إنهاء الاتصالات القائمة.",
+      "على Mac، أصبحت استعادة النافذة وتركيز لوحة المفاتيح أكثر موثوقية بعد حفظ ملف من مكوّن إضافي."
     ],
     "bg-BG": [
-      "Компилиране на различни устройства и възстановяване на задачи",
-      "В един работен процес можете да планирате независимо компилиране или тестване на проекти в Windows и Mac.",
-      "Можете да изберете да запазвате артефактите и отчетите от компилацията. При изтегляне целостта им се проверява автоматично.",
-      "Ако времето за изпълнение на стъпка от работния процес изтече, ще получите подкана да проверите резултата, за да не се повтаря действие с неясен резултат.",
-      "В изгледа „Офис“ отчетите на служителите се показват по ред. Подобрени са показването на състоянието на мобилния канал и сдвояването на устройства."
+      "Надстройване на сървъра на Jarvis от „Настройки“",
+      "Ако сте разположили сървър с Ubuntu чрез съветника за инсталиране, можете да го надстроите от настолното приложение с ключ за SSH.",
+      "Преди надстройването се проверяват самоличността на сървъра и текущите задачи. Рестартира се само услугата Jarvis.",
+      "При отдалечено свързване се проверява дали устройството е сдвоено отново. Оттеглянето на разрешението за споделяне прекратява съществуващите връзки.",
+      "На Mac фокусът на прозореца и клавиатурата се възстановява по-надеждно след записване на файл от приставка."
     ],
     "bn-BD": [
-      "একাধিক ডিভাইসে বিল্ড ও কাজ পুনরুদ্ধার",
-      "একই ওয়ার্কফ্লোতে Windows ও Mac-এ আলাদাভাবে প্রকল্প বিল্ড বা টেস্ট করার ব্যবস্থা করতে পারেন।",
-      "চাইলে বিল্ডের ফাইল ও রিপোর্ট রেখে দিতে পারেন। ডাউনলোডের সময় এগুলো অক্ষত আছে কি না স্বয়ংক্রিয়ভাবে যাচাই করা হয়।",
-      "ওয়ার্কফ্লোর কোনো ধাপের সময়সীমা পেরিয়ে গেলে ফলাফল পর্যালোচনা করতে বলা হবে, যাতে ফলাফল অনিশ্চিত এমন কাজ আবার চালানো না হয়।",
-      "অফিসে কর্মীদের রিপোর্ট ক্রমানুসারে দেখানো হয়। মোবাইল চ্যানেলের অবস্থা দেখানো ও ডিভাইস পেয়ারিং উন্নত করা হয়েছে।"
+      "সেটিংস থেকে Jarvis সার্ভার আপগ্রেড করুন",
+      "সেটআপ উইজার্ড দিয়ে স্থাপন করা Ubuntu সার্ভার ডেস্কটপ অ্যাপ থেকে SSH কী দিয়ে আপগ্রেড করতে পারেন।",
+      "আপগ্রেডের আগে সার্ভারের পরিচয় ও চলমান কাজগুলো যাচাই করা হয়। শুধু Jarvis পরিষেবা রিস্টার্ট হয়।",
+      "দূর থেকে সংযোগ করার সময় ডিভাইসটি আবার পেয়ার করা হয়েছে কি না যাচাই করা হয়। শেয়ার করার অনুমতি প্রত্যাহার করলে বিদ্যমান সংযোগগুলো বিচ্ছিন্ন হয়।",
+      "Mac-এ প্লাগইন থেকে ফাইল সংরক্ষণ করার পর উইন্ডো ও কিবোর্ডের ফোকাস এখন আরও নির্ভরযোগ্যভাবে ফিরে আসে।"
     ],
     "bs-BA": [
-      "Izgradnja na više uređaja i nastavak zadataka",
-      "U istom radnom toku možete nezavisno graditi ili testirati projekte na računarima sa sistemom Windows i računarima Mac.",
-      "Možete odabrati čuvanje artefakata izgradnje i izvještaja. Njihov integritet automatski se provjerava pri preuzimanju.",
-      "Ako istekne vrijeme za korak radnog toka, dobit ćete zahtjev da provjerite rezultat kako se ne bi ponovila radnja čiji je ishod nepoznat.",
-      "U odjeljku „Ured“ izvještaji zaposlenika prikazuju se redom. Poboljšani su prikaz stanja mobilnog kanala i uparivanje uređaja."
+      "Nadogradnja servera Jarvis u postavkama",
+      "Ako je server sa sistemom Ubuntu postavljen putem čarobnjaka za instalaciju, možete ga nadograditi iz aplikacije za računar pomoću SSH ključa.",
+      "Prije nadogradnje provjeravaju se identitet servera i trenutni zadaci. Ponovo se pokreće samo servis Jarvis.",
+      "Pri povezivanju na daljinu provjerava se je li uređaj ponovo uparen. Opozivom dijeljenja prekidaju se postojeće veze.",
+      "Na računarima Mac pouzdanije se vraća fokus prozora i tastature nakon što iz dodatka sačuvate datoteku."
     ],
     "ca-ES": [
-      "Compilació entre dispositius i recuperació de tasques",
-      "Podeu configurar un sol flux de treball per compilar o provar projectes de manera independent al Windows i al Mac.",
-      "Podeu conservar els artefactes de compilació i els informes. Se’n comprova automàticament la integritat durant la baixada.",
-      "Si s’esgota el temps d’espera d’un pas del flux de treball, se us demanarà que reviseu el resultat per evitar repetir una operació de resultat incert.",
-      "L’Oficina mostra els informes de l’equip per ordre. S’han millorat la visualització de l’estat del canal mòbil i l’aparellament de dispositius."
+      "Actualitzeu el servidor del Jarvis des de Configuració",
+      "Des de l’aplicació d’escriptori, podeu fer servir una clau SSH per actualitzar un servidor Ubuntu desplegat amb l’auxiliar d’instal·lació.",
+      "Abans de l’actualització, es comproven la identitat del servidor i les tasques en curs. Només es reinicia el servei del Jarvis.",
+      "Les connexions remotes comproven si el dispositiu s’ha tornat a aparellar. En revocar la compartició, es tanquen les connexions existents.",
+      "Al Mac, el focus de la finestra i del teclat es recupera de manera més fiable després de desar un fitxer des d’un connector."
     ],
     "cs-CZ": [
-      "Sestavování na více zařízeních a obnovení úkolů",
-      "V jednom pracovním postupu můžete nezávisle naplánovat sestavení nebo testování projektů v systému Windows a na počítači Mac.",
-      "Můžete si zvolit, zda se mají uchovávat artefakty sestavení a zprávy. Při stahování se automaticky kontroluje jejich integrita.",
-      "Pokud vyprší časový limit kroku pracovního postupu, zobrazí se výzva ke kontrole výsledku, abyste neopakovali operaci s nejasným výsledkem.",
-      "V části Kancelář se hlášení zaměstnanců objevují postupně. Vylepšili jsme zobrazování stavu mobilního kanálu a párování zařízení."
+      "Aktualizace serveru Jarvis v Nastavení",
+      "Server se systémem Ubuntu nasazený pomocí instalačního průvodce můžete aktualizovat z desktopové aplikace s využitím klíče SSH.",
+      "Před aktualizací se ověří identita serveru a zkontrolují aktuální úkoly. Restartuje se pouze služba Jarvis.",
+      "Při vzdáleném připojení se kontroluje, zda bylo zařízení znovu spárováno. Po zrušení sdílení se stávající připojení ukončí.",
+      "Na počítači Mac se po uložení souboru ze zásuvného modulu spolehlivěji obnovuje aktivní okno i zaměření klávesnice."
     ],
     "da-DK": [
-      "Builds på tværs af enheder og gendannelse af opgaver",
-      "I samme arbejdsgang kan du planlægge at bygge eller teste projekter uafhængigt af hinanden på Windows og Mac.",
-      "Du kan vælge at gemme buildartefakter og rapporter. Deres integritet kontrolleres automatisk under download.",
-      "Hvis et trin i en arbejdsgang overskrider tidsgrænsen, bliver du bedt om at kontrollere resultatet. Så undgår du at gentage en handling med et ukendt udfald.",
-      "I »Kontor« kan du se medarbejdernes rapporter i rækkefølge. Vi har forbedret visningen af mobilkanalens status og parringen af enheder."
+      "Opgrader Jarvis-serveren i Indstillinger",
+      "Du kan bruge en SSH-nøgle i skrivebordsappen til at opgradere en Ubuntu-server, der er installeret med installationsguiden.",
+      "Før opgraderingen kontrolleres serverens identitet og de igangværende opgaver. Kun Jarvis-tjenesten genstartes.",
+      "Ved fjernforbindelser kontrolleres det, om enheden er blevet parret igen. Når du tilbagekalder tilladelsen til deling, afbrydes de eksisterende forbindelser.",
+      "På Mac gendannes det aktive vindue og tastaturfokus mere pålideligt, når du har gemt en fil fra et plugin."
     ],
     "de-DE": [
-      "Geräteübergreifende Builds und Wiederherstellung von Aufgaben",
-      "In einem Workflow kannst du Projekte unter Windows und auf dem Mac unabhängig voneinander erstellen oder testen lassen.",
-      "Du kannst Build-Artefakte und Berichte aufbewahren. Beim Herunterladen wird ihre Integrität automatisch geprüft.",
-      "Wenn ein Workflow-Schritt das Zeitlimit überschreitet, wirst du gebeten, das Ergebnis zu prüfen. So vermeidest du, eine Aktion mit unklarem Ausgang zu wiederholen.",
-      "Im Büro erscheinen die Berichte der Mitarbeitenden der Reihe nach. Wir haben die Statusanzeige des mobilen Kanals und die Gerätekopplung verbessert."
+      "Jarvis-Server in den Einstellungen aktualisieren",
+      "Wenn der Ubuntu-Server mit dem Einrichtungsassistenten bereitgestellt wurde, kannst du ihn in der Desktop-App per SSH-Schlüssel aktualisieren.",
+      "Vor dem Upgrade werden die Serveridentität und die laufenden Aufgaben geprüft. Nur der Jarvis-Dienst wird neu gestartet.",
+      "Bei Remoteverbindungen wird geprüft, ob das Gerät erneut gekoppelt wurde. Wenn du die Freigabe widerrufst, werden bestehende Verbindungen getrennt.",
+      "Auf dem Mac werden das aktive Fenster und der Tastaturfokus nach dem Speichern einer Datei aus einem Plugin zuverlässiger wiederhergestellt."
     ],
     "el-GR": [
-      "Μεταγλώττιση σε πολλές συσκευές και ανάκτηση εργασιών",
-      "Στην ίδια ροή εργασίας μπορείτε να μεταγλωττίζετε ή να δοκιμάζετε έργα ανεξάρτητα σε Windows και Mac.",
-      "Μπορείτε να επιλέξετε τη διατήρηση των αρχείων μεταγλώττισης και των αναφορών. Η ακεραιότητά τους ελέγχεται αυτόματα κατά τη λήψη.",
-      "Αν λήξει το χρονικό όριο ενός βήματος της ροής εργασίας, θα σας ζητηθεί να ελέγξετε το αποτέλεσμα για να μην επαναλάβετε μια ενέργεια με αβέβαιη έκβαση.",
-      "Το Γραφείο εμφανίζει τις αναφορές των μελών της ομάδας με τη σειρά. Βελτιώθηκαν η εμφάνιση της κατάστασης του καναλιού για κινητά και η σύζευξη συσκευών."
+      "Αναβάθμιση του διακομιστή Jarvis από τις Ρυθμίσεις",
+      "Από την εφαρμογή υπολογιστή μπορείτε να αναβαθμίσετε με κλειδί SSH έναν διακομιστή Ubuntu που εγκαταστάθηκε με τον οδηγό εγκατάστασης.",
+      "Πριν από την αναβάθμιση ελέγχονται η ταυτότητα του διακομιστή και οι τρέχουσες εργασίες. Επανεκκινείται μόνο η υπηρεσία Jarvis.",
+      "Κατά την απομακρυσμένη σύνδεση ελέγχεται αν η συσκευή έχει συζευχθεί ξανά. Η ανάκληση της κοινής χρήσης τερματίζει τις υπάρχουσες συνδέσεις.",
+      "Σε Mac, μετά την αποθήκευση αρχείου από πρόσθετο, η εστίαση του παραθύρου και του πληκτρολογίου αποκαθίσταται πιο αξιόπιστα."
     ],
     "es-ES": [
-      "Compilación entre dispositivos y recuperación de tareas",
-      "Puedes configurar un único flujo de trabajo para compilar o probar proyectos de forma independiente en Windows y Mac.",
-      "Puedes conservar los artefactos de compilación y los informes. Su integridad se comprueba automáticamente al descargarlos.",
-      "Si se agota el tiempo de espera de un paso del flujo de trabajo, se te pedirá que revises el resultado para evitar repetir la operación mientras haya dudas.",
-      "La Oficina muestra los informes del personal en orden. Se han mejorado la visualización del estado del canal móvil y el emparejamiento de dispositivos."
+      "Actualiza el servidor de Jarvis desde Configuración",
+      "Puedes usar una clave SSH en la aplicación de escritorio para actualizar un servidor Ubuntu desplegado con el asistente de instalación.",
+      "Antes de actualizar se comprueban la identidad del servidor y las tareas en curso. Solo se reinicia el servicio de Jarvis.",
+      "Las conexiones remotas comprueban si el dispositivo se ha vuelto a emparejar. Al revocar el acceso compartido, se cierran las conexiones existentes.",
+      "En Mac, se ha mejorado la recuperación del foco de la ventana y del teclado tras guardar un archivo desde un complemento."
     ],
     "es-419": [
-      "Compilación en varios dispositivos y recuperación de tareas",
-      "En un mismo flujo de trabajo, puedes compilar o probar proyectos de forma independiente en Windows y Mac.",
-      "Puedes conservar los artefactos de compilación y los informes. Al descargarlos, se comprueba su integridad automáticamente.",
-      "Si se agota el tiempo de espera de un paso del flujo de trabajo, se te pedirá que revises el resultado para evitar repetir una operación sin saber cómo terminó.",
-      "La Oficina muestra en orden los informes de los miembros del equipo. Se mejoraron la visualización del estado del canal móvil y la vinculación de dispositivos."
+      "Actualizar el servidor de Jarvis desde Configuración",
+      "Puedes usar una clave SSH en la aplicación de escritorio para actualizar un servidor Ubuntu desplegado con el asistente de instalación.",
+      "Antes de la actualización, se comprueban la identidad del servidor y las tareas en curso. Solo se reinicia el servicio de Jarvis.",
+      "Al establecer una conexión remota, se comprueba si el dispositivo se volvió a vincular. Al revocar el uso compartido, se cierran las conexiones existentes.",
+      "En Mac, la ventana activa y el foco del teclado se restablecen de forma más confiable después de guardar un archivo desde un complemento."
     ],
     "et-EE": [
-      "Seadmetevaheline koostamine ja ülesannete taastamine",
-      "Samas töövoos saad lasta Windows- ja Mac-arvutil projekte üksteisest sõltumatult koostada või testida.",
-      "Soovi korral saad säilitada koosteartefaktid ja aruanded. Allalaadimisel kontrollitakse automaatselt nende terviklust.",
-      "Kui töövoo sammu ajalimiit saab täis, palutakse sul tulemust kontrollida, et vältida teadmata tulemusega toimingu kordamist.",
-      "Vaates „Kontor“ kuvatakse töötajate ülevaated järjekorras. Täiustati mobiilikanali oleku kuvamist ja seadmete sidumist."
+      "Rakenduse Jarvis serveri uuendamine seadetes",
+      "Paigaldusviisardiga juurutatud Ubuntu serverit saab uuendada töölauarakendusest SSH-võtme abil.",
+      "Enne uuendamist kontrollitakse serveri identiteeti ja pooleliolevaid ülesandeid. Taaskäivitatakse ainult rakenduse Jarvis teenus.",
+      "Kaugühenduse loomisel kontrollitakse, kas seade on uuesti seotud. Jagamisõiguse tühistamisel lõpetatakse olemasolevad ühendused.",
+      "Mac-arvutis taastuvad pärast faili salvestamist pistikprogrammi kaudu nii akna kui ka klaviatuuri fookus varasemast töökindlamalt."
     ],
     "fa": [
-      "ساخت پروژه‌ها روی چند دستگاه و بازیابی کارها",
-      "در یک گردش کار می‌توانید ساخت یا آزمایش پروژه‌ها را جداگانه در Windows و Mac برنامه‌ریزی کنید.",
-      "می‌توانید خروجی‌های ساخت و گزارش‌ها را نگه دارید. هنگام دانلود، یکپارچگی آن‌ها به‌طور خودکار بررسی می‌شود.",
-      "اگر مهلت اجرای مرحله‌ای از گردش کار پایان یابد، از شما خواسته می‌شود نتیجه را بررسی کنید تا عملیاتی با نتیجهٔ نامشخص تکرار نشود.",
-      "در نمای «دفتر کار»، گزارش‌های کارکنان به‌ترتیب نمایش داده می‌شوند. نمایش وضعیت کانال گوشی و جفت‌سازی دستگاه‌ها بهبود یافته است."
+      "ارتقای سرور Jarvis در تنظیمات",
+      "اگر سرور Ubuntu را با راهنمای نصب راه‌اندازی کرده‌اید، می‌توانید آن را با کلید SSH از برنامهٔ دسکتاپ ارتقا دهید.",
+      "پیش از ارتقا، هویت سرور و کارهای در حال اجرا بررسی می‌شوند. فقط سرویس Jarvis دوباره راه‌اندازی می‌شود.",
+      "هنگام اتصال از راه دور بررسی می‌شود که آیا دستگاه دوباره جفت شده است یا خیر. با لغو اشتراک‌گذاری، اتصال‌های موجود قطع می‌شوند.",
+      "در Mac پس از ذخیرهٔ فایل از طریق افزونه، فوکوس پنجره و صفحه‌کلید با اطمینان بیشتری بازمی‌گردد."
     ],
     "fi-FI": [
-      "Koonti eri laitteilla ja tehtävien palautus",
-      "Samassa työnkulussa voit määrittää Windows- ja Mac-laitteet koostamaan tai testaamaan projekteja toisistaan riippumatta.",
-      "Voit halutessasi säilyttää koontituotokset ja raportit. Niiden eheys tarkistetaan automaattisesti latauksen aikana.",
-      "Jos työnkulun vaiheen aikaraja ylittyy, sinua pyydetään tarkistamaan tulos, jotta et toista toimintoa, jonka tulos on epäselvä.",
-      "Toimisto-näkymässä henkilöstön raportit näkyvät järjestyksessä. Mobiilikanavan tilan näyttöä ja laitteiden pariliitosten muodostamista on parannettu."
+      "Jarvis-palvelimen päivitys asetuksissa",
+      "Jos Ubuntu-palvelin on otettu käyttöön ohjatulla asennustoiminnolla, voit päivittää sen työpöytäsovelluksesta SSH-avaimella.",
+      "Ennen päivitystä tarkistetaan palvelimen identiteetti ja käynnissä olevat tehtävät. Vain Jarvis-palvelu käynnistetään uudelleen.",
+      "Etäyhteyttä muodostettaessa tarkistetaan, onko laite liitetty pariksi uudelleen. Jakamisen peruuttaminen katkaisee nykyiset yhteydet.",
+      "Mac-tietokoneella ikkunan ja näppäimistön kohdistus palautuu luotettavammin, kun tallennat tiedoston lisäosasta."
     ],
     "fr-FR": [
-      "Compilation sur plusieurs appareils et reprise des tâches",
-      "Un même flux de travail permet de compiler ou de tester des projets indépendamment sur Windows et Mac.",
-      "Vous pouvez conserver les artefacts de compilation et les rapports. Leur intégrité est vérifiée automatiquement lors du téléchargement.",
-      "Si une étape du flux de travail dépasse le délai prévu, vous êtes invité à vérifier le résultat pour éviter de répéter une opération dont l’issue est incertaine.",
-      "Le Bureau affiche les comptes rendus des membres de l’équipe dans l’ordre. L’affichage de l’état du canal mobile et l’appairage des appareils ont été améliorés."
+      "Mettre le serveur Jarvis à niveau dans les paramètres",
+      "Depuis l’application de bureau, vous pouvez utiliser une clé SSH pour mettre à niveau un serveur Ubuntu déployé avec l’assistant d’installation.",
+      "L’identité du serveur et les tâches en cours sont vérifiées avant la mise à niveau. Seul le service Jarvis redémarre.",
+      "À chaque connexion à distance, le système vérifie si l’appareil a été associé à nouveau. La révocation du partage met fin aux connexions en cours.",
+      "Sur Mac, le rétablissement de la fenêtre active et du focus clavier est plus fiable après l’enregistrement d’un fichier depuis un module."
     ],
     "fr-CA": [
-      "Compilation sur plusieurs appareils et reprise des tâches",
-      "Un même flux de travail permet de compiler ou de tester des projets séparément sur Windows et Mac.",
-      "Vous pouvez conserver les artefacts de compilation et les rapports. Leur intégrité est vérifiée automatiquement lors du téléchargement.",
-      "Si le délai d’une étape du flux de travail expire, vous serez invité à vérifier le résultat pour éviter de répéter une opération dont l’issue est incertaine.",
-      "Le Bureau affiche les comptes rendus des membres de l’équipe dans l’ordre. L’affichage de l’état du canal mobile et le jumelage des appareils ont été améliorés."
+      "Mettre le serveur Jarvis à niveau dans les paramètres",
+      "Dans l’application de bureau, vous pouvez utiliser une clé SSH pour mettre à niveau un serveur Ubuntu déployé à l’aide de l’assistant d’installation.",
+      "L’identité du serveur et les tâches en cours sont vérifiées avant la mise à niveau. Seul le service Jarvis redémarre.",
+      "À chaque connexion à distance, le système vérifie si l’appareil a été jumelé de nouveau. La révocation du partage met fin aux connexions en cours.",
+      "Sur Mac, le rétablissement de la fenêtre active et du focus du clavier est plus fiable après l’enregistrement d’un fichier à partir d’un module."
     ],
     "gu-IN": [
-      "એકથી વધુ ઉપકરણો પર બિલ્ડ અને કાર્ય પુનઃપ્રાપ્તિ",
-      "એક જ વર્કફ્લોમાં Windows અને Mac પર અલગથી પ્રોજેક્ટ બિલ્ડ કે ટેસ્ટ કરવાની ગોઠવણ કરી શકાય છે.",
-      "તમે બિલ્ડની ફાઇલો અને રિપોર્ટ રાખવાનું પસંદ કરી શકો છો. ડાઉનલોડ વખતે તે અખંડ છે કે નહીં તેની આપમેળે ચકાસણી થાય છે.",
-      "વર્કફ્લોના કોઈ પગલાની સમયમર્યાદા પૂરી થાય ત્યારે પરિણામની સમીક્ષા કરવા જણાવાશે, જેથી જે ક્રિયાનું પરિણામ અસ્પષ્ટ હોય તે ફરી ન થાય.",
-      "ઓફિસમાં કર્મચારીઓના રિપોર્ટ ક્રમમાં દેખાય છે. મોબાઇલ ચૅનલની સ્થિતિનું પ્રદર્શન અને ઉપકરણોનું પેરિંગ સુધાર્યાં છે."
+      "સેટિંગ્સમાં Jarvis સર્વર અપગ્રેડ કરો",
+      "સેટઅપ વિઝાર્ડ વડે ઇન્સ્ટૉલ કરેલા Ubuntu સર્વરને ડેસ્કટૉપ ઍપમાંથી SSH કી વડે અપગ્રેડ કરી શકાય છે.",
+      "અપગ્રેડ પહેલાં સર્વરની ઓળખ અને હાલનાં કાર્યો ચકાસાય છે. ફક્ત Jarvis સેવા ફરી શરૂ થાય છે.",
+      "રિમોટ કનેક્શન વખતે ઉપકરણ ફરી પેર થયું છે કે નહીં તે ચકાસાય છે. શેરિંગની પરવાનગી પાછી ખેંચતાં હાલનાં કનેક્શન બંધ થાય છે.",
+      "Mac પર પ્લગઇનમાંથી ફાઇલ સાચવ્યા પછી વિન્ડો અને કીબોર્ડનું ફોકસ હવે વધુ વિશ્વસનીય રીતે પાછું આવે છે."
     ],
     "hi-IN": [
-      "अलग-अलग उपकरणों पर बिल्ड और कार्य की बहाली",
-      "एक ही वर्कफ़्लो में Windows और Mac पर स्वतंत्र रूप से प्रोजेक्ट बिल्ड या टेस्ट करने की व्यवस्था कर सकते हैं।",
-      "आप चाहें तो बिल्ड फ़ाइलें और रिपोर्ट रख सकते हैं। डाउनलोड करते समय अपने आप जाँच होती है कि फ़ाइलें पूरी हैं और उनमें कोई बदलाव नहीं हुआ है।",
-      "वर्कफ़्लो के किसी चरण की समय सीमा समाप्त होने पर परिणाम की समीक्षा करने को कहा जाएगा। इससे उन कार्रवाइयों को दोहराने से बचेंगे जिनका परिणाम स्पष्ट नहीं है।",
-      "कार्यालय में कर्मचारियों की रिपोर्ट क्रम से दिखती हैं। मोबाइल चैनल की स्थिति दिखाने और उपकरणों की पेयरिंग में सुधार किया गया है।"
+      "सेटिंग्स से Jarvis सर्वर अपग्रेड करें",
+      "सेटअप विज़ार्ड से डिप्लॉय किए गए Ubuntu सर्वर को डेस्कटॉप ऐप से SSH कुंजी के ज़रिए अपग्रेड कर सकते हैं।",
+      "अपग्रेड से पहले सर्वर की पहचान और चालू कार्यों की जाँच होती है। अपग्रेड के दौरान सिर्फ़ Jarvis सेवा रीस्टार्ट होती है।",
+      "रिमोट कनेक्शन के समय जाँच होती है कि उपकरण को दोबारा पेयर किया गया है या नहीं। शेयरिंग की अनुमति वापस लेते ही मौजूदा कनेक्शन बंद हो जाते हैं।",
+      "Mac पर किसी प्लगइन से फ़ाइल सहेजने के बाद अब विंडो और कीबोर्ड फ़ोकस ज़्यादा भरोसेमंद तरीके से बहाल होते हैं।"
     ],
     "hi-Latn": [
-      "Alag-alag devices par build aur task recovery",
-      "Ek hi workflow mein Windows aur Mac dono par alag se projects build ya test karne ka kaam tay kar sakte hain.",
-      "Aap chahein to build files aur reports rakh sakte hain. Download karte waqt unki integrity apne aap check hoti hai.",
-      "Workflow ka koi step timeout hone par aapse nateeja review karne ko kaha jaayega. Isse aise actions dobara chalaane se bachenge jinka nateeja saaf nahi hai.",
-      "Office mein staff ki reports ab kram se dikhti hain. Mobile channel ka status dikhaane aur device pairing mein sudhaar hua hai."
+      "Settings mein Jarvis server upgrade karein",
+      "Setup wizard se deploy kiye gaye Ubuntu server ko desktop app mein SSH key se upgrade kar sakte hain.",
+      "Upgrade se pehle server ki pehchaan aur chal rahe tasks check hote hain. Upgrade ke dauraan sirf Jarvis service restart hoti hai.",
+      "Remote connection ke waqt check hota hai ki device ko dobara pair kiya gaya hai ya nahi. Sharing ki permission waapas lete hi maujooda connections band ho jaate hain.",
+      "Mac par plugin se file save karne ke baad ab window aur keyboard focus zyada bharosemand tareeke se restore hote hain."
     ],
     "hr-HR": [
-      "Izgradnja na više uređaja i nastavak zadataka",
-      "U istom radnom tijeku možete neovisno graditi ili testirati projekte na računalima sa sustavom Windows i računalima Mac.",
-      "Možete odabrati čuvanje artefakata izgradnje i izvješća. Njihova se cjelovitost automatski provjerava pri preuzimanju.",
-      "Ako istekne vrijeme za korak radnog tijeka, od vas će se tražiti da provjerite rezultat kako se ne bi ponovila radnja čiji je ishod nepoznat.",
-      "U odjeljku „Ured” izvješća zaposlenika prikazuju se redom. Poboljšani su prikaz stanja mobilnog kanala i uparivanje uređaja."
+      "Nadogradnja poslužitelja Jarvis u postavkama",
+      "Poslužitelj sa sustavom Ubuntu postavljen čarobnjakom za instalaciju možete nadograditi iz aplikacije za računala s pomoću ključa SSH.",
+      "Prije nadogradnje provjeravaju se identitet poslužitelja i trenutačni zadaci. Ponovno se pokreće samo servis Jarvis.",
+      "Pri povezivanju na daljinu provjerava se je li uređaj ponovno uparen. Opozivom dijeljenja prekidaju se postojeće veze.",
+      "Na računalima Mac pouzdanije se vraća fokus prozora i tipkovnice nakon što iz dodatka spremite datoteku."
     ],
     "hu-HU": [
-      "Összeállítás több eszközön és feladatok helyreállítása",
-      "Egyetlen munkafolyamatban állíthatod be, hogy a Windows és a Mac egymástól függetlenül állítson össze vagy teszteljen projekteket.",
-      "Igény szerint megőrizheted az összeállítás kimeneti fájljait és jelentéseit. Letöltéskor automatikusan ellenőrizzük a sértetlenségüket.",
-      "Ha egy lépés túllépi az időkorlátot, a munkafolyamat az eredmény ellenőrzését kéri, hogy ne ismételj meg bizonytalan kimenetelű műveletet.",
-      "Az Iroda nézetben sorrendben jelennek meg a munkatársak beszámolói. Javítottuk a mobilcsatorna állapotának megjelenítését és az eszközök párosítását."
+      "A Jarvis szerver frissítése a Beállításokban",
+      "A telepítővarázslóval telepített Ubuntu-szervert SSH-kulccsal frissítheted az asztali alkalmazásból.",
+      "Frissítés előtt ellenőrizzük a szerver azonosságát és a futó feladatokat. Csak a Jarvis szolgáltatás indul újra.",
+      "Távoli csatlakozáskor ellenőrizzük, hogy az eszközt újra párosították-e. A megosztás visszavonásakor a meglévő kapcsolatok megszakadnak.",
+      "Mac gépeken az ablak és a billentyűzet fókusza megbízhatóbban áll helyre, miután egy beépülő modulból fájlt mentettél."
     ],
     "hy-AM": [
-      "Կառուցում տարբեր սարքերում և առաջադրանքների վերսկսում",
-      "Նույն աշխատանքային հոսքում կարող եք առանձին պլանավորել նախագծերի կառուցումը կամ փորձարկումը Windows-ում և Mac-ում։",
-      "Ցանկության դեպքում կարող եք պահել կառուցման ֆայլերն ու հաշվետվությունները։ Ներբեռնելիս դրանց ամբողջականությունն ավտոմատ ստուգվում է։",
-      "Եթե աշխատանքային հոսքի որևէ քայլի ժամանակը սպառվի, ձեզ կառաջարկվի վերանայել արդյունքը, որպեսզի անորոշ արդյունքով գործողությունը չկրկնվի։",
-      "«Գրասենյակ» բաժնում աշխատակիցների զեկույցները ցուցադրվում են հերթականությամբ։ Բարելավվել են բջջային կապուղու վիճակի ցուցադրումը և սարքերի զուգակցումը։"
+      "Թարմացրեք Jarvis-ի սերվերը «Կարգավորումներ» բաժնում",
+      "Տեղադրման օգնականով տեղակայված Ubuntu սերվերը կարող եք թարմացնել համակարգչային հավելվածից՝ օգտագործելով SSH բանալի։",
+      "Թարմացումից առաջ ստուգվում են սերվերի ինքնությունն ու ընթացիկ առաջադրանքները։ Վերագործարկվում է միայն Jarvis-ի ծառայությունը։",
+      "Հեռակա միացման ժամանակ ստուգվում է՝ արդյոք սարքը կրկին զուգակցվել է։ Համօգտագործումը չեղարկելիս գործող կապերն ընդհատվում են։",
+      "Mac-ում հավելումից ֆայլ պահպանելուց հետո պատուհանի և ստեղնաշարի ֆոկուսն այժմ ավելի հուսալի է վերականգնվում։"
     ],
     "id-ID": [
-      "Build lintas perangkat dan pemulihan tugas",
-      "Dalam satu alur kerja, Anda dapat menjadwalkan build atau pengujian proyek secara terpisah di Windows dan Mac.",
-      "Anda dapat memilih untuk menyimpan artefak build dan laporan. Integritasnya diperiksa secara otomatis saat diunduh.",
-      "Jika langkah alur kerja melewati batas waktu, Anda akan diminta meninjau hasilnya agar operasi dengan hasil yang belum jelas tidak dijalankan ulang.",
-      "Kantor menampilkan laporan staf secara berurutan. Tampilan status saluran seluler dan penyandingan perangkat telah ditingkatkan."
+      "Tingkatkan versi server Jarvis di Pengaturan",
+      "Server Ubuntu yang disiapkan melalui panduan instalasi dapat ditingkatkan versinya dari aplikasi desktop menggunakan kunci SSH.",
+      "Identitas server dan tugas yang sedang berjalan diperiksa sebelum peningkatan versi. Hanya layanan Jarvis yang dimulai ulang.",
+      "Saat membuat koneksi jarak jauh, sistem memeriksa apakah perangkat telah disandingkan ulang. Mencabut izin berbagi akan memutuskan koneksi yang ada.",
+      "Di Mac, fokus jendela dan papan ketik kini dipulihkan dengan lebih andal setelah Anda menyimpan berkas dari plugin."
     ],
     "is-IS": [
-      "Smíði á mörgum tækjum og endurheimt verka",
-      "Nú geturðu skipulagt smíði eða prófun verkefna á Windows og Mac óháð hvoru öðru í sama verkflæði.",
-      "Þú getur valið að geyma úttaksskrár úr smíði og skýrslur. Heilleiki þeirra er sannreyndur sjálfkrafa við niðurhal.",
-      "Ef tímamörk skrefs í verkflæði renna út færðu beiðni um að fara yfir niðurstöðuna. Þannig má forðast að endurtaka aðgerð þegar niðurstaðan er óljós.",
-      "Í skjámyndinni „Skrifstofa“ birtast skýrslur starfsfólks í réttri röð. Birting stöðu farsímarásarinnar og pörun tækja hafa verið bættar."
+      "Uppfæra Jarvis-þjóninn í stillingum",
+      "Þú getur notað SSH-lykil í skjáborðsforritinu til að uppfæra Ubuntu-þjón sem settur var upp með uppsetningarhjálpinni.",
+      "Auðkenni þjónsins og verk í gangi eru athuguð fyrir uppfærslu. Aðeins Jarvis-þjónustan er endurræst.",
+      "Við fjartengingu er athugað hvort tækið hafi verið parað aftur. Þegar heimild til deilingar er afturkölluð rofna virkar tengingar.",
+      "Á Mac er nú áreiðanlegra að réttur gluggi og innsláttarreitur verði aftur virkir eftir að skrá er vistuð úr viðbót."
     ],
     "it-IT": [
-      "Compilazioni su più dispositivi e ripristino delle attività",
-      "Ora puoi usare un unico flusso di lavoro per compilare o testare progetti in modo indipendente su Windows e Mac.",
-      "Puoi scegliere di conservare artefatti di compilazione e report. La loro integrità viene verificata automaticamente durante il download.",
-      "Se un passaggio del flusso di lavoro supera il tempo limite, ti verrà chiesto di verificarne il risultato per evitare di ripetere un’operazione dall’esito incerto.",
-      "La vista Ufficio mostra in ordine gli aggiornamenti dei membri del team. Abbiamo migliorato la visualizzazione dello stato del canale mobile e l’abbinamento dei dispositivi."
+      "Aggiorna il server Jarvis dalle Impostazioni",
+      "Puoi usare una chiave SSH nell’app desktop per aggiornare i server Ubuntu installati con la procedura guidata.",
+      "Prima dell’aggiornamento vengono controllate l’identità del server e le attività in corso. Viene riavviato solo il servizio Jarvis.",
+      "Le connessioni remote verificano se il dispositivo è stato abbinato di nuovo. La revoca della condivisione interrompe le connessioni attive.",
+      "Su Mac, il ripristino della finestra e del focus della tastiera è più affidabile dopo il salvataggio di un file da un plugin."
     ],
     "ka-GE": [
-      "სხვადასხვა მოწყობილობაზე აგება და დავალებების აღდგენა",
-      "ერთ სამუშაო პროცესში შეგიძლიათ დაგეგმოთ პროექტების ერთმანეთისგან დამოუკიდებლად აგება ან ტესტირება Windows-სა და Mac-ზე.",
-      "სურვილისამებრ შეგიძლიათ შეინახოთ აგების ფაილები და ანგარიშები. ჩამოტვირთვისას მათი მთლიანობა ავტომატურად მოწმდება.",
-      "თუ სამუშაო პროცესის ნაბიჯის შესრულების დრო ამოიწურება, სისტემა შედეგის გადამოწმებას გთხოვთ, რათა არ განმეორდეს მოქმედება, რომლის შედეგიც გაურკვეველია.",
-      "განყოფილებაში „ოფისი“ თანამშრომლების ანგარიშები თანმიმდევრობით გამოჩნდება. გაუმჯობესდა მობილური არხის სტატუსის ჩვენება და მოწყობილობების დაწყვილება."
+      "Jarvis-ის სერვერის განახლება პარამეტრებიდან",
+      "დაყენების ოსტატით განთავსებული Ubuntu სერვერის განახლება კომპიუტერის აპიდან SSH გასაღებით შეგიძლიათ.",
+      "განახლებამდე მოწმდება სერვერის იდენტობა და მიმდინარე დავალებები. ხელახლა გაეშვება მხოლოდ Jarvis-ის სერვისი.",
+      "დისტანციური დაკავშირებისას მოწმდება, დაწყვილდა თუ არა მოწყობილობა ხელახლა. გაზიარების გაუქმებისას არსებული კავშირები წყდება.",
+      "Mac-ზე დანამატიდან ფაილის შენახვის შემდეგ ფანჯრისა და კლავიატურის ფოკუსი ახლა უფრო საიმედოდ აღდგება."
     ],
     "kk": [
-      "Құрылғылар арасында жобаларды құрастыру және тапсырмаларды қалпына келтіру",
-      "Бір жұмыс процесінде Windows және Mac жүйелерінің әрқайсысында жобаларды бөлек құрастыруды немесе сынауды жоспарлауға болады.",
-      "Құрастыру файлдары мен есептерді сақтауды таңдауға болады. Жүктеп алу кезінде олардың тұтастығы автоматты түрде тексеріледі.",
-      "Жұмыс процесінің қадамы уақыт шегінен асса, нәтижесі белгісіз әрекетті қайталамау үшін нәтижені қайта тексеру сұралады.",
-      "«Кеңсе» экранында қызметкерлердің есептері ретімен көрсетіледі. Мобильді арнаның күйін көрсету және құрылғыларды жұптастыру жақсартылды."
+      "Jarvis серверін «Параметрлер» бөлімінде жаңарту",
+      "Орнату шеберімен бапталған Ubuntu серверін компьютерге арналған қолданбадан SSH кілті арқылы жаңартуға болады.",
+      "Жаңарту алдында сервердің түпнұсқалығы мен ағымдағы тапсырмалар тексеріледі. Тек Jarvis қызметі қайта іске қосылады.",
+      "Қашықтан қосылғанда құрылғының қайта жұптастырылғаны тексеріледі. Ортақ пайдалануға берілген рұқсатты қайтарып алғанда қолданыстағы қосылымдар үзіледі.",
+      "Mac компьютерінде плагиннен файл сақтағаннан кейін терезенің белсенді күйі мен пернетақта фокусы енді сенімдірек қалпына келеді."
     ],
     "kn-IN": [
-      "ಹಲವು ಸಾಧನಗಳಲ್ಲಿ ಬಿಲ್ಡ್ ಮತ್ತು ಕಾರ್ಯಗಳ ಮರುಸ್ಥಾಪನೆ",
-      "ಒಂದೇ ವರ್ಕ್‌ಫ್ಲೋದಲ್ಲಿ Windows ಮತ್ತು Mac ನಲ್ಲಿ ಸ್ವತಂತ್ರವಾಗಿ ಯೋಜನೆಗಳನ್ನು ಬಿಲ್ಡ್ ಮಾಡಲು ಅಥವಾ ಪರೀಕ್ಷಿಸಲು ನಿಗದಿಪಡಿಸಬಹುದು.",
-      "ಬಿಲ್ಡ್ ಫೈಲ್‌ಗಳು ಮತ್ತು ವರದಿಗಳನ್ನು ಉಳಿಸಿಕೊಳ್ಳುವ ಆಯ್ಕೆ ಈಗ ಲಭ್ಯವಿದೆ. ಡೌನ್‌ಲೋಡ್ ಮಾಡುವಾಗ ಅವುಗಳ ಸಮಗ್ರತೆಯನ್ನು ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಪರಿಶೀಲಿಸಲಾಗುತ್ತದೆ.",
-      "ವರ್ಕ್‌ಫ್ಲೋ ಹಂತದ ಸಮಯ ಮೀರಿದರೆ ಫಲಿತಾಂಶ ಪರಿಶೀಲಿಸಲು ಸೂಚಿಸಲಾಗುತ್ತದೆ. ಇದರಿಂದ ಫಲಿತಾಂಶ ಖಚಿತವಾಗದ ಕ್ರಿಯೆಯನ್ನು ಮತ್ತೆ ನಡೆಸುವುದನ್ನು ತಪ್ಪಿಸಬಹುದು.",
-      "ಕಚೇರಿಯಲ್ಲಿ ಸಿಬ್ಬಂದಿಯ ವರದಿಗಳು ಕ್ರಮವಾಗಿ ಕಾಣಿಸುತ್ತವೆ. ಮೊಬೈಲ್ ಚಾನಲ್‌ನ ಸ್ಥಿತಿ ಪ್ರದರ್ಶನ ಮತ್ತು ಸಾಧನಗಳ ಜೋಡಣೆಯನ್ನು ಸುಧಾರಿಸಲಾಗಿದೆ."
+      "ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ Jarvis ಸರ್ವರ್ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ",
+      "ಸ್ಥಾಪನಾ ವಿಝಾರ್ಡ್ ಮೂಲಕ ನಿಯೋಜಿಸಿದ Ubuntu ಸರ್ವರ್ ಅನ್ನು ಡೆಸ್ಕ್‌ಟಾಪ್ ಆ್ಯಪ್‌ನಿಂದ SSH ಕೀ ಬಳಸಿ ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಬಹುದು.",
+      "ಅಪ್‌ಗ್ರೇಡ್‌ಗೆ ಮೊದಲು ಸರ್ವರ್‌ನ ಗುರುತು ಮತ್ತು ಚಾಲನೆಯಲ್ಲಿರುವ ಕಾರ್ಯಗಳನ್ನು ಪರಿಶೀಲಿಸಲಾಗುತ್ತದೆ. ಅಪ್‌ಗ್ರೇಡ್ ವೇಳೆ Jarvis ಸೇವೆಯನ್ನು ಮಾತ್ರ ಮರುಪ್ರಾರಂಭಿಸಲಾಗುತ್ತದೆ.",
+      "ರಿಮೋಟ್ ಸಂಪರ್ಕದ ವೇಳೆ ಸಾಧನವನ್ನು ಮತ್ತೆ ಜೋಡಿಸಲಾಗಿದೆಯೇ ಎಂದು ಪರಿಶೀಲಿಸಲಾಗುತ್ತದೆ. ಹಂಚಿಕೆಯ ಅನುಮತಿ ಹಿಂಪಡೆದಾಗ ಈಗಿರುವ ಸಂಪರ್ಕಗಳು ಕೊನೆಗೊಳ್ಳುತ್ತವೆ.",
+      "Mac ನಲ್ಲಿ ಪ್ಲಗಿನ್ ಮೂಲಕ ಫೈಲ್ ಉಳಿಸಿದ ನಂತರ ಕಿಟಕಿ ಮತ್ತು ಕೀಬೋರ್ಡ್ ಫೋಕಸ್ ಈಗ ಹೆಚ್ಚು ವಿಶ್ವಾಸಾರ್ಹವಾಗಿ ಮರುಸ್ಥಾಪನೆಯಾಗುತ್ತವೆ."
     ],
     "lt": [
-      "Projektų kūrimas keliuose įrenginiuose ir užduočių atkūrimas",
-      "Vienoje darbo eigoje galite numatyti, kad „Windows“ ir „Mac“ įrenginiai savarankiškai kurtų arba testuotų projektus.",
-      "Galite pasirinkti saugoti sukurtus failus ir ataskaitas. Atsisiunčiant jų vientisumas tikrinamas automatiškai.",
-      "Pasibaigus darbo eigos veiksmui skirtam laikui, jūsų bus paprašyta patikrinti rezultatą, kad nekartotumėte veiksmo, kurio baigtis neaiški.",
-      "Rodinyje „Biuras“ darbuotojų ataskaitos rodomos iš eilės. Patobulintas mobiliojo kanalo būsenos rodymas ir įrenginių susiejimas."
+      "„Jarvis“ serverio naujinimas nustatymuose",
+      "Diegimo vedikliu įdiegtą „Ubuntu“ serverį galite atnaujinti darbalaukio programoje naudodami SSH raktą.",
+      "Prieš naujinant patikrinama serverio tapatybė ir vykdomos užduotys. Iš naujo paleidžiama tik „Jarvis“ paslauga.",
+      "Jungiantis nuotoliniu būdu tikrinama, ar įrenginys buvo susietas iš naujo. Atšaukus bendrinimą nutraukiami esami ryšiai.",
+      "„Mac“ kompiuteriuose išsaugojus failą per papildinį patikimiau atkuriamas aktyvus langas ir klaviatūros įvesties vieta."
     ],
     "lv-LV": [
-      "Būvēšana vairākās ierīcēs un uzdevumu atkopšana",
-      "Vienā darbplūsmā var ieplānot projektu būvēšanu vai testēšanu atsevišķi Windows un Mac ierīcēs.",
-      "Varat saglabāt būvējuma artefaktus un pārskatus. Lejupielādes laikā to integritāte tiek pārbaudīta automātiski.",
-      "Ja darbplūsmas solim iestājas taimauts, saņemsiet aicinājumu pārbaudīt rezultātu, lai neatkārtotu darbību ar nezināmu iznākumu.",
-      "Skatā “Birojs” darbinieku ziņojumi tiek rādīti secībā. Uzlabots mobilā kanāla statusa attēlojums un ierīču savienošana pārī."
+      "Jarvis servera jaunināšana iestatījumos",
+      "Datora lietotnē ar SSH atslēgu varat jaunināt Ubuntu serveri, kas izvietots ar instalēšanas vedni.",
+      "Pirms jaunināšanas pārbauda servera identitāti un aktīvos uzdevumus. Tiek restartēts tikai Jarvis pakalpojums.",
+      "Veidojot attālo savienojumu, tiek pārbaudīts, vai ierīce ir atkārtoti savienota pārī. Atsaucot kopīgošanu, esošie savienojumi tiek pārtraukti.",
+      "Mac datoros pēc faila saglabāšanas no spraudņa tagad uzticamāk atjaunojas aktīvais logs un tastatūras fokuss."
     ],
     "mk-MK": [
-      "Градење на повеќе уреди и продолжување на задачите",
-      "Во ист работен тек може независно да градите или тестирате проекти на Windows и Mac.",
-      "Може да изберете да се чуваат артефактите од градењето и извештаите. Нивниот интегритет автоматски се проверува при преземањето.",
-      "Ако истече времето за чекор од работниот тек, ќе добиете барање да го проверите резултатот за да не се повтори дејство со непознат исход.",
-      "Во делот „Канцеларија“ извештаите на вработените се прикажуваат по ред. Подобрени се приказот на состојбата на мобилниот канал и спарувањето на уредите."
+      "Надградба на серверот Jarvis во поставките",
+      "Сервер со Ubuntu поставен со волшебникот за инсталација може да го надградите преку десктоп-апликацијата со клуч за SSH.",
+      "Пред надградбата се проверуваат идентитетот на серверот и тековните задачи. Се рестартира само услугата Jarvis.",
+      "При далечинско поврзување се проверува дали уредот е повторно спарен. Со повлекувањето на дозволата за споделување се прекинуваат постојните врски.",
+      "На компјутерите Mac фокусот на прозорецот и на тастатурата се враќа посигурно откако ќе зачувате датотека преку приклучок."
     ],
     "ml": [
-      "വിവിധ ഉപകരണങ്ങളിലെ ബിൽഡും ജോലികൾ വീണ്ടെടുക്കലും",
-      "ഒരേ വർക്ക്ഫ്ലോയിൽ Windows, Mac എന്നിവയിൽ സ്വതന്ത്രമായി പ്രോജക്റ്റുകൾ ബിൽഡ് ചെയ്യാനോ പരീക്ഷിക്കാനോ ക്രമീകരിക്കാം.",
-      "വേണമെങ്കിൽ ബിൽഡ് ഫയലുകളും റിപ്പോർട്ടുകളും സൂക്ഷിക്കാം. ഡൗൺലോഡ് ചെയ്യുമ്പോൾ അവയുടെ സമഗ്രത സ്വയമേവ പരിശോധിക്കും.",
-      "വർക്ക്ഫ്ലോയിലെ ഒരു ഘട്ടത്തിന്റെ സമയപരിധി കഴിഞ്ഞാൽ ഫലം അവലോകനം ചെയ്യാൻ നിർദേശിക്കും. ഫലം വ്യക്തമല്ലാത്ത പ്രവർത്തനം ആവർത്തിക്കുന്നത് ഇതുവഴി ഒഴിവാക്കാം.",
-      "ഓഫീസിൽ ജീവനക്കാരുടെ റിപ്പോർട്ടുകൾ ക്രമത്തിൽ കാണാം. മൊബൈൽ ചാനലിന്റെ നില പ്രദർശിപ്പിക്കുന്നതും ഉപകരണങ്ങളുടെ പെയറിങ്ങും മെച്ചപ്പെടുത്തി."
+      "ക്രമീകരണങ്ങളിൽ നിന്ന് Jarvis സെർവർ അപ്‌ഗ്രേഡ് ചെയ്യുക",
+      "ഇൻസ്റ്റാളേഷൻ വിസാർഡ് വഴി വിന്യസിച്ച Ubuntu സെർവർ ഡെസ്‌ക്‌ടോപ്പ് ആപ്പിൽ നിന്ന് SSH കീ ഉപയോഗിച്ച് അപ്‌ഗ്രേഡ് ചെയ്യാം.",
+      "അപ്‌ഗ്രേഡിന് മുമ്പ് സെർവറിന്റെ ഐഡന്റിറ്റിയും പ്രവർത്തിക്കുന്ന ജോലികളും പരിശോധിക്കും. അപ്‌ഗ്രേഡ് ചെയ്യുമ്പോൾ Jarvis സേവനം മാത്രമേ പുനരാരംഭിക്കൂ.",
+      "റിമോട്ട് കണക്ഷൻ സമയത്ത് ഉപകരണം വീണ്ടും പെയർ ചെയ്തിട്ടുണ്ടോ എന്ന് പരിശോധിക്കും. പങ്കിടാനുള്ള അനുമതി പിൻവലിച്ചാൽ നിലവിലെ കണക്ഷനുകൾ അവസാനിക്കും.",
+      "Mac-ൽ പ്ലഗിനിൽ നിന്ന് ഫയൽ സംരക്ഷിച്ച ശേഷം വിൻഡോയും കീബോർഡ് ഫോക്കസും ഇപ്പോൾ കൂടുതൽ വിശ്വസനീയമായി പുനഃസ്ഥാപിക്കും."
     ],
     "mn": [
-      "Төхөөрөмж дамнан төсөл бүтээх ба даалгавар сэргээх",
-      "Нэг ажлын урсгалаар Windows болон Mac дээр төслүүдийг тус тусад нь бүтээх эсвэл турших боломжтой боллоо.",
-      "Бүтээсэн файл болон тайланг хадгалахаар сонгож болно. Татах үед бүрэн бүтэн байдлыг нь автоматаар шалгана.",
-      "Ажлын урсгалын алхмын хугацаа хэтэрвэл үр дүнг шалгахыг сануулна. Ингэснээр үр дүн нь тодорхойгүй үйлдлийг давтан хийхээс сэргийлнэ.",
-      "Оффис хэсэгт ажилтнуудын тайланг дарааллаар нь харуулна. Гар утасны сувгийн төлөвийг харуулах арга болон төхөөрөмж хослуулах үйлдлийг сайжрууллаа."
+      "«Тохиргоо» хэсгээс Jarvis серверийг шинэчлэх",
+      "Суулгах хөтчөөр суулгасан Ubuntu серверийг компьютерын аппаас SSH түлхүүр ашиглан шинэчлэх боломжтой.",
+      "Шинэчлэхийн өмнө серверийн таних мэдээлэл болон одоогийн даалгавруудыг шалгана. Зөвхөн Jarvis үйлчилгээг дахин эхлүүлнэ.",
+      "Алсаас холбогдох үед төхөөрөмжийг дахин хослуулсан эсэхийг шалгана. Хуваалцах эрхийг цуцлахад одоогийн холболтууд тасарна.",
+      "Mac дээр нэмэлтээс файл хадгалсны дараа цонх болон гарын оролтын фокус илүү найдвартай сэргэдэг боллоо."
     ],
     "mr-IN": [
-      "विविध साधनांवरील बिल्ड आणि कार्यांची पुनर्प्राप्ती",
-      "एकाच कार्यप्रवाहात Windows आणि Mac वर स्वतंत्रपणे प्रकल्प बिल्ड करण्याचे किंवा चाचणी घेण्याचे नियोजन करता येते.",
-      "बिल्डच्या फाइली आणि अहवाल ठेवायचे की नाही हे निवडता येते. डाउनलोड करताना त्यांची अखंडता आपोआप तपासली जाते.",
-      "कार्यप्रवाहातील एखाद्या टप्प्याची वेळ संपल्यास निकाल पुन्हा तपासण्याची सूचना मिळेल. त्यामुळे निकाल स्पष्ट नसलेली क्रिया पुन्हा करणे टाळता येईल.",
-      "कार्यालयात कर्मचाऱ्यांचे अहवाल क्रमाने दिसतात. मोबाइल चॅनेलची स्थिती दाखवण्याची पद्धत आणि साधनांचे पेअरिंग सुधारले आहे."
+      "सेटिंग्जमधून Jarvis सर्व्हर अपग्रेड करा",
+      "सेटअप विझार्डने तैनात केलेला Ubuntu सर्व्हर डेस्कटॉप ॲपमधून SSH की वापरून अपग्रेड करता येतो.",
+      "अपग्रेडपूर्वी सर्व्हरची ओळख आणि सध्या सुरू असलेली कार्ये तपासली जातात. फक्त Jarvis सेवा रीस्टार्ट होते.",
+      "दूरस्थ जोडणी करताना साधनाचे पुन्हा पेअरिंग झाले आहे का ते तपासले जाते. शेअरिंगची परवानगी मागे घेतल्यास सध्याच्या जोडण्या बंद होतात.",
+      "Mac वर प्लगइनमधून फाइल जतन केल्यानंतर विंडो आणि कीबोर्डचा फोकस आता अधिक विश्वासार्हपणे पूर्ववत होतो."
     ],
     "ms-MY": [
-      "Binaan merentas peranti dan pemulihan tugas",
-      "Dalam satu aliran kerja, anda boleh menjadualkan binaan atau ujian projek secara berasingan pada Windows dan Mac.",
-      "Anda boleh memilih untuk menyimpan artifak binaan dan laporan. Keutuhannya disemak secara automatik semasa muat turun.",
-      "Jika langkah aliran kerja tamat masa, anda akan diminta menyemak hasilnya untuk mengelakkan pengulangan operasi yang hasilnya belum pasti.",
-      "Pejabat memaparkan laporan kakitangan mengikut turutan. Paparan status saluran mudah alih dan penggandingan peranti telah ditambah baik."
+      "Naik taraf pelayan Jarvis dalam Tetapan",
+      "Pelayan Ubuntu yang dipasang melalui pembantu pemasangan boleh dinaik taraf daripada aplikasi desktop menggunakan kunci SSH.",
+      "Identiti pelayan dan tugas semasa disemak sebelum naik taraf. Hanya perkhidmatan Jarvis dimulakan semula.",
+      "Semasa sambungan jauh dibuat, sistem menyemak sama ada peranti telah dipasangkan semula. Apabila perkongsian ditarik balik, sambungan sedia ada ditamatkan.",
+      "Pada Mac, fokus tetingkap dan papan kekunci kini dipulihkan dengan lebih konsisten selepas anda menyimpan fail daripada pemalam."
     ],
     "my-MM": [
-      "စက်များအကြား ပရောဂျက်တည်ဆောက်မှုနှင့် လုပ်ငန်းပြန်လည်ဆောင်ရွက်မှု",
-      "အလုပ်စဉ်တစ်ခုတည်းတွင် Windows နှင့် Mac တို့၌ ပရောဂျက်များကို သီးခြားစီ တည်ဆောက်ရန် သို့မဟုတ် စမ်းသပ်ရန် စီစဉ်နိုင်သည်။",
-      "တည်ဆောက်မှုရလဒ်ဖိုင်နှင့် အစီရင်ခံစာများကို သိမ်းထားရန် ရွေးချယ်နိုင်သည်။ ဒေါင်းလုဒ်လုပ်ချိန်တွင် ဖိုင်များ ပျက်စီးပြောင်းလဲမှု ရှိမရှိ အလိုအလျောက် စစ်ဆေးသည်။",
-      "အလုပ်စဉ်အဆင့်တစ်ခု သတ်မှတ်ချိန် ကျော်သွားလျှင် ရလဒ်မသေချာသည့် လုပ်ဆောင်ချက်ကို ထပ်မလုပ်မိစေရန် ရလဒ်ပြန်စစ်ဖို့ သတိပေးမည်။",
-      "ရုံးခန်းတွင် ဝန်ထမ်းများ၏ တင်ပြချက်များကို အစဉ်လိုက် ပြသသည်။ ဖုန်းချန်နယ်အခြေအနေ ပြသမှုနှင့် ကိရိယာချိတ်တွဲမှုကို ပိုမိုကောင်းမွန်အောင် ပြင်ဆင်ထားသည်။"
+      "ဆက်တင်များတွင် Jarvis ဆာဗာကို အဆင့်မြှင့်ရန်",
+      "တပ်ဆင်မှုလမ်းညွှန်ဖြင့် တပ်ဆင်ထားသည့် Ubuntu ဆာဗာကို ဒက်စ်တော့အက်ပ်မှ SSH ကီးဖြင့် အဆင့်မြှင့်နိုင်သည်။",
+      "အဆင့်မမြှင့်မီ ဆာဗာအထောက်အထားနှင့် လက်ရှိလုပ်ငန်းများကို စစ်ဆေးသည်။ အဆင့်မြှင့်ချိန်တွင် Jarvis ဝန်ဆောင်မှုကိုသာ ပြန်စတင်သည်။",
+      "အဝေးမှ ချိတ်ဆက်ချိန်တွင် ကိရိယာကို ပြန်လည်ချိတ်တွဲထားခြင်းရှိမရှိ စစ်ဆေးသည်။ မျှဝေခွင့်ကို ရုပ်သိမ်းလျှင် လက်ရှိချိတ်ဆက်မှုများ ရပ်သွားသည်။",
+      "Mac ပေါ်တွင် ပလပ်အင်မှ ဖိုင်သိမ်းပြီးနောက် မူလဝင်းဒိုး ပြန်လည်အသက်ဝင်ပြီး ကီးဘုတ်ဖြင့် ဆက်သုံးနိုင်ရန် ပိုမိုကောင်းမွန်အောင် ပြင်ဆင်ထားသည်။"
     ],
     "nb-NO": [
-      "Bygging på tvers av enheter og gjenoppretting av oppgaver",
-      "Du kan bruke samme arbeidsflyt til å bygge eller teste prosjekter uavhengig av hverandre på Windows og Mac.",
-      "Du kan velge å beholde byggartefakter og rapporter. Integriteten kontrolleres automatisk under nedlasting.",
-      "Hvis et trinn i arbeidsflyten overskrider tidsgrensen, blir du bedt om å kontrollere resultatet. Slik unngår du å gjenta en handling med uklart utfall.",
-      "I Kontor vises oppdateringer fra medarbeiderne i rekkefølge. Statusvisningen for mobilkanalen og sammenkoblingen av enheter er forbedret."
+      "Oppgrader Jarvis-tjeneren i Innstillinger",
+      "Du kan bruke en SSH-nøkkel i skrivebordsappen til å oppgradere en Ubuntu-tjener som er satt opp med veiviseren.",
+      "Tjenerens identitet og pågående oppgaver kontrolleres før oppgraderingen. Bare Jarvis-tjenesten startes på nytt.",
+      "Ved fjerntilkobling kontrolleres det om enheten er koblet sammen på nytt. Når du trekker tilbake delingstillatelsen, avsluttes eksisterende tilkoblinger.",
+      "På Mac gjenopprettes vindus- og tastaturfokus mer pålitelig etter at du har lagret en fil fra et programtillegg."
     ],
     "nl-NL": [
-      "Builds op meerdere apparaten en taakherstel",
-      "Je kunt projecten in één workflow afzonderlijk laten bouwen of testen op Windows en Mac.",
-      "Je kunt buildartefacten en rapporten bewaren. De integriteit wordt tijdens het downloaden automatisch gecontroleerd.",
-      "Als een workflowstap de tijdslimiet overschrijdt, krijg je het verzoek om het resultaat te controleren. Zo voorkom je dat een actie met een onduidelijke uitkomst wordt herhaald.",
-      "In Kantoor verschijnen de updates van medewerkers op volgorde. De statusweergave van het mobiele kanaal en het koppelen van apparaten zijn verbeterd."
+      "De Jarvis-server upgraden in Instellingen",
+      "Je kunt een Ubuntu-server die met de installatiewizard is ingesteld, vanuit de desktopapp upgraden met een SSH-sleutel.",
+      "Voor de upgrade worden de identiteit van de server en de lopende taken gecontroleerd. Alleen de Jarvis-service wordt opnieuw gestart.",
+      "Bij externe verbindingen wordt gecontroleerd of het apparaat opnieuw is gekoppeld. Als je de toestemming voor delen intrekt, worden bestaande verbindingen verbroken.",
+      "Op Mac worden de venster- en toetsenbordfocus betrouwbaarder hersteld nadat je vanuit een plugin een bestand hebt opgeslagen."
     ],
     "pa": [
-      "ਵੱਖ-ਵੱਖ ਜੰਤਰਾਂ ਉੱਤੇ ਬਿਲਡ ਅਤੇ ਟਾਸਕਾਂ ਦੀ ਬਹਾਲੀ",
-      "ਇੱਕੋ ਵਰਕਫਲੋ ਵਿੱਚ Windows ਅਤੇ Mac ਉੱਤੇ ਪ੍ਰੋਜੈਕਟਾਂ ਨੂੰ ਵੱਖਰੇ ਤੌਰ ’ਤੇ ਬਿਲਡ ਕਰਨ ਜਾਂ ਟੈਸਟ ਕਰਨ ਦਾ ਪ੍ਰਬੰਧ ਕਰ ਸਕਦੇ ਹੋ।",
-      "ਬਿਲਡ ਦੀਆਂ ਫ਼ਾਈਲਾਂ ਅਤੇ ਰਿਪੋਰਟਾਂ ਸੰਭਾਲ ਕੇ ਰੱਖਣ ਦੀ ਚੋਣ ਕਰ ਸਕਦੇ ਹੋ। ਡਾਊਨਲੋਡ ਵੇਲੇ ਆਪਣੇ ਆਪ ਜਾਂਚ ਹੁੰਦੀ ਹੈ ਕਿ ਸਮੱਗਰੀ ਪੂਰੀ ਅਤੇ ਬਿਨਾਂ ਬਦਲਾਅ ਦੇ ਹੈ।",
-      "ਵਰਕਫਲੋ ਦੇ ਕਿਸੇ ਪੜਾਅ ਦਾ ਸਮਾਂ ਮੁੱਕਣ ਉੱਤੇ ਨਤੀਜੇ ਦੀ ਸਮੀਖਿਆ ਕਰਨ ਲਈ ਕਿਹਾ ਜਾਵੇਗਾ ਤਾਂ ਜੋ ਅਸਪਸ਼ਟ ਨਤੀਜੇ ਵਾਲੀ ਕਾਰਵਾਈ ਮੁੜ ਕਰਨ ਤੋਂ ਬਚਿਆ ਜਾ ਸਕੇ।",
-      "ਦਫ਼ਤਰ ਵਿੱਚ ਮੁਲਾਜ਼ਮਾਂ ਦੀਆਂ ਰਿਪੋਰਟਾਂ ਕ੍ਰਮਵਾਰ ਦਿਖਾਈ ਦਿੰਦੀਆਂ ਹਨ। ਮੋਬਾਈਲ ਚੈਨਲ ਦੀ ਸਥਿਤੀ ਦਿਖਾਉਣ ਦੇ ਤਰੀਕੇ ਅਤੇ ਜੰਤਰਾਂ ਦੀ ਪੇਅਰਿੰਗ ਵਿੱਚ ਸੁਧਾਰ ਹੋਇਆ ਹੈ।"
+      "ਸੈਟਿੰਗਾਂ ਵਿੱਚ Jarvis ਸਰਵਰ ਅੱਪਗ੍ਰੇਡ ਕਰੋ",
+      "ਸੈੱਟਅੱਪ ਸਹਾਇਕ ਨਾਲ ਤੈਨਾਤ ਕੀਤੇ Ubuntu ਸਰਵਰ ਨੂੰ ਡੈਸਕਟਾਪ ਐਪ ਤੋਂ SSH ਕੁੰਜੀ ਨਾਲ ਅੱਪਗ੍ਰੇਡ ਕਰ ਸਕਦੇ ਹੋ।",
+      "ਅੱਪਗ੍ਰੇਡ ਤੋਂ ਪਹਿਲਾਂ ਸਰਵਰ ਦੀ ਪਛਾਣ ਅਤੇ ਮੌਜੂਦਾ ਟਾਸਕਾਂ ਦੀ ਜਾਂਚ ਹੁੰਦੀ ਹੈ। ਸਿਰਫ਼ Jarvis ਸੇਵਾ ਮੁੜ ਚਾਲੂ ਹੁੰਦੀ ਹੈ।",
+      "ਰਿਮੋਟ ਕਨੈਕਸ਼ਨ ਵੇਲੇ ਜਾਂਚ ਹੁੰਦੀ ਹੈ ਕਿ ਜੰਤਰ ਮੁੜ ਪੇਅਰ ਕੀਤਾ ਗਿਆ ਹੈ ਜਾਂ ਨਹੀਂ। ਸਾਂਝਾ ਕਰਨ ਦੀ ਇਜਾਜ਼ਤ ਵਾਪਸ ਲੈਣ ਨਾਲ ਮੌਜੂਦਾ ਕਨੈਕਸ਼ਨ ਬੰਦ ਹੋ ਜਾਂਦੇ ਹਨ।",
+      "Mac ਉੱਤੇ ਪਲੱਗਇਨ ਤੋਂ ਫ਼ਾਈਲ ਸੰਭਾਲਣ ਮਗਰੋਂ ਵਿੰਡੋ ਅਤੇ ਕੀਬੋਰਡ ਦਾ ਫੋਕਸ ਹੁਣ ਵਧੇਰੇ ਭਰੋਸੇਯੋਗ ਢੰਗ ਨਾਲ ਬਹਾਲ ਹੁੰਦਾ ਹੈ।"
     ],
     "pl-PL": [
-      "Kompilacja na wielu urządzeniach i odzyskiwanie zadań",
-      "W jednym przepływie pracy możesz niezależnie zaplanować kompilowanie lub testowanie projektów w systemie Windows i na komputerze Mac.",
-      "Możesz zdecydować, czy zachować artefakty kompilacji i raporty. Podczas pobierania ich integralność jest sprawdzana automatycznie.",
-      "Po przekroczeniu limitu czasu kroku przepływu pracy pojawi się prośba o sprawdzenie wyniku. Pozwala to uniknąć powtórzenia operacji, której wynik jest nieznany.",
-      "W widoku „Biuro” raporty pracowników pojawiają się po kolei. Usprawniliśmy wyświetlanie stanu kanału mobilnego i parowanie urządzeń."
+      "Aktualizacja serwera Jarvis w ustawieniach",
+      "W aplikacji komputerowej możesz użyć klucza SSH, aby zaktualizować serwer Ubuntu wdrożony za pomocą kreatora instalacji.",
+      "Przed aktualizacją sprawdzane są tożsamość serwera i bieżące zadania. Ponownie uruchamiana jest tylko usługa Jarvis.",
+      "Podczas łączenia zdalnego sprawdzane jest, czy urządzenie zostało ponownie sparowane. Wyłączenie udostępniania kończy istniejące połączenia.",
+      "Na komputerze Mac po zapisaniu pliku z poziomu wtyczki sprawniej przywracane są aktywne okno i fokus klawiatury."
     ],
     "pt-BR": [
-      "Compilação entre dispositivos e recuperação de tarefas",
-      "Em um único fluxo de trabalho, você pode configurar o Windows e o Mac para compilar ou testar projetos de forma independente.",
-      "Você pode manter os artefatos de compilação e os relatórios. A integridade deles é verificada automaticamente durante o download.",
-      "Se uma etapa do fluxo de trabalho atingir o tempo limite, você receberá um aviso para revisar o resultado e evitar repetir uma operação com desfecho incerto.",
-      "O Escritório mostra os informes da equipe em ordem. Melhoramos a exibição do status do canal móvel e o pareamento de dispositivos."
+      "Atualize o servidor do Jarvis em Configurações",
+      "No aplicativo para computador, você pode usar uma chave SSH para atualizar um servidor Ubuntu implantado com o assistente de instalação.",
+      "Antes da atualização, são verificadas a identidade do servidor e as tarefas em andamento. Somente o serviço do Jarvis é reiniciado.",
+      "As conexões remotas verificam se o dispositivo foi pareado novamente. Revogar o compartilhamento encerra as conexões existentes.",
+      "No Mac, melhoramos a restauração do foco da janela e do teclado depois de salvar um arquivo por meio de um plugin."
     ],
     "pt-PT": [
-      "Compilação entre dispositivos e recuperação de tarefas",
-      "Num único fluxo de trabalho, pode configurar o Windows e o Mac para compilar ou testar projetos de forma independente.",
-      "Pode manter os artefactos de compilação e os relatórios. A respetiva integridade é verificada automaticamente durante a transferência.",
-      "Se o tempo limite de um passo do fluxo de trabalho expirar, ser-lhe-á pedido que reveja o resultado para evitar repetir uma operação com desfecho incerto.",
-      "O Escritório apresenta os relatórios da equipa por ordem. Melhorámos a apresentação do estado do canal móvel e o emparelhamento de dispositivos."
+      "Atualize o servidor do Jarvis nas Definições",
+      "Na aplicação de ambiente de trabalho, pode utilizar uma chave SSH para atualizar um servidor Ubuntu implementado com o assistente de instalação.",
+      "Antes da atualização, são verificadas a identidade do servidor e as tarefas em curso. Só o serviço do Jarvis é reiniciado.",
+      "As ligações remotas verificam se o dispositivo voltou a ser emparelhado. A revogação da partilha termina as ligações existentes.",
+      "No Mac, o foco da janela e do teclado é reposto de forma mais fiável depois de guardar um ficheiro através de um plugin."
     ],
     "ro-RO": [
-      "Compilare pe mai multe dispozitive și recuperarea sarcinilor",
-      "În același flux de lucru, poți programa compilarea sau testarea independentă a proiectelor pe Windows și Mac.",
-      "Poți alege să păstrezi artefactele de compilare și rapoartele. Integritatea lor se verifică automat la descărcare.",
-      "Dacă un pas din fluxul de lucru depășește timpul alocat, ți se va cere să verifici rezultatul pentru a evita repetarea unei operații cu rezultat incert.",
-      "În secțiunea Birou, rapoartele membrilor echipei apar în ordine. Am îmbunătățit afișarea stării canalului mobil și asocierea dispozitivelor."
+      "Actualizează serverul Jarvis din Setări",
+      "Din aplicația desktop, poți folosi o cheie SSH pentru a actualiza serverele Ubuntu instalate cu expertul de configurare.",
+      "Înainte de actualizare se verifică identitatea serverului și sarcinile în curs. Se repornește doar serviciul Jarvis.",
+      "La conectarea la distanță se verifică dacă dispozitivul a fost asociat din nou. Revocarea partajării închide conexiunile active.",
+      "Pe Mac, fereastra și focalizarea tastaturii se restabilesc mai fiabil după ce salvezi un fișier dintr-un modul de extensie."
     ],
     "ru-RU": [
-      "Сборка на нескольких устройствах и восстановление задач",
-      "В одном рабочем процессе можно независимо планировать сборку или тестирование проектов в Windows и на Mac.",
-      "Можно включить хранение артефактов сборки и отчётов. При скачивании их целостность проверяется автоматически.",
-      "Если время выполнения шага рабочего процесса истечёт, вам предложат проверить результат, чтобы не повторить операцию с неизвестным исходом.",
-      "В разделе «Офис» отчёты сотрудников отображаются по порядку. Улучшены отображение состояния мобильного канала и сопряжение устройств."
+      "Обновление сервера Jarvis в настройках",
+      "В настольном приложении можно с помощью ключа SSH обновить сервер Ubuntu, развёрнутый через мастер установки.",
+      "Перед обновлением проверяются подлинность сервера и текущие задачи. Перезапускается только служба Jarvis.",
+      "При удалённом подключении проверяется, выполнялось ли повторное сопряжение устройства. При отключении общего доступа текущие соединения разрываются.",
+      "На Mac после сохранения файла из плагина надёжнее восстанавливаются активное окно и фокус клавиатуры."
     ],
     "sk-SK": [
-      "Zostavovanie na viacerých zariadeniach a obnovenie úloh",
-      "V jednom pracovnom postupe môžete naplánovať nezávislé zostavovanie alebo testovanie projektov v systéme Windows a na počítači Mac.",
-      "Môžete si vybrať, či chcete uchovať artefakty zostavenia a správy. Pri sťahovaní sa ich integrita automaticky overí.",
-      "Ak krok pracovného postupu prekročí časový limit, zobrazí sa výzva na kontrolu výsledku. Predídete tak opakovaniu akcie s nejasným výsledkom.",
-      "V zobrazení Kancelária sa hlásenia zamestnancov uvádzajú v poradí. Vylepšili sme zobrazenie stavu mobilného kanála a párovanie zariadení."
+      "Aktualizácia servera Jarvis v nastaveniach",
+      "Server Ubuntu nasadený sprievodcom inštaláciou môžete z počítačovej aplikácie aktualizovať pomocou kľúča SSH.",
+      "Pred aktualizáciou sa overí identita servera a skontrolujú sa aktuálne úlohy. Reštartuje sa iba služba Jarvis.",
+      "Pri vzdialenom pripojení sa kontroluje, či bolo zariadenie znova spárované. Odobratím povolenia na zdieľanie sa ukončia existujúce pripojenia.",
+      "Po uložení súboru z doplnku na počítači Mac sa teraz spoľahlivejšie obnoví aktívne okno aj zameranie vstupu z klávesnice."
     ],
     "sl-SI": [
-      "Gradnja v več napravah in nadaljevanje nalog",
-      "V istem poteku dela lahko neodvisno gradite ali preizkušate projekte v računalnikih s sistemom Windows in računalnikih Mac.",
-      "Izberete lahko hranjenje artefaktov gradnje in poročil. Njihova celovitost se med prenosom samodejno preveri.",
-      "Če se čas za izvedbo koraka poteka dela izteče, boste pozvani k pregledu rezultata, da ne bi ponovili dejanja z nejasnim izidom.",
-      "V pogledu »Pisarna« so poročila zaposlenih prikazana po vrsti. Izboljšana sta prikaz stanja mobilnega kanala in seznanjanje naprav."
+      "Nadgradnja strežnika Jarvis v nastavitvah",
+      "Strežnik s sistemom Ubuntu, nastavljen s čarovnikom za namestitev, lahko nadgradite iz namizne aplikacije s ključem SSH.",
+      "Pred nadgradnjo se preverijo identiteta strežnika in trenutne naloge. Znova se zažene samo storitev Jarvis.",
+      "Pri oddaljenem povezovanju se preveri, ali je bila naprava znova seznanjena. Preklic skupne rabe prekine obstoječe povezave.",
+      "V računalnikih Mac se po shranjevanju datoteke iz vtičnika zanesljiveje obnovita fokus okna in fokus tipkovnice."
     ],
     "so-SO": [
-      "Dhisidda mashaariicda ee qalabyo kala duwan iyo soo celinta hawlaha",
-      "Hal habraac shaqo ayaad ku qorshayn kartaa in mashaariic si kala madax bannaan loogu dhiso ama loogu tijaabiyo Windows iyo Mac.",
-      "Waxaad dooran kartaa inaad kaydiso faylasha la dhisay iyo warbixinnada. Inta la soo dejinayo si toos ah ayaa loo hubiyaa inay dhammaystiran yihiin oo aanay isbeddelin.",
-      "Haddii waqtigii loo qabtay tallaabo ka mid ah habraaca shaqada uu dhammaado, waxaa lagaa codsanayaa inaad hubiso natiijada si aan loogu celin hawl aan la hubin sida ay ku dhammaatay.",
-      "Qaybta Xafiis waxay siday u kala horreeyaan u muujisaa warbixinnada xubnaha kooxda. Waxaa la hagaajiyay muujinta xaaladda kanaalka taleefanka iyo lammaanaynta qalabka."
+      "Ka cusboonaysii seerfarka Jarvis qaybta Dejinta",
+      "Barnaamijka kombiyuutarka waxaad ku adeegsan kartaa furaha SSH si aad u cusboonaysiiso seerfarrada Ubuntu ee lagu rakibay hagaha rakibidda.",
+      "Cusboonaysiinta ka hor waxaa la hubiyaa aqoonsiga seerfarka iyo hawlaha socda. Adeegga Jarvis oo keliya ayaa dib loo bilaabaa.",
+      "Marka meel fog laga soo xiriiro, waxaa la hubiyaa in qalabka mar kale la lammaaniyay iyo in kale. Ka noqoshada oggolaanshaha wadaagistu waxay joojisaa xiriirrada jira.",
+      "Marka aad Mac ku kaydiso fayl ka yimid kaabe, daaqadda iyo meesha uu kiiboodhku wax ku qorayo ayaa hadda si ka wanaagsan loogu soo celiyaa sidii hore."
     ],
     "sq-AL": [
-      "Kompilime në disa pajisje dhe rikuperimi i detyrave",
-      "Në të njëjtën rrjedhë pune, mund të planifikosh kompilimin ose testimin e projekteve në mënyrë të pavarur në Windows dhe Mac.",
-      "Mund të zgjedhësh të ruash artefaktet e kompilimit dhe raportet. Integriteti i tyre kontrollohet automatikisht gjatë shkarkimit.",
-      "Kur një hap i rrjedhës së punës tejkalon kohën e caktuar, do të të kërkohet të verifikosh rezultatin për të shmangur përsëritjen e një veprimi me rezultat të paqartë.",
-      "Te «Zyrë», raportet e anëtarëve të ekipit shfaqen sipas radhës. Janë përmirësuar shfaqja e gjendjes së kanalit celular dhe çiftimi i pajisjeve."
+      "Përditëso serverin Jarvis te Cilësimet",
+      "Nga aplikacioni për kompjuter mund të përdorësh një çelës SSH për të përditësuar serverët Ubuntu të instaluar me udhëzuesin e instalimit.",
+      "Para përditësimit kontrollohen identiteti i serverit dhe detyrat në ekzekutim. Riniset vetëm shërbimi Jarvis.",
+      "Gjatë lidhjes në distancë kontrollohet nëse pajisja është çiftuar sërish. Revokimi i ndarjes ndërpret lidhjet ekzistuese.",
+      "Në Mac, pas ruajtjes së një skedari nga një shtojcë, dritarja dhe fokusi i tastierës rikthehen në mënyrë më të besueshme."
     ],
     "sr-RS": [
-      "Изградња на више уређаја и наставак задатака",
-      "У једном радном току можете независно заказати изградњу или тестирање пројеката на систему Windows и рачунару Mac.",
-      "Можете одабрати да сачувате артефакте изградње и извештаје. Њихов интегритет се аутоматски проверава при преузимању.",
-      "Ако истекне време за корак радног тока, добићете захтев да проверите резултат како не бисте поновили радњу чији исход није познат.",
-      "Одељак „Канцеларија“ приказује извештаје запослених редом. Побољшани су приказ стања мобилног канала и упаривање уређаја."
+      "Надоградња сервера Jarvis у одељку „Подешавања“",
+      "Сервер са системом Ubuntu постављен помоћу чаробњака за инсталацију можете надоградити из апликације за рачунар уз SSH кључ.",
+      "Пре надоградње проверавају се идентитет сервера и тренутни задаци. Поново се покреће само услуга Jarvis.",
+      "При удаљеном повезивању проверава се да ли је уређај поново упарен. Искључивањем дељења прекидају се постојеће везе.",
+      "На рачунару Mac се после чувања фајла из додатка поузданије враћају активни прозор и фокус тастатуре."
     ],
     "sv-SE": [
-      "Byggen på flera enheter och återställning av uppgifter",
-      "I samma arbetsflöde kan du låta Windows och Mac bygga eller testa projekt oberoende av varandra.",
-      "Du kan välja att behålla byggartefakter och rapporter. Deras integritet kontrolleras automatiskt vid nedladdning.",
-      "Om ett steg i arbetsflödet överskrider tidsgränsen uppmanas du att granska resultatet. Då undviker du att upprepa en åtgärd med oklart resultat.",
-      "I Kontor visas medarbetarnas rapporter i ordning. Statusvisningen för mobilkanalen och parkopplingen av enheter har förbättrats."
+      "Uppgradera Jarvis-servern i Inställningar",
+      "Du kan använda en SSH-nyckel i skrivbordsappen för att uppgradera en Ubuntu-server som installerats med installationsguiden.",
+      "Serverns identitet och pågående uppgifter kontrolleras före uppgraderingen. Bara Jarvis-tjänsten startas om.",
+      "Vid fjärranslutning kontrolleras om enheten har parkopplats på nytt. När du återkallar delningsbehörigheten avslutas befintliga anslutningar.",
+      "På Mac återställs fönster- och tangentbordsfokus mer tillförlitligt när du har sparat en fil från ett insticksprogram."
     ],
     "sw-TZ": [
-      "Ujenzi wa programu kwenye vifaa mbalimbali na urejeshaji wa kazi",
-      "Katika mtiririko mmoja wa kazi, unaweza kupanga Windows na Mac zijenge au zijaribu miradi kila moja kivyake.",
-      "Unaweza kuchagua kuhifadhi faili za matokeo ya ujenzi na ripoti. Uadilifu wa faili hizo hukaguliwa kiotomatiki wakati wa kupakua.",
-      "Muda wa hatua ya mtiririko wa kazi ukiisha, utaombwa ukague matokeo ili kuepuka kurudia kitendo ambacho matokeo yake hayajulikani.",
-      "Ofisi huonyesha taarifa za wafanyakazi kwa mpangilio. Tumeboresha uonyeshaji wa hali ya chaneli ya simu na uoanishaji wa vifaa."
+      "Boresha seva ya Jarvis katika Mipangilio",
+      "Unaweza kutumia ufunguo wa SSH katika programu ya kompyuta ili kuboresha seva ya Ubuntu iliyowekwa kwa kutumia kisaidizi cha usakinishaji.",
+      "Utambulisho wa seva na kazi za sasa hukaguliwa kabla ya uboreshaji. Huduma ya Jarvis pekee ndiyo huanzishwa upya.",
+      "Muunganisho wa mbali hukagua kama kifaa kimeoanishwa tena. Kuondoa ruhusa ya kushiriki hukatisha miunganisho iliyopo.",
+      "Kwenye Mac, baada ya kuhifadhi faili kutoka kwenye programu-jalizi, dirisha na fokasi ya kibodi sasa hurejeshwa kwa uhakika zaidi."
     ],
     "ta-IN": [
-      "சாதனங்களுக்கிடையே கட்டமைத்தலும் பணிகளை மீட்டெடுத்தலும்",
-      "ஒரே பணிப்பாய்வில் Windows மற்றும் Mac இல் திட்டங்களைத் தனித்தனியாகக் கட்டமைக்கவோ சோதிக்கவோ ஏற்பாடு செய்யலாம்.",
-      "கட்டமைப்பு வெளியீடுகளையும் அறிக்கைகளையும் வைத்திருக்கத் தேர்வு செய்யலாம். பதிவிறக்கும்போது அவற்றின் முழுமை தானாகச் சரிபார்க்கப்படும்.",
-      "பணிப்பாய்வின் ஒரு படிக்கான நேரம் முடிந்தால், முடிவை மறுஆய்வு செய்யும்படி கேட்கப்படும். இதனால் முடிவு தெரியாத செயலை மீண்டும் இயக்குவதைத் தவிர்க்கலாம்.",
-      "அலுவலகத்தில் ஊழியர்களின் அறிக்கைகள் வரிசையாகக் காட்டப்படும். மொபைல் சேனல் நிலைக் காட்சியும் சாதன இணைசேர்ப்பும் மேம்படுத்தப்பட்டுள்ளன."
+      "அமைப்புகளில் Jarvis சேவையகத்தை மேம்படுத்துதல்",
+      "நிறுவல் வழிகாட்டி மூலம் அமைத்த Ubuntu சேவையகத்தை டெஸ்க்டாப் செயலியிலிருந்து SSH விசையைப் பயன்படுத்தி மேம்படுத்தலாம்.",
+      "மேம்படுத்தும் முன் சேவையகத்தின் அடையாளமும் தற்போதைய பணிகளும் சரிபார்க்கப்படும். Jarvis சேவை மட்டுமே மறுதொடக்கம் செய்யப்படும்.",
+      "தொலைநிலையிலிருந்து இணைக்கும்போது சாதனம் மீண்டும் இணைசேர்க்கப்பட்டதா எனச் சரிபார்க்கப்படும். பகிர்வு அனுமதியைத் திரும்பப் பெற்றால் ஏற்கெனவே உள்ள இணைப்புகள் துண்டிக்கப்படும்.",
+      "Mac இல் செருகுநிரல் மூலம் கோப்பைச் சேமித்ததும் முந்தைய சாளரம் மீண்டும் செயலில் வந்து, விசைப்பலகை உள்ளீடு சரியான இடத்துக்குத் திரும்பும் வசதி மேம்படுத்தப்பட்டுள்ளது."
     ],
     "te-IN": [
-      "పరికరాల మధ్య బిల్డ్‌లు, పనుల పునరుద్ధరణ",
-      "ఒకే వర్క్‌ఫ్లోలో Windows, Mac లో ప్రాజెక్ట్‌లను విడివిడిగా బిల్డ్ చేయడానికి లేదా పరీక్షించడానికి ఏర్పాటు చేయవచ్చు.",
-      "బిల్డ్ ఫైల్‌లు, నివేదికలు ఉంచాలా వద్దా అని ఎంచుకోవచ్చు. డౌన్‌లోడ్ చేసేటప్పుడు వాటి సమగ్రతను ఆటోమేటిక్‌గా తనిఖీ చేస్తాం.",
-      "వర్క్‌ఫ్లోలో ఏదైనా దశకు సమయం ముగిస్తే ఫలితాన్ని సమీక్షించమని అడుగుతాం. దీంతో ఫలితం తెలియని చర్యను మళ్లీ అమలు చేయకుండా ఉండవచ్చు.",
-      "కార్యాలయంలో సిబ్బంది నివేదికలు వరుసగా కనిపిస్తాయి. మొబైల్ ఛానల్ స్థితిని చూపే విధానాన్ని, పరికరాలను జత చేసే ప్రక్రియను మెరుగుపరిచాం."
+      "సెట్టింగ్‌లలో Jarvis సర్వర్‌ను అప్‌గ్రేడ్ చేయండి",
+      "సెటప్ విజార్డ్‌తో డిప్లాయ్ చేసిన Ubuntu సర్వర్‌ను డెస్క్‌టాప్ యాప్ నుంచి SSH కీతో అప్‌గ్రేడ్ చేయవచ్చు.",
+      "అప్‌గ్రేడ్‌కు ముందు సర్వర్ గుర్తింపును, ప్రస్తుత పనులను తనిఖీ చేస్తాం. Jarvis సేవ మాత్రమే మళ్లీ ప్రారంభమవుతుంది.",
+      "రిమోట్‌గా కనెక్ట్ అయ్యేటప్పుడు పరికరాన్ని మళ్లీ జత చేశారో లేదో తనిఖీ చేస్తాం. షేరింగ్ అనుమతిని ఉపసంహరిస్తే ప్రస్తుత కనెక్షన్‌లు ముగుస్తాయి.",
+      "Mac లో ప్లగిన్ నుంచి ఫైల్‌ను సేవ్ చేసిన తర్వాత విండో, కీబోర్డ్ ఫోకస్ ఇప్పుడు మరింత నమ్మకంగా పునరుద్ధరించబడతాయి."
     ],
     "th-TH": [
-      "การบิลด์ข้ามอุปกรณ์และการกู้คืนงาน",
-      "กำหนดให้ Windows และ Mac บิลด์หรือทดสอบโปรเจกต์แยกกันได้ในเวิร์กโฟลว์เดียว",
-      "เลือกเก็บไฟล์ผลลัพธ์จากการบิลด์และรายงานได้ ระบบจะตรวจสอบความสมบูรณ์ของไฟล์โดยอัตโนมัติเมื่อดาวน์โหลด",
-      "เมื่อขั้นตอนของเวิร์กโฟลว์หมดเวลา ระบบจะแจ้งให้คุณตรวจสอบผลลัพธ์ เพื่อหลีกเลี่ยงการดำเนินการซ้ำในกรณีที่ยังไม่ทราบผล",
-      "สำนักงานแสดงรายงานของพนักงานตามลำดับ ปรับปรุงการแสดงสถานะช่องทางมือถือและการจับคู่อุปกรณ์"
+      "อัปเกรดเซิร์ฟเวอร์ Jarvis ในการตั้งค่า",
+      "คุณอัปเกรดเซิร์ฟเวอร์ Ubuntu ที่ติดตั้งผ่านตัวช่วยติดตั้งได้จากแอปเดสก์ท็อปโดยใช้คีย์ SSH",
+      "ระบบจะตรวจสอบตัวตนของเซิร์ฟเวอร์และงานปัจจุบันก่อนอัปเกรด และจะรีสตาร์ทเฉพาะบริการ Jarvis เท่านั้น",
+      "เมื่อเชื่อมต่อระยะไกล ระบบจะตรวจสอบว่าอุปกรณ์ได้รับการจับคู่ใหม่หรือไม่ เมื่อเพิกถอนสิทธิ์การแชร์ ระบบจะตัดการเชื่อมต่อที่มีอยู่",
+      "บน Mac ระบบจะคืนโฟกัสของหน้าต่างและแป้นพิมพ์ได้ดีขึ้นหลังบันทึกไฟล์จากปลั๊กอิน"
     ],
     "tl": [
-      "Pag-build sa iba’t ibang device at pagbawi ng mga gawain",
-      "Sa iisang workflow, puwede mong itakdang mag-build o sumubok ng mga proyekto nang magkahiwalay sa Windows at Mac.",
-      "Puwede mong piliing panatilihin ang mga build artifact at ulat. Awtomatikong sinusuri ang integridad ng mga ito habang dina-download.",
-      "Kapag nag-time out ang isang hakbang sa workflow, hihilinging suriin mo ang resulta para maiwasang maulit ang pagkilos na hindi tiyak ang kinalabasan.",
-      "Sa Opisina, sunod-sunod nang ipinapakita ang mga ulat ng mga miyembro ng team. Pinahusay ang pagpapakita ng status ng channel sa mobile at ang pagpapares ng mga device."
+      "I-upgrade ang server ng Jarvis sa Mga setting",
+      "Gamit ang SSH key sa desktop app, puwede mong i-upgrade ang server ng Ubuntu na na-deploy gamit ang setup wizard.",
+      "Bago mag-upgrade, sinusuri ang pagkakakilanlan ng server at ang mga kasalukuyang gawain. Serbisyo lang ng Jarvis ang nire-restart.",
+      "Sa mga remote na koneksyon, sinusuri kung muling naipares ang device. Kapag binawi ang pahintulot sa pagbabahagi, mapuputol ang mga kasalukuyang koneksyon.",
+      "Sa Mac, mas maaasahan na ang pagbabalik ng focus ng window at keyboard pagkatapos mong mag-save ng file mula sa isang plugin."
     ],
     "tr-TR": [
-      "Cihazlar arası derleme ve görev kurtarma",
-      "Aynı iş akışında Windows ve Mac üzerinde birbirinden bağımsız proje derleme veya test adımları planlayabilirsiniz.",
-      "Derleme çıktılarını ve raporları saklamayı seçebilirsiniz. İndirme sırasında bütünlükleri otomatik olarak doğrulanır.",
-      "Bir iş akışı adımı zaman aşımına uğradığında sonucu gözden geçirmeniz istenir. Böylece sonucu belirsiz bir işlemi tekrarlamaktan kaçınabilirsiniz.",
-      "Ofis görünümünde çalışanların raporları sırayla gösterilir. Mobil kanal durumunun gösterimi ve cihaz eşleştirme iyileştirildi."
+      "Ayarlar’dan Jarvis sunucusunu yükseltme",
+      "Kurulum sihirbazıyla yüklenen Ubuntu sunucusunu masaüstü uygulamasından SSH anahtarıyla yükseltebilirsiniz.",
+      "Yükseltmeden önce sunucu kimliği ve mevcut görevler kontrol edilir. Yalnızca Jarvis hizmeti yeniden başlatılır.",
+      "Uzaktan bağlanırken cihazın yeniden eşleştirilip eşleştirilmediği kontrol edilir. Paylaşım izni kaldırıldığında mevcut bağlantılar kesilir.",
+      "Mac üzerinde bir eklentiden dosya kaydettikten sonra etkin pencere ve klavye odağı artık daha güvenilir biçimde geri yükleniyor."
     ],
     "uk-UA": [
-      "Збирання на різних пристроях і відновлення завдань",
-      "В одному робочому процесі можна запланувати незалежне збирання або тестування проєктів у Windows і на Mac.",
-      "За бажанням можна зберігати артефакти збирання та звіти. Під час завантаження їхня цілісність перевіряється автоматично.",
-      "Якщо крок робочого процесу перевищить ліміт часу, вам запропонують перевірити результат. Це допоможе не повторювати дію, наслідки якої ще невідомі.",
-      "У розділі «Офіс» звіти працівників відображаються по черзі. Покращено відображення стану мобільного каналу та спарювання пристроїв."
+      "Оновлення сервера Jarvis у налаштуваннях",
+      "Сервер Ubuntu, розгорнутий за допомогою майстра встановлення, можна оновити з настільної програми, використовуючи ключ SSH.",
+      "Перед оновленням перевіряються ідентичність сервера й поточні завдання. Перезапускається лише служба Jarvis.",
+      "Під час віддаленого підключення перевіряється, чи було пристрій спарено повторно. Після відкликання спільного доступу активні з’єднання припиняються.",
+      "На Mac після збереження файлу з плагіна надійніше відновлюються активне вікно й фокус клавіатури."
     ],
     "ur": [
-      "مختلف آلات پر بلڈ اور کاموں کی بحالی",
-      "ایک ہی ورک فلو میں آپ Windows اور Mac کے لیے پروجیکٹس کی بلڈ یا ٹیسٹنگ کا شیڈول الگ الگ طے کر سکتے ہیں۔",
-      "آپ بلڈ کی فائلیں اور رپورٹیں محفوظ رکھنے کا انتخاب کر سکتے ہیں۔ ڈاؤن لوڈ کے دوران ان کی سالمیت خودکار طور پر چیک ہوتی ہے۔",
-      "ورک فلو کے کسی مرحلے کا وقت ختم ہونے پر آپ سے نتیجے کا جائزہ لینے کو کہا جائے گا تاکہ ایسی کارروائی دوبارہ نہ ہو جس کا نتیجہ واضح نہیں۔",
-      "«دفتر» میں عملے کی رپورٹیں ترتیب سے دکھائی جاتی ہیں۔ موبائل چینل کی حالت کی نمائش اور آلات کی پیئرنگ بہتر بنائی گئی ہے۔"
+      "ترتیبات میں Jarvis سرور اپ گریڈ کریں",
+      "سیٹ اپ وزرڈ سے تعینات کیا گیا Ubuntu سرور ڈیسک ٹاپ ایپ سے SSH کلید کے ذریعے اپ گریڈ کیا جا سکتا ہے۔",
+      "اپ گریڈ سے پہلے سرور کی شناخت اور جاری کاموں کی جانچ ہوتی ہے۔ صرف Jarvis سروس دوبارہ شروع ہوتی ہے۔",
+      "ریموٹ کنکشن کے وقت چیک کیا جاتا ہے کہ آیا آلے کی پیئرنگ دوبارہ ہوئی ہے۔ اشتراک کی اجازت واپس لینے سے موجودہ کنکشن ختم ہو جاتے ہیں۔",
+      "Mac پر پلگ ان سے فائل محفوظ کرنے کے بعد ونڈو اور کی بورڈ کا فوکس اب زیادہ قابلِ اعتماد طریقے سے بحال ہوتا ہے۔"
     ],
     "vi-VN": [
-      "Dựng dự án trên nhiều thiết bị và khôi phục công việc",
-      "Trong cùng một quy trình làm việc, bạn có thể thiết lập để Windows và Mac dựng hoặc kiểm thử dự án một cách độc lập.",
-      "Bạn có thể chọn lưu giữ tệp đầu ra của bản dựng và báo cáo. Hệ thống tự động kiểm tra tính toàn vẹn khi tải xuống.",
-      "Nếu một bước trong quy trình làm việc hết thời gian chờ, bạn sẽ được nhắc xem xét kết quả để tránh lặp lại thao tác chưa rõ kết quả.",
-      "Văn phòng hiển thị báo cáo của các thành viên theo thứ tự. Đã cải thiện cách hiển thị trạng thái kênh di động và tính năng ghép đôi thiết bị."
+      "Nâng cấp máy chủ Jarvis trong Cài đặt",
+      "Bạn có thể dùng khóa SSH trong ứng dụng máy tính để nâng cấp máy chủ Ubuntu được triển khai bằng trình hướng dẫn cài đặt.",
+      "Hệ thống kiểm tra danh tính máy chủ và các công việc hiện tại trước khi nâng cấp. Chỉ dịch vụ Jarvis được khởi động lại.",
+      "Khi kết nối từ xa, hệ thống kiểm tra xem thiết bị đã được ghép đôi lại hay chưa. Việc thu hồi quyền chia sẻ sẽ ngắt các kết nối hiện có.",
+      "Trên Mac, cửa sổ và tiêu điểm bàn phím được khôi phục ổn định hơn sau khi bạn lưu tệp từ trình cắm."
     ]
   }
 }
