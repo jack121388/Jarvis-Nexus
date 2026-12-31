@@ -13,6 +13,7 @@ import threading
 import time
 
 from . import enrollment, setup
+from ..resources import protocol
 
 
 _FORWARDED = {"forwarded", "via", "x-real-ip", "x-client-ip", "true-client-ip", "cf-connecting-ip"}
@@ -167,9 +168,22 @@ class Gate:
         with self._lock:
             if self.identify(peer) != device:
                 raise PermissionError
-            entry = self._peers[peer[2]]
-            fields = ["Jarvis Desktop 2", self._server, device, entry["install"], entry["fingerprint"]]
-            return hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode()).hexdigest()
+            return self._scope(device, self._peers[peer[2]])
+
+    def _scope(self, device, entry):
+        fields = ["Jarvis Desktop 2", self._server, device, entry["install"], entry["fingerprint"]]
+        return hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode()).hexdigest()
+
+    def resource_identity(self, device):
+        """A stable, non-authorizing identifier for a currently enrolled peer."""
+        if self._dev:
+            return ""
+        with self._lock:
+            self._refresh()
+            for entry in self._peers.values():
+                if entry["id"] == device:
+                    return protocol.binding(self._scope(device, entry))
+        return ""
 
     def authorize(self, peer, headers, *, write=False):
         host = _one(headers, "Host") or ""

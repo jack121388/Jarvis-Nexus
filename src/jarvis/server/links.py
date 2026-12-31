@@ -12,14 +12,16 @@ import time
 
 from .. import remote
 from ..link import secure, session
+from .resource_link import Resources
 from .values import require
 
 
 class DeviceLinks:
     """Only a live, authenticated registration can offer API or SSH streams."""
 
-    def __init__(self, server, config_path):
+    def __init__(self, server, config_path, *, server_pin=None):
         self._server = server
+        self.resources = Resources(server, server_pin)
         self._peers = {}
         self._sockets = []
         self._lock = threading.Lock()
@@ -105,6 +107,7 @@ class DeviceLinks:
 
     def close(self):
         self._closed.set()
+        self.resources.close()
         with self._lock:
             for stop, *_ in self._peers.values():
                 stop.set()
@@ -144,6 +147,8 @@ class DeviceLinks:
                 and handler.headers.get_all("Connection", []) == ["Upgrade"]
                 and handler.headers.get_all("Upgrade", []) == [session.UPGRADE]
                 and handler.headers.get_all(remote.DIRECT_HEADER, []) == [remote.DIRECT_CAPABILITY])
+        stop = threading.Event()
+        registration, extra = self.resources.offer(device, peer, stop, handler.headers)
         outgoing, incoming = self._server.ice.grants(peer[0], None, data_only=True)
         handler.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         handler._responding = handler.close_connection = True
@@ -154,7 +159,6 @@ class DeviceLinks:
         handler.end_headers()
         handler.wfile.flush()
         sock = secure.bridge(handler.connection)
-        stop = threading.Event()
         check_at = 0.0
 
         def active():
@@ -169,15 +173,21 @@ class DeviceLinks:
             return True
 
         def accept(kind, stream):
-            if kind != "api" or not active():
+            if not active():
                 raise PermissionError
-            self._server.channel_request(stream, peer)
+            if kind == "resource" and registration.identity:
+                self.resources.accept(registration, stream)
+            elif kind == "api":
+                self._server.channel_request(stream, peer)
+            else:
+                raise PermissionError
 
         def publish(channels, engine):
             with self._lock:
                 record = self._peers.get(device)
                 if record and record[0] is stop:
                     self._peers[device] = (stop, peer, channels, engine)
+            self.resources.publish(registration, channels)
 
         try:
             with self._lock:
@@ -190,13 +200,15 @@ class DeviceLinks:
                 self._peers[device] = (stop, peer, None, None)
             if active():
                 sock.settimeout(5)
-                remote.send(sock, remote.message("ready", direct=outgoing))
-                session.run(sock, incoming, client=False, accept=accept, active=active, publish=publish)
+                remote.send(sock, remote.message("ready", direct=outgoing, **extra))
+                session.run(sock, incoming, client=False, accept=accept, active=active, publish=publish,
+                            mode="resources" if registration.identity else "legacy")
         except (EOFError, OSError, ValueError, RuntimeError) as exc:
             # Never log the ICE credentials, session description, or a user's data.
             logging.info("Jarvis link %s stopped (%s)", device, type(exc).__name__)
         finally:
             stop.set()
+            self.resources.publish(registration, None)
             with self._lock:
                 record = self._peers.get(device)
                 if record and record[0] is stop:

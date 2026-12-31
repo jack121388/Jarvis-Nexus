@@ -16,7 +16,7 @@ _HELLO = b"\xf0"
 _ALIVE = b"\xf1"
 
 
-def run(sock, direct, *, client, accept, active, publish):
+def run(sock, direct, *, client, accept, active, publish, mode="legacy"):
     """Publish only a fully connected data plane. Never replay an interrupted stream."""
     remote.validate_direct(direct, data_only=True)
     flow = remote.SignalFlow(direct, viewer=client)
@@ -24,7 +24,7 @@ def run(sock, direct, *, client, accept, active, publish):
     hello = _HELLO + bytes((int(client),)) + nonce
     expected = _HELLO + bytes((int(not client),)) + nonce
     engine = crossdesk.Engine(direct, viewer=client, control=False)
-    channels = Channels(client=client, accept=accept)
+    channels = Channels(client=client, accept=accept, mode=mode)
     sock.settimeout(4)
     connected = sent = received = ready = False
     last_signal = last_data = last_ping = last_heartbeat = monotonic()
@@ -70,6 +70,9 @@ def run(sock, direct, *, client, accept, active, publish):
                         if data != expected:
                             raise ValueError("Wrong device session")
                         received = True
+                        # Publish the authenticated channels before processing
+                        # any OPEN already queued behind the peer's hello.
+                        break
                     elif data != _ALIVE:
                         channels.receive(data)
                 else:

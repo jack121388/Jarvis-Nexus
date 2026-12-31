@@ -14,6 +14,7 @@ from ...link import grants, secure, session
 from ..remote import access
 from . import credentials
 from .network_watch import NetworkWatch
+from .resource_link import Resources
 from .upgrade import upgrade
 
 
@@ -22,6 +23,7 @@ class Link:
 
     def __init__(self, base):
         self.base = base
+        self.resources = Resources()
         self._lock = threading.Lock()
         self._thread = None
         self._binding = self._stop = self._channels = None
@@ -149,18 +151,30 @@ class Link:
                 pass
 
         def accept(kind, stream):
-            if kind != "ssh" or not allowed():
+            if kind in ("resource", "roster", "pair"):
+                self.resources.accept(registration, kind, stream)
+            elif kind == "ssh" and allowed():
+                threading.Thread(target=forward, args=(stream,), name="Jarvis local SSH", daemon=True).start()
+            else:
                 raise PermissionError
-            threading.Thread(target=forward, args=(stream,), name="Jarvis local SSH", daemon=True).start()
+
+        def publish(channels, _):
+            self._publish(stop, channels, network)
+            self.resources.publish(registration, channels)
 
         try:
             sock.settimeout(10)
             event = remote.parse(remote.receive(sock, deadline=time.monotonic() + 10, check=check))
-            if event.get("type") != "ready" or set(event) != {"type", "direct"} or stopped():
+            if (event.get("type") != "ready" or stopped()
+                    or ("resources" in event and not isinstance(event["resources"], dict)) or set(event) not in
+                    ({"type", "direct"}, {"type", "direct", "resources"})):
                 return
             direct = grants.localize(event["direct"], local, public, data_only=True)
+            registration = self.resources.negotiate(
+                event.get("resources"), credentials.role() if "resources" in event else "", scope,
+                local, public, direct, lambda: stopped() or ended.is_set(), allowed)
             session.run(sock, direct, client=True, accept=accept, active=lambda: not stopped(),
-                        publish=lambda channels, _: self._publish(stop, channels, network))
+                        publish=publish, mode="resources" if registration.server else "legacy")
         finally:
             ended.set()
             secure.finish(sock)

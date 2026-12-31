@@ -12,11 +12,13 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 
-_ACK, _OPEN, _DATA, _CREDIT, _FIN, _RESET = range(6)
+_ACK, _OPEN, _DATA, _CREDIT, _FIN, _RESET, _RESOURCE, _ROSTER, _PAIR = range(9)
+_OPENINGS = (_OPEN, _RESOURCE, _ROSTER, _PAIR)
 _HEADER = struct.Struct("!BBI")  # operation, acknowledged frame count, stream ID
 _AMOUNT = struct.Struct("!I")
 _MAX_FRAME = 12288
 _MAX_STREAMS = 24  # per initiator
+_MAX_RESOURCES = 10  # leave room for up to 12 SSH and 2 broker streams
 _MAX_PACKETS = 60
 _MAX_BYTES = 480 * 1024
 _WINDOW = 384 * 1024
@@ -27,6 +29,7 @@ _HALF_CLOSE_IDLE = 300
 class _Stream:
     sock: socket.socket
     opened: bool = False
+    operation: int = _OPEN
     inbound: bytearray = field(default_factory=bytearray)
     consumed: int = 0
     allowance: int = _WINDOW
@@ -39,12 +42,25 @@ class _Stream:
 class Channels:
     """Open local socket pairs concurrently. Only the pump thread calls receive."""
 
-    def __init__(self, *, client: bool, accept: Callable[[str, socket.socket], None]):
+    def __init__(self, *, client: bool, accept: Callable[[str, socket.socket], None], mode="legacy"):
         self._accept = accept
-        # Odd IDs always originate at the client (api), even ones at the server
-        # (ssh). No peer-selected destination or service name crosses the wire.
-        self._local = "api" if client else "ssh"
-        self._remote = "ssh" if client else "api"
+        if mode not in ("legacy", "resources", "peer"):
+            raise ValueError("Invalid channel mode")
+        # Fixed purposes only. A sibling session must never be able to open
+        # API, SSH or broker streams. Legacy handshakes keep the original wire.
+        local, remote = {}, {}
+        if mode != "peer":
+            local["api" if client else "ssh"] = _OPEN
+            remote[_OPEN] = "ssh" if client else "api"
+        if mode != "legacy":
+            local["resource"] = _RESOURCE
+            remote[_RESOURCE] = "resource"
+        if mode == "resources":
+            if client:
+                remote.update({_ROSTER: "roster", _PAIR: "pair"})
+            else:
+                local.update(roster=_ROSTER, pair=_PAIR)
+        self._local, self._remote = local, remote
         self._next = self._announced = 1 if client else 2
         self._expected = 2 if client else 1
         self._streams: OrderedDict[int, _Stream] = OrderedDict()
@@ -58,10 +74,13 @@ class Channels:
         self._sent_bytes = self._received = self._received_bytes = 0
         self._pending: tuple[bytes, int] | None = None
 
-    def _full(self, sid: int) -> bool:
-        return sum(key % 2 == sid % 2 for key in self._streams) >= _MAX_STREAMS
+    def _full(self, sid: int, operation: int) -> bool:
+        ops = [s.operation for key, s in self._streams.items() if key % 2 == sid % 2]
+        # Leave capacity for the primary API, SSH and the two broker streams.
+        return (len(ops) >= _MAX_STREAMS or (operation == _RESOURCE and ops.count(operation) >= _MAX_RESOURCES)
+                or (operation in (_ROSTER, _PAIR) and operation in ops))
 
-    def _attach(self, sid: int, opened: bool) -> socket.socket:
+    def _attach(self, sid: int, opened: bool, operation: int) -> socket.socket:
         app, internal = socket.socketpair()
         try:
             if app.family in (socket.AF_INET, socket.AF_INET6):  # Windows loopback
@@ -69,7 +88,7 @@ class Channels:
                     end.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             app.setblocking(True)
             internal.setblocking(False)
-            self._streams[sid] = _Stream(internal, opened)
+            self._streams[sid] = _Stream(internal, opened, operation)
             return app
         except BaseException:
             internal.close()
@@ -81,13 +100,14 @@ class Channels:
         with self._lock:
             if self._closed:
                 raise ConnectionError("Channel closed")
-            if kind != self._local:
+            if not isinstance(kind, str) or kind not in self._local:
                 raise PermissionError("Invalid channel direction")
-            if (self._full(self._next) or self._next > 0xFFFFFFFF
+            operation = self._local[kind]
+            if (self._full(self._next, operation) or self._next > 0xFFFFFFFF
                     or len(self._control) >= 2 * _MAX_PACKETS):
                 raise OSError("Channel capacity reached")
-            app = self._attach(self._next, False)
-            self._control.append((_OPEN, self._next))
+            app = self._attach(self._next, False, operation)
+            self._control.append((operation, self._next))
             self._next += 2
             self._wake.set()
             return app
@@ -101,17 +121,17 @@ class Channels:
                 raise ValueError("Too many pending channel controls")
             self._control.append((_RESET, sid))
 
-    def _incoming(self, sid: int) -> None:
-        if sid != self._expected:
+    def _incoming(self, sid: int, operation: int) -> None:
+        if sid != self._expected or operation not in self._remote:
             raise ValueError("Invalid channel sequence")
         self._expected += 2
-        if self._full(sid):
+        if self._full(sid, operation):
             self._drop(sid, reset=True)
             return
         try:
-            app = self._attach(sid, True)
+            app = self._attach(sid, True, operation)
             try:
-                self._accept(self._remote, app)
+                self._accept(self._remote[operation], app)
             except BaseException:
                 app.close()
                 raise
@@ -147,12 +167,12 @@ class Channels:
         if self._received > _MAX_PACKETS or self._received_bytes > _MAX_BYTES:
             raise ValueError("Channel receive window exceeded")
         length = size - _HEADER.size
-        if (not sid or op > _RESET or (op == _DATA and not length)
+        if (not sid or op > _PAIR or (op == _DATA and not length)
                 or (op == _CREDIT and length != _AMOUNT.size)
                 or (op not in (_DATA, _CREDIT) and length)):
             raise ValueError("Invalid channel frame")
-        if op == _OPEN:
-            self._incoming(sid)
+        if op in _OPENINGS:
+            self._incoming(sid, op)
             return
         limit = self._announced if sid % 2 == self._next % 2 else self._expected
         if sid >= limit:
@@ -258,7 +278,7 @@ class Channels:
         if stream is None:
             return
         stream.active = time.monotonic()
-        if op == _OPEN:
+        if op in _OPENINGS:
             self._announced += 2
             stream.opened = True
         elif op == _CREDIT:

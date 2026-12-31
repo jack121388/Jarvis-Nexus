@@ -60,10 +60,12 @@ class Ice:
     def __init__(self, config_path: Path | None):
         self.path = Path(config_path) if config_path is not None else None
 
-    def grants(self, viewer_ip: str, host_ip: str | None, *, data_only=False) -> tuple[dict, dict]:
+    def grants(self, viewer_ip: str, host_ip: str | None, *, data_only=False,
+               sibling=False) -> tuple[dict, dict]:
         """IPs are observed on authenticated TLS sockets. None denotes this Linux server."""
         if (self.path is None or not isinstance(viewer_ip, str) or type(data_only) is not bool
-                or (host_ip is not None and (data_only or not isinstance(host_ip, str)))):
+                or type(sibling) is not bool or sibling != (data_only and host_ip is not None)
+                or (host_ip is not None and not isinstance(host_ip, str))):
             raise ValueError("Invalid ICE request")
         public, local, secret, relay_only = _read(self.path)
         controller, desktop, session = uid(), uid(), uid()
