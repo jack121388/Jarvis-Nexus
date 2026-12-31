@@ -4,13 +4,15 @@ import struct
 import sys
 from time import monotonic
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QWidget
 
 from jarvis.remote import MAX_HEIGHT, MAX_WIDTH, coordinate, validate_input
 
 from ..design import color
+from ..i18n import tr
+from ._viewport import Viewport, ZOOM_LEVELS
 
 
 _K = Qt.Key
@@ -70,6 +72,9 @@ class Canvas(QWidget):
         self._motion.setInterval(16)
         self._motion.timeout.connect(self._send_move)
         self._move = None
+        self._projection = None
+        self._stalled = False
+        self._viewport = Viewport(self, self._view_moved)
 
     def apply(self, packet, ack):
         if not isinstance(packet, bytes) or len(packet) < _PICTURE.size:
@@ -81,13 +86,16 @@ class Canvas(QWidget):
             raise ValueError
         # Both supported desktop platforms are little-endian. Copy straight
         # into Qt's owned backing store before the engine releases the packet.
-        if self._image.width() != width or self._image.height() != height:
+        resized = self._image.width() != width or self._image.height() != height
+        if resized:
             self._image = QImage(width, height, QImage.Format_RGB32)
             if self._image.isNull():
                 raise MemoryError
         self._image.bits().cast("B")[:] = memoryview(packet)[_PICTURE.size:]
         self._seq = seq
         self._received_until = monotonic() + _FRAME_LIFETIME
+        if resized:
+            self._refit()
         self.update()
 
     def clear(self, *, through=0):
@@ -99,6 +107,9 @@ class Canvas(QWidget):
         self.displayed_seq = 0
         self.displayed_size = None
         self._received_until = self._displayed_until = self._painted_until = 0.
+        self._projection = None
+        self._stalled = False
+        self._viewport.layout(self._image)
         self.update()
 
     def fresh(self):
@@ -111,17 +122,44 @@ class Canvas(QWidget):
         self._painted_until = self._displayed_until
         return continuous
 
+    @property
+    def zoom(self):
+        return self._viewport.zoom
+
+    def set_zoom(self, percent):
+        if type(percent) is not int or percent not in ZOOM_LEVELS:
+            raise ValueError
+        if percent != self.zoom:
+            self.release_input()
+            self._viewport.zoom = percent
+            self._refit()
+
+    @property
+    def stalled(self):
+        return self._stalled
+
+    def set_stalled(self, stalled):
+        self._stalled = stalled
+        self.update()
+
     def _fit(self):
-        if self._image.isNull() or self.width() < 1 or self.height() < 1:
-            return QRectF()
-        # Use the same logical rectangle for painting, pointer and input,
-        # including when the window moves between displays at different DPI.
-        ratio = self.devicePixelRatioF()
-        size = self.size() * ratio
-        image = self._image.size().scaled(size, Qt.KeepAspectRatio).expandedTo(QSize(1, 1))
-        x = (size.width() - image.width()) // 2
-        y = (size.height() - image.height()) // 2
-        return QRectF(x / ratio, y / ratio, image.width() / ratio, image.height() / ratio)
+        return self._viewport.destination(self._image)
+
+    def _refit(self):
+        self._viewport.layout(self._image)
+        self._view_moved()
+
+    def _view_moved(self):
+        # Never finish a drag using coordinates from a different picture.
+        # A bitrate change with an identical projection needs no reset.
+        if self._projection != (self._fit(), self._viewport.visible(), self.devicePixelRatioF()):
+            self._motion.stop()
+            self._move = None
+            if self._buttons:
+                self.release_input()
+            if self._preedit:
+                self._update_ime()
+        self.update()
 
     def _span(self, rect):
         # Both ends refer to addressable pixels, including the final physical
@@ -154,15 +192,22 @@ class Canvas(QWidget):
 
     def paintEvent(self, event):
         rect = self._fit()
+        visible = self._viewport.visible()
         with QPainter(self) as painter:
             painter.fillRect(event.rect(), QColor("#101113"))
             if rect.isEmpty():
                 return
-            painter.setRenderHint(QPainter.SmoothPixmapTransform)
+            painter.setClipRect(visible)
+            painter.setRenderHint(QPainter.SmoothPixmapTransform, self.zoom != 100)
             painter.drawImage(rect, self._image, QRectF(self._image.rect()))
-            if self._pointer is not None:
+            if self._stalled and (self._seq == self.displayed_seq or monotonic() >= self._received_until):
+                painter.fillRect(visible, QColor(0, 0, 0, 160))
+                painter.setPen(QColor("#ffffff"))
+                painter.drawText(visible.adjusted(12, 4, -12, -4), Qt.AlignCenter | Qt.TextWordWrap,
+                                 tr("画面已暂停，正在等待新画面。"))
+            elif self._pointer is not None:
                 painter.save()
-                painter.setClipRect(rect)
+                painter.setClipRect(rect, Qt.IntersectClip)
                 painter.setRenderHint(QPainter.Antialiasing)
                 point = self._hotspot(rect)
                 for ink, width in (("#202124", 3.5), ("#ffffff", 1.8)):
@@ -173,7 +218,8 @@ class Canvas(QWidget):
                 if self._preedit:
                     self._draw_preedit(painter, rect)
                 painter.setPen(QPen(QColor(color("focus")), 2.))
-                painter.drawRect(QRectF(self.rect()).adjusted(1, 1, -1, -1))
+                painter.drawRect(visible.adjusted(1, 1, -1, -1))
+        self._projection = rect, visible, self.devicePixelRatioF()
         # Only painting a new picture renews input. Repaints of an old frame
         # (including cursor movement and focus changes) grant no extra time.
         if self._seq > self.displayed_seq and self.isVisible() and not self.window().isMinimized():
@@ -228,6 +274,13 @@ class Canvas(QWidget):
 
     def event(self, event):
         kind = event.type()
+        if hasattr(self, "_viewport") and kind in (
+                QEvent.DevicePixelRatioChange, QEvent.StyleChange, QEvent.LayoutDirectionChange, QEvent.LanguageChange):
+            handled = super().event(event)
+            if kind == QEvent.LanguageChange:
+                self._viewport.translate()
+            self._refit()
+            return handled
         if (kind in (QEvent.WindowDeactivate, QEvent.Hide)
                 or kind == QEvent.EnabledChange and not self.isEnabled()
                 or kind == QEvent.UngrabMouse and self._buttons):
@@ -246,13 +299,26 @@ class Canvas(QWidget):
 
     def _position(self, point, drag=False):
         box = self._fit()
-        if not self._available() or box.isEmpty():
+        visible = self._viewport.visible()
+        # A resize, pan or DPI migration may still be queued for repaint.
+        if not self._available() or self._projection != (box, visible, self.devicePixelRatioF()):
             return None
-        if not drag and not (box.left() <= point.x() < box.right() and box.top() <= point.y() < box.bottom()):
+        shown = visible.intersected(box)
+        if shown.isEmpty():
+            return None
+        if not drag and not (shown.left() <= point.x() < shown.right() and shown.top() <= point.y() < shown.bottom()):
             return None
         w, h = self._span(box)
-        x = (point.x() - box.x()) / w if w else 0.
-        y = (point.y() - box.y()) / h if h else 0.
+        # Clamp an outside release to the last *visible* pixel. A scrollbar
+        # or margin is never another part of the remote desktop.
+        # Qt rounds the viewport to an integer number of physical pixels.
+        # Do the rounding before subtracting the last pixel at fractional DPI.
+        ratio = self.devicePixelRatioF()
+        page = visible.size().toSize() * ratio
+        px = visible.left() + max(0., min((page.width() - 1) / ratio, point.x() - visible.left()))
+        py = visible.top() + max(0., min((page.height() - 1) / ratio, point.y() - visible.top()))
+        x = (px - box.x()) / w if w else 0.
+        y = (py - box.y()) / h if h else 0.
         return dict(x=max(0., min(1., x)), y=max(0., min(1., y)))
 
     def mouseMoveEvent(self, event):
@@ -341,7 +407,12 @@ class Canvas(QWidget):
         key, mods = event.key(), event.modifiers()
         # Keep the key chosen at press time even when Shift or the keyboard
         # layout changes before release. Repeats cannot cross a focus change.
-        physical = event.nativeScanCode() or event.nativeVirtualKey() or -key
+        # Some Qt backends omit native codes. Shift may be released before
+        # Tab or a punctuation key, changing its Qt key on the way up.
+        base = _K.Key_Tab if key == _K.Key_Backtab else key
+        if 32 <= key <= 126:
+            base = ord(_SHIFTED.get(chr(key), chr(key)))
+        physical = event.nativeScanCode() or event.nativeVirtualKey() or -base
         if not down:
             if not event.isAutoRepeat():
                 token = self._keys.pop(physical, None)
@@ -403,6 +474,8 @@ class Canvas(QWidget):
             if modifier or self._keys[physical] != token:
                 return
             self.outgoing.emit(dict(type="key", key=token, down=False))
+            if self._keys.get(physical) != token or not self._active():
+                return  # The synchronous receiver may have ended input.
         elif token in held:
             self._keys[physical] = token
             return
@@ -431,7 +504,7 @@ class Canvas(QWidget):
         # Anchor to the remote click, not the moving pointer. Keep both the
         # preview and the native candidate panel's anchor in canvas coordinates.
         point = self._hotspot(rect, self._ime_point)
-        area = rect.adjusted(4, 4, -4, -4)
+        area = rect.intersected(self._viewport.visible()).adjusted(4, 4, -4, -4)
         metrics = self.fontMetrics()
         height = metrics.height() + 10
         room = min(320, int(area.width()) - 20)
@@ -443,6 +516,7 @@ class Canvas(QWidget):
         y = point.y() + 12
         if y + height > area.bottom():
             y = max(area.top(), point.y() - 12 - height)
+        y = max(area.top(), min(y, area.bottom() - height))
         return QRectF(x, y, width, height), text
 
     def _draw_preedit(self, painter, rect):
@@ -470,8 +544,7 @@ class Canvas(QWidget):
         # toolbar. A held drag must never jump to a newly mapped point.
         if self._buttons and event.oldSize() != event.size():
             self.release_input()
-        if self._preedit:
-            self._update_ime()
+        self._refit()
 
     def _cancel_preedit(self):
         if not self._preedit:
