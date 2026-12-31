@@ -20,6 +20,7 @@ AppPublisher=Jarvis
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 SetupArchitecture=x64
+SetupMutex=Local\Jarvis.Desktop.Windows.x64.Setup
 MinVersion=10.0.17763
 PrivilegesRequired=lowest
 DefaultDirName={#DefaultHome}
@@ -93,6 +94,9 @@ var
   AbsentPaths, AbsentHashes: TArrayOfString;
   Created: array of Boolean;
   BackupSerial: Integer;
+  UpdateFrom, WatchId, RecoveryDir, BackupRoot: String;
+  Ready, Done, Accepted, Failed: NativeInt;
+  RetainBackup, FailedTrial: Boolean;
   ProtectedUpgrade, RestoreOnExit, LaunchHandled, PayloadVerified, RetirementDone: Boolean;
 
 function Attributes(FileName: String): Cardinal;
@@ -379,14 +383,85 @@ begin
   if not Result and not WizardSilent then MsgBox(Error, mbError, MB_OK);
 end;
 
+{ New supervisors identify the exact source inventory and create one-use
+  events before starting Setup. Older and interactive installers use neither. }
+function OpenSignal(Access: Cardinal; Inherit: Integer; Name: String): NativeInt;
+  external 'OpenEventW@kernel32.dll stdcall';
+function NotifySignal(Event: NativeInt): Integer;
+  external 'SetEvent@kernel32.dll stdcall';
+function WaitSignal(Event: NativeInt; Milliseconds: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseWatchHandle(Event: NativeInt): Integer;
+  external 'CloseHandle@kernel32.dll stdcall';
+function OpenExisting(Name: String; Access, Share: Cardinal; Security: NativeInt;
+  Disposition, Flags: Cardinal; Template: NativeInt): NativeInt;
+  external 'CreateFileW@kernel32.dll stdcall';
+function FlushBuffers(Handle: NativeInt): Integer;
+  external 'FlushFileBuffers@kernel32.dll stdcall';
+function ConsoleSession: Cardinal;
+  external 'WTSGetActiveConsoleSessionId@kernel32.dll stdcall';
+function SessionOf(Id: Cardinal; var Session: Cardinal): Integer;
+  external 'ProcessIdToSessionId@kernel32.dll stdcall';
+function ProcessId: Cardinal;
+  external 'GetCurrentProcessId@kernel32.dll stdcall';
+
+function ActiveSession: Boolean;
+var Id: Cardinal;
+begin
+  Result := (SessionOf(ProcessId, Id) <> 0) and (Id > 0) and (Id = ConsoleSession);
+end;
+
+function OrdinaryUser: Boolean; forward;
+
+function BindUpdate(Dir: String): Boolean;
+var I: Integer; Base, Manifest: String;
+begin
+  UpdateFrom := ExpandConstant('{param:JARVISFROM|}');
+  WatchId := ExpandConstant('{param:JARVISWATCH|}');
+  Result := (UpdateFrom = '') and (WatchId = '');
+  if Result then Exit;
+  if not WizardSilent or not OrdinaryUser or not ActiveSession or
+     (Length(UpdateFrom) <> 64) or (Length(WatchId) <> 32) then Exit;
+  for I := 1 to Length(WatchId) do
+    if Pos(WatchId[I], '0123456789abcdef') = 0 then Exit;
+  Manifest := Dir + '\.setup\files.sha256';
+  if not Ordinary(Manifest) or not FileExists(Manifest) or
+     (GetSHA256OfFile(Manifest) <> UpdateFrom) then Exit;
+  Base := 'Local\Jarvis.Update.' + WatchId;
+  Ready := OpenSignal(2, 0, Base + '.ready');
+  Done := OpenSignal($100000, 0, Base + '.done');
+  Accepted := OpenSignal($100000, 0, Base + '.accepted');
+  Failed := OpenSignal($100000, 0, Base + '.failed');
+  Result := (Ready <> 0) and (Done <> 0) and (Accepted <> 0) and (Failed <> 0) and
+    (WaitSignal(Done, 0) = 258) and (WaitSignal(Accepted, 0) = 258) and
+    (WaitSignal(Failed, 0) = 258);
+end;
+
+function FlushBackup(Path: String): Boolean;
+var Handle: NativeInt;
+begin
+  Result := False;
+  Handle := OpenExisting(Path, $40000000, 1, 0, 3, 0, 0);
+  if Handle = -1 then Exit;
+  try
+    Result := FlushBuffers(Handle) <> 0;
+  finally
+    CloseWatchHandle(Handle);
+  end;
+end;
+
 function SavedFile(Index: Integer): String;
 begin
+  if RecoveryDir <> '' then begin
+    Result := RecoveryDir + Copy(OldFiles[Index], Length(BackupRoot)+1, MaxInt);
+    Exit;
+  end;
   Result := ExpandConstant('{tmp}\jarvis-') + IntToStr(BackupSerial) +
     '-' + IntToStr(Index) + '.save';
 end;
 
 { Inno rolls back new files, but cannot recover previously replaced bytes.
-  Keep only verified, pre-existing application files in Setup's private temp dir. }
+  Save only verified, pre-existing application files, never user settings. }
 function SaveUpgrade(Dir: String): String;
 var
   Rows, Incoming: TArrayOfString;
@@ -396,7 +471,10 @@ var
 begin
   ProtectedUpgrade := False;
   Result := '';
-  if EmptyDir(Dir) then Exit;
+  if EmptyDir(Dir) then begin
+    if UpdateFrom <> '' then Result := CustomMessage('JarvisManifestCheck');
+    Exit;
+  end;
   Result := Inspect(Dir, Rows);
   if Result <> '' then Exit;
   Result := CustomMessage('JarvisManifestCheck');
@@ -413,6 +491,7 @@ begin
   SetArrayLength(ReplacementHashes, GetArrayLength(Rows));
   OldFiles[0] := Manifest;
   OldHashes[0] := GetSHA256OfFile(Manifest);
+  if (UpdateFrom <> '') and (OldHashes[0] <> UpdateFrom) then Exit;
   NewHashes[0] := GetSHA256OfFile(Package);
   if NewHashes[0] <> '{#ManifestHash}' then Exit;
   { New components and missing files repaired by this run have no saved copy.
@@ -442,6 +521,7 @@ begin
     ReplacementPaths[I] := '';
     Name := Copy(Rows[I], 66, MaxInt);
     Path := Dir + '\' + Name;
+    if (WatchId <> '') and not FileExists(Path) then Exit;
     if FileExists(Path) then begin
       OldFiles[I] := Path;
       OldHashes[I] := Copy(Rows[I], 1, 64);
@@ -458,19 +538,35 @@ begin
     end;
   end;
   Result := CustomMessage('JarvisTempSpace');
-  if not GetSpaceOnDisk64(ExpandConstant('{tmp}'), FreeBytes, TotalBytes) then Exit;
+  if WatchId = '' then begin
+    if not GetSpaceOnDisk64(ExpandConstant('{tmp}'), FreeBytes, TotalBytes) then Exit;
+  end else if not GetSpaceOnDisk64(Dir, FreeBytes, TotalBytes) then Exit;
   if FreeBytes < Required + 8388608 then Exit;
   Result := CustomMessage('JarvisBackupFailed');
+  if WatchId <> '' then begin
+    { Preserve a usable previous payload and receipt across setup termination
+      or a power interruption. Never adopt an earlier run's directory. }
+    Path := Dir + '\.setup\rollback-' + WatchId;
+    if not Ordinary(Path) or not ConfirmedAbsent(Path) or not CreateDir(Path) then Exit;
+    BackupRoot := Dir;
+    RecoveryDir := Path;
+  end;
   for I := 0 to GetArrayLength(OldFiles)-1 do begin
     Path := OldFiles[I];
     if Path <> '' then begin
-      if not Ordinary(Path) or not CopyFile(Path, SavedFile(I), True) then Exit;
+      if (RecoveryDir <> '') and (not Ordinary(SavedFile(I)) or
+         not ForceDirectories(ExtractFileDir(SavedFile(I)))) then Exit;
+      if not Ordinary(Path) or not Ordinary(SavedFile(I)) or
+         not CopyFile(Path, SavedFile(I), True) then Exit;
+      if (RecoveryDir <> '') and not FlushBackup(SavedFile(I)) then Exit;
       if GetSHA256OfFile(SavedFile(I)) <> OldHashes[I] then Exit;
     end;
   end;
   Result := CustomMessage('JarvisDiskSpace');
   if not GetSpaceOnDisk64(Dir, FreeBytes, TotalBytes) then Exit;
   if FreeBytes < {#IncomingBytes} + 8388608 then Exit;
+  if (WatchId <> '') and (not ActiveSession or not Ordinary(Manifest) or
+     (GetSHA256OfFile(Manifest) <> UpdateFrom)) then Exit;
   ProtectedUpgrade := True;
   Result := '';
 end;
@@ -481,6 +577,10 @@ begin
   Dir := RemoveBackslashUnlessRoot(WizardDirValue);
   Result := CheckDir(Dir);
   if Result <> '' then Exit;
+  if not BindUpdate(Dir) then begin
+    Result := CustomMessage('JarvisManifestCheck');
+    Exit;
+  end;
   CheckPaths;
   Result := SaveUpgrade(Dir);
 end;
@@ -616,6 +716,62 @@ begin
   MsgBox(CustomMessage('JarvisManualStart'), mbInformation, MB_OK);
 end;
 
+function CanRestoreTrial: Boolean;
+var I: Integer; Path: String; Handle: NativeInt;
+begin
+  Result := False;
+  if (UpdateFrom <> OldHashes[0]) or not ActiveSession or
+     not InstalledPayloadComplete(BackupRoot) then Exit;
+  for I := 0 to GetArrayLength(OldFiles)-1 do begin
+    Path := SavedFile(I);
+    if not Ordinary(Path) or not FileExists(Path) or
+       (GetSHA256OfFile(Path) <> OldHashes[I]) then Exit;
+  end;
+  { A second instance may have appeared after the supervisor's last check.
+    Request exclusive write access without writing, creating or truncating. }
+  Handle := OpenExisting(BackupRoot + '\Jarvis.exe', $40000000, 0, 0, 3, 0, 0);
+  if Handle = -1 then Exit;
+  Result := CloseWatchHandle(Handle) <> 0;
+end;
+
+procedure VerifyStartup;
+var Code, I: Integer; Dir, Target: String;
+begin
+  if not ProtectedUpgrade or not WizardSilent then Exit;
+  Dir := ExpandConstant('{app}');
+  Target := Dir + '\Jarvis.exe';
+  if WatchId = '' then begin
+    { Existing desktop supervisors wait for Setup to exit before reopening.
+      The packaged --check path uses temporary settings and no network. }
+    if GetEnv('PYINSTALLER_RESET_ENVIRONMENT') <> '1' then Exit;
+    for I := 0 to GetArrayLength(OldFiles)-1 do
+      if OldFiles[I] = '' then Exit;
+    if OrdinaryUser and ActiveSession then
+      PayloadVerified := Ordinary(Target) and (GetSHA256OfFile(Target) = '{#MainHash}') and
+        Exec(Target, '--check', Dir, SW_HIDE, ewWaitUntilTerminated, Code) and
+        (Code = 0) and InstalledPayloadComplete(Dir);
+    Exit;
+  end;
+  { The supervisor checks the complete payload, runs --check and observes the
+    actual child. A lost supervisor, session switch or ambiguous result must
+    never trigger restoration over a client that could still be running. }
+  RestoreOnExit := False;
+  RetainBackup := True;
+  { No installer controls remain actionable during the startup observation. }
+  WizardForm.Hide;
+  if not ActiveSession or (NotifySignal(Ready) = 0) or
+     (WaitSignal(Done, 90000) <> 0) or not ActiveSession then Exit;
+  if (WaitSignal(Accepted, 0) = 0) and (WaitSignal(Failed, 0) = 258) then begin
+    RetainBackup := not InstalledPayloadComplete(Dir);
+    Exit;
+  end;
+  if (WaitSignal(Failed, 0) <> 0) or (WaitSignal(Accepted, 0) <> 258) then Exit;
+  PayloadVerified := False;
+  FailedTrial := True;
+  RestoreOnExit := True;
+  RetainBackup := False;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var I: Integer; Folder: String;
 begin
@@ -623,6 +779,8 @@ begin
   if CurStep = ssInstall then RestoreOnExit := ProtectedUpgrade;
   if CurStep = ssPostInstall then begin
     VerifyInstalledPayload;
+    if not PayloadVerified then Exit;
+    VerifyStartup;
     if not PayloadVerified then Exit;
     if not ProtectedUpgrade then SaveInitialLanguage;
     RestoreOnExit := False;
@@ -680,10 +838,36 @@ begin
   Result := GetSHA256OfFile(Path) = OldHashes[Index];
 end;
 
+procedure ReleaseBackup;
+var I: Integer; Path, Parent: String;
+begin
+  if RetainBackup or (RecoveryDir = '') or not Ordinary(RecoveryDir) then Exit;
+  for I := GetArrayLength(OldFiles)-1 downto 0 do begin
+    Path := SavedFile(I);
+    if (OldFiles[I] <> '') and Ordinary(Path) and FileExists(Path) and
+       (GetSHA256OfFile(Path) = OldHashes[I]) then DeleteFile(Path);
+    Parent := ExtractFileDir(Path);
+    while (Length(Parent) > Length(RecoveryDir)) and
+          (Copy(Parent, 1, Length(RecoveryDir)+1) = RecoveryDir + '\') do begin
+      if not Ordinary(Parent) or not RemoveDir(Parent) then Break;
+      Parent := ExtractFileDir(Parent);
+    end;
+  end;
+  RemoveDir(RecoveryDir);
+end;
+
 procedure DeinitializeSetup;
 var I: Integer; Complete: Boolean;
 begin
-  if not RestoreOnExit then Exit;
+  if Ready <> 0 then CloseWatchHandle(Ready);
+  if Done <> 0 then CloseWatchHandle(Done);
+  if Accepted <> 0 then CloseWatchHandle(Accepted);
+  if Failed <> 0 then CloseWatchHandle(Failed);
+  if not RestoreOnExit then begin
+    ReleaseBackup;
+    Exit;
+  end;
+  if FailedTrial and not CanRestoreTrial then Exit;
   Complete := True;
   { Inno may have committed the new files before our final verification failed.
     A skipped copy, an unrelated file or a subsequent edit is never ours to remove. }
@@ -706,7 +890,14 @@ begin
       Complete := False;
     end;
   end;
-  if Complete then Log('Restored previous Jarvis files.')
+  if Complete and (RecoveryDir <> '') then
+    for I := 0 to GetArrayLength(OldFiles)-1 do
+      if not Ordinary(OldFiles[I]) or not FileExists(OldFiles[I]) or
+         (GetSHA256OfFile(OldFiles[I]) <> OldHashes[I]) then Complete := False;
+  if Complete then begin
+    Log('Restored previous Jarvis files.');
+    ReleaseBackup;
+  end
   else begin
     Log('Unable to restore every previous Jarvis file.');
     if not WizardSilent then
