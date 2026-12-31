@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from . import _mobile_relay as relay
+from . import _mobile_relay as relay, _phone_retry as retry
 from .handoff import Handoff, STALE, UNBOUND, review_focus
 from .phone_questions import check
 from ..values import require, validate_request_id
@@ -27,7 +27,7 @@ _STATUS = {
     "stopping": "正在停止这轮任务。",
     "done": "这轮任务已完成。",
     "stopped": "这轮任务已停止。",
-    "error": "这轮任务未完成，请在 Jarvis 桌面端查看。",
+    "error": "这轮任务未完成。发送 /状态 失败任务 核对当前任务，或在桌面端查看。",
 }
 
 
@@ -65,6 +65,7 @@ def set_peer(store, channel, peer, *, stop=None, closed=None, generation="", ini
             # Any transition, even unbind followed by the same credentials,
             # permanently retires both halves of a pending or active relay.
             relay.retire(store)
+        retry.clear(store, channel)
         store._channel_stops[channel] = flags
         if unchanged:
             return

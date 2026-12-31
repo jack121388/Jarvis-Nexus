@@ -9,7 +9,7 @@ import threading
 import time
 from functools import cached_property
 
-from . import _mobile_relay as relay, handoff, mobile, notices
+from . import _mobile_relay as relay, _phone_retry as retry, handoff, mobile, notices
 from .phone_questions import PhoneError
 from .session import ConversationChanged, Session, SessionBusy, set_peer
 from ...resources.protocol import ResourceError
@@ -237,6 +237,9 @@ class Gateway:
         if count >= (32 if stripped == "/停止" or verb == "relay_cancel" else 31):
             return False
         if stripped in ("/停止", "/新对话"):
+            if source is None and self._authorized() and self.valid(hook, expires):
+                with self.store.lock:
+                    retry.clear(self.store, self.channel)
             # A later upload in the same poll can become the new selection.
             # Do not invalidate that newer choice again in the worker.
             self.inbox.need_number = True
@@ -258,8 +261,15 @@ class Gateway:
             if not command and stripped and handoff.classic(stripped.split(None, 1)[0]) in _COMMANDS:
                 raise PhoneError("该命令不接受附加参数。请发送 /帮助 查看用法。")
             if command == handoff.COMMAND:
+                if source is not None and verb in retry.ACTIONS.values():
+                    raise PhoneError("核对失败任务请单独发送文字命令。")
                 control = self.session.handoff.plan(self.peer, verb, args)
                 text = verb
+                if verb in retry.ACTIONS.values():
+                    # A previous server sees a blocked command, never a prompt.
+                    # Treat a retry as a switch until its queue receipt commits.
+                    text = "switch" if verb == "retry_task" else "blocked"
+                    control = dict(action="blocked", error=retry.EXPIRED, retry=control)
                 if verb in relay.ACTIONS.values():
                     if verb == "relay_cancel":
                         control["revoked"] = True
@@ -561,7 +571,9 @@ class Gateway:
         plan = json.loads(row["handoff"])
         if plan["action"] == "blocked" and "relay" in plan:
             plan = plan["relay"]
-        switches = ("switch", "default", "resume", "relay_code", "relay_offer", "relay_accept")
+        if plan["action"] == "blocked" and "retry" in plan:
+            plan = plan["retry"]
+        switches = ("switch", "default", "resume", "retry_task", "relay_code", "relay_offer", "relay_accept")
         if plan["action"] in switches and self._waiting_before(row):
             raise PhoneError("还有消息在排队。请等它们完成，或发送 /停止 取消后再切换对话。")
         result = self.session.handoff.execute(

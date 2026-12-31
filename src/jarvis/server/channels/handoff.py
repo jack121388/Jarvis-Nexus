@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import hashlib
 import re
 
-from . import _mobile_relay as relay, phone_questions as questions
+from . import _mobile_relay as relay, _phone_retry as retry, phone_questions as questions
 from .phone_questions import PhoneError, check
 
 
@@ -17,6 +17,8 @@ HELP = ("手机接续桌面对话\n"
         "/切换 标题 或 /接管 #编号 进入对话（/switch、/takeover）\n"
         "/继续 要求 或 /continue 继续当前对话，也可直接发送文字\n"
         "/恢复 或 /resume 核对并继续已暂停的任务\n"
+        "/状态 失败任务 查看当前对话的最新失败主任务\n"
+        "/状态 重试任务 核对尚未提交的失败任务，按提示确认。/重试 仍用于附件\n"
         "/问题 或 /question 查看提问\n"
         "/选择 问题码 编号 或 /回答 问题码 文字（/choose、/answer）\n"
         "/默认 或 /default 回到原手机对话\n" + relay.HELP + "\n"
@@ -70,6 +72,10 @@ def classic(text):
 
 def command(text):
     parts = text.split(None, 1)
+    if len(parts) == 2 and parts[0] == "/状态":
+        sub = parts[1].split(None, 1)
+        if sub and sub[0] in retry.ACTIONS:
+            return retry.ACTIONS[sub[0]], sub[1] if len(sub) == 2 else ""
     verb = _ACTIONS.get(parts[0].casefold()) if parts else None
     if verb not in relay.ACTIONS.values() and relay.contains_code(text):
         return "relay_invalid", ""
@@ -182,6 +188,7 @@ class Handoff:
         return row["ticket"] + ":" + row["turn"] if row else None
 
     def release(self, peer):
+        retry.clear(self.store, self.channel)
         relay.retire(self.store)
         return self.store.db.execute("DELETE FROM channel_focus WHERE channel=? AND peer=? AND generation=?",
                                      (self.channel, peer, self.generation)).rowcount
@@ -189,6 +196,7 @@ class Handoff:
     def bind(self, db, peer, route, chat, turn):
         # Same transaction as the exact Store.send receipt. The candidate
         # turn is already the new head, so compare the previous ticket here.
+        retry.clear(self.store, self.channel)
         ticket = ""
         if route:
             ticket, previous = route.split(":")
@@ -315,7 +323,11 @@ class Handoff:
             cid, tid = current
             route = self.route(peer)
             plan = dict(action=verb, chat=cid, turn=tid, route=route)
-            if verb in ("answer", "choose"):
+            if verb in retry.ACTIONS.values():
+                check(not relay.is_route(route), "转接对话请在原渠道或桌面端核对失败任务。")
+                plan["confirmation"] = retry.confirmation(verb, args)
+                retry.Review(self, peer, plan).owned(tid)
+            elif verb in ("answer", "choose"):
                 question = self._question(cid, tid)
                 plan["response"] = questions.prepare(peer, (route or "").partition(":")[0], cid, tid,
                                                      question, verb, args)
@@ -411,6 +423,7 @@ class Handoff:
                 ticket=excluded.ticket,chat=excluded.chat,turn=excluded.turn,
                 target=excluded.target,binding=excluded.binding
         """, (self.channel, peer, self.generation, rid, cid, tid, target, plan["binding"]))
+        retry.clear(self.store, self.channel)
         relay.retire(self.store)
         self.store.tick()
         text = "已接管 " + self._describe(rows[0])
@@ -421,6 +434,8 @@ class Handoff:
             text += "\n" + UNBOUND
         elif state in ("queued", "waiting_device"):
             text += "\n发送 /状态 查看进度，或发送 /停止 取消任务。"
+        elif state == "failed":
+            text += "\n发送 /状态 失败任务 查看任务编号和重试条件。"
         elif state in ("paused", "waiting_user"):
             text += "\n发送 /恢复 核对任务后继续。"
         elif self.store.db.execute("SELECT 1 FROM outbox WHERE chat=? AND paused=1 LIMIT 1", (cid,)).fetchone():
@@ -431,11 +446,12 @@ class Handoff:
                      watch=watch, question=notice[0] if notice else "", route=rid + ":" + tid)
 
     def _resume(self, peer, rid, plan, authorize):
-        """The task center alone decides if a paused turn can run again."""
+        """Use the same transactional receipt for continue and guarded retry."""
+        review = retry.Review(self, peer, plan) if plan["action"] in retry.ACTIONS.values() else None
         cid, tid, route = plan["chat"], plan["turn"], plan["route"]
         tasks = self.store.tasks
         check(tasks, "任务中心暂时不可用，请稍后重试。")
-        changed = "任务状态已变化。请重新发送 /恢复 核对任务。"
+        changed = retry.EXPIRED if review else "任务状态已变化。请重新发送 /恢复 核对任务。"
 
         def bound():
             authorize()
@@ -444,11 +460,16 @@ class Handoff:
                   and self.store._head_id(cid) == tid, STALE)
 
         scope = (self.channel, peer, self.generation, cid, tid, route or "", rid, plan["confirmation"])
+        if review:
+            scope = ("phone-retry-v1", *scope)
         proof = hashlib.sha256("\0".join(scope).encode()).digest()
 
         def bind(db, chat, turn):
             authorize()
             check(chat == cid, STALE)
+            if review:
+                check(turn != tid, changed)
+                review.check(accepting=True)
             if turn == tid:
                 # In-place recovery owns no new dispatch.
                 bound()
@@ -472,17 +493,26 @@ class Handoff:
             """, (tid, rid, peer, cid, self.channel, self.generation, (route or "").partition(":")[0])).fetchone()
             if old:
                 # Older servers recorded only the task control and successor.
-                check(old["proof"] is None or old["proof"] == proof, changed)
+                check(old["proof"] == proof or not review and old["proof"] is None, changed)
+                if review:
+                    review.owned(old["turn"])
                 return self._resumed(peer, cid, old["turn"])
-            if plan["confirmation"] and self.store.db.execute("""
+            if not review and plan["confirmation"] and self.store.db.execute("""
                 SELECT 1 FROM channel_resolution r JOIN task_controls c ON c.result=r.turn
                 WHERE r.turn=? AND r.proof=? AND c.device=? AND c.request_id=?
             """, (tid, proof, self.channel, rid)).fetchone():
                 bound()
                 return self._resumed(peer, cid, tid)
 
-        task = tasks.handle(self.channel, dict(action="detail", id=tid), authorize=bound)["task"]
-        check(task["chat"] == cid and task["turn"] == tid and task["kind"] == "turn", STALE)
+            task = tasks.handle(self.channel, dict(action="detail", id=tid), authorize=bound)["task"]
+            check(task["chat"] == cid and task["turn"] == tid and task["kind"] == "turn", STALE)
+            if review:
+                review.owned(tid)
+                message = review.prepare(task, _label(task["name"]))
+                if message is not None:
+                    return Reply(message)
+        if review:
+            return self._apply_control(peer, rid, task, bound, bind, authorize, review)
         if "continue" not in task["actions"]:
             check(not plan["confirmation"], changed)
             with self.store.lock:
@@ -500,14 +530,30 @@ class Handoff:
             name = _label(task["name"])
             return Reply(f"将继续「{name}」。\n{warning}\n确认后发送 /恢复 {code} 确认")
         check(plan["confirmation"] == code, changed)
-        request = dict(action="continue", id=tid, version=task["version"], requestId=rid, confirm=True)
+        return self._apply_control(peer, rid, task, bound, bind, authorize)
+
+    def _apply_control(self, peer, rid, task, bound, bind, authorize, review=None):
+        def guard():
+            bound()
+            if review:
+                review.check()
+
+        cid = task["chat"]
+        request = dict(action="retry" if review else "continue", id=task["turn"],
+                       version=task["version"], requestId=rid, confirm=True)
         try:
-            result = tasks.handle(self.channel, request, authorize=bound, on_accept=bind)["task"]
+            result = self.store.tasks.handle(self.channel, request, authorize=guard, on_accept=bind)["task"]
+        except PhoneError:
+            raise
         except ValueError:
+            if review:
+                raise PhoneError("无法确认重试结果。请发送 /状态 或在桌面端按编号核对。") from None
             raise PhoneError("未能确认恢复结果，未自动重试。请发送 /状态 或在桌面端核对。") from None
         with self.store.lock:
             authorize()
             check(result["chat"] == cid, STALE)
+            if review:
+                review.owned(result["turn"])
             return self._resumed(peer, cid, result["turn"])
 
     def _resumed(self, peer, cid, new):
@@ -528,7 +574,7 @@ class Handoff:
         action = plan["action"]
         if action == "tasks":
             return self._tasks(peer, plan["page"], authorize)
-        if action == "resume":
+        if action == "resume" or action in retry.ACTIONS.values():
             return self._resume(peer, rid, plan, authorize)
         with self.store.lock:
             authorize()
@@ -540,6 +586,7 @@ class Handoff:
                     text, route = relay.execute(self, peer, rid, plan)
                     authorize()
                 if route or action == "relay_cancel":
+                    retry.clear(self.store, self.channel)
                     self.store.tick()
                 return Reply(text, switched=bool(route), route=route)
             if action == "chats":
