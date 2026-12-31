@@ -174,6 +174,24 @@ def _name(widget, text):
 
 
 class _Choice(QComboBox):
+    def __init__(self):
+        super().__init__()
+        self.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+
+    def sizeHint(self):
+        # The native macOS hint can leave the final glyph under the arrows.
+        # Reserve the icon slot, then the frame, padding and arrow at either end.
+        size = super().sizeHint()
+        metrics = self.fontMetrics()
+        width = max((metrics.horizontalAdvance(self.itemText(i)) for i in range(self.count())), default=0)
+        if any(not self.itemIcon(i).isNull() for i in range(self.count())):
+            width += self.iconSize().width() + 6
+        size.setWidth(max(size.width(), 126, width + 48))
+        return size
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
     def wheelEvent(self, event):
         event.ignore()
 
@@ -506,6 +524,7 @@ class Page(QWidget):
         else:
             note = tr("计划按本机时间显示。目标设备需保持 Jarvis 运行，退出后计划取消。")
         self.notice.setText(note)
+        self.notice.setAccessibleName(note)
         self.pending_row.setVisible(bool(job))
         if job:
             self._pending(job)
@@ -528,7 +547,24 @@ class Page(QWidget):
         self.apply_row.title.setText(hint if available else _message(state))
         self.apply.setText(tr("安排{}…", self.operation.currentText()))
         self.apply.setEnabled(not hidden and available and not self._writing)
+        self._describe_choices(note, hidden)
         self._render_wake(status.get("adapter"))
+
+    def _describe_choices(self, note, hidden):
+        # Some native accessibility trees omit static text inside a scroll area.
+        # Keep the context on the page and on the time picker when tabbing.
+        details = [self.title.text(), note]
+        for choice in (self.operation, self.timing):
+            label = choice.accessibleName()
+            if not hidden:
+                label = tr("{} · {}", label, choice.currentText())
+                details.append(label)
+            choice.setToolTip(label)
+        if not self.pending_row.isHidden():
+            details.append(self.pending_row.title.text())
+        self.setAccessibleDescription("\n".join(details))
+        self.operation.setAccessibleDescription("" if hidden else self.apply_row.title.text())
+        self.timing.setAccessibleDescription("" if hidden else self.operation.toolTip() + "\n" + note)
 
     def _paused(self, relay):
         now = time.monotonic()
