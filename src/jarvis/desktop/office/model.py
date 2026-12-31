@@ -57,6 +57,7 @@ class Snapshot:
     _checked: frozenset = field(default_factory=frozenset, compare=False, repr=False)
     withdrawals: frozenset = field(default_factory=frozenset, repr=False)
     _tracked_turns: frozenset = field(default_factory=frozenset, compare=False, repr=False)
+    _forms: frozenset = field(default_factory=frozenset, repr=False)
 
 
 _SLOTS = labels({"windows": "Windows", "server": "服务器 · 公共区", "mac": "Mac"})
@@ -153,7 +154,82 @@ def _devices(online, connected, order=(), loads=None):
     return tuple(devices)
 
 
-def _reply(turn):
+_LIST_ITEM = re.compile(r"^(?:[-*+•]|\d{1,9}[.)])\s+")
+
+
+def _rows(items):
+    return (item for item in items if _public(item)) if isinstance(items, list) else ()
+
+
+def _form_line(line):
+    return _LIST_ITEM.sub("", line.strip()).strip("*`")
+
+
+def _fingerprint(text):
+    lines = tuple(_form_line(line) for line in text.splitlines() if line.strip())
+    return hash(lines[0]), hash(lines)
+
+
+def _forms(request):
+    # An RPC can expire without a receipt. Remember only process-local
+    # fingerprints of the public form, never the options or a user's input.
+    titles, blocks = [], []
+    for question in _rows(request.get("questions")):
+        title = _caption(question.get("question"))
+        if title:
+            choices = tuple(label for opt in _rows(question.get("options"))
+                            if (label := _caption(opt.get("label"))))
+            titles.append(title)
+            blocks.append("\n".join((title, *choices)))
+    if len(titles) > 1:
+        blocks.extend(("\n".join(titles), "\n".join(blocks)))
+    return frozenset(map(_fingerprint, (*titles, *blocks)))
+
+
+def _submitted(title, turn, answered, queue):
+    for receipt in _rows(turn.get("replies")):
+        for item in _rows(receipt.get("items")):
+            question = item.get("question")
+            if isinstance(question, str) and title == question.strip():
+                return True
+    # Standalone async forms are submitted as "title\nanswer" steering
+    # messages. Compare only the prefix, gated by this turn's task journal.
+    if answered:
+        prefix = title + "\n"
+        for group in (turn.get("steers"), queue):
+            for item in _rows(group):
+                if group is queue and item.get("status") != "steering":
+                    continue
+                message = item.get("text")
+                if (not item.get("files") and isinstance(message, str)
+                        and len(message) > len(prefix) and message.startswith(prefix)):
+                    return True
+    return False
+
+
+def _closed_question(text, turn, forms, answered, queue):
+    if not isinstance(text, str) or not text or not (forms or turn.get("replies") or answered):
+        return False
+    # Check only the heading on a long streaming reply. A matching form
+    # requires the original choices too, so a new report can quote the title.
+    start = text.lstrip()
+    end = start.find("\n")
+    title = _form_line(start if end < 0 else start[:end])
+    if not title:
+        return False
+    key = hash(title)
+    if any(first == key for first, _ in forms):
+        return _fingerprint(text) in forms
+    # A fresh view has only the submitted titles. Require a full heading
+    # and an optional list, never a substring in a later update.
+    if not _submitted(title, turn, answered, queue):
+        return False
+    tail = start.rstrip().splitlines()[1:]
+    return (all(_LIST_ITEM.match(line.strip()) for line in tail if line.strip())
+            or len(tail) >= 2 and all(line.strip() for line in tail))
+
+
+def _reply(turn, forms=(), answered=False, queue=()):
     # Only the public reply, plan and commentary shown by the conversation
     # reader. Never fall back to an assignment, a user prompt or tool output.
     if not _public(turn):
@@ -170,7 +246,8 @@ def _reply(turn):
                 and step.get("phase") in (None, "commentary", "partial_answer")
                 and step.get("role") in (None, "assistant")):
             if text := _caption(step.get("text")):
-                return text
+                # Never rewind past an expired question to an older report.
+                return "" if _closed_question(text, turn, forms, answered, queue) else text
     return ""
 
 
@@ -200,12 +277,32 @@ def snapshot(session, feed, receiving=False, *, order=(), loads=None, previous=N
         receiving = True
     if not _public(latest) or latest.get("chat", chat) != chat:
         return Snapshot("", devices, (), "")
-    boss = _reply(latest)
     turn = latest.get("id", "")
     running = latest.get("state") == "running"
     phase = turn_badge(session, selected, latest, chat) if latest.get("state") else None
     busy = running and not phase
     thinking = False
+    connection = id(api), getattr(session, "connection_epoch", 0)
+    forms = frozenset()
+    if (turn and previous and previous.chat == chat and previous.turn == turn
+            and previous.origin[:2] == connection):
+        forms = previous._forms
+    request = data.get("question")
+    if (phase and phase.key == "waiting" and _public(request) and request.get("id")
+            and request["id"] == selected.get("waitingId")):
+        forms |= _forms(request)
+    task = selected.get("taskState")
+    answered = (busy and turn and selected.get("latestTurn") == turn and selected.get("status") == "running"
+                and _public(task) and task.get("turn") == turn and task.get("status") == "running"
+                and task.get("code") == "answered" and task.get("submitted") is True)
+    queue = data.get("queue")
+    # A provider can stream the form before it declares the commentary
+    # phase. Exclude that placeholder from the streaming indicator too.
+    if (not phase and latest.get("state") != "done"
+            and _closed_question(latest.get("answer"), latest, forms, answered, queue)
+            and _caption(latest["answer"])):
+        latest = dict(latest, answer="")
+    boss = "" if phase else _reply(latest, forms, answered, queue)
     if phase:
         boss = tr("等待输入或批准") if phase.key == "waiting" else phase.detail
     elif running and not boss:
@@ -217,7 +314,7 @@ def snapshot(session, feed, receiving=False, *, order=(), loads=None, previous=N
     connected_feed = feed.available and not feed.error and feed.s is session
     if connected_feed and hasattr(feed, "current"):
         connected_feed = feed.current(session)
-    origin = id(api), getattr(session, "connection_epoch", 0), getattr(feed, "generation", 0), connected_feed
+    origin = (*connection, getattr(feed, "generation", 0), connected_feed)
     # The main reply can stream much faster than the roster. Reuse only
     # exact strings that passed the excerpt filter in this office. Never
     # cache a rejected string, visibility decision or entire feed record.
@@ -317,4 +414,5 @@ def snapshot(session, feed, receiving=False, *, order=(), loads=None, previous=N
                                   row.get("started") or 0., assigned_name, avatar, employee, observed))
     return Snapshot(chat, devices, tuple(workers), boss, tuple(reports), busy, turn,
                     receiving, thinking, tuple(endings), origin, frozenset(withheld),
-                    _checked=frozenset(checked), withdrawals=withdrawals, _tracked_turns=frozenset(tracked))
+                    _checked=frozenset(checked), withdrawals=withdrawals, _tracked_turns=frozenset(tracked),
+                    _forms=forms)
