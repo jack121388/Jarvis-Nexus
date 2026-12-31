@@ -1,0 +1,548 @@
+"""Desktop clipboard consent, local ephemeral history and Qt-thread delivery."""
+from __future__ import annotations
+
+from collections import OrderedDict
+from contextvars import copy_context
+from dataclasses import dataclass, field
+from hashlib import sha256
+import threading
+import time
+from uuid import uuid4
+
+from PySide6.QtCore import QObject, QTimer, Signal, Slot
+from PySide6.QtGui import QImage
+from PySide6.QtWidgets import QApplication
+
+from ...resources import protocol
+from ...resources.clipboard import DESKTOP, Grant
+from ...resources.protocol import ResourceError
+from ..i18n import tr
+from . import clipbridge_native as native
+from .clipbridge_content import Clip, file_name, image_of, incoming, prepare, verify_files
+
+_RETENTION = 30 * 60
+_BYTES = 32 * 1024 * 1024
+_ROUTES = ("direct", "relay", "server", "connected")
+_FAILURE = {
+    "sensitive": "已跳过可能含有敏感信息的内容。",
+    "own": "这条内容已从剪贴板历史复制，请在历史中选择记录。",
+    "empty": "剪贴板中没有可用的内容。",
+    "too_large": "内容过大，无法同步到剪贴板。",
+    "unsupported": "暂不支持此剪贴板格式。文件夹请使用文件传输。",
+    "changed": "剪贴板内容或文件已变化，请重新复制。",
+    "denied": "请确认两台电脑均已允许剪贴板同步。",
+    "offline": "目标设备已离线。",
+    "busy": "正在处理剪贴板内容…",
+    "uncertain": "未能确认发送结果，请检查对方的剪贴板历史。",
+}
+
+
+@dataclass(repr=False)
+class _Record:
+    source: str
+    clip: Clip
+    digest: bytes
+    at: float = field(default_factory=time.time)
+    started: float = field(default_factory=time.monotonic)
+    key: str = field(default_factory=lambda: uuid4().hex)
+    synced_until: float = 0.
+    applied_revision: int = -1
+
+    def summary(self):
+        clip = self.clip
+        return dict(id=self.key, source=self.source, at=self.at, kind=clip.kind, size=clip.size,
+                    count=len(clip.paths) or 1, preview=clip.preview, width=clip.width, height=clip.height,
+                    paths=list(clip.paths))
+
+
+@dataclass(repr=False)
+class _Delivery:
+    grant: Grant
+    clip: Clip
+    image: QImage | None
+    context: object
+    revision: int
+    ready: threading.Event = field(default_factory=threading.Event)
+    error: str = "denied"
+
+
+class Bridge(QObject):
+    changed = Signal()
+    _incoming = Signal(object)
+
+    def __init__(self, hub, service):
+        super().__init__(hub)
+        self.hub, self.service = hub, service
+        self._peer = DESKTOP.get(hub.role)
+        self._closed = self._paused = self._loaded = False
+        self._grant = self._saved = self._job = None
+        self._report_after = 0.
+        self._history = OrderedDict()
+        self._downloads = {}
+        self._trimmed = QTimer(self, interval=0, singleShot=True)
+        self._trimmed.timeout.connect(self.changed)
+        self._clipboard = QApplication.clipboard()
+        self._watching = self._writing = self._queued = False
+        self._revision, self._serial = 0, None
+        self._debounce = QTimer(self, interval=160, singleShot=True)
+        self._debounce.timeout.connect(self._automatic)
+        self._poll = QTimer(self, interval=750)
+        self._poll.timeout.connect(self._new_copy)
+        self._expiry = QTimer(self, interval=5000)
+        self._expiry.timeout.connect(self._expire)
+        self._expiry.start()
+        self._incoming.connect(self._accept)
+        self.service.attach(self._receive)
+        hub.changed.connect(self._refresh)
+        hub.files.completed.connect(self._downloaded)
+        hub.files.failed.connect(self._failed_download)
+        QTimer.singleShot(0, self._refresh)
+
+    def _notify(self, message):
+        if not self._closed:
+            self.hub.notify(tr(message))
+
+    def _error(self, code, automatic=False):
+        if automatic:
+            if code not in ("too_large", "denied", "offline", "uncertain") or time.monotonic() < self._report_after:
+                return
+            self._report_after = time.monotonic() + 60
+        self._notify(_FAILURE.get(code, "未能完成剪贴板操作。"))
+
+    def settings(self, role):
+        supported = bool(self._peer and role == self._peer)
+        identity = self.hub.binding(role) if supported else ""
+        online = bool(supported and protocol.valid_binding(identity)
+                      and protocol.valid_binding(self.hub.binding(self.hub.role))
+                      and self.hub.route(role) in _ROUTES and "clipboard" in self.hub.features(role))
+        enabled = bool(supported and self._saved and (not identity or self._saved["identity"] == identity))
+        return dict(enabled=enabled, automatic=bool(enabled and self._saved["automatic"]),
+                    supported=supported, online=online, identity=identity)
+
+    def configure(self, role, enabled, automatic=False):
+        if self._closed or role != self._peer or not role or type(enabled) is not bool:
+            return False
+        if not enabled:
+            self.revoke(role)
+            return True
+        state = self.settings(role)
+        if not state["online"] or type(automatic) is not bool:
+            self._error("offline")
+            return False
+        item = dict(peer=role, local=self.hub.binding(self.hub.role),
+                    identity=state["identity"], automatic=automatic)
+        try:
+            self.service.save(item)
+        except OSError:
+            if not automatic:
+                self.revoke(role)
+            self._notify("未能保存剪贴板同步设置。")
+            return False
+        self._loaded, self._saved = True, item
+        self._refresh()
+        self.changed.emit()
+        return True
+
+    def revoke(self, role):
+        if role != self._peer or not role or self._closed:
+            return
+        self._loaded, self._saved = True, None
+        self.service.revoke(role)
+        self._grant = None
+        self._watch(False)
+        self._cancel_downloads()
+        self.clear()
+        try:
+            self.service.save(None)
+        except OSError:
+            self._notify("本次会话已关闭同步，未能清除已保存的设置。")
+
+    def _refresh(self):
+        """A disconnected device may return. A different registration never inherits consent."""
+        if self._closed or not self._peer:
+            return
+        first = not self._loaded
+        if first:
+            self._loaded, self._saved = True, self.service.preference()
+        state = self.settings(self._peer)
+        local = self.hub.binding(self.hub.role)
+        if self._saved and ((local and local != self._saved["local"])
+                            or (state["identity"] and not state["enabled"])):
+            return self.revoke(self._peer)
+        if state["enabled"] and state["online"] and not self._paused:
+            grant = self.service.enable(self._peer, state["identity"], state["automatic"], local)
+        else:
+            self.service.revoke(self._peer)
+            grant = None
+        if self._grant is not grant:
+            self._stop_job()
+            self._watch(False)
+            self._grant = grant
+            if grant and grant.automatic:
+                self._watch(True)
+            self.changed.emit()
+        elif first:
+            self.changed.emit()
+
+    def _active(self, grant):
+        if self._closed or self._paused or grant is not self._grant or not self.service.active(grant):
+            return False
+        state = self.settings(grant.peer)
+        return state["enabled"] and state["online"] and self.hub.binding(self.hub.role) == self._saved["local"]
+
+    def pause(self, paused):
+        if self._closed or paused == self._paused:
+            return
+        self._paused = bool(paused)
+        if self._paused:
+            self._stop_job()
+        self._refresh()
+        self.changed.emit()
+
+    def paused(self):
+        return self._paused
+
+    def busy(self):
+        return self._job is not None
+
+    def _watch(self, watch):
+        if self._watching == watch:
+            return
+        if watch:
+            self._clipboard.dataChanged.connect(self._new_copy)
+            self._serial = self._sequence()
+            # Qt observes the macOS pasteboard on activation. Check its generation
+            # while in the background, without fetching any pre-opt-in content.
+            if QApplication.platformName() == "cocoa":
+                self._poll.start()
+        else:
+            self._poll.stop()
+            self._debounce.stop()
+            self._clipboard.dataChanged.disconnect(self._new_copy)
+        self._watching = watch
+
+    @staticmethod
+    def _sequence():
+        try:
+            return native.sequence()
+        except ResourceError:
+            return None
+
+    def _new_copy(self):
+        if self._writing or not self._watching:
+            return
+        serial = self._sequence()
+        if serial is not None and serial == self._serial:
+            return
+        self._serial = serial
+        self._revision += 1
+        self._debounce.start()
+
+    def _automatic(self):
+        if self._active(self._grant) and self._grant.automatic:
+            if self.busy():
+                self._queued = True
+            else:
+                self._capture(self._peer, True)
+
+    def _stop_job(self):
+        self._queued = False
+        self._debounce.stop()
+        if self._job:
+            self._job.set()
+            self._job = None
+
+    def _run(self, work, done, automatic=False):
+        self._job = cancelled = threading.Event()
+
+        def finished(value=None, error=""):
+            if cancelled.is_set() or self._job is not cancelled:
+                return
+            self._job = None
+            if error:
+                self._error(error, automatic)
+            else:
+                done(value)
+            if self._queued and not self.busy():
+                self._queued = False
+                self._debounce.start()
+            self.changed.emit()
+
+        self.hub.submit(self, lambda: work(cancelled), finished, lambda code: finished(error=code))
+        self.changed.emit()
+
+    def capture(self, role=""):
+        self._capture(role, False)
+
+    def _capture(self, role, automatic):
+        if self._closed or self._paused or self.busy():
+            return
+        grant, revision = self._grant, self._revision
+        if role and (role != self._peer or not self._active(grant)):
+            if not automatic:
+                self._error("denied")
+            return
+        try:
+            snap = native.snapshot(self._clipboard)
+        except ResourceError as exc:
+            self._error(exc.code, automatic)
+            return
+        except (AttributeError, OSError, ValueError, RuntimeError):
+            if not automatic:
+                self._error("io")
+            return
+
+        def prepared(clip):
+            if automatic and revision != self._revision:
+                return
+            if role and not self._active(grant):
+                return
+            record, repeat = self._remember(self.hub.role, clip)
+            # A failed attempt must not suppress the next deliberate copy of the same value.
+            if role and not (automatic and repeat and time.monotonic() < record.synced_until):
+                self._send(record, grant, automatic)
+
+        self._run(lambda _cancelled: prepare(self.hub.role, snap, self.hub.call), prepared, automatic)
+
+    def send(self, key, role):
+        record = self._record(key)
+        if self._paused or self._closed or self.busy():
+            return
+        if (not record or record.source != self.hub.role or role != self._peer
+                or not self._active(self._grant)):
+            self._error("denied")
+            return
+        self._send(record, self._grant, False, from_history=True)
+
+    def _send(self, record, grant, automatic, from_history=False):
+        def work(cancelled):
+            if from_history and record.clip.kind == "files":
+                verify_files(record.source, record.clip, self.hub.call, cancelled)
+            self.service.send(self.hub.call, grant, record.clip.kind, record.clip.data, automatic, cancelled)
+
+        def sent(_result):
+            record.synced_until = time.monotonic() + 3
+            self._report_after = 0.
+            if not automatic and self._active(grant):
+                self._notify("已发送到对方的剪贴板历史。")
+
+        self._run(work, sent, automatic)
+
+    def _receive(self, grant, kind, data):
+        """Called by the authenticated RPC worker. Only an accepted history entry is acknowledged."""
+        revision = self._revision
+        clip, image = incoming(grant.peer, kind, data)
+        if not self.service.active(grant) or not protocol.authorized():
+            raise ResourceError("denied")
+        request = _Delivery(grant, clip, image, copy_context(), revision)
+        self._incoming.emit(request)
+        if not request.ready.wait(4):
+            request.ready.set()
+            request.clip = request.image = None
+            raise ResourceError("uncertain")
+        if request.error:
+            raise ResourceError(request.error)
+
+    @Slot(object)
+    def _accept(self, request):
+        grant, clip, image = request.grant, request.clip, request.image
+        try:
+            if (request.ready.is_set() or not self._active(grant)
+                    or not request.context.run(protocol.authorized)):
+                return
+            record, repeat = self._remember(grant.peer, clip)
+            if request.ready.is_set() or not self._active(grant) or not request.context.run(protocol.authorized):
+                self._history.pop(record.key, None)
+                self._trimmed.start()
+                return
+            record.synced_until = time.monotonic() + 3
+            request.error = ""
+        finally:
+            request.ready.set()
+        if (grant.automatic and clip.kind != "files" and record.applied_revision != self._revision
+                and request.revision == self._revision
+                and not self._debounce.isActive() and not self._queued):
+            self._write(record, image=image, automatic=True)
+        elif not repeat:
+            self._notify("收到新的剪贴板内容。")
+        self.changed.emit()
+
+    def _remember(self, source, clip):
+        self._trim()
+        digest = sha256(clip.data).digest()
+        first = next(iter(self._history), None)
+        repeat = False
+        record = _Record(source, clip, digest)
+        for key, old in self._history.items():
+            if old.digest == digest and old.clip.kind == clip.kind:
+                repeat = first == key
+                if repeat and old.source == source:
+                    return old, True
+                if repeat:
+                    record.synced_until = old.synced_until
+                del self._history[key]
+                break
+        self._history[record.key] = record
+        self._history.move_to_end(record.key, last=False)
+        self._trim()
+        return record, repeat
+
+    def _trim(self):
+        now, wall = time.monotonic(), time.time()
+        total = 0
+        for i, (key, record) in enumerate(list(self._history.items())):
+            clip = record.clip
+            total += len(clip.data) + sum(map(len, clip.paths))
+            if clip.thumbnail is not None:
+                total += clip.thumbnail.sizeInBytes()
+            if i >= 30 or total > _BYTES or max(now - record.started, wall - record.at) >= _RETENTION:
+                self._history.pop(key)
+                self._trimmed.start()
+
+    def _expire(self):
+        self.service.expire()
+        self._trim()
+
+    def _record(self, key):
+        self._trim()
+        return self._history.get(key)
+
+    def history(self):
+        self._trim()
+        return [record.summary() for record in self._history.values()]
+
+    def thumbnail(self, key):
+        record = self._record(key)
+        if record and record.clip.thumbnail is not None:
+            return QImage(record.clip.thumbnail)
+        return None
+
+    def remove(self, key):
+        if self._history.pop(key, None):
+            self._stop_job()
+            self.changed.emit()
+
+    def clear(self):
+        self._stop_job()
+        self._history.clear()
+        if self._active(self._grant):
+            # A payload queued before Clear must not reappear when the Qt loop resumes.
+            self.service.revoke(self._peer)
+            self._refresh()
+        self.changed.emit()
+
+    def copy(self, key):
+        record = self._record(key)
+        if not record or self._closed or self._paused or self.busy():
+            return
+        clip = record.clip
+        if clip.kind == "files" and record.source != self.hub.role:
+            self._error("denied")
+        elif clip.kind in ("image", "files"):
+            serial = self._sequence()
+
+            def decode(cancelled):
+                if clip.kind == "image":
+                    return image_of(clip.data)
+                verify_files(record.source, clip, self.hub.call, cancelled)
+
+            def decoded(image):
+                if self._record(key) is record and self._sequence() == serial:
+                    self._write(record, image=image)
+                else:
+                    self._error("changed")
+
+            self._run(decode, decoded)
+        else:
+            self._write(record)
+
+    def _write(self, record, *, image=None, paths=None, automatic=False):
+        self._writing = True
+        self._queued = False
+        self._debounce.stop()
+        self._revision += 1
+        try:
+            native.apply(self._clipboard, record.clip, image, paths, automatic)
+        except (ResourceError, OSError, RuntimeError, ValueError, AttributeError):
+            if automatic:
+                self._notify("已存入历史记录，未能替换本机剪贴板。")
+            else:
+                self._error("io")
+        else:
+            record.applied_revision = self._revision
+            if not automatic:
+                self._notify("已复制")
+        finally:
+            self._writing = False
+            self._serial = self._sequence()
+
+    def download(self, key, directory):
+        record = self._record(key)
+        if (not record or record.source != self._peer or record.clip.kind != "files"
+                or not directory or not self._active(self._grant)):
+            self._error("denied")
+            return
+        if self.busy() or any(item[0] == key for item in self._downloads.values()):
+            self._error("busy")
+            return
+        clip, grant, serial, revision = record.clip, self._grant, self._sequence(), self._revision
+
+        def check(cancelled):
+            with protocol.pinned({grant.peer: grant.identity, self.hub.role: grant.local}):
+                verify_files(record.source, clip, self.hub.call, cancelled)
+
+        def enqueue(_result):
+            if self._record(key) is not record or not self._active(grant):
+                return
+            try:
+                group = self.hub.files.enqueue(record.source, list(clip.paths), self.hub.role, directory,
+                                               versions=dict(zip(clip.paths, clip.versions)))
+            except (ResourceError, ValueError, OSError):
+                self._error("io")
+                return
+            if group:
+                self._downloads[group] = key, grant, serial, revision
+                self._notify("已加入传输队列。")
+
+        self._run(check, enqueue)
+
+    def _cancel_downloads(self):
+        for group in list(self._downloads):
+            self._downloads.pop(group)
+            self.hub.files.cancel(group)
+
+    def _downloaded(self, group, paths):
+        item = self._downloads.pop(group, None)
+        if not item:
+            return
+        key, grant, serial, revision = item
+        record = self._record(key)
+        if not record or not self._active(grant):
+            return
+        try:
+            if (not paths or len(paths) != len(record.clip.paths) or serial != self._sequence()
+                    or revision != self._revision):
+                raise ResourceError("changed")
+            for path in paths:
+                file_name(self.hub.role, path)
+        except ResourceError:
+            self._notify("文件已下载，本机剪贴板保持不变。")
+            return
+        self._write(record, paths=paths)
+
+    def _failed_download(self, group, code):
+        if self._downloads.pop(group, None):
+            self._notify("文件未下载完成，请查看传输队列。")
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        self._stop_job()
+        self._expiry.stop()
+        self._trimmed.stop()
+        self._watch(False)
+        self._history.clear()
+        self._downloads.clear()
+        self._grant = None
+        self.service.close()
