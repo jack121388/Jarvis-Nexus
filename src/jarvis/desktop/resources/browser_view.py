@@ -350,7 +350,7 @@ class FileView(QTableView):
                 Qt.Key_I: "properties",
             }.get(key)
         elif mod == (Qt.ControlModifier | Qt.ShiftModifier):
-            command = {Qt.Key_N: "mkdir", Qt.Key_C: "copy_path"}.get(key)
+            command = {Qt.Key_N: "mkdir", Qt.Key_C: "copy_path", Qt.Key_V: "paste_peer"}.get(key)
         if not command:
             for sequence, name in ((QKeySequence.Copy, "copy"), (QKeySequence.Cut, "cut"),
                                    (QKeySequence.Paste, "paste"), (QKeySequence.Back, "back"),

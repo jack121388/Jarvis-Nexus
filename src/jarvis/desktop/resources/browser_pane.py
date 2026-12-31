@@ -673,6 +673,25 @@ class Pane(QWidget):
             return False
         return True
 
+    def _peer_files(self):
+        bridge = getattr(self.hub, "clipboard", None)
+        if (bridge and self.role == self.hub.role and self.identity and self.ready()
+                and not self.page.mutating):
+            return bridge.file_offer()
+        return None
+
+    def _paste_peer(self, offer):
+        if self.role != self.hub.role or not self.ready() or not self.identity:
+            self.hub.notify(tr("请先在本机打开目标文件夹。"))
+        elif self.page.mutating or self.hub.clipboard.busy():
+            self.hub.notify(error_text("busy"))
+        elif offer is None:
+            self.hub.notify(tr("请先从另一台电脑同步文件到剪贴板。"))
+        elif offer is not self._peer_files():
+            self.hub.notify(error_text("changed"))
+        else:
+            self.hub.clipboard.paste_files(offer, self.role, self.path, self.identity)
+
     def menu(self, point=None):
         if not self.loaded or self.loading:
             return
@@ -681,11 +700,12 @@ class Pane(QWidget):
         destination = other.context()
         selected = self.view.selected()
         enabled = self.available()
+        offer, folder_id = self._peer_files(), self.identity
         menu = QMenu(self)
         choices = {}
 
-        def add(key, title, glyph="", shortcut=""):
-            label = tr(title)
+        def add(key, title, glyph="", shortcut="", *values):
+            label = tr(title, *values)
             if shortcut:
                 label += "\t" + QKeySequence(shortcut).toString(QKeySequence.NativeText)
             action = menu.addAction(label)
@@ -713,6 +733,10 @@ class Pane(QWidget):
             add("copy", "复制", "copy", "Ctrl+C")
         if self.path:
             add("paste", "粘贴", "", "Ctrl+V")
+            if offer:
+                enabled.add("paste_peer")
+                add("paste_peer", "粘贴来自 {} 的 {} 个文件", "download", "Ctrl+Shift+V",
+                    role_name(offer.grant.peer), offer.count)
         if selected:
             add("copy_path", "复制路径", "link", "Ctrl+Shift+C")
         if self.path:
@@ -734,6 +758,12 @@ class Pane(QWidget):
         if isValid(self) and self.current(context) and choice in choices and self.view.selected() == selected:
             if choices[choice] in ("copy_other", "move_other") and not other.current(destination):
                 self.hub.notify(error_text("changed"))
+            elif choices[choice] == "paste_peer":
+                # A newer selection may arrive while the menu is open.
+                if folder_id == self.identity:
+                    self._paste_peer(offer)
+                else:
+                    self.hub.notify(error_text("changed"))
             else:
                 self.command(choices[choice])
         if isValid(menu):
@@ -761,6 +791,8 @@ class Pane(QWidget):
             self.history(-1 if command == "back" else 1)
         elif command == "refresh":
             self.reload(roots=True)
+        elif command == "paste_peer":
+            self._paste_peer(self._peer_files())
         elif command in self.available() and self.current(self.context()):
             self._selected_command(command, self.view.selected())
 

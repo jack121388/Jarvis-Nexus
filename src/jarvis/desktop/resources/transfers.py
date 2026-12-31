@@ -63,7 +63,7 @@ class Manager(QObject):
         return sum(j["status"] in ACTIVE | WAITING | {"paused"} for j in self.jobs.values())
 
     def enqueue(self, source, paths, target, directory, move=False, conflict="ask", *,
-                name="", version="", versions=None):
+                name="", version="", versions=None, expected_pins=None, parent_id=""):
         """Return a group ID immediately. No file or network I/O runs on the GUI thread."""
         self.start()
         require(not self.closed and not self.unavailable, "io")
@@ -72,12 +72,17 @@ class Manager(QObject):
         require(versions is None or isinstance(versions, dict))
         pins = {role: self.hub.binding(role) for role in (source, target)}
         require(all(valid_binding(value) for value in pins.values()), "offline")
+        # Selection and queueing are separated by asynchronous verification.
+        # Compare the registrations we will actually persist, not a later lookup.
+        if expected_pins is not None:
+            require(isinstance(expected_pins, dict) and pins == expected_pins, "changed")
+        require(isinstance(parent_id, str) and len(parent_id) <= 128)
         try:
             if version:
                 require(len(paths) == 1 and not versions)
                 versions = {paths[0]: version}
             job = Job(secrets.token_hex(16), source, list(paths), target, directory, move, conflict,
-                      name, dict(versions or {}), pins)
+                      name, dict(versions or {}), pins, parent_id=parent_id)
             validate(job)
         except (TypeError, ValueError, OverflowError):
             raise ResourceError("invalid") from None

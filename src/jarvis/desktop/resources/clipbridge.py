@@ -5,6 +5,7 @@ from collections import OrderedDict
 from contextvars import copy_context
 from dataclasses import dataclass, field
 from hashlib import sha256
+import re
 import threading
 import time
 from uuid import uuid4
@@ -18,6 +19,7 @@ from ...resources.clipboard import DESKTOP, Grant
 from ...resources.protocol import ResourceError
 from ..i18n import tr
 from . import clipbridge_native as native
+from .browser_data import absolute, same_path
 from .clipbridge_content import Clip, echo_key, file_name, image_of, incoming, prepare, verify_files
 
 _RETENTION = 30 * 60
@@ -31,6 +33,7 @@ _FAILURE = {
     "too_large": "内容过大，无法同步到剪贴板。",
     "unsupported": "暂不支持此剪贴板格式。文件夹请使用文件传输。",
     "changed": "剪贴板内容或文件已变化，请重新复制。",
+    "not_found": "剪贴板内容或文件已变化，请重新复制。",
     "denied": "请确认两台电脑均已允许剪贴板同步。",
     "offline": "目标设备已离线。",
     "busy": "正在处理剪贴板内容…",
@@ -67,6 +70,14 @@ class _Delivery:
     error: str = "denied"
 
 
+@dataclass(eq=False, frozen=True, repr=False)
+class _FileOffer:
+    """Ephemeral menu selection minted only after authenticated delivery."""
+    key: str
+    grant: Grant
+    count: int
+
+
 class Bridge(QObject):
     changed = Signal()
     _incoming = Signal(object)
@@ -81,6 +92,7 @@ class Bridge(QObject):
         self._history = OrderedDict()
         self._writes = OrderedDict()
         self._downloads = {}
+        self._file_offer = None
         self._trimmed = QTimer(self, interval=0, singleShot=True)
         self._trimmed.timeout.connect(self.changed)
         self._clipboard = QApplication.clipboard()
@@ -188,6 +200,7 @@ class Bridge(QObject):
         if self._grant is not grant:
             self._stop_job()
             self._watch(False)
+            self._file_offer = None
             self._grant = grant
             if grant and grant.automatic:
                 self._watch(True)
@@ -394,6 +407,8 @@ class Bridge(QObject):
                 self._trimmed.start()
                 return
             record.synced_until = time.monotonic() + 3
+            if clip.kind == "files":
+                self._file_offer = _FileOffer(record.key, grant, len(clip.paths))
             request.error = ""
         finally:
             request.ready.set()
@@ -402,11 +417,14 @@ class Bridge(QObject):
                 and request.revision == self._revision and not self.busy() and self._unchanged(self._serial)
                 and not self._debounce.isActive() and not self._queued):
             self._write(record, image=image, automatic=True)
+        elif not repeat and clip.kind == "files" and self.file_offer():
+            self._notify("已收到文件列表。在 Jarvis 的本机文件夹中右键，从另一台电脑粘贴。")
         elif not repeat:
             self._notify("收到新的剪贴板内容。")
         self.changed.emit()
 
     def _remember(self, source, clip, *, renew=False):
+        self._file_offer = None
         self._trim()
         digest = clip.pixels_digest or sha256(clip.data).digest()
         first = next(iter(self._history), None)
@@ -470,6 +488,7 @@ class Bridge(QObject):
 
     def clear(self):
         self._stop_job()
+        self._file_offer = None
         self._history.clear()
         self._writes.clear()
         if self._active(self._grant):
@@ -530,6 +549,72 @@ class Bridge(QObject):
             self._writing = False
             self._serial = self._sequence()
 
+    def file_offer(self):
+        offer = self._file_offer
+        if (not offer or self.busy() or not self._active(offer.grant)
+                or DESKTOP.get(self.hub.role) != offer.grant.peer
+                or "files" not in self.hub.features(self.hub.role)
+                or "files" not in self.hub.features(offer.grant.peer)
+                or any(item[0] == offer.key for item in self._downloads.values())):
+            return None
+        record = self._record(offer.key)
+        if (record and record.source == offer.grant.peer and record.clip.kind == "files"
+                and next(iter(self._history), None) == offer.key):
+            return offer
+        return None
+
+    def paste_files(self, offer, role, directory, identity):
+        """Copy a received selection to a specific local folder, without touching the pasteboard."""
+        if (not offer or offer is not self.file_offer() or role != self.hub.role
+                or not absolute(directory) or not isinstance(identity, str) or not 0 < len(identity) <= 128):
+            self._error("changed")
+            return
+        grant, clip = offer.grant, self._history[offer.key].clip
+        pins = {grant.peer: grant.identity, role: grant.local}
+        service, call = self.service, self.hub.call
+
+        def check(cancelled):
+            def ready():
+                # The peer may have disabled clipboard sharing after it sent
+                # the file names. This request never reads a remote clipboard.
+                if cancelled.is_set() or not service.active(grant):
+                    raise ResourceError("denied")
+                answer, _ = call(grant.peer, "clipboard.ready", {"automatic": False})
+                token = answer.get("generation") if isinstance(answer, dict) else None
+                if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{32}", token):
+                    raise ResourceError("denied")
+                return token
+
+            with protocol.pinned(pins), protocol.guarded(lambda: not cancelled.is_set()):
+                generation = ready()
+                folder, _ = call(role, "files.stat", {"path": directory})
+                if (folder.get("kind") != "dir" or folder.get("identity") != identity
+                        or not absolute(folder.get("path")) or not same_path(directory, folder["path"])):
+                    raise ResourceError("changed")
+                verify_files(grant.peer, clip, call, cancelled)
+                if ready() != generation:
+                    raise ResourceError("changed")
+
+        def enqueue(_result):
+            if offer is not self.file_offer():
+                self._error("changed")
+                return
+            try:
+                group = self.hub.files.enqueue(
+                    grant.peer, list(clip.paths), role, directory, versions=dict(zip(clip.paths, clip.versions)),
+                    expected_pins=pins, parent_id=identity)
+            except ResourceError as exc:
+                self._error(exc.code)
+                return
+            if group:
+                if not self._active(grant):
+                    self.hub.files.cancel(group)
+                    return
+                self._downloads[group] = offer.key, grant, None, None
+                self._notify("已加入传输队列。")
+
+        self._run(check, enqueue)
+
     def download(self, key, directory):
         record = self._record(key)
         if (not record or record.source != self._peer or record.clip.kind != "files"
@@ -570,6 +655,8 @@ class Bridge(QObject):
         if not item:
             return
         key, grant, serial, revision = item
+        if revision is None:  # Direct file browser paste already has an explicit destination.
+            return
         record = self._record(key)
         if not record or not self._active(grant):
             return
@@ -599,5 +686,6 @@ class Bridge(QObject):
         self._history.clear()
         self._writes.clear()
         self._downloads.clear()
+        self._file_offer = None
         self._grant = None
         self.service.close()
