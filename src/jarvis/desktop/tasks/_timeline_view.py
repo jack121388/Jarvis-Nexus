@@ -43,8 +43,13 @@ def event_key(item):
     return item.get("run", ""), item["seq"]
 
 
-def _workflow(item):
-    if (item.keys() != {"kind", "at", "seq", "workflow", "run", "action", "role", "code", "task", "chat"}
+def _workflow(item, history):
+    fields = {"kind", "at", "seq", "workflow", "run", "action", "role", "code", "task", "chat"}
+    if history:
+        fields.add("roleAtEvent")
+        if type(item.get("roleAtEvent")) is not bool or item["roleAtEvent"] and not item["action"]:
+            raise ValueError
+    if (item.keys() != fields
             or not ID.fullmatch(item["run"]) or not ID.fullmatch(item["workflow"])
             or item["action"] not in ("", "unknown", *ACTIONS) or not item["action"] and item["role"]
             or not re.fullmatch("[a-z0-9_]{1,80}", item["code"])
@@ -102,7 +107,7 @@ def rows(data, before, *, query=None):
         if flow:
             if not mixed:
                 raise ValueError
-            _workflow(item)
+            _workflow(item, query.get("eventRoles") is True)
         else:
             _task(item)
         key = (item["at"], int(flow), item["seq"]) if mixed else item["seq"]
@@ -137,9 +142,13 @@ def _operation(item):
     return tr(_LABELS.get(item["code"], "任务状态更新"))
 
 
+def _device_label(item):
+    return "当时分派设备" if item.get("roleAtEvent") else "当前登记设备"
+
+
 def _context(item):
     if item["kind"] == "workflow":
-        assignment = tr("当前登记设备") + " " + device(item["role"]) if item["action"] else ""
+        assignment = tr(_device_label(item)) + " " + device(item["role"]) if item["action"] else ""
         return "  ·  ".join(filter(None, (assignment, tr("工作流") + " " + item["workflow"][:8],
                                          tr("运行编号") + " " + item["run"][:8])))
     agent = tr("子 Agent") + " " + item["agent"][:8] if item["agent"] else ""
@@ -235,9 +244,10 @@ def details(item, rtl):
     if item["kind"] == "workflow":
         line("运行记录", result, tone)
         if item["action"]:
-            line("当前登记设备", device(item["role"]))
-            note = tr("步骤日志未记录当时的执行设备。")
-            content.append(f'<p style="margin:5px 0;color:{color("muted")}">{escape(note)}</p>')
+            line(_device_label(item), device(item["role"]))
+            if not item.get("roleAtEvent"):
+                note = tr("步骤日志未记录当时的执行设备。")
+                content.append(f'<p style="margin:5px 0;color:{color("muted")}">{escape(note)}</p>')
         line("工作流编号", item["workflow"])
         line("运行编号", item["run"])
         if item["task"]:

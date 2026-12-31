@@ -58,7 +58,7 @@ def _result(value, verifying):
     return "waiting_user", "uncertain", 5, {}
 
 
-def record(repo, row, result, now, *, verifying=False, admitted=True):
+def record(repo, row, result, now, *, verifying=False, admitted=True, event_role=None):
     """A lost answer can only lead to verification, never an automatic replay."""
     status, code, delay, report = _result(result, verifying)
     if submitted(row) and (status == "ready" or status == "failed" and code != "recipe_failed"):
@@ -102,7 +102,7 @@ def record(repo, row, result, now, *, verifying=False, admitted=True):
         # the delay until execution receives an answer or reaches a boundary.
         repo.db.execute("DELETE FROM workflow_retry_delays WHERE step=?", (row["key"],))
     if row["status"] != status or row["reason"] != code:
-        repo.log(row["run"], now, code, row["id"])
+        repo.log(row["run"], now, code, row["id"], role=event_role)
     reconcile(repo, row["run"], now)
 
 

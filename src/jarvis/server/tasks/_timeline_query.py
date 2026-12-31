@@ -13,7 +13,6 @@ from .timeline import _BAD_EVENT, _BAD_FILTER, _CODES, _ID, _ROLES, _STATES, _ev
 # names, definitions, paths, receipts, reports or free-form error messages.
 _RUN_CODES = (*_STATES, "pause", "resume", "cancel", "review", "retry")
 _STEP = " LEFT JOIN workflow_steps s ON s.run=l.run AND s.id=l.step "
-_ROLE = "CASE WHEN s.role IN ('server','mac','windows') THEN s.role ELSE '' END"
 
 # Wildcard triggers do not persist a per-run task ID. A manually started run
 # can also have a task trigger in its definition. Neither proves a link.
@@ -26,8 +25,15 @@ _LINK = """
 """
 
 
+def _role(history):
+    # The filter and projection must use the same role. Only a legacy NULL
+    # may fall back to the current assignment. An unresolved event stays so.
+    value = "coalesce(l.event_role,s.role)" if history else "s.role"
+    return f"CASE WHEN l.step<>'' AND {value} IN ('server','mac','windows') THEN {value} ELSE '' END"
+
+
 def _workflow(row):
-    seq, at, run, flow, step, action, role, code, task, chat = row
+    seq, at, run, flow, step, action, role, code, task, chat, recorded = row
     require(type(seq) is int and 0 < seq < 2**53 and type(at) in (int, float)
             and 0 <= at <= 253402300799 and role in _ROLES
             and all(isinstance(x, str) and _ID.fullmatch(x) for x in (run, flow))
@@ -41,8 +47,11 @@ def _workflow(row):
         action, role = "", ""
         if code not in _RUN_CODES:
             code = "unknown"
-    return dict(kind="workflow", seq=seq, at=at, run=run, workflow=flow, action=action,
+    item = dict(kind="workflow", seq=seq, at=at, run=run, workflow=flow, action=action,
                 role=role, code=code, task=task or "", chat=chat or "")
+    if recorded is not None:
+        item["roleAtEvent"] = bool(step and recorded)
+    return item
 
 
 def _logs(req):
@@ -52,7 +61,7 @@ def _logs(req):
     values = [req.get("start", 0), req.get("end", 253402300800)]
     if role:
         source += _STEP
-        where.append(_ROLE + "=?")
+        where.append(_role(req.get("eventRoles")) + "=?")
         values.append("" if role == "unknown" else role)
     if task or chat:
         linked = "SELECT r.id FROM workflow_runs r JOIN " + _LINK + " WHERE r.trigger='task'"
@@ -96,11 +105,12 @@ def _keys(db, req, kind, clauses, params, limit, cursor):
     return keys[:limit], [*keys[limit - 1], *ceilings] if len(keys) > limit else None
 
 
-def _read(db, keys):
+def _read(db, keys, history):
     events = {}
+    recorded = "l.event_role IS NOT NULL" if history else "NULL"
     for rank, sql in enumerate((
         "SELECT seq,at,task,chat,turn,kind,status,role,agent,code,files FROM task_events WHERE seq IN ",
-        f"""SELECT l.seq,l.at,l.run,r.workflow,l.step<>'',s.action,{_ROLE},l.code,t.id,t.chat
+        f"""SELECT l.seq,l.at,l.run,r.workflow,l.step<>'',s.action,{_role(history)},l.code,t.id,t.chat,{recorded}
             FROM workflow_logs l JOIN workflow_runs r ON r.id=l.run
             {_STEP} LEFT JOIN {_LINK} WHERE l.seq IN """,
     )):
@@ -127,7 +137,7 @@ def page(store, device, authorize, req, clauses, params, limit):
             require(service is not None, _BAD_FILTER)
             binding = service._viewer(device, authorize)[1][device]
             keys, following = _keys(store.db, req, kind, clauses, params, limit, cursor)
-            rows = _read(store.db, keys)
+            rows = _read(store.db, keys, req.get("eventRoles"))
         items = [_workflow(row) if rank else _event(row) for rank, row in rows]
         with store.lock:
             require(service is store.workflows and service._viewer(device, authorize)[1][device] == binding,

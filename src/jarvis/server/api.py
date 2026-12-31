@@ -850,6 +850,7 @@ class Handler(BaseHTTPRequestHandler):
                                          taskCenter=1 if device in ("mac", "windows") else 0,
                                          workflows=1 if device in ("mac", "windows") else 0,
                                          workflowTasks=workflow_reader, workflowTimeline=workflow_reader,
+                                         workflowTimelineRoles=workflow_reader,
                                          workflowGithubFetch=1 if device in ("mac", "windows") else 0,
                                          workflowSourceCancel=1 if device in ("mac", "windows") else 0,
                                          workflowGithubReview=1 if device in ("mac", "windows") else 0,

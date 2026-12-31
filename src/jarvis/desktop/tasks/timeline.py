@@ -255,14 +255,16 @@ class Page(QWidget):
         origin = api, getattr(api, "base", ""), binding, s.data.get("device"), s.data.get("initialProject")
         version = s.data.get("workflowTimeline")
         reader = grant(s) if ready and type(version) is int and version == 1 else None
-        return origin, getattr(s, "connection_epoch", 0), reader, ready
+        roles = s.data.get("workflowTimelineRoles")
+        history = bool(reader and type(roles) is int and roles == 1)
+        return origin, getattr(s, "connection_epoch", 0), reader, history, ready
 
     def _changed(self):
         if self._closed:
             return
         old, self._scope = self._scope, self._session()
         if old != self._scope:
-            if (old[0] != self._scope[0] or old[2] != self._scope[2] or getattr(self.s, "authorization_lost", False)
+            if (old[0] != self._scope[0] or old[2:4] != self._scope[2:4] or getattr(self.s, "authorization_lost", False)
                     or self.w.s is not self.s or getattr(self.w, "_locked", False)):
                 self._clear()
                 self._chats()
@@ -375,6 +377,8 @@ class Page(QWidget):
                      device=self.device.currentData(), chat=self.chat.currentData())
         if self._scope[2]:
             query.update(includeRuns=True, kind=self.kind.currentData())
+            if self._scope[3]:
+                query["eventRoles"] = True
             if self._cursors[-1]:
                 query["cursor"] = self._cursors[-1]
         else:
@@ -488,6 +492,8 @@ class Page(QWidget):
     def _device_hint(self):
         mixed = self._scope[2] and self.kind.currentData() in ("", "workflow")
         note = tr("工作流步骤按当前登记设备筛选。") if mixed else ""
+        if mixed and self._scope[3]:
+            note = tr("工作流步骤按当时分派的设备筛选，旧记录按当前登记设备筛选。")
         self.device.setToolTip("\n".join(filter(None, (self.device.currentText(), note))))
         self.device.setAccessibleDescription(note)
 

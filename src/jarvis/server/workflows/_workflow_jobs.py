@@ -302,6 +302,11 @@ class Step(Lease):
                     return False
         return True
 
+    def _event_role(self):
+        # Never let a missing or unregistered choice reuse a previous target.
+        role = self.step["role"]
+        return role if role in protocol.ROLES and protocol.valid_binding(self.pins.get(role)) else ""
+
     def _admit(self):
         with self.store.lock:
             if not self.active():
@@ -326,7 +331,7 @@ class Step(Lease):
                 """, (now, self.run))
                 state.reconcile(self.repo, self.run, now)
                 self.repo.log(self.run, now, "checking" if self.verifying else "running",
-                              self.step["id"])
+                              self.step["id"], role=self._event_role())
             self.admitted = True
             return True
 
@@ -398,7 +403,9 @@ class Step(Lease):
                 if self.admitted and (not self.active() or type(result) is dict
                                       and result.get("code") == "denied"):
                     result = dict(status="waiting_user", code="uncertain")
-                state.record(self.repo, row, result, now,
+                # A newly chosen target can go offline before admission. The
+                # database can still name the previous attempt's device here.
+                state.record(self.repo, row, result, now, event_role=self._event_role(),
                              verifying=self.verifying, admitted=self.admitted)
             # The committed first wait is the one-shot boundary. A parked
             # step, a receipt check or a restored wait must never replay it.

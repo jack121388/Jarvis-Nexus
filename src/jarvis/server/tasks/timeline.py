@@ -130,7 +130,7 @@ class Timeline:
         require(device in ("mac", "windows", "dev") and isinstance(req, dict)
                 and req.get("action") == "list", _BAD_FILTER)
         mixed = "includeRuns" in req
-        extra = {"includeRuns", "kind", "cursor"} if mixed else {"before"}
+        extra = {"includeRuns", "kind", "cursor", "eventRoles"} if mixed else {"before"}
         require(req.keys() <= {"action", "start", "end", "device", "chat", "task", "limit"} | extra,
                 _BAD_FILTER)
         limit, before = req.get("limit", 60), req.get("before", 0)
@@ -161,8 +161,8 @@ class Timeline:
         if mixed:
             from ._timeline_query import page
 
-            require(req["includeRuns"] is True and device in ("mac", "windows") and callable(authorize),
-                    _BAD_FILTER)
+            require(req["includeRuns"] is True and device in ("mac", "windows") and callable(authorize)
+                    and ("eventRoles" not in req or req["eventRoles"] is True), _BAD_FILTER)
             return page(self.store, device, authorize, req, clauses, params, limit)
 
         sql = ("SELECT seq,at,task,chat,turn,kind,status,role,agent,code,files FROM task_events WHERE "

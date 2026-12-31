@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS workflow_retry_delays(
     seconds INTEGER NOT NULL CHECK(seconds BETWEEN 1 AND 3600));
 CREATE TABLE IF NOT EXISTS workflow_logs(
     seq INTEGER PRIMARY KEY, run TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
-    at REAL NOT NULL, step TEXT NOT NULL, code TEXT NOT NULL);
+    at REAL NOT NULL, step TEXT NOT NULL, code TEXT NOT NULL,
+    event_role TEXT CHECK(event_role IN ('','server','mac','windows')));
 CREATE INDEX IF NOT EXISTS workflow_logs_by_run ON workflow_logs(run,seq);
 CREATE TABLE IF NOT EXISTS workflow_events(
     workflow TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
@@ -177,6 +178,13 @@ class Repository:
         self.wakes = WakeRequests(store)
         with store.lock:
             self.db.executescript(_SCHEMA)
+            # Older releases insert named columns. Their rows stay NULL even
+            # after a rollback. No backfill from a step's mutable assignment.
+            if not any(col[1] == "event_role" for col in self.db.execute("PRAGMA table_info(workflow_logs)")):
+                self.db.execute("""
+                    ALTER TABLE workflow_logs ADD COLUMN event_role TEXT
+                    CHECK(event_role IN ('','server','mac','windows'))
+                """)
 
     @contextmanager
     def write(self):
@@ -280,9 +288,19 @@ class Repository:
     def steps(self, rid):
         return self.db.execute("SELECT * FROM workflow_steps WHERE run=?", (rid,)).fetchall()
 
-    def log(self, rid, now, code, step=""):
-        self.db.execute("INSERT INTO workflow_logs(run,at,step,code) VALUES(?,?,?,?)",
-                        (rid, now, step, code))
+    def log(self, rid, now, code, step="", *, role=None):
+        # An empty string records an unresolved assignment. NULL is reserved
+        # for run-level events and rows from writers without device history.
+        event_role = None
+        if step:
+            if role is None:
+                # Recovery of an interrupted lease uses its committed target.
+                target = self.db.execute("SELECT role FROM workflow_steps WHERE run=? AND id=?",
+                                         (rid, step)).fetchone()
+                role = target[0] if target else ""
+            event_role = role if role in protocol.ROLES else ""
+        self.db.execute("INSERT INTO workflow_logs(run,at,step,code,event_role) VALUES(?,?,?,?,?)",
+                        (rid, now, step, code, event_role))
         self.db.execute("""
             DELETE FROM workflow_logs WHERE run=? AND seq<=(
                 SELECT seq FROM workflow_logs WHERE run=? ORDER BY seq DESC LIMIT 1 OFFSET 128)
